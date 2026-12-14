@@ -17,6 +17,8 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
+      # The desktop client's window (ADR 0045) needs the first four to build; the previews' tests need ffmpeg and poppler.
+      - run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev ffmpeg poppler-utils
       - name: gofmt
         run: test -z "$(gofmt -l server)"
       - run: make test-server

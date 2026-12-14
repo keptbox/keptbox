@@ -8,9 +8,6 @@ welcome, also about small things.
 **Not in a public issue.** Use "Report a vulnerability" on the repository's Security tab
 (GitHub's private reporting).
 
-<!-- Before the repository is public: turn private reporting on (the repository's settings). An address for those without
-     a GitHub account is still to be set up. -->
-
 Say what you did, what happened and what you expected; a request that shows it is the best report.
 Please do not test against servers that are not yours.
 

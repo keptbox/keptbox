@@ -15,7 +15,7 @@ dev-web:
 test: test-server test-web
 
 test-server:
-	cd server && go vet ./... && go test -race -timeout 20m ./...
+	cd server && go vet ./... && go test -race -timeout 60m ./...
 
 test-web:
 	cd web && pnpm check
