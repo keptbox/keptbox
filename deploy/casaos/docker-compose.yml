@@ -1,0 +1,43 @@
+name: keptbox
+services:
+  keptbox:
+    image: ghcr.io/keptbox/keptbox:0.9.0
+    container_name: keptbox
+    restart: unless-stopped
+    stop_grace_period: 1m
+    ports:
+      - target: 8080
+        published: "8080"
+        protocol: tcp
+    volumes:
+      - /DATA/AppData/keptbox/data:/data
+    environment:
+      TZ: ${TZ:-UTC}
+      KEPT_UID: ${PUID:-1000}
+      KEPT_GID: ${PGID:-1000}
+      KEPT_ASK_DISK: "false"
+x-casaos:
+  id: io.github.keptbox.keptbox
+  main: keptbox
+  index: /
+  port_map: "8080"
+  scheme: http
+  icon: https://keptbox.github.io/keptbox/logo.svg
+  title:
+    en_US: KeptBox
+  tagline:
+    en_US: Your files and photos, at home
+  description:
+    en_US: A private home for your files and photos, with a web app and an Android app that backs up your camera. Your files stay plain files on your disk.
+    tr_TR: Dosyalarınız ve fotoğraflarınız için size ait bir yer. Web uygulaması ve kameranızı yedekleyen bir Android uygulaması var. Dosyalarınız diskinizde sıradan dosyalar olarak kalır.
+  author: KeptBox
+  developer: KeptBox
+  category: Productivity
+  architectures:
+    - amd64
+    - arm64
+  version: "0.9.0"
+  website: https://keptbox.github.io/keptbox/
+  repo: https://github.com/keptbox/keptbox
+  docs: https://keptbox.github.io/keptbox/start/home-server
+  support: https://github.com/keptbox/keptbox/issues

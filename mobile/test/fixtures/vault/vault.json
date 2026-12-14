@@ -1,0 +1,33 @@
+{
+ "password": "ﬁle é şifre 7",
+ "header": {
+  "version": 1,
+  "kdf": {
+   "m": 65536,
+   "t": 3,
+   "p": 1
+  },
+  "salt": "iXba8fTuQr3zJrOkJJa2hg==",
+  "by_password": "SZwN4w7n6MTcoGih5rnS87CNsec4Gxdj4U6a1RYPNf2a/j5SY0tdjjykGSLyFsVXGwWEWne6gzrlNBRO",
+  "by_recovery": "DuB/iAJvXlo7Vwp2gTcoAPHwHpVznXM1336b7I18FcjDq7ztUIRS/oFz6VfYsjOTLXnYk5B5CFI5tUn8"
+ },
+ "recovery": "F0NM-JGCG-F1FF-21PR-C6A4-6RSV-VRVV-F5HH-75JK-K24Y-6CAA-X6F1-5TF0",
+ "files": {
+  "empty": {
+   "size": 0,
+   "meta": "QOrMmLyb2OrvzhBuVJ0ORoLyUFbF/hlhQ1CGZUw8GnY70TmmWMrXR4wJYluPfHXAFttsdVhoXSQI69/lZ5K7+oPvmfjmBBSLzm0BNLfnhqVJsg2AEqvbsT2hx/PwIJ2iyPqbSQgB9eLxOKSVSdJT1rcbPq8b2G/P+bENnKS9jc8O7KeY/Y7R9W2RS76ONkdHytaTleAtUqi3eter"
+  },
+  "one": {
+   "size": 1,
+   "meta": "+9Su5BFYMzRhjRuDs0l7l1DHRD7pip7INEEzmMLiZsI3pRyXlk0+z/9cypiQ+bM9lo+DtMyk+k1wSoAMNEkEJge5yQgVQN/gfKDfKWVIO0CN2MWJ3XzgKIU4SchG0pjfswZ0f1Q2WvmcMiFsXuridgYD9XSH/ZFdB+DAhKRFDU6UEq8fJoomNAzsgysW41n41VNw3obatkngVg=="
+  },
+  "chunk": {
+   "size": 1048576,
+   "meta": "y9K3vItzTw2l97rUSvljLHKdkmch6OxRA7x8Vq0I5IRXf9MxCVrd7FOPXae3qbGD7H52Hi5TseaV6GnlD1nNZdSGXHRmxtX5S47FjaWBWRlQ4MttC4uta+OoTS0DzKn/0IBxVwfUC27QLknO4yegYvEqgZi39GVfGF4x6EjxKhMgC5Xit6ISQPaToqmNuKsD+b7rZoOnWRL2SBausJXHlYnW"
+  },
+  "more": {
+   "size": 1048583,
+   "meta": "wleSDyShATuYCyvypUb0siE3a8/xcOfv8Hw//pWYk2Z6/6Ml+gKoBQr/eWVfryAJGgNdxphClwWYoW7l/SuTXrjZEJUrCvYY21XDKoawRIRNVyqRE4kSwp5Z9YaygCjuCYzqOSRG7gw0J7PMWRMAGO9rwMsV31EctuVaOJWF09uv7BfUEcFQalgPJhBxjnXIvpPUFLC6bYeKNNJjZEKs/SM="
+  }
+ }
+}

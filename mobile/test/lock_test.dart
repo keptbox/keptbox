@@ -1,0 +1,390 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:keptbox/api.dart';
+import 'package:keptbox/backup_log.dart';
+import 'package:keptbox/backup_monitor.dart';
+import 'package:keptbox/audio.dart';
+import 'package:keptbox/disks.dart';
+import 'package:keptbox/favorites.dart';
+import 'package:keptbox/main.dart';
+import 'package:keptbox/media_exclusions.dart';
+import 'package:keptbox/screens/login.dart';
+import 'package:keptbox/phone.dart';
+import 'package:keptbox/phone_copies.dart';
+import 'package:keptbox/screens/files.dart';
+import 'package:keptbox/screens/phone_files.dart';
+import 'package:keptbox/screens/shell.dart';
+import 'package:keptbox/screens/transfers_screen.dart';
+import 'package:keptbox/session.dart';
+import 'package:keptbox/transfers.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _Session extends Session {
+  _Session(this.api);
+  final Api api;
+  @override
+  Future<Api?> restore() async => api;
+  @override
+  Future<void> clear() async => cleared = true;
+  bool cleared = false;
+}
+
+const channel = MethodChannel('keptbox/platform');
+
+void main() {
+  var asked = 0;
+  bool? passes = false; // null: the phone could not ask
+  Completer<void>? thinking; // the question stands until then
+  late List<Uri> requests;
+  late List<Object?> hidden; // what was said of the list of recent apps
+  late _Session session;
+  Map<String, Object?>? shortcut, shared;
+
+  Future<void> start(WidgetTester tester, {bool lock = true, int status = 200}) async {
+    passes = false;
+    thinking = null;
+    requests = [];
+    hidden = [];
+    asked = 0;
+    shortcut = shared = null;
+    SharedPreferences.setMockInitialValues({'app-lock': lock});
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (c) async {
+      switch (c.method) {
+        case 'askIdentity':
+          asked++;
+          await thinking?.future;
+          return passes;
+        case 'hideInRecents':
+          hidden.add(c.arguments);
+        case 'takeOpenNode':
+          final s = shortcut;
+          shortcut = null;
+          return s;
+        case 'takeShared':
+          final s = shared;
+          shared = null;
+          return s;
+      }
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+    const line = MethodChannel('dev.fluttercommunity.plus/connectivity');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(line, (_) async => ['mobile']);
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(line, null));
+    final api = Api('https://box.example.org', token: 't', client: MockClient((r) async {
+      requests.add(r.url);
+      if (r.url.path.endsWith('/me')) {
+        return status == 200
+            ? http.Response(jsonEncode({'user': {'username': 'robin', 'is_admin': false}, 'root_id': 'root', 'used_bytes': 5}), 200)
+            : http.Response(jsonEncode({'error': {'code': 'disk_away', 'message': 'The disk is not connected'}}), status);
+      }
+      return http.Response('{"error":{"code":"not_found","message":"no"}}', 404);
+    }));
+    // The addresses are asked over a line of their own, which a test refuses, in real time.
+    await tester.runAsync(() async {
+      await tester.pumpWidget(KeptBoxApp(session: session = _Session(api)));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await settle(tester);
+  }
+
+  Future<void> tell(WidgetTester tester, String method) async {
+    // Not waited for: the answer comes when the page it opened is closed.
+    unawaited(tester.binding.defaultBinaryMessenger.handlePlatformMessage(channel.name, channel.codec.encodeMethodCall(MethodCall(method)), (_) {}));
+    await settle(tester);
+  }
+
+  testWidgets('without the lock the app opens, and nothing is asked', (tester) async {
+    await start(tester, lock: false);
+    expect((find.byType(Shell).evaluate().length, asked), (1, 0));
+    expect(find.text('Unlock'), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('locked, the app is not there until the person passes', (tester) async {
+    await start(tester);
+    expect((find.text('Unlock').evaluate().length, find.byType(Shell).evaluate().length, asked), (1, 0, 1));
+    passes = true;
+    await tester.tap(find.text('Unlock'));
+    await settle(tester);
+    expect((find.text('Unlock').evaluate().length, find.byType(Shell).evaluate().length, asked), (0, 1, 2));
+    await close(tester);
+  });
+
+  // Android drops a question asked while the app is on its way out, and answers nothing (the review before
+  // the release, 12 #4): that is not "passed", and not a "no" that waits for a press either.
+  testWidgets('a question the phone could not ask is asked again once the app is back', (tester) async {
+    await start(tester);
+    passes = null;
+    await tester.tap(find.text('Unlock'));
+    await settle(tester);
+    expect((asked, find.byType(Shell).evaluate().length), (2, 0));
+    passes = true;
+    go(tester, AppLifecycleState.paused);
+    go(tester, AppLifecycleState.resumed);
+    await settle(tester);
+    expect((asked, find.byType(Shell).evaluate().length), (3, 1));
+    await close(tester);
+  });
+
+  testWidgets('passed, and gone before the answer came: away counts from then', (tester) async {
+    AppLock.grace = const Duration(milliseconds: 50);
+    addTearDown(() => AppLock.grace = const Duration(minutes: 1));
+    await start(tester);
+    passes = true;
+    thinking = Completer();
+    await tester.tap(find.text('Unlock'));
+    await tester.pump();
+    go(tester, AppLifecycleState.paused);
+    thinking!.complete();
+    thinking = null;
+    await settle(tester);
+    expect(AppLock.unlocked.value, isFalse, reason: 'passed, and not here');
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+    passes = false;
+    go(tester, AppLifecycleState.resumed);
+    await settle(tester);
+    expect((asked, find.byType(Shell).evaluate().length), (3, 0));
+    await close(tester);
+  });
+
+  testWidgets('what is sent while the app is away waits for the lock, not only behind it', (tester) async {
+    AppLock.grace = const Duration(milliseconds: 50);
+    addTearDown(() => AppLock.grace = const Duration(minutes: 1));
+    await start(tester);
+    passes = true;
+    await tester.tap(find.text('Unlock'));
+    await settle(tester);
+    passes = false;
+    go(tester, AppLifecycleState.paused);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+    // A file's shortcut: a song would play, a film would begin.
+    requests.clear();
+    shortcut = {'id': 'song1', 'name': 'a.mp3', 'dir': false};
+    await tell(tester, 'openNode');
+    go(tester, AppLifecycleState.resumed);
+    await settle(tester);
+    expect(find.text('Unlock'), findsOneWidget);
+    expect(requests.where((u) => u.path.contains('song1')), isEmpty, reason: 'not even looked for');
+    passes = true;
+    await tester.tap(find.text('Unlock'));
+    await settle(tester);
+    expect(requests.where((u) => u.path.endsWith('/nodes/song1')), isNotEmpty);
+    await close(tester);
+  });
+
+  testWidgets('a shortcut of another app\'s making reaches no other address', (tester) async {
+    await start(tester, lock: false);
+    requests.clear();
+    for (final id in ['../me/sessions', 'a?b=1', 'a/b', '']) {
+      shortcut = {'id': id, 'name': null, 'dir': null};
+      await tell(tester, 'openNode');
+      shortcut = {'id': id, 'name': 'Tax', 'dir': true};
+      await tell(tester, 'openNode');
+    }
+    expect(requests.where((u) => u.path.contains('sessions') || u.hasQuery && u.query == 'b=1' || u.path.contains('a/b')), isEmpty);
+    expect(find.byType(FilesScreen), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('with the lock on, the list of recent apps does not show what was open', (tester) async {
+    await start(tester);
+    expect(hidden, isNotEmpty);
+    expect(hidden.toSet(), {true});
+    await close(tester);
+    await start(tester, lock: false);
+    expect(hidden.toSet(), {false});
+    await close(tester);
+  });
+
+  // "Sign out" where the server is away left the account's files on the phone (the review, 12 #7).
+  testWidgets('signing out with the server away forgets as much as at any other time', (tester) async {
+    await start(tester, lock: false, status: 503);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('camera-sent', ['1']);
+    await prefs.setString('share-last-folder', '{"id":"f","path":"Private"}');
+    Favorites.instance.toggle(session.api, Node('f1', 'a', false, 1, null, 1, 1)).ignore();
+    await tester.tap(find.text('Sign out'));
+    // Part of it is done in real time, as files are.
+    for (var i = 0; i < 100 && find.byType(LoginScreen).evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(session.cleared, isTrue);
+    expect((prefs.getStringList('camera-sent'), prefs.getString('share-last-folder')), (null, null));
+    expect(requests.where((u) => u.path.endsWith('/auth/logout')), isNotEmpty, reason: 'the server is told, if it can be');
+    await close(tester);
+  });
+
+  testWidgets('a tap on a notification opens nothing over the lock, and it waits behind it', (tester) async {
+    await start(tester);
+    openNotified('transfers');
+    await settle(tester);
+    expect(find.byType(TransfersScreen), findsNothing);
+    passes = true;
+    await tester.tap(find.text('Unlock'));
+    await settle(tester);
+    expect(find.byType(TransfersScreen), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('a shortcut on the home screen opens nothing over the lock', (tester) async {
+    await start(tester);
+    shortcut = {'id': 'f1', 'name': 'Tax', 'dir': true};
+    await tell(tester, 'openNode');
+    expect((find.text('Tax').evaluate().length, find.byType(FilesScreen).evaluate().length), (0, 0));
+    passes = true;
+    await tester.tap(find.text('Unlock'));
+    await settle(tester);
+    expect(find.byType(FilesScreen), findsOneWidget, reason: 'it waited');
+    await close(tester);
+  });
+
+  testWidgets('a file sent from another app asks nothing over the lock', (tester) async {
+    await start(tester);
+    shared = {'files': [{'uri': 'content://other.app/f', 'name': 'a.txt', 'size': 3, 'mtime': null}], 'text': false, 'refused': 0};
+    await tell(tester, 'shared');
+    expect(find.text('a.txt'), findsNothing);
+    expect(find.text('Unlock'), findsOneWidget);
+    passes = true;
+    await tester.tap(find.text('Unlock'));
+    await settle(tester);
+    expect(find.text('a.txt'), findsOneWidget, reason: 'it waited');
+    await close(tester);
+  });
+
+  testWidgets('with the server\'s disk away the files on the phone are behind the lock too', (tester) async {
+    await start(tester, status: 503);
+    expect(find.text('Unlock'), findsOneWidget);
+    expect((find.text('On this phone').evaluate().length, find.byType(SavedScreen).evaluate().length), (0, 0));
+    passes = true;
+    await tester.tap(find.text('Unlock'));
+    await settle(tester);
+    expect(find.text('On this phone'), findsOneWidget);
+    await close(tester);
+  });
+
+  // With a film in its small window the app is never in the background, only not quite there.
+  for (final away in [AppLifecycleState.paused, AppLifecycleState.inactive]) {
+    testWidgets('away for a while ($away), it asks again; a moment away, it does not', (tester) async {
+      AppLock.grace = const Duration(milliseconds: 50);
+      addTearDown(() => AppLock.grace = const Duration(minutes: 1));
+      await start(tester);
+      passes = true;
+      await tester.tap(find.text('Unlock'));
+      await settle(tester);
+      passes = false;
+      final shell = tester.state(find.byType(Shell));
+      final before = asked;
+      go(tester, away);
+      go(tester, AppLifecycleState.resumed);
+      await settle(tester);
+      expect((asked, find.text('Unlock').evaluate().length), (before, 0));
+
+      go(tester, away);
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      go(tester, AppLifecycleState.resumed);
+      await settle(tester);
+      expect((asked, find.text('Unlock').evaluate().length, find.byType(Shell).evaluate().length), (before + 1, 1, 0));
+      passes = true;
+      await tester.tap(find.text('Unlock'));
+      await settle(tester);
+      expect(tester.state(find.byType(Shell)), same(shell), reason: 'what was open goes on as it was');
+      await close(tester);
+    });
+  }
+
+  test('signing out leaves nothing that names the account\'s files', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final dir = await Directory.systemTemp.createTemp('left');
+    addTearDown(() => dir.delete(recursive: true));
+    BackupLog.place = () async => dir;
+    PhoneCopies.instance = PhoneCopies()..place = () async => dir;
+    SharedPreferences.setMockInitialValues({
+      'saved-files': ['{"n":"Report.pdf","s":10,"m":null,"a":"content://media/external/downloads/1","w":1}'],
+      'share-last-folder': '{"id":"folder-of-alice","path":"Private"}',
+    });
+    await BackupLog.error('a transfer', 'x /storage/emulated/0/Signal/signal-2026-12-01.backup');
+    await File('${dir.path}/phone-copies.json').writeAsString('{"n1":"asset"}');
+    expect(await PhoneCopies.instance.knownAsset('n1'), 'asset');
+    // And what the app holds in memory, which goes on running.
+    final server = Api('https://box.example.org', token: 't', client: MockClient((r) async => http.Response(switch (r.url.path.split('/').last) {
+          'disks' => '{"items":[{"node_id":"d1","name":"Big"}]}',
+          'favorite' => '{}',
+          _ => '{"items":[{"id":"x1","name":"Hidden","kind":"dir"}]}',
+        }, 200)));
+    await Disks.instance.load(server);
+    await Disks.instance.choose('d1');
+    await MediaExclusions.instance.load(server);
+    await Favorites.instance.toggle(server, Node('n1', 'a', false, 1, null, 1, 1));
+    expect(Disks.instance.current, 'd1');
+    expect(MediaExclusions.instance.ids, {'x1'});
+    expect(Favorites.instance.of(Node('n1', 'a', false, 1, null, 1, 1)), isTrue);
+    Music.instance
+      ..queue = [Node('s1', 'Song.mp3', false, 1, null, 1, 1)]
+      ..api = server;
+    await forgetPhone();
+    expect(await SavedFiles.all(), isEmpty);
+    expect((await SharedPreferences.getInstance()).getString('share-last-folder'), isNull);
+    expect(await BackupLog.read(), isEmpty);
+    expect(await PhoneCopies.instance.knownAsset('n1'), isNull);
+    expect([MediaExclusions.instance.ids, Disks.instance.current, Music.instance.api], [null, null, null]);
+    expect(Disks.instance.list, isEmpty);
+    expect(Music.instance.queue, isEmpty);
+    expect((await SharedPreferences.getInstance()).getString('current-disk'), isNull);
+    expect(Favorites.instance.of(Node('n1', 'a', false, 1, null, 1, 1)), isFalse);
+    expect(dir.listSync(), isEmpty);
+  });
+
+  test('the log does not say where the server is', () async {
+    final dir = await Directory.systemTemp.createTemp('log');
+    addTearDown(() => dir.delete(recursive: true));
+    BackupLog.place = () async => dir;
+    final to = Uri.parse('https://box.example.org:8443/api/v1/nodes/1/content?download=1');
+    await BackupLog.error('a transfer', http.ClientException('no answer in time', to));
+    await BackupLog.error('a transfer', http.ClientException("SocketException: Failed host lookup: 'box.example.org' (OS Error: No address associated with hostname, errno = 7)", to));
+    await BackupLog.error('a transfer', SocketException('Connection refused', osError: const OSError('Connection refused', 111), address: InternetAddress('203.0.113.7'), port: 8443));
+    await BackupLog.add('java.net.UnknownHostException: Unable to resolve host "box.example.org": No address associated with hostname');
+    await BackupLog.add('java.net.ConnectException: Failed to connect to box.example.org/203.0.113.7:8443');
+    final all = await BackupLog.read();
+    expect(all, isNot(contains('example.org')));
+    expect(all, isNot(contains('203.0.113.7')));
+    expect(all, contains('/api/v1/nodes/1/content'), reason: 'what was asked is still there');
+    expect(all, contains('Connection refused'));
+  });
+}
+
+void go(WidgetTester tester, AppLifecycleState to) {
+  if (to == AppLifecycleState.paused) {
+    tester.binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+  }
+  if (to == AppLifecycleState.resumed && tester.binding.lifecycleState == AppLifecycleState.paused) {
+    tester.binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+  }
+  tester.binding.handleAppLifecycleStateChanged(to);
+}
+
+/// The app asks for things with timers of its own, so it never quite settles.
+Future<void> settle(WidgetTester tester) async {
+  for (var i = 0; i < 12; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+Future<void> close(WidgetTester tester) async {
+  await tester.pumpWidget(const SizedBox());
+  BackupMonitor.instance.unwatch(); // Home's watch on the backup ends with the test
+  await tester.pump(const Duration(seconds: 20));
+}

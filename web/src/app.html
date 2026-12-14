@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="color-scheme" content="light dark" />
+		<link rel="icon" href="%sveltekit.assets%/favicon.svg" type="image/svg+xml" />
+		<title>KeptBox</title>
+		<script>
+			// Apply the saved theme before first paint to avoid a flash.
+			try {
+				const t = localStorage.getItem('kept-theme');
+				if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+				const a = localStorage.getItem('kept-accent');
+				if (a && a !== 'blue') document.documentElement.dataset.accent = a; // none: the ground's own blue
+			} catch {}
+		</script>
+		%sveltekit.head%
+		<link rel="stylesheet" href="/custom.css" />
+	</head>
+	<body data-sveltekit-preload-data="hover">
+		<div style="display: contents">%sveltekit.body%</div>
+	</body>
+</html>

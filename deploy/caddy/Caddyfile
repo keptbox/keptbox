@@ -1,0 +1,8 @@
+# KeptBox behind Caddy. Caddy gets and renews the HTTPS certificate itself.
+# Replace the domain, point its DNS at this machine, open ports 80 and 443.
+# Run KeptBox with KEPT_TRUST_PROXY=true.
+kept.example.com {
+	# Caddy streams uploads, downloads and live updates by default and has no
+	# upload size limit; nothing else is needed.
+	reverse_proxy 127.0.0.1:8080
+}

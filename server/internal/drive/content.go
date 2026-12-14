@@ -1,0 +1,314 @@
+package drive
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/xml"
+	"errors"
+	"golang.org/x/text/runes"
+	"golang.org/x/text/transform"
+	"golang.org/x/text/unicode/norm"
+	"io"
+	"os/exec"
+	"path"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// Search inside files (ADR 0016). A background job reads text out of files
+// into a SQLite full-text index. Files come from anyone, so reading is bounded:
+// only some types, only files up to maxIndexedFile, and at most maxIndexedText
+// of text from each, however much a document claims to hold.
+const (
+	maxIndexedFile = 50 << 20
+	maxIndexedText = 1 << 20
+	maxXMLBytes    = 32 << 20 // of a document's XML once unzipped
+)
+
+var textFiles = extensions(`txt md markdown rst log csv tsv json yaml yml toml ini conf xml html htm css
+	js ts jsx tsx svelte go py rb rs java kt c h cpp hpp cs php sh bat ps1 sql srt vtt tex`)
+
+// documents maps an office type to the file inside it that holds the text.
+var documents = map[string]string{"docx": "word/document.xml", "odt": "content.xml", "odp": "content.xml", "ods": "content.xml"}
+
+func extOf(name string) string { return strings.TrimPrefix(strings.ToLower(path.Ext(name)), ".") }
+
+func indexable(n Node) bool {
+	ext := extOf(n.Name)
+	return n.Size > 0 && n.Size <= maxIndexedFile && (textFiles[ext] || documents[ext] != "" || strings.HasPrefix(nodeMime(n), "text/"))
+}
+
+// readsPDF says whether this file is a PDF that can be read here: with pdftotext, within the bound.
+func (d *Drive) readsPDF(n Node) bool {
+	return d.PDFText != "" && extOf(n.Name) == "pdf" && n.Size > 0 && n.Size <= maxIndexedFile
+}
+
+// pdfTimeout bounds one PDF: a file made to be slow to read must not hold the others up.
+var pdfTimeout = 30 * time.Second // a variable for tests
+
+// pdfText reads a PDF's text with pdftotext (poppler), given the file on its standard input: a PDF is
+// untrusted, so the program gets nothing else (no other file, no network to ask for), a time limit, and
+// only the first maxIndexedText of what it writes is kept. Not a PDF, or one it cannot read: no text.
+func pdfText(ctx context.Context, program string, f io.Reader) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, pdfTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, program, "-q", "-enc", "UTF-8", "-nopgbrk", "-", "-")
+	cmd.Stdin = f
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	text, readErr := plainText(out)
+	io.Copy(io.Discard, io.LimitReader(out, 1)) // more than wanted: the program is stopped below
+	cancel()
+	cmd.Wait()
+	if readErr != nil {
+		return "", nil
+	}
+	return text, nil
+}
+
+// plainText is the start of a text file, or "" if it is not text.
+func plainText(r io.Reader) (string, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxIndexedText))
+	if err != nil {
+		return "", err
+	}
+	for len(data) > 0 && !utf8.Valid(data) && len(data) > maxIndexedText-utf8.UTFMax {
+		data = data[:len(data)-1] // the limit may have cut a letter in two
+	}
+	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		return "", nil
+	}
+	return string(data), nil
+}
+
+// documentText reads the text of an office document: words between XML tags.
+func documentText(r io.ReaderAt, size int64, inner string) (string, error) {
+	z, err := openZipCapped(r, size) // within a bound, as unpacking (K1790)
+	if err != nil {
+		return "", nil // not what its name says, or too long a list to read
+	}
+	f, err := z.Open(inner)
+	if err != nil {
+		return "", nil
+	}
+	defer f.Close()
+	var out strings.Builder
+	dec := xml.NewDecoder(io.LimitReader(f, maxXMLBytes))
+	dec.Strict = false
+	for out.Len() < maxIndexedText {
+		tok, err := dec.Token()
+		if err != nil {
+			break // the end, or broken XML: keep what was read
+		}
+		switch t := tok.(type) {
+		case xml.CharData:
+			out.Write(t)
+		case xml.EndElement:
+			if t.Name.Local == "p" {
+				out.WriteByte('\n')
+			}
+		}
+	}
+	return strings.ToValidUTF8(out.String(), ""), nil
+}
+
+// readText gets the searchable text of a file.
+func (d *Drive) readText(ctx context.Context, n Node) (string, error) {
+	f, _, err := d.Open(ctx, n.OwnerID, n.ID)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if inner := documents[extOf(n.Name)]; inner != "" {
+		return documentText(f, n.Size, inner)
+	}
+	if d.readsPDF(n) {
+		return pdfText(ctx, d.PDFText, f)
+	}
+	return plainText(f)
+}
+
+// IndexPending reads files that changed since they were last read, and
+// returns how many it read. Files that cannot be searched are noted, so they
+// are not looked at again until they change.
+func (d *Drive) IndexPending(ctx context.Context) (int, error) {
+	done, after := 0, ""
+	for {
+		batch, err := scanNodes(d.db.QueryContext(ctx, `SELECT `+prefixed("n.", nodeCols)+`
+			FROM nodes n LEFT JOIN content_index c ON c.node_id = n.id
+			WHERE n.kind = 'file' AND n.trashed_at IS NULL AND n.id > ? AND (c.node_id IS NULL OR c.rev != n.rev)
+			ORDER BY n.id LIMIT 100`, after))
+		if err != nil {
+			return done, err
+		}
+		if len(batch) == 0 {
+			return done, nil
+		}
+		for _, n := range batch {
+			after = n.ID
+			if err := ctx.Err(); err != nil {
+				return done, err
+			}
+			text := ""
+			if indexable(n) || d.readsPDF(n) {
+				text, err = d.readText(ctx, n)
+				if errors.Is(err, ErrNotFound) {
+					continue // inside a trashed folder: read when it comes back
+				}
+				if err != nil {
+					d.log.Debug("content search: cannot read file", "node", n.ID, "err", err)
+					text = ""
+				}
+				done++
+			}
+			if err := d.storeText(ctx, n, text); err != nil {
+				return done, err
+			}
+		}
+	}
+}
+
+func (d *Drive) storeText(ctx context.Context, n Node, text string) error {
+	return d.write(ctx, func(tx *sql.Tx) (func(), error) {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM content_index WHERE node_id = ?`, n.ID); err != nil {
+			return nil, err
+		}
+		// Gone meanwhile (deleted for good while its text was read): its text is not kept anywhere, not
+		// even unlinked in the index, which a deletion for good must leave without a trace (K1791, audit A12).
+		var here int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM nodes WHERE id = ?`, n.ID).Scan(&here); err != nil || here == 0 {
+			return nil, err
+		}
+		var doc any
+		if strings.TrimSpace(text) != "" {
+			if d.postgres {
+				// PostgreSQL's index (ADR 0040): the words of the text without its accents, as SQLite's has them.
+				var id int64
+				if err := tx.QueryRowContext(ctx, `INSERT INTO content_fts (body, words) VALUES (?, to_tsvector('simple', ?)) RETURNING doc`,
+					text, folded(text)).Scan(&id); err != nil {
+					return nil, err
+				}
+				doc = id
+			} else {
+				res, err := tx.ExecContext(ctx, `INSERT INTO content_fts (body) VALUES (?)`, text)
+				if err != nil {
+					return nil, err
+				}
+				if doc, err = res.LastInsertId(); err != nil {
+					return nil, err
+				}
+			}
+		}
+		// The file may be gone by now: nothing to record then.
+		_, err := tx.ExecContext(ctx, `INSERT INTO content_index (node_id, rev, doc)
+			SELECT id, ?, ? FROM nodes WHERE id = ?`, n.Rev, doc, n.ID)
+		return nil, err
+	})
+}
+
+// A ContentHit is a file with the words in it, and a piece of text around them.
+type ContentHit struct {
+	Node    Node   `json:"node"`
+	Snippet string `json:"snippet"`
+}
+
+// matchQuery turns what someone typed into words for the index: each one
+// quoted, so nothing typed is taken as query syntax, and the last one as the
+// start of a word, because results follow the typing.
+func matchQuery(q string) string {
+	words := strings.Fields(q)
+	for i, w := range words {
+		words[i] = `"` + strings.ReplaceAll(w, `"`, `""`) + `"`
+	}
+	if len(words) == 0 {
+		return ""
+	}
+	return strings.Join(words, " ") + "*"
+}
+
+// folded is text without the marks on its letters (ç is c, é is e, İ is I), as SQLite's index reads it
+// (remove_diacritics): so "cicekci" finds "çiçekçi" on PostgreSQL too.
+func folded(s string) string {
+	out, _, err := transform.String(transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC), s)
+	if err != nil {
+		return s
+	}
+	return out
+}
+
+// tsQuery is matchQuery for PostgreSQL: each word a quoted term without its accents, all of them needed,
+// the last one the start of a word. Nothing typed is taken as query syntax.
+func tsQuery(q string) string {
+	words := strings.Fields(folded(q))
+	for i, w := range words {
+		words[i] = "'" + strings.NewReplacer(`\`, `\\`, `'`, `''`).Replace(w) + "'"
+	}
+	if len(words) == 0 {
+		return ""
+	}
+	return strings.Join(words, " & ") + ":*"
+}
+
+// SearchContent finds the user's files with these words in them.
+func (d *Drive) SearchContent(ctx context.Context, userID, q string, limit int) ([]ContentHit, error) {
+	out := []ContentHit{}
+	match := matchQuery(q)
+	if match == "" {
+		return out, nil
+	}
+	query := `SELECT ` + prefixed("n.", nodeCols) + `, snippet(content_fts, 0, '', '', '…', 16)
+		FROM content_fts JOIN content_index c ON c.doc = content_fts.rowid JOIN nodes n ON n.id = c.node_id
+		WHERE content_fts MATCH ? AND n.owner_id = ? AND n.trashed_at IS NULL AND c.rev = n.rev
+		ORDER BY rank LIMIT ?`
+	if d.postgres {
+		match = tsQuery(q)
+		if match == "" {
+			return out, nil
+		}
+		query = `SELECT ` + prefixed("n.", nodeCols) + `, ts_headline('simple', f.body, to_tsquery('simple', ?),
+			'MaxWords=16, MinWords=6, StartSel="", StopSel="", MaxFragments=1, FragmentDelimiter=…')
+		FROM content_fts f JOIN content_index c ON c.doc = f.doc JOIN nodes n ON n.id = c.node_id
+		WHERE f.words @@ to_tsquery('simple', ?) AND n.owner_id = ? AND n.trashed_at IS NULL AND c.rev = n.rev
+		ORDER BY ts_rank(f.words, to_tsquery('simple', ?)) DESC LIMIT ?`
+	}
+	args := []any{match, userID, limit * 4}
+	if d.postgres {
+		args = []any{match, match, userID, match, limit * 4}
+	}
+	rows, err := d.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	var hits []ContentHit
+	for rows.Next() {
+		var h ContentHit
+		n := &h.Node
+		if err := rows.Scan(&n.ID, &n.OwnerID, &n.ParentID, &n.Name, &n.Kind, &n.Size, &n.ContentHash, &n.Mime,
+			&n.Rev, &n.Mtime, &n.CreatedAt, &n.TrashedAt, &h.Snippet); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		hits = append(hits, h)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, h := range hits {
+		if len(out) == limit {
+			break
+		}
+		if _, _, err := d.live(ctx, d.db, userID, h.Node.ID); err == nil { // no trashed ancestor
+			out = append(out, h)
+		}
+	}
+	return out, nil
+}

@@ -1,0 +1,1359 @@
+// Package drive is the file engine: the node tree in the database, the plain
+// files on disk, and the change journal that clients sync from.
+//
+// Invariants:
+//   - Every change to a node updates its row, bumps its rev and appends a
+//     change_log entry in one transaction.
+//   - The disk operation runs inside that transaction and is undone if the
+//     transaction fails, so the database and the disk never disagree.
+//   - Nothing is deleted except by Purge, which removes files from disk only
+//     after the database change has committed.
+//   - Existing files on disk are never overwritten by a rename; the target
+//     is checked first.
+//
+// Write operations are serialised by a mutex. SQLite allows one writer at a
+// time anyway, and this keeps the disk and the database in lockstep.
+package drive
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	dbpkg "github.com/keptbox/keptbox/server/internal/db"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/keptbox/keptbox/server/internal/config"
+	"github.com/keptbox/keptbox/server/internal/ids"
+	"github.com/keptbox/keptbox/server/internal/names"
+)
+
+var (
+	ErrNotFound   = errors.New("not found")
+	ErrConflict   = errors.New("an item with this name already exists")
+	ErrStale      = errors.New("the item was changed by someone else; reload and try again")
+	ErrNotDir     = errors.New("not a folder")
+	ErrIsDir      = errors.New("is a folder")
+	ErrCycle      = errors.New("a folder cannot be moved into itself")
+	ErrRoot       = errors.New("the root folder cannot be changed")
+	ErrNotInTrash = errors.New("the item is not in the trash")
+	// ErrRestoreOutside: a member may bring back into the shared folder only (WithinFolder).
+	ErrRestoreOutside = errors.New("the folder this was in is gone; bring that back first, or ask the person who shared this")
+	ErrDiskConflict   = errors.New("a file not managed by KeptBox is in the way on disk")
+)
+
+type Node struct {
+	ID          string  `json:"id"`
+	OwnerID     string  `json:"-"`
+	ParentID    *string `json:"parent_id"`
+	Name        string  `json:"name"`
+	Kind        string  `json:"kind"` // "file" or "dir"
+	Size        int64   `json:"size"`
+	ContentHash *string `json:"content_hash"`
+	Mime        *string `json:"mime"`
+	Rev         int64   `json:"rev"`
+	Mtime       int64   `json:"mtime"`
+	CreatedAt   int64   `json:"created_at"`
+	TrashedAt   *int64  `json:"trashed_at"`
+	DurationMs  *int64  `json:"duration_ms,omitempty"` // videos, where lists fill it in (WithDurations)
+	TakenAt     *int64  `json:"taken_at,omitempty"`    // when it was taken, as the file says, likewise
+	Thumbhash   *string `json:"thumbhash,omitempty"`   // a very small picture of it, in base64, likewise
+	Favorite    bool    `json:"favorite,omitempty"`    // for the person asking, where lists fill it in
+}
+
+func (n Node) IsDir() bool { return n.Kind == "dir" }
+
+type Drive struct {
+	sizes       sizeCache      // folder sizes until the owner's next change (K728)
+	facesCount  sync.Map       // per owner, how far the faces are, where counting takes long
+	summaries   sync.Map       // per owner, the home's totals until their next change (K1733)
+	sizeRuns    sizeRuns       // one walk for them an owner at a time
+	sizing      sync.WaitGroup // folder sizes being worked out after a listing went without them (K902)
+	db          *sql.DB
+	filesDir    string
+	trashDir    string
+	versionsDir string
+	uploadsDir  string
+	log         *slog.Logger
+	now         func() time.Time
+
+	mu             sync.Mutex      // serialises writes
+	after          []func()        // run after the current write commits; guarded by mu
+	changed        map[string]bool // owners whose journal grew in the current write; guarded by mu
+	uploads        uploadState
+	holds          map[*Hold]struct{} // room kept for what is on its way in; guarded by mu
+	marker         string             // a file that is only there when the disk is
+	events         *Hub
+	statfs         func(path string) (free, total int64, ok bool)
+	disks          map[string]map[string]mountPoint // attached disks: username, name, where and how
+	disksMu        sync.RWMutex                     // changes when a disk is added in the web app
+	diskWork       sync.WaitGroup                   // scans a disk change started (ADR 0044)
+	diskScan       sync.Map                         // owner/name → the cancel of the scan a disk change started (K1776)
+	indexing       sync.Map                         // a disk's folder → *atomic.Int64, what its first listing found so far (K1777)
+	beforeInsert   func()                           // tests: runs as each part of a listing goes in
+	beforeApply    func()                           // tests: runs between a scan's look at the disk and what it does about it
+	beforeAlbumAdd func()                           // tests: runs between what may go in an album and its going in
+	beforePutBack  func()
+	beforeCopyList func()     // tests: runs before a copy lists each folder
+	memberSync     sync.Mutex // the disks' memberships made to match their access, one at a time (K1787)
+
+	fixedDisks map[string]map[string]mountPoint // those from the server's settings, read-only
+	diskRoots  []string                         // where a disk can be chosen in the web app
+	home       string                           // the home folder, when the main disk may be chosen from (ADR 0054); else ""
+	program    string                           // the running program, whose folder is not to be chosen
+	dataDir    string
+	faceMu     sync.Mutex // who is in a photo, changed by one at a time: people carry sums that are read, added to and written
+	// Deleting for good, in the background (ADR 0053).
+	deleting   chan struct{}      // something was marked
+	deleteMu   sync.Mutex         // one at a time deletes what is marked
+	progressMu sync.Mutex         // guards the two below
+	progress   map[string]*halves // per owner, how far it is
+	awaited    map[string]int     // per owner, how many wait for a disk that is not there
+	// OnDeleted hears which files' rows went, for what is kept of them elsewhere: their previews.
+	OnDeleted func(ids []string)
+
+	prepare   chan struct{} // something new may want its previews made
+	faces     chan struct{} // previews were made: their faces may be read (ADR 0039)
+	faceMatch atomic.Uint64 // the models' own FaceMatch as float64 bits, 0 for FaceMatch (K1715)
+	faceSize  atomic.Int64  // how many numbers a face is with the models in use, 0 for FaceSize (K1716)
+	postgres  bool          // on PostgreSQL, for the few queries written for each (ADR 0040)
+	// PDFText is poppler's pdftotext, for searching inside PDFs; empty where it is not installed (ADR 0016).
+	PDFText string
+	// UploadQuiet is how long a write to an upload may bring nothing before a newer one takes its place.
+	UploadQuiet time.Duration
+
+	beforeRestoreCommit func()       // for tests
+	beforeCommit        func() error // for tests: the process ends here
+}
+
+func New(db *sql.DB, cfg config.Config, log *slog.Logger) *Drive {
+	disks := map[string]map[string]mountPoint{}
+	for _, k := range cfg.Disks {
+		if disks[k.User] == nil {
+			disks[k.User] = map[string]mountPoint{}
+		}
+		disks[k.User][k.Name] = mountPoint{Path: k.Path}
+	}
+	roots, home := homeIn(cfg.DiskRoots)
+	return &Drive{
+		prepare:     make(chan struct{}, 1),
+		deleting:    make(chan struct{}, 1),
+		progress:    map[string]*halves{},
+		faces:       make(chan struct{}, 1),
+		disks:       disks,
+		fixedDisks:  disks,
+		diskRoots:   roots,
+		home:        home,
+		program:     programPath(),
+		dataDir:     cfg.DataDir,
+		db:          db,
+		filesDir:    cfg.FilesDir(),
+		trashDir:    filepath.Join(cfg.StateDir(), "trash"),
+		versionsDir: filepath.Join(cfg.StateDir(), "versions"),
+		uploadsDir:  filepath.Join(cfg.StateDir(), "uploads"),
+		holds:       map[*Hold]struct{}{},
+		log:         log,
+		now:         time.Now,
+		uploads:     newUploadState(),
+		UploadQuiet: 10 * time.Second,
+		events:      newHub(),
+		statfs:      statfs,
+		marker:      markerOf(cfg.StateDir()),
+		postgres:    dbpkg.DialectOf(db) == dbpkg.Postgres,
+	}
+}
+
+// markerOf is what says the data disk is there: the state folder in the data folder, gone with the disk.
+// It was the SQLite file, which a server on PostgreSQL does not have (ADR 0040): it never noticed a disk
+// gone, nor gave up its reserve on a full one. Empty when the folder is not there at the start.
+func markerOf(path string) string {
+	if _, err := os.Stat(path); err != nil {
+		return ""
+	}
+	return path
+}
+
+// DiskReserve is space kept free on the data disk: uploads that would eat
+// into it are refused, so the database can always be written.
+const DiskReserve = 512 << 20
+
+// DiskSpace reports free and total bytes on the disk holding the files.
+func (d *Drive) DiskSpace() (free, total int64, ok bool) { return d.statfs(d.filesDir) }
+
+// Usage is the storage a user's files take, including the trash, and not
+// counting attached disks.
+func (d *Drive) Usage(ctx context.Context, userID string) (int64, error) {
+	var n int64
+	err := d.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(size), 0) FROM nodes WHERE owner_id = ? AND kind = 'file'`, userID).Scan(&n)
+	if err != nil {
+		return 0, err
+	}
+	left, err := d.notCounted(ctx, userID)
+	return max(0, n-left), err
+}
+
+// notCounted is what of a person's files is not in their usage: what is on attached disks, and what is being
+// deleted for good, whose room is theirs again from the moment they asked (ADR 0053).
+func (d *Drive) notCounted(ctx context.Context, userID string) (int64, error) {
+	attached, err := d.attachedBytes(ctx, userID)
+	if err != nil {
+		return 0, err
+	}
+	var going int64
+	err = d.db.QueryRowContext(ctx, `WITH RECURSIVE gone(id, size) AS (
+			SELECT n.id, n.size FROM deletions x JOIN nodes n ON n.id = x.node_id WHERE x.owner_id = ? AND x.path = x.node_id AND n.trashed_at = 0
+			UNION ALL
+			SELECT c.id, c.size FROM nodes c JOIN gone ON c.parent_id = gone.id WHERE c.trashed_at IS NULL
+		) SELECT COALESCE(SUM(size), 0) FROM gone`, userID).Scan(&going)
+	return attached + going, err
+}
+
+// UsageByUser returns Usage for every user.
+func (d *Drive) UsageByUser(ctx context.Context) (map[string]int64, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT owner_id, COALESCE(SUM(size), 0) FROM nodes WHERE kind = 'file' GROUP BY owner_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var id string
+		var n int64
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for id := range out {
+		left, err := d.notCounted(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out[id] = max(0, out[id]-left)
+	}
+	return out, nil
+}
+
+// Totals counts all files and their size, for the admin overview.
+func (d *Drive) Totals(ctx context.Context) (files, bytes int64, err error) {
+	err = d.db.QueryRowContext(ctx, `SELECT count(*), COALESCE(SUM(size), 0) FROM nodes WHERE kind = 'file'`).Scan(&files, &bytes)
+	return
+}
+
+// Events lets callers wait for changes to a user's files.
+func (d *Drive) Events() *Hub { return d.events }
+
+type querier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+const nodeCols = `id, owner_id, parent_id, name, kind, size, content_hash, mime, rev, mtime, created_at, trashed_at`
+
+func scanNode(row interface{ Scan(...any) error }) (Node, error) {
+	var n Node
+	err := row.Scan(&n.ID, &n.OwnerID, &n.ParentID, &n.Name, &n.Kind, &n.Size, &n.ContentHash, &n.Mime,
+		&n.Rev, &n.Mtime, &n.CreatedAt, &n.TrashedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Node{}, ErrNotFound
+	}
+	return n, err
+}
+
+func scanNodes(rows *sql.Rows, err error) ([]Node, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Node{}
+	for rows.Next() {
+		n, err := scanNode(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+func (d *Drive) node(ctx context.Context, q querier, userID, id string) (Node, error) {
+	return scanNode(q.QueryRowContext(ctx, `SELECT `+nodeCols+` FROM nodes WHERE id = ? AND owner_id = ? AND (trashed_at IS NULL OR trashed_at <> 0)`, id, userID))
+}
+
+// ancestors returns the node and its ancestors, from the node up to the root. What is being deleted for good,
+// or inside something that is, is not there any more (ADR 0053).
+func (d *Drive) ancestors(ctx context.Context, q querier, id string) ([]Node, error) {
+	nodes, err := d.chain(ctx, q, id)
+	if err != nil {
+		return nil, err
+	}
+	if i := trashedAt(nodes); i >= 0 && *nodes[i].TrashedAt == 0 {
+		return nil, ErrNotFound
+	}
+	return nodes, nil
+}
+
+// chain is ancestors, of what is being deleted too.
+func (d *Drive) chain(ctx context.Context, q querier, id string) ([]Node, error) {
+	nodes, err := scanNodes(q.QueryContext(ctx, `
+		WITH RECURSIVE anc(id, depth) AS (
+			SELECT id, 0 FROM nodes WHERE id = ?
+			UNION ALL
+			SELECT n.parent_id, anc.depth + 1 FROM nodes n JOIN anc ON n.id = anc.id WHERE n.parent_id IS NOT NULL
+		)
+		SELECT `+prefixed("n.", nodeCols)+` FROM anc JOIN nodes n ON n.id = anc.id ORDER BY anc.depth`, id))
+	if err != nil {
+		return nil, err
+	}
+	if len(nodes) == 0 {
+		return nil, ErrNotFound
+	}
+	return nodes, nil
+}
+
+// live returns the node if it is owned by userID and neither it nor any
+// ancestor is in the trash.
+func (d *Drive) live(ctx context.Context, q querier, userID, id string) (Node, []Node, error) {
+	anc, err := d.ancestors(ctx, q, id)
+	if err != nil {
+		return Node{}, nil, err
+	}
+	if anc[0].OwnerID != userID {
+		return Node{}, nil, ErrNotFound
+	}
+	for _, a := range anc {
+		if a.TrashedAt != nil {
+			return Node{}, nil, ErrNotFound
+		}
+	}
+	return anc[0], anc, nil
+}
+
+func (d *Drive) liveDir(ctx context.Context, q querier, userID, id string) (Node, []Node, error) {
+	n, anc, err := d.live(ctx, q, userID, id)
+	if err == nil && !n.IsDir() {
+		err = ErrNotDir
+	}
+	return n, anc, err
+}
+
+// diskPath maps a node to its location on disk, given its ancestors (from
+// ancestors). Items in the trash live under .kept/trash/<id of trashed item>,
+// or on a disk KeptBox writes to, under that disk's .keptbox/trash (ADR 0044).
+func (d *Drive) diskPath(ctx context.Context, q querier, anc []Node) (string, error) {
+	var parts []string
+	for _, a := range anc {
+		if a.TrashedAt != nil {
+			trash, err := d.trashOf(ctx, q, anc)
+			if err != nil {
+				return "", err
+			}
+			slices.Reverse(parts)
+			return filepath.Join(append([]string{trash, a.ID}, parts...)...), nil
+		}
+		if a.ParentID == nil {
+			var username string
+			if err := q.QueryRowContext(ctx, `SELECT username FROM users WHERE id = ?`, a.OwnerID).Scan(&username); err != nil {
+				return "", fmt.Errorf("owner of root %s: %w", a.ID, err)
+			}
+			slices.Reverse(parts)
+			return filepath.Join(append([]string{d.filesDir, username}, parts...)...), nil
+		}
+		parts = append(parts, a.Name)
+	}
+	return "", fmt.Errorf("node %s has no root", anc[0].ID)
+}
+
+// trashOf is the trash a node goes to, or is in, given its ancestors: the data folder's, or that of
+// the disk it is on when KeptBox writes there (ADR 0044). The ancestors end at the root, and the one
+// below the root says which disk.
+func (d *Drive) trashOf(ctx context.Context, q querier, anc []Node) (string, error) {
+	if d.noDisks() || len(anc) < 2 {
+		return d.trashDir, nil
+	}
+	root, top := anc[len(anc)-1], anc[len(anc)-2]
+	var username string
+	if err := q.QueryRowContext(ctx, `SELECT username FROM users WHERE id = ?`, root.OwnerID).Scan(&username); err != nil {
+		return "", fmt.Errorf("owner of root %s: %w", root.ID, err)
+	}
+	if m, ok := d.mountOf(username, top.Name); ok && m.Writable {
+		return filepath.Join(m.Path, keptOnDisk, "trash"), nil
+	}
+	return d.trashDir, nil
+}
+
+// logChange appends to the journal. Only call it inside write: subscribers
+// are notified once the write commits.
+func (d *Drive) logChange(ctx context.Context, q querier, n Node, op string) error {
+	if err := d.insertChange(ctx, q, n, op); err != nil {
+		return err
+	}
+	d.changed[n.OwnerID] = true
+	return nil
+}
+
+func (d *Drive) insertChange(ctx context.Context, q querier, n Node, op string) error {
+	_, err := q.ExecContext(ctx,
+		`INSERT INTO change_log (owner_id, node_id, op, rev, at) VALUES (?, ?, ?, ?, ?)`,
+		n.OwnerID, n.ID, op, n.Rev, d.now().UnixMilli())
+	return err
+}
+
+// recordStat remembers what a node looks like on disk after KeptBox wrote
+// it, so the scanner does not mistake KeptBox's own changes for outside ones.
+func (d *Drive) recordStat(ctx context.Context, q querier, id, path string) error {
+	fi, err := d.lstat(path)
+	if err != nil {
+		return err
+	}
+	_, err = q.ExecContext(ctx, `UPDATE nodes SET disk_ino = ?, disk_mtime = ? WHERE id = ?`,
+		int64(inode(fi)), fi.ModTime().UnixNano(), id)
+	return err
+}
+
+// sibling returns the live child of parentID whose name has the same key.
+func (d *Drive) sibling(ctx context.Context, q querier, parentID, name string) (Node, error) {
+	return scanNode(q.QueryRowContext(ctx,
+		`SELECT `+nodeCols+` FROM nodes WHERE parent_id = ? AND name_key = ? AND trashed_at IS NULL`,
+		parentID, names.Key(name)))
+}
+
+// freeName returns name, or "name (2)", "name (3)", ... whichever is free
+// both in the database and on disk.
+func (d *Drive) freeName(ctx context.Context, q querier, parentID, parentPath, name string, isDir bool) (string, error) {
+	for i := 1; i < 10_000; i++ {
+		candidate := name
+		if i > 1 {
+			candidate = names.Numbered(name, i, isDir)
+		}
+		if _, err := d.sibling(ctx, q, parentID, candidate); err == nil {
+			continue
+		} else if !errors.Is(err, ErrNotFound) {
+			return "", err
+		}
+		if d.exists(filepath.Join(parentPath, candidate)) {
+			continue
+		}
+		return candidate, nil
+	}
+	return "", ErrConflict
+}
+
+// --- Roots -------------------------------------------------------------------
+
+// CreateRoot creates a user's root folder, in the transaction that creates the user.
+func (d *Drive) CreateRoot(ctx context.Context, tx *sql.Tx, userID, username string) (Node, error) {
+	now := d.now().UnixMilli()
+	n := Node{ID: ids.New(), OwnerID: userID, Kind: "dir", Rev: 1, Mtime: now, CreatedAt: now}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, rev, mtime, created_at) VALUES (?, ?, NULL, '', '', 'dir', 1, ?, ?)`,
+		n.ID, userID, now, now); err != nil {
+		return Node{}, err
+	}
+	if err := d.insertChange(ctx, tx, n, "create"); err != nil {
+		return Node{}, err
+	}
+	p := filepath.Join(d.filesDir, username)
+	if err := os.MkdirAll(p, 0o750); err != nil {
+		return Node{}, err
+	}
+	return n, d.recordStat(ctx, tx, n.ID, p)
+}
+
+func (d *Drive) Root(ctx context.Context, userID string) (Node, error) {
+	return d.root(ctx, d.db, userID)
+}
+
+func (d *Drive) root(ctx context.Context, q querier, userID string) (Node, error) {
+	return scanNode(q.QueryRowContext(ctx, `SELECT `+nodeCols+` FROM nodes WHERE owner_id = ? AND parent_id IS NULL`, userID))
+}
+
+// --- Reads -------------------------------------------------------------------
+
+func (d *Drive) Get(ctx context.Context, userID, id string) (Node, error) {
+	n, _, err := d.live(ctx, d.db, userID, id)
+	return n, err
+}
+
+// Search finds the user's files and folders whose name contains q, ignoring
+// case (in any script). Items in the trash, or inside trashed folders, are
+// left out. At most limit results, folders first.
+func (d *Drive) Search(ctx context.Context, userID, q string, limit int) ([]Node, error) {
+	return d.SearchWith(ctx, userID, SearchQuery{Q: q}, limit)
+}
+
+// SearchFolders is the kind a search may be narrowed to besides the file Categories: folders only.
+const SearchFolders = "folders"
+
+// SearchQuery is what a search asks for (the owner, 2026-12-12): letters of the name and filters. Empty fields
+// do not filter. With a filter set the name may be empty: all files over 1 GB, say.
+type SearchQuery struct {
+	Q             string
+	Category      string   // SearchFolders, or one of Categories (files only)
+	Ext           []string // endings without the dot, any case: "pdf"
+	MinSize       int64    // bytes, files only
+	ModifiedSince int64    // Unix milliseconds
+	NoHidden      bool     // leave out a name beginning with a dot, or anything in a folder that has one
+}
+
+// Filtered says whether anything besides the name is asked for.
+func (q SearchQuery) Filtered() bool {
+	return q.Category != "" || len(q.Ext) > 0 || q.MinSize > 0 || q.ModifiedSince > 0
+}
+
+// searchPage and searchMost bound a filtered search's walk: it reads in pages until it has enough, and stops
+// after this many candidates, so that a filter few files pass cannot read a huge library row by row.
+const searchPage, searchMost = 2000, 50000
+
+// SearchWith finds the user's items by letters of their name and the filters, outside the trash and the vault:
+// folders first, then by name.
+func (d *Drive) SearchWith(ctx context.Context, userID string, sq SearchQuery, limit int) ([]Node, error) {
+	key := names.Key(strings.TrimSpace(sq.Q))
+	out := []Node{}
+	if key == "" && !sq.Filtered() {
+		return out, nil
+	}
+	where, args := `owner_id = ? AND parent_id IS NOT NULL AND trashed_at IS NULL`+notVault(""), []any{userID}
+	if key != "" {
+		esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(key)
+		where, args = where+` AND name_key LIKE ? ESCAPE '\'`, append(args, "%"+esc+"%")
+	}
+	switch {
+	case sq.Category == SearchFolders:
+		where += ` AND kind = 'dir'`
+	case sq.Category != "" || len(sq.Ext) > 0 || sq.MinSize > 0:
+		where += ` AND kind = 'file'`
+	}
+	if sq.MinSize > 0 {
+		where, args = where+` AND size >= ?`, append(args, sq.MinSize)
+	}
+	if sq.ModifiedSince > 0 {
+		where, args = where+` AND mtime >= ?`, append(args, sq.ModifiedSince)
+	}
+	// Without filters the first few hundred by name are enough (as before); with them, page on.
+	page, most := limit*4, limit*4
+	if sq.Filtered() || sq.NoHidden {
+		page, most = searchPage, searchMost
+	}
+	for from := 0; from < most && len(out) < limit; from += page {
+		candidates, err := scanNodes(d.db.QueryContext(ctx, `SELECT `+nodeCols+` FROM nodes WHERE `+where+
+			` ORDER BY kind, name_key, id LIMIT ? OFFSET ?`, append(args, page, from)...))
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range candidates {
+			if len(out) == limit {
+				break
+			}
+			if d.searchMatch(ctx, userID, sq, n) {
+				out = append(out, n)
+			}
+		}
+		if len(candidates) < page {
+			break
+		}
+	}
+	return out, nil
+}
+
+// searchMatch says whether n passes the query's filters (the name aside), and is live: no trashed folder above
+// it.
+func (d *Drive) searchMatch(ctx context.Context, userID string, sq SearchQuery, n Node) bool {
+	if sq.Category == SearchFolders && !n.IsDir() || (sq.Category != "" && sq.Category != SearchFolders || len(sq.Ext) > 0 || sq.MinSize > 0) && n.IsDir() {
+		return false
+	}
+	if sq.MinSize > 0 && n.Size < sq.MinSize || sq.ModifiedSince > 0 && n.Mtime < sq.ModifiedSince {
+		return false
+	}
+	if len(sq.Ext) > 0 {
+		ext := strings.TrimPrefix(strings.ToLower(path.Ext(n.Name)), ".")
+		if !slices.ContainsFunc(sq.Ext, func(x string) bool { return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(x), ".")) == ext }) {
+			return false
+		}
+	}
+	if sq.Category != "" && sq.Category != SearchFolders && Category(nodeMime(n), n.Name) != sq.Category {
+		return false
+	}
+	_, anc, err := d.live(ctx, d.db, userID, n.ID)
+	return err == nil && !(sq.NoHidden && hiddenIn(n, anc))
+}
+
+// SearchHits keeps the hits inside files that pass the query's filters, so that both lists answer the same.
+func (d *Drive) SearchHits(ctx context.Context, userID string, sq SearchQuery, hits []ContentHit) []ContentHit {
+	out := []ContentHit{}
+	for _, h := range hits {
+		if d.searchMatch(ctx, userID, sq, h.Node) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// hiddenIn says whether n is hidden: its name or a folder's above it begins with a dot.
+func hiddenIn(n Node, above []Node) bool {
+	if strings.HasPrefix(n.Name, ".") {
+		return true
+	}
+	for _, a := range above {
+		if a.ParentID != nil && strings.HasPrefix(a.Name, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+// NodeRev returns a node's current revision; ok is false if it no longer exists.
+func (d *Drive) NodeRev(ctx context.Context, id string) (rev int64, ok bool) {
+	err := d.db.QueryRowContext(ctx, `SELECT rev FROM nodes WHERE id = ?`, id).Scan(&rev)
+	return rev, err == nil
+}
+
+// Path returns the folders from the root down to and including the node.
+func (d *Drive) Path(ctx context.Context, userID, id string) ([]Node, error) {
+	_, anc, err := d.live(ctx, d.db, userID, id)
+	if err != nil {
+		return nil, err
+	}
+	slices.Reverse(anc)
+	return anc, nil
+}
+
+// List returns a folder's children: folders first, then by name.
+func (d *Drive) List(ctx context.Context, userID, parentID string) ([]Node, error) {
+	if _, _, err := d.liveDir(ctx, d.db, userID, parentID); err != nil {
+		return nil, err
+	}
+	return scanNodes(d.db.QueryContext(ctx,
+		`SELECT `+nodeCols+` FROM nodes WHERE parent_id = ? AND trashed_at IS NULL`+notVault("")+` ORDER BY kind, name_key`, parentID))
+}
+
+// ListPage is a part of a folder, in List's order (K819): limit items from offset, and how many it holds in
+// all. A folder of tens of thousands shows its first part at once while the rest comes.
+func (d *Drive) ListPage(ctx context.Context, userID, parentID string, offset, limit int) ([]Node, int, error) {
+	if _, _, err := d.liveDir(ctx, d.db, userID, parentID); err != nil {
+		return nil, 0, err
+	}
+	var total int
+	if err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM nodes WHERE parent_id = ? AND trashed_at IS NULL`+notVault(""), parentID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	items, err := scanNodes(d.db.QueryContext(ctx,
+		`SELECT `+nodeCols+` FROM nodes WHERE parent_id = ? AND trashed_at IS NULL`+notVault("")+` ORDER BY kind, name_key, id LIMIT ? OFFSET ?`, parentID, limit, offset))
+	return items, total, err
+}
+
+// ListTrash returns items the user moved to the trash, newest first.
+func (d *Drive) ListTrash(ctx context.Context, userID string) ([]Node, error) {
+	return scanNodes(d.db.QueryContext(ctx,
+		`SELECT `+nodeCols+` FROM nodes WHERE owner_id = ? AND trashed_at > 0 ORDER BY trashed_at DESC`, userID))
+}
+
+// Open opens a file's current content for reading.
+func (d *Drive) Open(ctx context.Context, userID, id string) (*os.File, Node, error) {
+	n, anc, err := d.live(ctx, d.db, userID, id)
+	if err != nil {
+		return nil, Node{}, err
+	}
+	return d.open(ctx, n, anc)
+}
+
+func (d *Drive) open(ctx context.Context, n Node, anc []Node) (*os.File, Node, error) {
+	if n.IsDir() {
+		return nil, Node{}, ErrIsDir
+	}
+	p, err := d.diskPath(ctx, d.db, anc)
+	if err != nil {
+		return nil, Node{}, err
+	}
+	// Never follow a symlink someone put in place of the file or of a folder
+	// on the way: it could point anywhere on the server (see safefs.go).
+	f, err := d.openRead(p)
+	if err != nil {
+		d.log.Warn("file missing, not a regular file, or reached through a link on disk", "node", n.ID, "path", p, "err", err)
+		return nil, Node{}, ErrNotFound
+	}
+	return f, n, nil
+}
+
+// Trashed is a file in the trash, or inside a folder there; for its picture, which needs no file.
+func (d *Drive) Trashed(ctx context.Context, userID, id string) (Node, error) {
+	n, err := d.node(ctx, d.db, userID, id)
+	if err != nil {
+		return Node{}, err
+	}
+	anc, err := d.ancestors(ctx, d.db, id)
+	if err != nil {
+		return Node{}, err
+	}
+	if trashedAt(anc) < 0 {
+		return Node{}, ErrNotInTrash
+	}
+	return n, nil
+}
+
+// OpenTrashed opens a file that was moved to the trash itself, for its
+// thumbnail. Items inside a trashed folder are not listed, so not reachable.
+func (d *Drive) OpenTrashed(ctx context.Context, userID, id string) (*os.File, Node, error) {
+	n, err := d.node(ctx, d.db, userID, id)
+	if err != nil {
+		return nil, Node{}, err
+	}
+	anc, err := d.ancestors(ctx, d.db, id)
+	if err != nil {
+		return nil, Node{}, err
+	}
+	if trashedAt(anc) < 0 { // in the trash, or inside a folder there (K815)
+		return nil, Node{}, ErrNotInTrash
+	}
+	return d.open(ctx, n, anc)
+}
+
+// --- Access below a shared folder ---------------------------------------------
+//
+// Share links reach nodes only inside the shared node. Every request checks
+// the full chain of ancestors: the node must be the shared node or below it,
+// owned by the same user, and nothing on the way may be in the trash.
+
+// within returns the node, its ancestors up to the root, and how many of
+// them (counting the node) lie inside rootID.
+func (d *Drive) within(ctx context.Context, ownerID, rootID, id string) (Node, []Node, int, error) {
+	n, anc, err := d.live(ctx, d.db, ownerID, id)
+	if err != nil {
+		return Node{}, nil, 0, err
+	}
+	for i, a := range anc {
+		if a.ID == rootID {
+			return n, anc, i + 1, nil
+		}
+	}
+	return Node{}, nil, 0, ErrNotFound
+}
+
+// GetWithin returns a node inside the shared node rootID.
+func (d *Drive) GetWithin(ctx context.Context, ownerID, rootID, id string) (Node, error) {
+	n, _, _, err := d.within(ctx, ownerID, rootID, id)
+	return n, err
+}
+
+// GetWithinAny is GetWithin for a link for several items (K813): the node, and which of roots holds it.
+// One look at the node's ancestors, however many roots.
+func (d *Drive) GetWithinAny(ctx context.Context, ownerID string, roots []string, id string) (Node, string, error) {
+	n, anc, err := d.live(ctx, d.db, ownerID, id)
+	if err != nil {
+		return Node{}, "", err
+	}
+	in := make(map[string]bool, len(roots))
+	for _, r := range roots {
+		in[r] = true
+	}
+	for _, a := range anc {
+		if in[a.ID] {
+			return n, a.ID, nil
+		}
+	}
+	return Node{}, "", ErrNotFound
+}
+
+// ListWithin lists a folder inside the shared node rootID.
+func (d *Drive) ListWithin(ctx context.Context, ownerID, rootID, id string) ([]Node, error) {
+	n, _, _, err := d.within(ctx, ownerID, rootID, id)
+	if err != nil {
+		return nil, err
+	}
+	if !n.IsDir() {
+		return nil, ErrNotDir
+	}
+	return scanNodes(d.db.QueryContext(ctx,
+		`SELECT `+nodeCols+` FROM nodes WHERE parent_id = ? AND trashed_at IS NULL ORDER BY kind, name_key`, id))
+}
+
+// PathWithin returns the folders from the shared node down to the node.
+func (d *Drive) PathWithin(ctx context.Context, ownerID, rootID, id string) ([]Node, error) {
+	_, anc, inside, err := d.within(ctx, ownerID, rootID, id)
+	if err != nil {
+		return nil, err
+	}
+	path := slices.Clone(anc[:inside])
+	slices.Reverse(path)
+	return path, nil
+}
+
+// OpenWithin opens a file inside the shared node rootID.
+func (d *Drive) OpenWithin(ctx context.Context, ownerID, rootID, id string) (*os.File, Node, error) {
+	n, anc, _, err := d.within(ctx, ownerID, rootID, id)
+	if err != nil {
+		return nil, Node{}, err
+	}
+	return d.open(ctx, n, anc)
+}
+
+// --- Writes ------------------------------------------------------------------
+
+// write runs fn in a transaction while holding the write lock. fn returns an
+// undo function for its disk changes, which runs if the commit fails. Cleanup
+// that must only happen once the change is durable goes in afterCommit.
+// afterCommit registers f to run after the current write commits. Only call
+// it from inside a write function.
+func (d *Drive) afterCommit(f func()) { d.after = append(d.after, f) }
+
+func (d *Drive) write(ctx context.Context, fn func(tx *sql.Tx) (undo func(), err error)) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.after = nil
+	d.changed = map[string]bool{}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	undo, err := fn(tx)
+	if err != nil {
+		return err
+	}
+	if d.beforeCommit != nil {
+		if err := d.beforeCommit(); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		if undo != nil {
+			undo()
+		}
+		return err
+	}
+	for _, f := range d.after {
+		f()
+	}
+	d.after = nil
+	for owner := range d.changed {
+		d.events.publish(owner)
+	}
+	return nil
+}
+
+// Mkdir creates a folder. With existOK, an existing folder of the same name
+// is returned instead of an error (used when uploading folder trees).
+func (d *Drive) Mkdir(ctx context.Context, userID, parentID, name string, existOK bool) (Node, error) {
+	name, err := names.Clean(name)
+	if err != nil {
+		return Node{}, err
+	}
+	var out Node
+	err = d.write(ctx, func(tx *sql.Tx) (func(), error) {
+		_, anc, err := d.liveDir(ctx, tx, userID, parentID)
+		if err != nil {
+			return nil, err
+		}
+		if existing, err := d.sibling(ctx, tx, parentID, name); err == nil {
+			if existOK && existing.IsDir() {
+				out = existing
+				return nil, nil
+			}
+			return nil, ErrConflict
+		} else if !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+		parentPath, err := d.diskPath(ctx, tx, anc)
+		if err != nil {
+			return nil, err
+		}
+		now := d.now().UnixMilli()
+		out = Node{ID: ids.New(), OwnerID: userID, ParentID: &parentID, Name: name, Kind: "dir", Rev: 1, Mtime: now, CreatedAt: now}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, rev, mtime, created_at) VALUES (?, ?, ?, ?, ?, 'dir', 1, ?, ?)`,
+			out.ID, userID, parentID, name, names.Key(name), now, now); err != nil {
+			return nil, err
+		}
+		if err := d.logChange(ctx, tx, out, "create"); err != nil {
+			return nil, err
+		}
+		p := filepath.Join(parentPath, name)
+		if err := d.mkdir(p); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				return nil, ErrDiskConflict
+			}
+			return nil, err
+		}
+		if err := d.recordStat(ctx, tx, out.ID, p); err != nil {
+			d.remove(p)
+			return nil, err
+		}
+		return func() { d.remove(p) }, nil
+	})
+	return out, err
+}
+
+// Change describes a rename and/or move. Nil fields stay as they are.
+type Change struct {
+	Name     *string `json:"name"`
+	ParentID *string `json:"parent_id"`
+}
+
+// Update renames and/or moves a node. baseRev must be the node's current
+// revision, so a client never overwrites a change it has not seen.
+func (d *Drive) Update(ctx context.Context, userID, id string, baseRev int64, c Change) (Node, error) {
+	if c.ParentID != nil {
+		// To another disk: copied, compared, then the original to its trash (ADR 0044).
+		if across, err := d.acrossDisks(ctx, userID, id, *c.ParentID); err != nil {
+			return Node{}, err
+		} else if across {
+			return d.moveAcross(ctx, userID, id, baseRev, *c.ParentID, c.Name)
+		}
+	}
+	var out Node
+	err := d.write(ctx, func(tx *sql.Tx) (func(), error) {
+		n, undo, _, err := d.updateTx(ctx, tx, userID, id, baseRev, c, true)
+		out = n
+		return undo, err
+	})
+	return out, err
+}
+
+// updateTx is Update's change, in a transaction under way: the node, how to put the file back, and the
+// folder it went into, to be flushed by the caller when [sync] is false (many at once flush each folder once).
+func (d *Drive) updateTx(ctx context.Context, tx *sql.Tx, userID, id string, baseRev int64, c Change, sync bool) (Node, func(), string, error) {
+	n, anc, err := d.live(ctx, tx, userID, id)
+	if err != nil {
+		return Node{}, nil, "", err
+	}
+	if n.ParentID == nil {
+		return Node{}, nil, "", ErrRoot
+	}
+	if n.Rev != baseRev {
+		return Node{}, nil, "", ErrStale
+	}
+	name, parentID := n.Name, *n.ParentID
+	if c.Name != nil {
+		if name, err = names.Clean(*c.Name); err != nil {
+			return Node{}, nil, "", err
+		}
+	}
+	newParentAnc := anc[1:]
+	if c.ParentID != nil && *c.ParentID != parentID {
+		parentID = *c.ParentID
+		if _, newParentAnc, err = d.liveDir(ctx, tx, userID, parentID); err != nil {
+			return Node{}, nil, "", err
+		}
+		for _, a := range newParentAnc {
+			if a.ID == n.ID {
+				return Node{}, nil, "", ErrCycle
+			}
+		}
+	}
+	if name == n.Name && parentID == *n.ParentID {
+		return n, nil, "", nil
+	}
+	if s, err := d.sibling(ctx, tx, parentID, name); err == nil && s.ID != n.ID {
+		return Node{}, nil, "", ErrConflict
+	} else if err != nil && !errors.Is(err, ErrNotFound) {
+		return Node{}, nil, "", err
+	}
+
+	oldPath, err := d.diskPath(ctx, tx, anc)
+	if err != nil {
+		return Node{}, nil, "", err
+	}
+	parentPath, err := d.diskPath(ctx, tx, newParentAnc)
+	if err != nil {
+		return Node{}, nil, "", err
+	}
+	newPath := filepath.Join(parentPath, name)
+
+	n.Name, n.ParentID, n.Rev, n.Mtime = name, &parentID, n.Rev+1, d.now().UnixMilli()
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE nodes SET name = ?, name_key = ?, moved_at = CASE WHEN parent_id = ? THEN moved_at ELSE ? END, parent_id = ?, rev = ?, mtime = ? WHERE id = ?`,
+		n.Name, names.Key(n.Name), parentID, n.Mtime, parentID, n.Rev, n.Mtime, n.ID); err != nil {
+		return Node{}, nil, "", err
+	}
+	if err := d.logChange(ctx, tx, n, "move"); err != nil {
+		return Node{}, nil, "", err
+	}
+	if err := d.renameMaybeSync(oldPath, newPath, sync); err != nil {
+		return Node{}, nil, "", err
+	}
+	if err := d.recordStat(ctx, tx, n.ID, newPath); err != nil {
+		d.rename(newPath, oldPath)
+		return Node{}, nil, "", err
+	}
+	return n, func() { d.rename(newPath, oldPath) }, parentPath, nil
+}
+
+// Trash moves a node (and everything inside it) to the trash.
+func (d *Drive) Trash(ctx context.Context, userID, id string, baseRev int64) error {
+	return d.write(ctx, func(tx *sql.Tx) (func(), error) {
+		n, anc, err := d.live(ctx, tx, userID, id)
+		if err != nil {
+			return nil, err
+		}
+		if n.ParentID == nil {
+			return nil, ErrRoot
+		}
+		if n.Rev != baseRev {
+			return nil, ErrStale
+		}
+		from, err := d.diskPath(ctx, tx, anc)
+		if err != nil {
+			return nil, err
+		}
+		now := d.now().UnixMilli()
+		n.Rev++
+		if _, err := tx.ExecContext(ctx, `UPDATE nodes SET trashed_at = ?, rev = ? WHERE id = ?`, now, n.Rev, n.ID); err != nil {
+			return nil, err
+		}
+		if err := d.logChange(ctx, tx, n, "trash"); err != nil {
+			return nil, err
+		}
+		if err := d.checkWrite(from); err != nil {
+			return nil, err // before anything is made on a disk that is away
+		}
+		trash, err := d.trashOf(ctx, tx, anc)
+		if err != nil {
+			return nil, err
+		}
+		if err := d.makeTrash(trash); err != nil {
+			return nil, err
+		}
+		if d.goneFromDisk(from) {
+			return nil, nil // nothing on the disk to move: its rows alone go to the trash (K1792)
+		}
+		to := filepath.Join(trash, n.ID)
+		if err := d.rename(from, to); err != nil {
+			return nil, err
+		}
+		if err := d.recordStat(ctx, tx, n.ID, to); err != nil {
+			d.rename(to, from)
+			return nil, err
+		}
+		return func() { d.rename(to, from) }, nil
+	})
+}
+
+// goneFromDisk reports whether what is at p is gone from the disk while the folder that held it is there
+// (K1792: the rows left of a disk taken away by an older version could not be deleted, the move to the
+// trash failing on nothing to move). Such an item's rows go to the trash alone. A storage that is not
+// mounted has its folders missing too, the person's own first, so it is never taken for it; nor is anything
+// that is there.
+func (d *Drive) goneFromDisk(p string) bool {
+	if _, err := d.lstat(p); !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	fi, err := d.lstat(filepath.Dir(p))
+	return err == nil && fi.IsDir()
+}
+
+// Restore moves an item out of the trash, back to its folder if that still
+// exists, otherwise to the root. A name clash is resolved by numbering.
+func (d *Drive) Restore(ctx context.Context, userID, id string) (Node, error) {
+	var out Node
+	err := d.write(ctx, func(tx *sql.Tx) (func(), error) {
+		n, undo, _, err := d.restoreTx(ctx, tx, userID, id, true)
+		out = n
+		return undo, err
+	})
+	return out, err
+}
+
+// topFor is where an item in the trash goes when the folder it was in is gone, given its ancestors: the top of
+// the disk it was on, if it was on one, so that it stays there (ADR 0044); else My files.
+func (d *Drive) topFor(ctx context.Context, tx *sql.Tx, userID string, anc []Node) (Node, []Node, error) {
+	trash, err := d.trashOf(ctx, tx, anc)
+	if err != nil {
+		return Node{}, nil, err
+	}
+	if trash != d.trashDir && len(anc) >= 2 {
+		if top, topAnc, err := d.liveDir(ctx, tx, userID, anc[len(anc)-2].ID); err == nil {
+			return top, topAnc, nil
+		}
+	}
+	root, err := d.root(ctx, tx, userID)
+	return root, []Node{root}, err
+}
+
+// restoreTx is Restore's change, in a transaction under way: the node, how to put the file back, and the
+// folder it went into, to be flushed by the caller when [sync] is false.
+func (d *Drive) restoreTx(ctx context.Context, tx *sql.Tx, userID, id string, sync bool) (Node, func(), string, error) {
+	n, err := d.node(ctx, tx, userID, id)
+	if err != nil {
+		return Node{}, nil, "", err
+	}
+	if n.TrashedAt == nil {
+		// Inside a folder in the trash (K815): back to its place, its folders made again there.
+		anc, err := d.ancestors(ctx, tx, id)
+		if err != nil {
+			return Node{}, nil, "", err
+		}
+		top := trashedAt(anc)
+		if top < 0 {
+			return Node{}, nil, "", ErrNotInTrash
+		}
+		back, undo, err := d.restoreFrom(ctx, tx, userID, anc, top)
+		return back, undo, "", err
+	}
+	parentID := *n.ParentID
+	anc, err := d.ancestors(ctx, tx, n.ID)
+	if err != nil {
+		return Node{}, nil, "", err
+	}
+	trash, err := d.trashOf(ctx, tx, anc)
+	if err != nil {
+		return Node{}, nil, "", err
+	}
+	_, parentAnc, err := d.liveDir(ctx, tx, userID, parentID)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrNotDir) {
+		var top Node
+		if top, parentAnc, err = d.topFor(ctx, tx, userID, anc); err != nil {
+			return Node{}, nil, "", err
+		}
+		parentID = top.ID
+	} else if err != nil {
+		return Node{}, nil, "", err
+	}
+	if err := mayLand(ctx, parentAnc); err != nil {
+		return Node{}, nil, "", err
+	}
+	parentPath, err := d.diskPath(ctx, tx, parentAnc)
+	if err != nil {
+		return Node{}, nil, "", err
+	}
+	name, err := d.freeName(ctx, tx, parentID, parentPath, n.Name, n.IsDir())
+	if err != nil {
+		return Node{}, nil, "", err
+	}
+	n.Name, n.ParentID, n.TrashedAt, n.Rev = name, &parentID, nil, n.Rev+1
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE nodes SET trashed_at = NULL, moved_at = CASE WHEN parent_id = ? THEN moved_at ELSE ? END, parent_id = ?, name = ?, name_key = ?, rev = ? WHERE id = ?`,
+		parentID, d.now().UnixMilli(), parentID, name, names.Key(name), n.Rev, n.ID); err != nil {
+		return Node{}, nil, "", err
+	}
+	if err := d.logChange(ctx, tx, n, "restore"); err != nil {
+		return Node{}, nil, "", err
+	}
+	from, to := filepath.Join(trash, n.ID), filepath.Join(parentPath, name)
+	if _, err := d.lstat(from); errors.Is(err, fs.ErrNotExist) {
+		return n, nil, "", nil // went to the trash with nothing on the disk (K1792): its rows alone come back
+	}
+	if err := d.renameMaybeSync(from, to, sync); err != nil {
+		return Node{}, nil, "", err
+	}
+	if err := d.recordStat(ctx, tx, n.ID, to); err != nil {
+		d.rename(to, from)
+		return Node{}, nil, "", err
+	}
+	return n, func() { d.rename(to, from) }, parentPath, nil
+}
+
+// Purge deletes an item in the trash for good: it is gone for everyone at once, and its rows and files go in
+// the background (ADR 0053).
+func (d *Drive) Purge(ctx context.Context, userID, id string) error {
+	return d.write(ctx, func(tx *sql.Tx) (func(), error) { return nil, d.purgeTx(ctx, tx, userID, id) })
+}
+
+// Scrub empties the write-ahead log. The database overwrites what is deleted from
+// it, but the log holds the old pages until they are written back, and a file
+// deleted for good must not stay readable there by its name or the text the search
+// index keeps of it. A long read can hold this up: then the next housekeeping does it.
+func (d *Drive) Scrub(ctx context.Context) {
+	if d.postgres {
+		return // PostgreSQL's own (VACUUM): ADR 0040
+	}
+	c, err := d.db.Conn(ctx)
+	if err != nil {
+		return
+	}
+	defer c.Close()
+	// Most of it is written back without holding anyone up. Emptying the log then keeps every writer waiting
+	// for as long as someone still reads an older state: a moment is given for that, not the ten seconds a
+	// write waits for its turn, and it is tried a few times.
+	var busy, pages, moved int
+	checkpoint := func(how string) error {
+		return c.QueryRowContext(ctx, `PRAGMA wal_checkpoint(`+how+`)`).Scan(&busy, &pages, &moved)
+	}
+	var usual int
+	if err = c.QueryRowContext(ctx, `PRAGMA busy_timeout`).Scan(&usual); err == nil {
+		_, err = c.ExecContext(ctx, `PRAGMA busy_timeout = 100`)
+		defer c.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf(`PRAGMA busy_timeout = %d`, usual))
+	}
+	for try := 0; err == nil && try < 5; try++ {
+		if try > 0 {
+			if rest(ctx, 300*time.Millisecond) != nil {
+				return
+			}
+		}
+		if err = checkpoint("PASSIVE"); err != nil {
+			break
+		}
+		if err = checkpoint("TRUNCATE"); err == nil && busy == 0 {
+			return
+		}
+	}
+	if err != nil && ctx.Err() == nil {
+		d.log.Warn("emptying the write-ahead log failed", "err", err)
+	}
+}
+
+// purgeTx marks a node in the trash as being deleted for good, in a transaction under way.
+func (d *Drive) purgeTx(ctx context.Context, tx *sql.Tx, userID, id string) error {
+	n, err := d.node(ctx, tx, userID, id)
+	if err != nil {
+		return err
+	}
+	anc, err := d.ancestors(ctx, tx, n.ID) // they say which trash it is in
+	if err != nil {
+		return err
+	}
+	if n.TrashedAt == nil {
+		return ErrNotInTrash
+	}
+	trash, err := d.trashOf(ctx, tx, anc)
+	if err != nil {
+		return err
+	}
+	path := n.ID // in the data folder's own trash, wherever that is by then
+	if trash != d.trashDir {
+		path = filepath.Join(trash, n.ID)
+	}
+	return d.markDeleted(ctx, tx, n, path)
+}
+
+func scanSums(rows *sql.Rows, err error) ([]string, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var sum string
+		if err := rows.Scan(&sum); err != nil {
+			return nil, err
+		}
+		out = append(out, sum)
+	}
+	return out, rows.Err()
+}
+
+// removeUnreferenced deletes the stored contents of these versions that no version refers to any
+// more, each checked under the write lock as CollectVersionBlobs does.
+func (d *Drive) removeUnreferenced(ctx context.Context, sums []string) {
+	for _, sum := range sums {
+		if len(sum) < 3 || strings.ContainsAny(sum, `/\.`) {
+			continue
+		}
+		d.mu.Lock()
+		var refs int
+		if err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM node_versions WHERE content_hash = ?`, sum).Scan(&refs); err == nil && refs == 0 {
+			if err := os.Remove(d.versionBlob(sum)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				d.log.Warn("purge: an old version stays until the next collection", "err", err)
+			}
+		}
+		d.mu.Unlock()
+	}
+}
+
+// EmptyTrash deletes everything in the user's trash for good, as Purge does one. It answers how many.
+func (d *Drive) EmptyTrash(ctx context.Context, userID string) (int, error) {
+	items, err := d.ListTrash(ctx, userID)
+	if err != nil {
+		return 0, err
+	}
+	ids := make([]string, len(items))
+	for i, it := range items {
+		ids[i] = it.ID
+	}
+	purged, refused, err := d.PurgeMany(ctx, userID, ids)
+	for _, r := range refused {
+		if !errors.Is(r.Err, ErrNotFound) && !errors.Is(r.Err, ErrNotInTrash) { // gone meanwhile: nothing to do
+			return len(purged), r.Err
+		}
+	}
+	return len(purged), err
+}
+
+// --- Change journal ----------------------------------------------------------
+
+type ChangeEntry struct {
+	Seq    int64  `json:"seq"`
+	NodeID string `json:"node_id"`
+	Op     string `json:"op"`
+	Rev    int64  `json:"rev"`
+	Node   *Node  `json:"node,omitempty"`
+}
+
+// Changes returns journal entries after cursor and the new cursor.
+func (d *Drive) Changes(ctx context.Context, userID string, cursor int64, limit int) ([]ChangeEntry, int64, bool, error) {
+	rows, err := d.db.QueryContext(ctx, `
+		SELECT c.seq, c.node_id, c.op, c.rev, `+prefixed("n.", nodeCols)+`
+		FROM change_log c LEFT JOIN nodes n ON n.id = c.node_id
+		WHERE c.owner_id = ? AND c.seq > ? ORDER BY c.seq LIMIT ?`, userID, cursor, limit+1)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	defer rows.Close()
+	out := []ChangeEntry{}
+	for rows.Next() {
+		var e ChangeEntry
+		var n nullableNode
+		if err := rows.Scan(append([]any{&e.Seq, &e.NodeID, &e.Op, &e.Rev}, n.dest()...)...); err != nil {
+			return nil, 0, false, err
+		}
+		if e.Node = n.node(); e.Node != nil && e.Node.TrashedAt != nil && *e.Node.TrashedAt == 0 {
+			e.Node = nil // being deleted for good: gone for everyone (ADR 0053)
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, false, err
+	}
+	more := len(out) > limit
+	if more {
+		out = out[:limit]
+	}
+	next := cursor
+	if len(out) > 0 {
+		next = out[len(out)-1].Seq
+	}
+	return out, next, more, nil
+}
+
+type nullableNode struct {
+	id, owner, name, kind     sql.NullString
+	parent, hash, mime        sql.NullString
+	size, rev, mtime, created sql.NullInt64
+	trashed                   sql.NullInt64
+}
+
+func (n *nullableNode) dest() []any {
+	return []any{&n.id, &n.owner, &n.parent, &n.name, &n.kind, &n.size, &n.hash, &n.mime, &n.rev, &n.mtime, &n.created, &n.trashed}
+}
+
+func (n *nullableNode) node() *Node {
+	if !n.id.Valid {
+		return nil
+	}
+	str := func(s sql.NullString) *string {
+		if !s.Valid {
+			return nil
+		}
+		return &s.String
+	}
+	var trashed *int64
+	if n.trashed.Valid {
+		trashed = &n.trashed.Int64
+	}
+	return &Node{ID: n.id.String, OwnerID: n.owner.String, ParentID: str(n.parent), Name: n.name.String, Kind: n.kind.String,
+		Size: n.size.Int64, ContentHash: str(n.hash), Mime: str(n.mime), Rev: n.rev.Int64, Mtime: n.mtime.Int64,
+		CreatedAt: n.created.Int64, TrashedAt: trashed}
+}

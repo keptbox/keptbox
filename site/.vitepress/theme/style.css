@@ -1,0 +1,151 @@
+/* The web app's colours (web/src/app.css): neutral greys and one blue, no gradients. */
+:root {
+	--vp-font-family-base: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+	--vp-c-brand-1: #165eb8;
+	--vp-c-brand-2: #1a6fd8;
+	--vp-c-brand-3: #1a6fd8;
+	--vp-c-brand-soft: #1a6fd81f;
+	--vp-button-brand-bg: #1a6fd8;
+	--vp-button-brand-hover-bg: #165eb8;
+	--vp-button-brand-active-bg: #165eb8;
+	--vp-home-hero-name-color: var(--vp-c-text-1);
+}
+.dark {
+	--vp-c-bg: #141414;
+	--vp-c-bg-alt: #1e1f21;
+	--vp-c-bg-elv: #1e1f21;
+	--vp-c-bg-soft: #1e1f21;
+	--vp-c-brand-1: #64a9ff;
+	--vp-c-brand-2: #3d93ff;
+	--vp-c-brand-3: #3d93ff;
+	--vp-c-brand-soft: #3d93ff29;
+	--vp-button-brand-bg: #3d93ff;
+	--vp-button-brand-text: #14161c;
+	--vp-button-brand-hover-bg: #64a9ff;
+	--vp-button-brand-hover-text: #14161c;
+	--vp-button-brand-active-bg: #64a9ff;
+	--vp-button-brand-active-text: #14161c;
+}
+.shot img,
+.gallery img {
+	width: 100%;
+	height: auto;
+	border: 1px solid var(--vp-c-divider);
+	border-radius: 10px;
+}
+.shot.phone img {
+	width: min(270px, 70%);
+	margin: 0 auto;
+	border-radius: 22px;
+}
+.shot a::after {
+	display: none !important; /* no outside-link arrow on a picture */
+}
+.dark .on-light,
+html:not(.dark) .on-dark {
+	display: none !important;
+}
+.gallery .strip {
+	display: flex;
+	gap: 20px;
+	align-items: center;
+	overflow-x: auto;
+	scroll-snap-type: x mandatory;
+	scrollbar-width: none;
+	border-radius: 10px;
+}
+.gallery figure {
+	flex: none;
+	width: min(88%, 900px);
+	margin: 0;
+	scroll-snap-align: center;
+}
+.gallery figure.phone {
+	width: min(44%, 250px);
+}
+.gallery figure.phone img {
+	border-radius: 20px;
+}
+.gallery figcaption {
+	margin-top: 8px;
+	text-align: center;
+	font-size: 14px;
+	color: var(--vp-c-text-2);
+}
+.gallery .steps {
+	display: flex;
+	gap: 16px;
+	align-items: center;
+	justify-content: center;
+	margin-top: 12px;
+	font-size: 14px;
+	color: var(--vp-c-text-2);
+}
+.gallery .steps button {
+	width: 40px;
+	height: 40px;
+	border: 1px solid var(--vp-c-divider);
+	border-radius: 50%;
+	font-size: 22px;
+	line-height: 1;
+	color: var(--vp-c-text-1);
+}
+.gallery .steps button:hover {
+	border-color: var(--vp-c-brand-2);
+}
+[dir='rtl'] .gallery .steps button {
+	transform: scaleX(-1);
+}
+.phones {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+	gap: 8px 20px;
+}
+.phones .shot.phone img {
+	width: 100%;
+}
+/* Copying is what a command is here for: its button is always there, also on a phone. */
+.vp-doc [class*='language-'] > button.copy {
+	opacity: 1;
+}
+.vp-doc [class*='language-'] > span.lang {
+	display: none;
+}
+/* Long examples in a table break, so that the column with the meaning stays on the page. */
+.vp-doc td code {
+	overflow-wrap: anywhere;
+}
+.vp-doc td:first-child code {
+	white-space: nowrap;
+}
+/* Read from the right: left and right are turned in config.mts, here is what moves and what points. */
+@media (max-width: 959px) {
+	[dir='rtl'] .VPSidebar:not(.open) {
+		transform: translateX(100%);
+	}
+}
+[dir='rtl'] .vpi-arrow-right,
+[dir='rtl'] .VPLocalNavOutlineDropdown .icon:not(.open *),
+[dir='rtl'] .vp-external-link-icon::after {
+	transform: scaleX(-1);
+}
+/* A command is read from the left in every language: without this ./data is shown as data/. in Arabic. */
+:not(pre) > code {
+	direction: ltr;
+	unicode-bidi: isolate;
+}
+[dir='rtl'] .DocSearch-Button-Keys {
+	margin-right: 8px;
+}
+.vp-doc p.buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+}
+.vp-doc .kb-button::after {
+	display: none !important;
+}
+.vp-doc img.qr {
+	border: 1px solid var(--vp-c-divider);
+	border-radius: 12px;
+}

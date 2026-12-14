@@ -1,0 +1,30 @@
+# Partage
+
+Faites un clic droit sur un fichier ou un dossier et choisissez **Partager un lien…**. La fenêtre propose les deux options : créer un lien pour n'importe qui, ou partager avec des personnes qui ont un compte sur votre serveur.
+
+<Shot name="share" alt="Partage d'un dossier : un lien, ou une personne de ce serveur" />
+
+## Avec un lien {#with-a-link}
+
+Toute personne disposant du lien peut l'ouvrir, sans avoir de compte. Vous pouvez le limiter :
+
+- **Voir et télécharger**, ou **Envoi uniquement** : une boîte de dépôt où les personnes peuvent ajouter des fichiers sans rien voir du contenu ;
+- une **date de fin** ;
+- un **mot de passe**, à transmettre par un autre moyen que le lien ;
+- une **limite de téléchargements**, ou, pour une boîte de dépôt, une limite sur le volume pouvant être envoyé.
+
+Si vous modifiez ces options par la suite, l'adresse reste la même. Si vous désactivez le lien, il cesse aussitôt de fonctionner. **Liens partagés**, dans le menu, regroupe tous les vôtres.
+
+Les personnes à qui vous envoyez un lien doivent pouvoir joindre votre serveur. S'il n'est accessible que sur votre réseau local ou via Tailscale, elles ne le pourront pas : consultez [Accéder depuis l'extérieur](/start/outside).
+
+## Avec des personnes de votre serveur {#with-people-on-your-server}
+
+Saisissez un nom et cliquez sur **Partager**. Pour un fichier, elles peuvent le consulter et le télécharger. Pour un dossier, vous choisissez aussi si elles peuvent **ajouter**, **modifier** ou **supprimer**. Elles retrouvent le partage dans **Partagé avec moi**. Ce qu'elles suppriment va dans votre corbeille, pas dans la leur, afin que vous puissiez le récupérer.
+
+## Albums {#albums}
+
+Pour partager des photos sans partager tout un dossier, partagez un [album](/use/photos#albums).
+
+## Fichiers du coffre {#files-in-the-vault}
+
+Un lien vers un fichier du [coffre](/use/vault) transporte la clé dans la partie de l'adresse qui suit le `#`, que les navigateurs n'envoient jamais au serveur. Quiconque dispose du lien complet peut ouvrir le fichier.

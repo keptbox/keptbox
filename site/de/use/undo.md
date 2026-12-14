@@ -1,0 +1,35 @@
+# Fehler rückgängig machen
+
+## Der Papierkorb {#the-trash}
+
+Was du löschst, landet im **Papierkorb** und bleibt dort 30 Tage lang. Mit **Wiederherstellen** holst du es zurück. Auch was du über
+[WebDAV](/use/webdav) löschst, landet dort. Nur im [Tresor](/use/vault) gibt es keinen Papierkorb.
+
+## Alte Versionen {#old-versions}
+
+Wird eine Datei ersetzt, bleibt die alte erhalten. Klicke mit der rechten Maustaste auf die Datei und wähle **Versionsverlauf…**, um eine
+frühere Version anzusehen, herunterzuladen oder wiederherzustellen. Versionen werden 90 Tage lang aufbewahrt, und die drei neuesten jeder Datei so lange, wie es die Datei gibt.
+
+Dein Administrator kann ändern, [wie lange](/run/settings) beides aufbewahrt wird.
+
+## Zurückspulen {#rewind}
+
+**Zurückspulen** zeigt deine Dateien so, wie sie zu einem Zeitpunkt deiner Wahl aussahen.
+
+<Shot name="rewind" alt="Meine Dateien, wie sie an einem früheren Abend aussahen" />
+
+Öffne dort einen Ordner, schau dir die Dateien von damals an und hole eine einzelne zurück. Oder klicke für den ganzen
+Ordner auf **Zustand von damals wiederherstellen**. Zuerst zeigt KeptBox, was sich ändern würde, und auch das lässt sich wieder rückgängig machen: Was ersetzt wird, bleibt als Version erhalten, und
+alles Neuere wandert in den Papierkorb.
+
+Das ist der Weg zurück, wenn ein Programm Tausende Dateien verändert oder verschlüsselt hat.
+
+Alles kann es nicht:
+
+- Dateien, die direkt auf der Festplatte des Servers geändert wurden, haben keine Versionen. Sie werden aufgelistet und bleiben unberührt.
+- Verschobene und umbenannte Dateien bleiben an ihrem aktuellen Ort.
+- Es geht nur so weit zurück, wie die Versionen und der Papierkorb reichen.
+
+::: warning Keine Sicherung
+All das liegt auf derselben Festplatte wie deine Dateien. Gegen eine defekte Festplatte oder einen gestohlenen Server brauchst du eine [Sicherung](/run/backups).
+:::

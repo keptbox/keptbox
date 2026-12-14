@@ -1,0 +1,852 @@
+package drive
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"io/fs"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/zeebo/blake3"
+
+	"github.com/keptbox/keptbox/server/internal/ids"
+	"github.com/keptbox/keptbox/server/internal/names"
+)
+
+var (
+	ErrOffsetMismatch = errors.New("upload offset does not match")
+	ErrUploadBusy     = errors.New("another request is writing to this upload")
+	ErrTooLarge       = errors.New("file is too large")
+	ErrQuotaExceeded  = errors.New("there is not enough space left in your storage quota")
+	ErrLinkFull       = errors.New("this upload link has no space left; ask the person who shared it")
+	ErrDiskFull       = errors.New("the server is running out of disk space")
+	ErrTooManyUploads = errors.New("too many unfinished uploads through this link; finish or cancel some first")
+)
+
+// UploadTTL is how long an unfinished upload can be resumed.
+const UploadTTL = 7 * 24 * time.Hour
+
+const MaxUploadSize = 1 << 50 // 1 PiB: effectively unlimited, but bounded
+
+// MaxLinkUploads is how many unfinished uploads one share link may have at a
+// time: each is a row and a file, and strangers start them.
+const MaxLinkUploads = 50
+
+// sessionLive is true for an upload session that did not come through a
+// link, or whose link still works (not revoked, not expired, owner not
+// disabled, uploads still allowed). Sessions of a link that stopped working reserve nothing and
+// cannot be continued, so turning a link off frees what it held at once.
+// Takes the current time (Unix ms) as its one argument.
+const sessionLive = `(link_id IS NULL OR link_id IN (
+	SELECT l.id FROM share_links l JOIN users lu ON lu.id = l.created_by
+	WHERE l.revoked_at IS NULL AND l.allow_upload = 1 AND (l.expires_at IS NULL OR l.expires_at > ?) AND lu.disabled_at IS NULL))`
+
+type Upload struct {
+	ID         string `json:"id"`
+	UserID     string `json:"-"`
+	ParentID   string `json:"parent_id"`
+	Name       string `json:"name"`
+	Size       int64  `json:"size"`
+	Received   int64  `json:"received"`
+	OnConflict string `json:"on_conflict"`
+	ExpiresAt  int64  `json:"expires_at"`
+	// LinkID is set for uploads made through an upload link; only that link
+	// may resume or cancel them.
+	LinkID string `json:"-"`
+	// Mtime, if set, is the date a new file keeps instead of now.
+	Mtime int64 `json:"-"`
+	// StartedBy is the member of a shared folder who started it; empty for the owner's own.
+	StartedBy string `json:"-"`
+
+	// replaces, if set, is the node this content must replace, at revision
+	// replacesRev: checked under the write lock, so a change that landed in
+	// the meantime, or another file that took the name, is left alone.
+	replaces    string
+	replacesRev int64
+
+	fromSession bool // it has a row in upload_sessions, which must still be good when it is put in place
+}
+
+// uploadState tracks per-upload locks and in-progress hashes, so content is
+// hashed while it arrives instead of re-read at the end. After a restart the
+// hash state is gone and the file is hashed once when it completes.
+type uploadState struct {
+	mu      sync.Mutex
+	busy    map[string]*uploadHolder
+	hashers map[string]*runningHash
+}
+
+type runningHash struct {
+	h      hash.Hash
+	offset int64
+}
+
+func newUploadState() uploadState {
+	return uploadState{busy: map[string]*uploadHolder{}, hashers: map[string]*runningHash{}}
+}
+
+// uploadHolder is the request that has an upload now.
+type uploadHolder struct {
+	body    io.Reader
+	waiting atomic.Int64 // since when it waits for the next bytes (Unix ns), 0 while it does something with them
+	ended   bool         // told to end, for a newer one; guarded by uploadState.mu
+	done    chan struct{}
+}
+
+// Interrupter is a body whose reading can be ended from outside. Interrupt is only called while WriteUpload
+// is still at it.
+type Interrupter interface{ Interrupt() }
+
+func (h *uploadHolder) Read(p []byte) (int, error) {
+	h.waiting.Store(time.Now().UnixNano())
+	defer h.waiting.Store(0)
+	return h.body.Read(p)
+}
+
+func (h *uploadHolder) quietFor() time.Duration {
+	since := h.waiting.Load()
+	if since == 0 {
+		return 0
+	}
+	return time.Since(time.Unix(0, since))
+}
+
+// acquire gives the upload to one request at a time. One whose connection died without a word is not heard
+// of again, and behind a proxy that connection can stand for hours: when it has brought nothing for quiet, it
+// is ended and the newer request has the upload. Only once it has let go, so two never write at once.
+func (s *uploadState) acquire(ctx context.Context, id string, body io.Reader, quiet time.Duration) (*uploadHolder, bool) {
+	me := &uploadHolder{body: body, done: make(chan struct{})}
+	for {
+		s.mu.Lock()
+		h := s.busy[id]
+		if h == nil {
+			s.busy[id] = me
+			s.mu.Unlock()
+			return me, true
+		}
+		if !h.ended {
+			end, can := h.body.(Interrupter)
+			if !can || h.quietFor() < quiet {
+				s.mu.Unlock()
+				return nil, false
+			}
+			h.ended = true
+			end.Interrupt() // under the lock: after release the connection may be at its next request
+		}
+		s.mu.Unlock()
+		select {
+		case <-h.done:
+		case <-ctx.Done():
+			return nil, false
+		case <-time.After(10 * time.Second):
+			return nil, false
+		}
+	}
+}
+
+func (s *uploadState) release(id string, h *uploadHolder) {
+	s.mu.Lock()
+	delete(s.busy, id)
+	s.mu.Unlock()
+	close(h.done)
+}
+
+func (s *uploadState) wasEnded(h *uploadHolder) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return h.ended
+}
+
+func (s *uploadState) hasher(id string, offset int64) *runningHash {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rh := s.hashers[id]
+	if rh == nil || rh.offset != offset {
+		if offset != 0 {
+			delete(s.hashers, id)
+			return nil // state lost; hash the whole file at the end
+		}
+		rh = &runningHash{h: blake3.New()}
+		s.hashers[id] = rh
+	}
+	return rh
+}
+
+func (s *uploadState) take(id string) *runningHash {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rh := s.hashers[id]
+	delete(s.hashers, id)
+	return rh
+}
+
+// CreateUpload starts a resumable upload of a new file into parentID.
+// onConflict decides what happens if a file of that name exists when the
+// upload completes: "rename" (keep both), "replace" (new version), "fail".
+func (d *Drive) CreateUpload(ctx context.Context, userID, parentID, name string, size int64, onConflict string) (Upload, error) {
+	return d.CreateUploadVia(ctx, userID, parentID, name, size, onConflict, "")
+}
+
+// CreateUploadVia is CreateUpload on behalf of a share link (linkID), whose
+// owner is userID. What the link may receive in all is asked of it here.
+func (d *Drive) CreateUploadVia(ctx context.Context, userID, parentID, name string, size int64, onConflict, linkID string) (Upload, error) {
+	name, err := names.Clean(name)
+	if err != nil {
+		return Upload{}, err
+	}
+	if size < 0 || size > MaxUploadSize {
+		return Upload{}, ErrTooLarge
+	}
+	switch onConflict {
+	case "":
+		onConflict = "rename"
+	case "rename", "replace", "fail":
+	default:
+		return Upload{}, fmt.Errorf("%w: on_conflict must be rename, replace or fail", names.ErrInvalid)
+	}
+	_, anc, err := d.liveDir(ctx, d.db, userID, parentID)
+	if err != nil {
+		return Upload{}, err
+	}
+	dirPath, err := d.diskPath(ctx, d.db, anc)
+	if err != nil {
+		return Upload{}, err
+	}
+	if err := d.checkWrite(filepath.Join(dirPath, name)); err != nil {
+		return Upload{}, err // before the file is sent, not after
+	}
+	if onConflict == "fail" {
+		if _, err := d.sibling(ctx, d.db, parentID, name); err == nil {
+			return Upload{}, ErrConflict
+		}
+	}
+	waitDir := d.uploadDirFor(dirPath)
+	if err := d.mkdirAll(waitDir); err != nil {
+		return Upload{}, err
+	}
+	// Space checks and the new session are atomic with respect to other
+	// uploads starting: concurrent uploads cannot together exceed a limit.
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := d.now()
+	if linkID != "" {
+		var open int
+		if err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM upload_sessions WHERE link_id = ? AND expires_at > ?`,
+			linkID, now.UnixMilli()).Scan(&open); err != nil {
+			return Upload{}, err
+		}
+		if open >= MaxLinkUploads {
+			return Upload{}, ErrTooManyUploads
+		}
+	}
+	if m, onDisk := d.diskAt(filepath.Join(dirPath, name)); onDisk {
+		// A disk has its own room, and a limit per person (ADR 0044); KeptBox's quota does not count it.
+		if err := d.checkDiskSpace(ctx, userID, actorOf(ctx, userID), m, d.diskName(dirPath, m), size); err != nil {
+			return Upload{}, err
+		}
+		// A link's own limit holds wherever its folder is (K1782, audit A5).
+		if left, ok, err := d.linkLeft(ctx, linkID); err != nil {
+			return Upload{}, err
+		} else if ok && size > left {
+			return Upload{}, ErrLinkFull
+		}
+	} else if err := d.checkSpace(ctx, userID, linkID, size); err != nil {
+		return Upload{}, err
+	}
+	u := Upload{ID: ids.New(), UserID: userID, ParentID: parentID, Name: name, Size: size, OnConflict: onConflict,
+		ExpiresAt: now.Add(UploadTTL).UnixMilli(), LinkID: linkID}
+	if who := actorOf(ctx, userID); who != userID {
+		u.StartedBy = who // the member of a shared folder who started it: theirs to go on with (review S3), and their limit
+	}
+	f, err := d.create(filepath.Join(waitDir, u.ID))
+	if err != nil {
+		return Upload{}, err
+	}
+	f.Close()
+	if _, err := d.db.ExecContext(ctx,
+		`INSERT INTO upload_sessions (id, user_id, parent_id, name, size, received, on_conflict, created_at, expires_at, link_id, started_by)
+		 VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+		u.ID, userID, parentID, name, size, onConflict, now.UnixMilli(), u.ExpiresAt, nullable(linkID), nullable(u.StartedBy)); err != nil {
+		d.remove(d.uploadPath(u.ID))
+		return Upload{}, err
+	}
+	return u, nil
+}
+
+// SetUploadDate gives a new upload the date its file should keep.
+func (d *Drive) SetUploadDate(ctx context.Context, u Upload, mtime int64) (Upload, error) {
+	if _, err := d.db.ExecContext(ctx, `UPDATE upload_sessions SET mtime = ? WHERE id = ? AND user_id = ?`, mtime, u.ID, u.UserID); err != nil {
+		return Upload{}, err
+	}
+	u.Mtime = mtime
+	return u, nil
+}
+
+// GetUpload returns an upload. Received is taken from the file on disk, which
+// is the truth even if the server stopped in the middle of a write.
+func (d *Drive) GetUpload(ctx context.Context, userID, id string) (Upload, error) {
+	var u Upload
+	var link, starter sql.NullString
+	var date sql.NullInt64
+	err := d.db.QueryRowContext(ctx,
+		`SELECT id, user_id, parent_id, name, size, on_conflict, expires_at, link_id, mtime, started_by FROM upload_sessions WHERE id = ? AND user_id = ? AND `+sessionLive,
+		id, userID, d.now().UnixMilli()).Scan(&u.ID, &u.UserID, &u.ParentID, &u.Name, &u.Size, &u.OnConflict, &u.ExpiresAt, &link, &date, &starter)
+	u.LinkID, u.StartedBy = link.String, starter.String
+	u.Mtime = date.Int64
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && u.ExpiresAt <= d.now().UnixMilli()) {
+		return Upload{}, ErrNotFound
+	}
+	if err != nil {
+		return Upload{}, err
+	}
+	st, err := d.lstat(d.uploadPath(id))
+	if errors.Is(err, fs.ErrNotExist) {
+		return Upload{}, ErrNotFound
+	}
+	if err != nil {
+		return Upload{}, err
+	}
+	u.Received = min(st.Size(), u.Size)
+	return u, nil
+}
+
+// WriteUpload appends body at offset. When the last byte arrives, the file is
+// committed into the tree and its node is returned. If the connection drops,
+// whatever arrived is kept and the client resumes from the new offset.
+func (d *Drive) WriteUpload(ctx context.Context, userID, id string, offset int64, body io.Reader) (Upload, *Node, error) {
+	h, ok := d.uploads.acquire(ctx, id, body, d.UploadQuiet)
+	if !ok {
+		return Upload{}, nil, ErrUploadBusy
+	}
+	defer d.uploads.release(id, h)
+
+	u, err := d.GetUpload(ctx, userID, id)
+	if err != nil {
+		return Upload{}, nil, err
+	}
+	if offset != u.Received {
+		return u, nil, ErrOffsetMismatch
+	}
+
+	var copyErr error
+	if u.Received < u.Size {
+		f, err := d.openAppend(d.uploadPath(id))
+		if err != nil {
+			return u, nil, err
+		}
+		rh := d.uploads.hasher(id, offset)
+		var w io.Writer = f
+		if rh != nil {
+			w = io.MultiWriter(f, rh.h)
+		}
+		n, cerr := io.Copy(w, io.LimitReader(h, u.Size-u.Received))
+		copyErr = cerr
+		if serr := f.Sync(); serr != nil && copyErr == nil {
+			copyErr = serr
+		}
+		f.Close()
+		u.Received += n
+		if rh != nil {
+			rh.offset = u.Received
+		}
+		d.db.ExecContext(ctx, `UPDATE upload_sessions SET received = ? WHERE id = ?`, u.Received, id)
+	}
+	if copyErr != nil {
+		if d.uploads.wasEnded(h) {
+			return u, nil, ErrUploadBusy
+		}
+		return u, nil, copyErr
+	}
+	if u.Received < u.Size {
+		return u, nil, nil
+	}
+	n, err := d.finishUpload(ctx, u)
+	if err != nil {
+		return u, nil, err
+	}
+	d.WakePreparing()
+	return u, &n, nil
+}
+
+// CancelUpload discards an unfinished upload.
+func (d *Drive) CancelUpload(ctx context.Context, userID, id string) error {
+	if _, err := d.GetUpload(ctx, userID, id); err != nil {
+		return err
+	}
+	h, ok := d.uploads.acquire(ctx, id, nil, d.UploadQuiet)
+	if !ok {
+		return ErrUploadBusy
+	}
+	defer d.uploads.release(id, h)
+	d.uploads.take(id)
+	if _, err := d.db.ExecContext(ctx, `DELETE FROM upload_sessions WHERE id = ?`, id); err != nil {
+		return err
+	}
+	return d.remove(d.uploadPath(id))
+}
+
+// CleanupUploads removes expired uploads and stray partial files.
+func (d *Drive) CleanupUploads(ctx context.Context) error {
+	now := d.now()
+	rows, err := d.db.QueryContext(ctx, `SELECT id FROM upload_sessions WHERE expires_at <= ? OR NOT `+sessionLive,
+		now.UnixMilli(), now.UnixMilli())
+	if err != nil {
+		return err
+	}
+	var expired []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		expired = append(expired, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range expired {
+		d.uploads.take(id)
+		if _, err := d.db.ExecContext(ctx, `DELETE FROM upload_sessions WHERE id = ?`, id); err != nil {
+			return err
+		}
+		d.remove(d.uploadPath(id))
+	}
+	for _, dir := range d.uploadDirs() { // the data folder's, and each disk's (ADR 0044)
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			var n int
+			if err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM upload_sessions WHERE id = ?`, e.Name()).Scan(&n); err != nil {
+				return err // not known is not "nobody's": the server may be stopping
+			}
+			if info, err := e.Info(); n == 0 && err == nil && now.Sub(info.ModTime()) > 24*time.Hour {
+				d.remove(filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+	return nil
+}
+
+func (d *Drive) finishUpload(ctx context.Context, u Upload) (Node, error) {
+	tmp := d.uploadPath(u.ID)
+	u.fromSession = true
+	var sum string
+	if rh := d.uploads.take(u.ID); rh != nil && rh.offset == u.Size {
+		sum = hex.EncodeToString(rh.h.Sum(nil))
+	} else {
+		var err error
+		if sum, err = d.hashFile(tmp); err != nil {
+			return Node{}, err
+		}
+	}
+	return d.commitFile(ctx, u, tmp, sum, d.detectMime(tmp, u.Name))
+}
+
+// hashFile hashes a file, safely where others can write too (see safefs.go).
+func (d *Drive) hashFile(p string) (string, error) {
+	f, err := d.openRead(p)
+	if err != nil {
+		return "", err
+	}
+	return hashOpen(f)
+}
+
+func hashOpen(f *os.File) (string, error) {
+	defer f.Close()
+	h := blake3.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// detectMime is a file's type by its name or else its first bytes, opened safely.
+func (d *Drive) detectMime(p, name string) string { return detectMimeWith(d.openRead, p, name) }
+
+func detectMimeWith(open func(string) (*os.File, error), p, name string) string {
+	if t := mime.TypeByExtension(strings.ToLower(filepath.Ext(name))); t != "" {
+		return t
+	}
+	f, err := open(p)
+	if err != nil {
+		return "application/octet-stream"
+	}
+	defer f.Close()
+	buf := make([]byte, 512)
+	n, _ := io.ReadFull(f, buf)
+	return http.DetectContentType(buf[:n])
+}
+
+// hashBefore gives the file an upload will replace its hash when a scan found it and nobody read it yet: what
+// it held is stored and found again by that, also when the server stops in the middle (interrupted.go).
+func (d *Drive) hashBefore(ctx context.Context, u Upload) {
+	n, err := d.sibling(ctx, d.db, u.ParentID, u.Name)
+	if err != nil || n.IsDir() || n.ContentHash != nil {
+		return
+	}
+	t := tracked{Node: n}
+	if err := d.db.QueryRowContext(ctx, `SELECT disk_ino, disk_mtime FROM nodes WHERE id = ?`, n.ID).Scan(&t.ino, &t.mtime); err != nil || !t.ino.Valid {
+		return
+	}
+	if _, err := d.hashOne(ctx, t); err != nil {
+		d.log.Warn("hashing a file before it is replaced", "node", n.ID, "err", err)
+	}
+}
+
+// commitFile moves a completed upload into place as a new file, or as a new
+// version of an existing one, and removes the upload session.
+func (d *Drive) commitFile(ctx context.Context, u Upload, tmp, sum, mimeType string) (Node, error) {
+	var out Node
+	if u.OnConflict == "replace" {
+		d.settleBefore(ctx, u)
+		d.hashBefore(ctx, u)
+	}
+	err := d.write(ctx, func(tx *sql.Tx) (func(), error) {
+		if h := holdOf(ctx); h != nil {
+			d.after = append(d.after, func() { h.landed(u.Size) })
+		}
+		_, parentAnc, err := d.liveDir(ctx, tx, u.UserID, u.ParentID)
+		if err != nil {
+			return nil, err
+		}
+		parentPath, err := d.diskPath(ctx, tx, parentAnc)
+		if err != nil {
+			return nil, err
+		}
+		if u.fromSession {
+			// As at its start: while the bytes came in, its link may have been turned off or its time have run
+			// out, and from then on its room was no longer kept for it.
+			now := d.now().UnixMilli()
+			res, err := tx.ExecContext(ctx, `DELETE FROM upload_sessions WHERE id = ? AND expires_at > ? AND `+sessionLive, u.ID, now, now)
+			if err != nil {
+				return nil, err
+			}
+			if gone, err := res.RowsAffected(); err != nil || gone == 0 {
+				return nil, cmp.Or(err, ErrNotFound)
+			}
+		}
+		if u.LinkID != "" {
+			// What the link may take is asked again: it may have been lowered meanwhile.
+			res, err := tx.ExecContext(ctx, `UPDATE share_links SET uploaded_bytes = uploaded_bytes + ?
+				WHERE id = ? AND (max_upload_bytes IS NULL OR uploaded_bytes + ? <= max_upload_bytes)`, u.Size, u.LinkID, u.Size)
+			if err != nil {
+				return nil, err
+			}
+			if n, err := res.RowsAffected(); err != nil || n == 0 {
+				return nil, cmp.Or(err, ErrLinkFull)
+			}
+		}
+		now := d.now().UnixMilli()
+
+		existing, err := d.sibling(ctx, tx, u.ParentID, u.Name)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+		found := err == nil
+		if u.replaces != "" && (!found || existing.ID != u.replaces || existing.Rev != u.replacesRev) {
+			return nil, ErrStale
+		}
+
+		if found && u.OnConflict == "replace" {
+			if existing.IsDir() {
+				return nil, ErrIsDir
+			}
+			return d.replaceContent(ctx, tx, existing, parentPath, tmp, sum, mimeType, u.Size, now, &out)
+		}
+		if found && u.OnConflict == "fail" {
+			return nil, ErrConflict
+		}
+
+		name, err := d.freeName(ctx, tx, u.ParentID, parentPath, u.Name, false)
+		if err != nil {
+			return nil, err
+		}
+		parentID := u.ParentID
+		date := now
+		if u.Mtime > 0 {
+			date = u.Mtime
+		}
+		out = Node{ID: ids.New(), OwnerID: u.UserID, ParentID: &parentID, Name: name, Kind: "file", Size: u.Size,
+			ContentHash: &sum, Mime: &mimeType, Rev: 1, Mtime: date, CreatedAt: now}
+		// On a disk, who put it there counts it towards their limit (ADR 0044); elsewhere nobody's.
+		var addedBy *string
+		if d.onAttachedDisk(parentPath) {
+			who := u.StartedBy
+			if who == "" {
+				who = actorOf(ctx, u.UserID)
+			}
+			addedBy = &who
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, size, content_hash, mime, rev, mtime, created_at, added_by)
+			 VALUES (?, ?, ?, ?, ?, 'file', ?, ?, ?, 1, ?, ?, ?)`,
+			out.ID, u.UserID, parentID, name, names.Key(name), u.Size, sum, mimeType, date, now, addedBy); err != nil {
+			return nil, err
+		}
+		if err := d.logChange(ctx, tx, out, "create"); err != nil {
+			return nil, err
+		}
+		dst := filepath.Join(parentPath, name)
+		if err := d.rename(tmp, dst); err != nil {
+			return nil, err
+		}
+		if err := d.recordStat(ctx, tx, out.ID, dst); err != nil {
+			d.rename(dst, tmp)
+			return nil, err
+		}
+		return func() { d.rename(dst, tmp) }, nil
+	})
+	return out, err
+}
+
+// replaceContent keeps the current content as a version and puts the new
+// content in its place.
+func (d *Drive) replaceContent(ctx context.Context, tx *sql.Tx, n Node, parentPath, tmp, sum, mimeType string, size, now int64, out *Node) (func(), error) {
+	path := filepath.Join(parentPath, n.Name)
+	if n.ContentHash != nil && *n.ContentHash == sum {
+		d.afterCommit(func() { d.remove(tmp) }) // identical content: nothing changes
+		*out = n
+		return nil, nil
+	}
+	var undo []func()
+	rollback := func() {
+		for i := len(undo) - 1; i >= 0; i-- {
+			undo[i]()
+		}
+	}
+
+	if kept, onDisk := d.keptDirFor(path); onDisk {
+		// No versions on a disk (ADR 0044): the file replaced goes to the disk's trash, as an item of
+		// its own under its name, for as long as anything stays there.
+		old := Node{ID: ids.New(), OwnerID: n.OwnerID, ParentID: n.ParentID, Name: n.Name, Kind: "file", Size: n.Size,
+			ContentHash: n.ContentHash, Mime: n.Mime, Rev: 1, Mtime: n.Mtime, CreatedAt: n.CreatedAt, TrashedAt: &now}
+		if err := d.checkWrite(path); err != nil {
+			return nil, err
+		}
+		trash := filepath.Join(kept, "trash")
+		if err := d.makeTrash(trash); err != nil {
+			return nil, err
+		}
+		aside := filepath.Join(trash, old.ID)
+		if err := d.rename(path, aside); err != nil {
+			return nil, err
+		}
+		undo = append(undo, func() { d.rename(aside, path) })
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, size, content_hash, mime, rev, mtime, created_at, trashed_at, added_by)
+			 SELECT ?, owner_id, parent_id, name, name_key, 'file', size, content_hash, mime, 1, mtime, created_at, ?, added_by FROM nodes WHERE id = ?`,
+			old.ID, now, n.ID); err != nil {
+			rollback()
+			return nil, err
+		}
+		if err := d.recordStat(ctx, tx, old.ID, aside); err != nil {
+			rollback()
+			return nil, err
+		}
+		if err := d.logChange(ctx, tx, old, "trash"); err != nil {
+			rollback()
+			return nil, err
+		}
+	} else {
+		t, err := trackedNode(ctx, tx, n.ID)
+		if err != nil {
+			return nil, err
+		}
+		same := d.isStill(path, t)
+		if n.ContentHash == nil || !same {
+			// Added outside KeptBox and not hashed yet, or changed there this very moment (settleBefore looked):
+			// hash it now, so the current content can be kept as a version.
+			fi, err := d.lstat(path)
+			if err != nil {
+				return nil, err
+			}
+			sum, err := d.hashFile(path)
+			if err != nil {
+				return nil, err
+			}
+			n.ContentHash, n.Size = &sum, fi.Size()
+		}
+		if aside := asideOf(path, n.ID); same && d.exists(aside) {
+			if err := d.remove(aside); err != nil { // of a replace before this one (dropAsides)
+				return nil, err
+			}
+		}
+	}
+	if _, onDisk := d.keptDirFor(path); !onDisk {
+		blob := d.versionBlob(*n.ContentHash)
+		if d.exists(blob) {
+			// Same content is already stored as a version; keep the current
+			// file aside so it can be restored if the commit fails.
+			aside := asideOf(path, n.ID)
+			if err := d.rename(path, aside); err != nil {
+				return nil, err
+			}
+			undo = append(undo, func() { d.rename(aside, path) })
+			d.afterCommit(func() { d.remove(aside) })
+		} else {
+			if err := os.MkdirAll(filepath.Dir(blob), 0o750); err != nil {
+				return nil, err
+			}
+			if err := d.rename(path, blob); err != nil {
+				return nil, err
+			}
+			undo = append(undo, func() { d.rename(blob, path) })
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO node_versions (id, node_id, rev, size, content_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			ids.New(), n.ID, n.Rev, n.Size, *n.ContentHash, now); err != nil {
+			rollback()
+			return nil, err
+		}
+	}
+	if err := d.rename(tmp, path); err != nil {
+		rollback()
+		return nil, err
+	}
+	undo = append(undo, func() { d.rename(path, tmp) })
+	if err := d.recordStat(ctx, tx, n.ID, path); err != nil {
+		rollback()
+		return nil, err
+	}
+
+	n.Size, n.ContentHash, n.Mime, n.Rev, n.Mtime = size, &sum, &mimeType, n.Rev+1, now
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE nodes SET size = ?, content_hash = ?, mime = ?, rev = ?, mtime = ? WHERE id = ?`,
+		size, sum, mimeType, n.Rev, now, n.ID); err != nil {
+		rollback()
+		return nil, err
+	}
+	if d.onAttachedDisk(path) { // the new content is the replacer's, towards their limit there
+		if _, err := tx.ExecContext(ctx, `UPDATE nodes SET added_by = ? WHERE id = ?`, actorOf(ctx, n.OwnerID), n.ID); err != nil {
+			rollback()
+			return nil, err
+		}
+	}
+	if err := d.logChange(ctx, tx, n, "update"); err != nil {
+		rollback()
+		return nil, err
+	}
+	*out = n
+	return rollback, nil
+}
+
+// versionBlob is where content with this hash is kept as an old version.
+func (d *Drive) versionBlob(sum string) string {
+	return filepath.Join(d.versionsDir, sum[:2], sum)
+}
+
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// checkSpace refuses an upload of size bytes that would exceed the user's
+// quota, the link's cap, or the disk (keeping DiskReserve free). What is on its
+// way in counts too (onTheirWay). Call with d.mu held.
+func (d *Drive) checkSpace(ctx context.Context, userID, linkID string, size int64) error {
+	limits, err := d.spaceLeft(ctx, userID, linkID)
+	if err != nil {
+		return err
+	}
+	for _, l := range limits {
+		if size > l.left {
+			return l.err
+		}
+	}
+	return nil
+}
+
+type spaceLimit struct {
+	left int64 // bytes that still fit
+	err  error // what to say when they do not
+}
+
+// linkLeft is what still fits under an upload link's byte limit, when it has one now. Call with d.mu held.
+func (d *Drive) linkLeft(ctx context.Context, linkID string) (int64, bool, error) {
+	if linkID == "" {
+		return 0, false, nil
+	}
+	var most *int64
+	var received, pending int64
+	if err := d.db.QueryRowContext(ctx, `SELECT max_upload_bytes, uploaded_bytes FROM share_links WHERE id = ?`, linkID).Scan(&most, &received); err != nil || most == nil {
+		return 0, false, err
+	}
+	if err := d.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(size), 0) FROM upload_sessions WHERE link_id = ? AND expires_at > ?`,
+		linkID, d.now().UnixMilli()).Scan(&pending); err != nil {
+		return 0, false, err
+	}
+	return *most - received - pending, true, nil
+}
+
+// spaceLeft returns what still fits under each limit that applies, in the
+// order they are reported: the quota, the link's cap, the disk. Call with
+// d.mu held.
+func (d *Drive) spaceLeft(ctx context.Context, userID, linkID string) ([]spaceLimit, error) {
+	var out []spaceLimit
+	var quota *int64
+	if err := d.db.QueryRowContext(ctx, `SELECT quota_bytes FROM users WHERE id = ?`, userID).Scan(&quota); err != nil {
+		return nil, err
+	}
+	if quota != nil {
+		used, err := d.Usage(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		pending, _, err := d.onTheirWay(ctx, "", func(h *Hold) bool { return h.userID == userID && !h.scratch }, `user_id = ?`, userID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, spaceLimit{*quota - used - pending, ErrQuotaExceeded})
+	}
+	if left, ok, err := d.linkLeft(ctx, linkID); err != nil {
+		return nil, err
+	} else if ok {
+		out = append(out, spaceLimit{left, ErrLinkFull})
+	}
+	if free, _, ok := d.statfs(d.uploadsDir); ok {
+		_, coming, err := d.onTheirWay(ctx, "", anybodys, `1 = 1`)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, spaceLimit{free - coming - DiskReserve, ErrDiskFull})
+	}
+	return out, nil
+}
+
+// SpaceLeft returns how many more bytes the user can store now, and the
+// error that explains why once more than that arrives: for uploads whose
+// size is not known in advance (WebDAV PUT without Content-Length).
+// ok is false if no limit applies.
+func (d *Drive) SpaceLeft(ctx context.Context, userID string) (left int64, full error, ok bool, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	limits, err := d.spaceLeft(ctx, userID, "")
+	if err != nil || len(limits) == 0 {
+		return 0, nil, false, err
+	}
+	best := limits[0]
+	for _, l := range limits[1:] {
+		if l.left < best.left {
+			best = l
+		}
+	}
+	return max(best.left, 0), best.err, true, nil
+}

@@ -1,0 +1,36 @@
+# Sharing
+
+Right-click a file or folder and choose **Share link…**. The window has both: links for anyone, and people with an
+account on your server.
+
+<Shot name="share" alt="Sharing a folder: a link, or a person on this server" />
+
+## With a link
+
+Anyone who has the link can open it, without an account. You can limit it:
+
+- **View and download**, or **Upload only**: a drop box where people can add files and see nothing.
+- an **end date**,
+- a **password**, which you send another way than the link,
+- a **limit on downloads**, or for a drop box on how much may be uploaded.
+
+Change these later and the address stays the same. Turn the link off and it stops working at once. **Shared links**
+in the menu shows all of yours.
+
+The people you send a link to must be able to reach your server. If it is only on your home network or in Tailscale,
+they cannot: see [Reaching it from outside](/start/outside).
+
+## With people on your server
+
+Type a name and press **Share**. A file they can look at and download. In a folder you also choose whether they may
+**add**, **edit** or **delete**. They find it under **Shared with me**. What they delete goes to your trash, not theirs,
+so you can bring it back.
+
+## Albums
+
+To share photos without sharing a folder, share an [album](/use/photos#albums).
+
+## Files in the vault
+
+A link to a file in the [vault](/use/vault) carries the key in the part of the address after the `#`, which browsers
+do not send to the server. Whoever has the whole link can open the file.

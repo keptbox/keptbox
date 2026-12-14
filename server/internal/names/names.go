@@ -1,0 +1,89 @@
+// Package names implements the file name rules in docs/adr/0003-file-names.md.
+package names
+
+import (
+	"errors"
+	"fmt"
+	"path"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
+)
+
+const MaxBytes = 255
+
+var ErrInvalid = errors.New("invalid name")
+
+var reserved = map[string]bool{
+	"CON": true, "PRN": true, "AUX": true, "NUL": true,
+	"COM1": true, "COM2": true, "COM3": true, "COM4": true, "COM5": true, "COM6": true, "COM7": true, "COM8": true, "COM9": true,
+	"LPT1": true, "LPT2": true, "LPT3": true, "LPT4": true, "LPT5": true, "LPT6": true, "LPT7": true, "LPT8": true, "LPT9": true,
+}
+
+// Clean normalises name to NFC and checks it can exist on every platform
+// KeptBox syncs to. The error explains what is wrong in plain words.
+func Clean(name string) (string, error) {
+	if !utf8.ValidString(name) {
+		return "", fmt.Errorf("%w: not valid UTF-8", ErrInvalid)
+	}
+	name = norm.NFC.String(name)
+	switch {
+	case name == "":
+		return "", fmt.Errorf("%w: name is empty", ErrInvalid)
+	case name == "." || name == "..":
+		return "", fmt.Errorf("%w: %q is not allowed", ErrInvalid, name)
+	case len(name) > MaxBytes:
+		return "", fmt.Errorf("%w: name is longer than %d bytes", ErrInvalid, MaxBytes)
+	case strings.HasSuffix(name, " ") || strings.HasSuffix(name, "."):
+		return "", fmt.Errorf("%w: name cannot end with a space or a dot", ErrInvalid)
+	case strings.HasPrefix(name, " "):
+		return "", fmt.Errorf("%w: name cannot start with a space", ErrInvalid)
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f || unicode.Is(unicode.Cc, r) {
+			return "", fmt.Errorf("%w: name contains a control character", ErrInvalid)
+		}
+		// Marks that turn the direction of what follows, or hide in a name: "invoice‮fdp.exe" shows as
+		// "invoiceexe.pdf" (review L3). Joiners stay: scripts and emoji need them.
+		if (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) || r == 0x200b || r == 0xfeff {
+			return "", fmt.Errorf("%w: name contains an invisible mark that changes how it reads", ErrInvalid)
+		}
+		if strings.ContainsRune(`<>:"/\|?*`, r) {
+			return "", fmt.Errorf("%w: name cannot contain %q", ErrInvalid, r)
+		}
+	}
+	// On an attached disk this is KeptBox's own folder: its trash and the uploads on their way. No one else
+	// gets to make, rename or fill it.
+	if strings.EqualFold(name, ".keptbox") {
+		return "", fmt.Errorf("%w: %q is KeptBox's own", ErrInvalid, name)
+	}
+	// Windows reserves these names with any extension: "con.txt", "con.tar.gz".
+	base, _, _ := strings.Cut(name, ".")
+	if reserved[strings.ToUpper(strings.TrimRight(base, " "))] {
+		return "", fmt.Errorf("%w: %q is reserved on Windows", ErrInvalid, name)
+	}
+	return name, nil
+}
+
+// Key is the comparison key for uniqueness within a folder: names that
+// differ only in case (in any script) or normalisation share a key.
+func Key(name string) string {
+	// A Caser is stateful and must not be shared between goroutines.
+	return norm.NFC.String(cases.Fold().String(norm.NFC.String(name)))
+}
+
+// Numbered returns name with " (n)" before the extension: "a.txt" -> "a (2).txt".
+// Folders and dotfiles keep the whole name as the base.
+func Numbered(name string, n int, isDir bool) string {
+	ext := ""
+	if !isDir {
+		ext = path.Ext(name)
+		if ext == name { // ".bashrc"
+			ext = ""
+		}
+	}
+	return fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(name, ext), n, ext)
+}

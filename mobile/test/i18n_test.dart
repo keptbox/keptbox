@@ -1,0 +1,50 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:keptbox/i18n.dart';
+
+// The catalogues people translate (ADR 0051). A text a language does not have is shown in English.
+Map<String, dynamic> read(String path) => jsonDecode(File(path).readAsStringSync());
+List<String> variables(String s) => [for (final m in RegExp(r'\{\w+\}').allMatches(s)) m[0]!]..sort();
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const languages = ['tr', 'es', 'de', 'fr', 'pt', 'zh', 'ja', 'ru', 'ar'];
+
+  test('every language goes with the list of texts, and the copies of the web app are up to date', () {
+    final own = read('i18n/en.json');
+    final web = read('../web/src/lib/i18n/en.json');
+    expect(own.length, greaterThan(300));
+    expect(own.keys.where(web.containsKey), isEmpty); // in one place only
+    for (final l in languages) {
+      final texts = read('i18n/$l.json');
+      expect(texts.keys.where((k) => !own.containsKey(k)), isEmpty, reason: l);
+      expect(texts.entries.where((e) => (e.value as String).trim().isEmpty), isEmpty, reason: l);
+      expect(texts.entries.where((e) => variables(e.key).join() != variables(e.value).join()), isEmpty, reason: l);
+      expect(read('assets/i18n/$l.json'), read('../web/src/lib/i18n/$l.json'), reason: '$l: run tools/i18n/texts.py');
+    }
+  });
+
+  test('every text the app shows is in a list', () {
+    final known = {...read('i18n/en.json').keys, ...read('../web/src/lib/i18n/en.json').keys};
+    final missing = <String>{};
+    for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart'))) {
+      for (final m in RegExp(r"\bt\('((?:[^'\\\n$]|\\.)*)'[,)]").allMatches(f.readAsStringSync())) {
+        final text = m[1]!.replaceAllMapped(RegExp(r'\\(.)'), (e) => e[1] == 'n' ? '\n' : e[1]!);
+        if (!known.contains(text)) missing.add(text);
+      }
+    }
+    expect(missing, isEmpty, reason: 'run tools/i18n/texts.py');
+  });
+
+  test('both lists are loaded, and what is missing is English', () async {
+    addTearDown(() => I18n.use({}));
+    await I18n.load('tr');
+    expect(t('Trash'), read('../web/src/lib/i18n/tr.json')['Trash']);
+    expect(t('Keep offline'), 'Çevrimdışı tut');
+    I18n.use({'Trash': ''});
+    expect(t('Trash'), 'Trash');
+    expect(t('{n} of them', {'n': 3}), '3 of them');
+  });
+}

@@ -1,0 +1,5 @@
+# VitePress 1.6 asks for Vite 5, whose last version has known flaws in its development server.
+overrides:
+  vite: 6.4.6
+allowBuilds:
+  esbuild: true

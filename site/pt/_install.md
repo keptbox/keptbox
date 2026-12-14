@@ -1,0 +1,613 @@
+# Instalando o KeptBox
+
+O KeptBox é um único programa, sem outros serviços para rodar. Um Raspberry Pi 4 ou um VPS de 1 GB
+já é suficiente. Seus arquivos ficam guardados como arquivos comuns na pasta de dados.
+
+- [1. Como iniciar](#1-start-it): Docker ou o binário com systemd
+- [2. Primeiros passos](#2-first-steps)
+- [3. Acessando de fora](#3-reaching-it-from-outside): Tailscale, Cloudflare Tunnel, Caddy, nginx
+- [4. Conectando gerenciadores de arquivos e rclone (WebDAV)](#4-connecting-file-managers-and-rclone-webdav)
+- [5. Backups](#5-backups)
+- [6. Atualização e reversão](#6-updating-and-rolling-back)
+- [7. Configurações](#7-settings)
+- [8. Solução de problemas](#8-troubleshooting)
+
+## 1. Como iniciar {#_1-start-it}
+
+### Com Docker (recomendado) {#with-docker-recommended}
+
+<!-- #region docker -->
+
+```sh
+mkdir keptbox && cd keptbox
+curl -O https://raw.githubusercontent.com/keptbox/keptbox/main/deploy/compose.yml
+docker compose up -d        # ou: podman compose up -d
+```
+
+Abra `http://<this machine>:8080`. Os arquivos ficam em `./data/files/<username>/`.
+
+O servidor roda como o dono da pasta `./data`, nunca como root. Quando a pasta é nova (criada pelo
+Docker como root), ela passa para o uid 1000 na primeira inicialização (`KEPT_UID` e `KEPT_GID`
+permitem escolher outro). Se `./data` pertencer ao root e já tiver arquivos, o servidor recusa iniciar:
+passe a pasta para o usuário certo com `sudo chown -R`.
+
+Com Podman rootless (Fedora e similares), adicione duas coisas ao serviço `kept`: `:Z` no final do
+volume (`- ./data:/data:Z`), senão o SELinux bloqueia o acesso do contêiner a `./data`; e
+`userns_mode: keep-id`, para que o servidor rode como você e os arquivos em `./data` continuem sendo
+seus, em vez de pertencerem a um número que só o Podman conhece. `podman-compose up -d` lê o mesmo arquivo.
+
+O compose.yml também monta `/mnt` e `/media` da máquina, onde o Linux coloca outros discos: quando há
+mais de um disco, a primeira página da configuração pergunta em qual deles guardar seus arquivos, e eles
+vão para uma pasta `keptbox` lá dentro (`./data` guarda um pequeno arquivo que aponta para esse local).
+O KeptBox precisa ter permissão de escrita lá: passe a pasta do disco para o usuário com que o KeptBox
+roda (uid 1000, a menos que `KEPT_UID` indique outro). Com SELinux (Fedora), o contêiner só enxerga esses
+discos com `security_opt: [label=disable]` no serviço `kept`; nunca coloque `:Z` em `/mnt`, pois isso
+reclassificaria o disco inteiro. Remova essas duas linhas se quiser manter tudo em `./data`.
+
+<!-- #endregion docker -->
+
+### Sem Docker (systemd) {#without-docker-systemd}
+
+<!-- #region systemd -->
+
+Estes comandos baixam a [versão mais recente](https://github.com/keptbox/keptbox/releases/latest) para a sua máquina (um PC ou
+Raspberry Pi com sistema 64 bits), verificam o arquivo e o salvam como `kept`:
+
+```sh
+VERSION=$(curl -fsSLo /dev/null -w '%{url_effective}' https://github.com/keptbox/keptbox/releases/latest | sed 's|.*/v||')
+FILE=kept-$VERSION-linux-$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+curl -fLO "https://github.com/keptbox/keptbox/releases/download/v$VERSION/$FILE"
+curl -fLO "https://github.com/keptbox/keptbox/releases/download/v$VERSION/SHA256SUMS"
+grep " $FILE\$" SHA256SUMS | sha256sum -c && mv "$FILE" kept && chmod +x kept
+```
+
+Depois, configure-o como um serviço, com um usuário próprio:
+
+```sh
+curl -fO https://raw.githubusercontent.com/keptbox/keptbox/main/deploy/systemd/keptbox.service
+sudo useradd --system --home /srv/kept --create-home kept
+sudo install -m 755 kept /usr/local/bin/kept
+sudo cp keptbox.service /etc/systemd/system/
+sudo systemctl enable --now keptbox
+```
+
+> [!IMPORTANT]
+> A unidade escuta em `127.0.0.1:8080`, para uso atrás do Tailscale ou de um proxy reverso. Para acessar o KeptBox de outras
+> máquinas da sua rede, mude `KEPT_LISTEN` para `:8080`: rode `sudo systemctl edit keptbox`, adicione as duas linhas
+> abaixo e reinicie o serviço.
+
+```ini
+[Service]
+Environment=KEPT_LISTEN=:8080
+```
+
+O serviço roda isolado: ele só pode gravar em `/srv/kept`. Para usar outros discos, veja
+[Discos e o serviço systemd](#disks-and-the-systemd-service).
+
+<!-- #endregion systemd -->
+
+### Qual disco usar {#which-disk}
+
+<!-- #region which-disk -->
+
+O KeptBox guarda tudo em uma única pasta: seus arquivos, as versões antigas e o banco de dados. Por padrão,
+essa pasta é `./data`, no disco de onde o programa roda. Se esse disco for pequeno ou for um cartão de memória
+e houver um disco maior conectado, coloque os dados no disco maior. Isso também evita o desgaste do cartão.
+
+Para mover um servidor existente para a pasta `/mnt/hdd/keptbox`, pare o serviço e rode, com Docker:
+
+```sh
+docker compose stop
+docker compose run --rm kept move /mnt/hdd/keptbox
+docker compose up -d
+```
+
+Ou com o serviço systemd (a pasta acima precisa pertencer ao usuário `kept`, e o serviço precisa ter
+[permissão de escrita nela](#disks-and-the-systemd-service)):
+
+```sh
+sudo systemctl stop keptbox
+sudo -u kept kept move --data-dir /srv/kept /mnt/hdd/keptbox
+sudo systemctl start keptbox
+```
+
+O comando verifica o espaço disponível, copia tudo, compara cada byte e só então faz a troca.
+Seu comando de inicialização continua igual: `./data` passa a guardar um pequeno arquivo que aponta para o novo local.
+A cópia antiga fica lá até você removê-la com `kept move --remove-old`. Em um servidor novo com vários
+discos, a primeira página do aplicativo web pergunta onde guardar os dados, a menos que você já tenha indicado a pasta
+com `--data-dir` ou `KEPT_DATA_DIR`. `KEPT_ASK_DISK=true` faz essa pergunta mesmo assim, partindo da pasta indicada:
+a imagem Docker já define essa opção, partindo de `/data` e oferecendo para escolha os discos que o compose.yml monta.
+
+| Sistema de arquivos | Usar? | O que saber |
+| --- | --- | --- |
+| ext4, xfs, btrfs, ZFS | Sim, a melhor escolha | Donos, permissões e journal |
+| NTFS | Sim | Bom para um disco compartilhado com o Windows. Não tem donos, então quem puder entrar na máquina consegue ler os arquivos. Testado com ambos os drivers do Linux, `ntfs3` e `ntfs-3g` |
+| exFAT | Só se for necessário | Sem donos e sem journal: uma queda de energia ou desconectar o disco pode danificá-lo |
+| FAT32 | Não | Não suporta arquivos maiores que 4 GB |
+| NFS, SMB e outras unidades de rede | Não | O banco de dados não pode confiar nos bloqueios de rede e pode se corromper |
+
+O próprio KeptBox testa o disco ao abrir o banco de dados. Se o disco não suportar o modo rápido, um
+modo mais lento é usado, e isso aparece no log.
+
+**Monte o disco na inicialização.** Adicione-o ao `/etc/fstab` com `nofail`, usando `UUID=`, para que ele mantenha
+o mesmo caminho. Se o disco não estiver presente, o KeptBox não inicia e informa o motivo. Ele não cria um servidor vazio
+no lugar. Com o serviço systemd, ele continua tentando e inicia assim que o disco aparecer. Se o disco
+voltar em outro caminho, rode `kept move --found /new/path/keptbox`.
+
+**Se o disco desconectar enquanto o servidor roda**, nada se perde. Os aplicativos e a página web avisam que
+o disco não está disponível, nada é gravado no disco do sistema e tudo volta ao normal quando
+o disco retornar.
+
+**Vários discos como um só.** O KeptBox usa uma única pasta, então deixe o Linux juntar os discos: LVM, btrfs ou ZFS.
+Com espelhamento, um disco pode falhar sem perda de dados, ao custo de metade do espaço. Juntos sem
+espelhamento, perder um disco pode fazer perder tudo. Espelhamento não é backup. O `mergerfs` não é recomendado
+para a pasta de dados.
+
+<!-- #endregion which-disk -->
+
+## 2. Primeiros passos {#_2-first-steps}
+
+<!-- #region first-steps -->
+
+1. Abra o endereço. Na primeira visita, o sistema pede para **criar a conta de administrador** e depois escolher como encontrar rostos nas fotos (a opção adequada para a memória do servidor já vem selecionada).
+2. Adicione quem deve ter acesso em *Configurações → Conta → Administração → Adicionar pessoa*,
+   com limite de armazenamento se quiser. Ninguém consegue criar conta por conta própria.
+3. Opcional: adicione uma **chave de acesso** (*Configurações → Conta → Chaves de acesso*) para entrar com sua digital ou
+   celular. Isso exige HTTPS com um nome de domínio: veja [Acessando de fora](#3-reaching-it-from-outside).
+
+Arquivos copiados para `data/files/<username>/` por outros meios (gerenciador de arquivos, rsync, SMB)
+aparecem em poucos segundos. Alterações feitas por SMB/NFS a partir de outras máquinas são detectadas pela
+varredura periódica (a cada 15 minutos por padrão).
+
+<!-- #endregion first-steps -->
+
+## 3. Acessando de fora {#_3-reaching-it-from-outside}
+
+<!-- #region outside -->
+
+Na sua rede de casa, `http://192.168.x.x:8080` funciona para tudo, exceto:
+
+- **chaves de acesso**: os navegadores só permitem com um nome de domínio sobre HTTPS (ou `localhost`);
+- **WebDAV no Explorador de Arquivos do Windows**: o Windows só envia senhas sobre HTTPS.
+
+Escolha uma destas opções para acessar de fora de casa e ter HTTPS:
+
+> [!NOTE]
+> Depois que um navegador acessa o KeptBox por HTTPS, o KeptBox informa a ele (via HSTS, por um ano)
+> para nunca mais usar `http://` simples nesse endereço. Voltar esse mesmo nome de host para
+> HTTP simples depois não vai funcionar nesses navegadores; use outro nome (ou o endereço IP)
+> para HTTP simples. Outros nomes do seu domínio não são afetados.
+
+> [!WARNING]
+> Todas as opções abaixo definem `KEPT_TRUST_PROXY=true`: com isso, o KeptBox confia no que o proxy diz
+> sobre de onde vem uma requisição. Não deixe nada além do proxy alcançá-lo: `ports: ["127.0.0.1:8080:8080"]`
+> no `compose.yml`, ou `KEPT_LISTEN=127.0.0.1:8080` sem Docker. Se ficar aberto, qualquer pessoa na mesma rede
+> poderia preencher esse cabeçalho por conta própria e burlar a espera após senhas incorretas.
+> Se o seu celular também usa o endereço de casa diretamente, a porta precisa ficar aberta na sua rede:
+> nesse caso, tudo depende de quem está nessa rede.
+
+### Tailscale (mais simples, privado) {#tailscale-simplest-private}
+
+Apenas seus próprios dispositivos conseguem acessar, e nenhuma porta precisa ser aberta. No painel de administração do Tailscale,
+ative MagicDNS e os certificados HTTPS; depois, no servidor, rode:
+
+```sh
+tailscale serve --bg 8080
+```
+
+O KeptBox agora está em `https://<machine>.<tailnet>.ts.net` nos seus dispositivos, na porta HTTPS
+normal: sem `:8080` no endereço e sem usar o IP do Tailscale. (Com porta, você acessa o HTTP simples
+do KeptBox e os navegadores mostram `ERR_SSL_PROTOCOL_ERROR`.) `tailscale serve status` mostra o que
+está sendo servido. Defina:
+
+```sh
+KEPT_TRUST_PROXY=true
+KEPT_PUBLIC_URL=https://<machine>.<tailnet>.ts.net
+```
+
+### Cloudflare Tunnel (público, sem abrir portas) {#cloudflare-tunnel-public-no-open-ports}
+
+Crie um túnel para `http://localhost:8080` com `cloudflared` e dê um nome de host a ele. Defina
+`KEPT_TRUST_PROXY=true` e `KEPT_PUBLIC_URL=https://your.hostname`.
+
+> [!NOTE]
+> No plano gratuito da Cloudflare, uma única requisição pode ter no máximo 100 MB. Envios pelo aplicativo
+> web não são afetados, pois são mandados em partes de 32 MB. Já um envio único por WebDAV maior que
+> 100 MB falha pelo túnel. Use o aplicativo web ou o Tailscale nesses casos.
+
+### Seu próprio domínio com Caddy {#your-own-domain-with-caddy}
+
+O Caddy obtém e renova o certificado sozinho. Aponte o DNS do seu domínio para o servidor e abra as
+portas 80 e 443. Depois, use [`deploy/caddy/Caddyfile`](../deploy/caddy/Caddyfile):
+
+```
+kept.example.com {
+	reverse_proxy 127.0.0.1:8080
+}
+```
+
+Defina `KEPT_TRUST_PROXY=true` e `KEPT_PUBLIC_URL=https://kept.example.com`.
+
+### Seu próprio domínio com nginx {#your-own-domain-with-nginx}
+
+Use [`deploy/nginx/keptbox.conf`](../deploy/nginx/keptbox.conf). Os padrões do nginx não
+servem bem para um servidor de arquivos, e estas linhas desse arquivo são essenciais:
+
+| Configuração | Motivo |
+|---|---|
+| `client_max_body_size 0` | O padrão (1 MB) recusa quase todo envio |
+| `proxy_request_buffering off` | Os envios passam direto em fluxo, sem serem gravados antes no proxy |
+| `proxy_buffering off` | Atualizações em tempo real e downloads fluem sem retenção |
+| `proxy_read_timeout 1h` | Envios longos e conexões ociosas de atualizações em tempo real |
+| `proxy_set_header Host $host` | Chaves de acesso e links precisam do nome de host real |
+| `proxy_set_header X-Forwarded-Proto $scheme` | Cookies seguros e chaves de acesso precisam saber que é HTTPS |
+
+Defina `KEPT_TRUST_PROXY=true` e `KEPT_PUBLIC_URL=https://kept.example.com`.
+
+As duas configurações foram testadas na frente de um servidor em execução: envios de 200 MB (web e
+WebDAV), atualizações em tempo real, cookies seguros, chaves de acesso e endereços corretos de clientes com um
+`X-Forwarded-For` forjado.
+
+<!-- #endregion outside -->
+
+## 4. Conectando gerenciadores de arquivos e rclone (WebDAV) {#_4-connecting-file-managers-and-rclone-webdav}
+
+<!-- #region webdav -->
+
+Em *Configurações → Arquivos → Senhas de aplicativo (WebDAV)*, crie uma senha para cada dispositivo. Você recebe o
+endereço do servidor (`https://…/dav/`), seu nome de usuário e a senha. A senha da sua conta
+não funciona no WebDAV.
+
+- **Windows:** Explorador de Arquivos → Este Computador → Mapear unidade de rede → "Conectar a um site…".
+  Somente HTTPS.
+- **macOS:** Finder → Ir → Conectar ao Servidor (⌘K).
+- **Linux:** Dolphin: `webdavs://host/dav/`; Nautilus, *Outros locais*: `davs://host/dav/`.
+- **rclone:** `rclone config` → WebDAV → fornecedor **`owncloud`**. Com esse fornecedor, as datas dos arquivos
+  são mantidas e as alterações são detectadas com segurança. Com "other", o rclone compara apenas os tamanhos.
+
+Excluir arquivos pelo WebDAV os move para a lixeira, para que qualquer engano de um cliente possa ser desfeito.
+
+<!-- #endregion webdav -->
+
+## 5. Backups {#_5-backups}
+
+<!-- #region backups -->
+
+Faça backup de toda a pasta de dados. Ela guarda seus arquivos (`files/`) e o estado do KeptBox
+(`.kept/`: banco de dados, versões antigas e lixeira).
+
+1. Crie uma cópia consistente do banco de dados, de forma segura com o KeptBox em execução:
+   ```sh
+   docker compose exec kept kept backup          # Docker
+   sudo -u kept kept backup --data-dir /srv/kept # systemd
+   ```
+   O comando mostra o caminho da cópia (dentro de `.kept/backups/`).
+2. Depois, copie a pasta de dados com qualquer ferramenta de backup, como o restic:
+   ```sh
+   restic -r /mnt/backup/kept backup ./data
+   ```
+
+Os arquivos são arquivos comuns, então também podem ser restaurados separadamente com qualquer ferramenta. Para restaurar
+tudo: pare o KeptBox, recoloque a pasta de dados no lugar e substitua `.kept/db.sqlite`
+pela cópia do passo 1. No PostgreSQL, a cópia é um arquivo `.keptdump.gz`: importe-o em um banco
+vazio com `kept database copy --from <copy> --to postgres://…`.
+
+<!-- #endregion backups -->
+
+### Backups pelo aplicativo web {#backups-from-the-web-app}
+
+<!-- #region backups-web -->
+
+Um administrador adiciona os locais em *Administração → Locais de backup*: outro disco neste servidor ou
+qualquer um dos cerca de 70 serviços de nuvem do [rclone](https://rclone.org). Depois, cada pessoa ativa o próprio
+backup em *Configurações → Arquivos → Backup* e escolhe o local. Os backups rodam toda noite no horário definido pelo
+administrador (03:00 por padrão, no horário do servidor) e enviam apenas o que é novo ou
+foi alterado. A janela de Backup mostra quanto espaço cada local tem e o andamento da execução.
+
+**Em um disco**, o backup fica em arquivos comuns que abrem sem o KeptBox; arquivos excluídos e alterados são mantidos por
+30 dias. Criptografar é opcional. **Na nuvem**, ele é sempre criptografado, com uma frase secreta que só você conhece.
+
+**Outras nuvens.** Rode `rclone config` uma vez no servidor, com o mesmo usuário que roda o KeptBox. O serviço passa a
+aparecer em Administração → Locais de backup → Outra nuvem. O rclone fala diretamente com o serviço, então
+nada precisa ser montado como disco.
+
+**Recuperando arquivos.** Na janela de Backup, escolha Restaurar e uma data. Os arquivos voltam como uma nova pasta
+em Meus arquivos, sem alterar nada do que está lá agora. Em um servidor novo ou após reinstalar: adicione o mesmo
+local, abra a janela de Backup, escolha Restaurar um backup anterior e digite a frase secreta. Um
+backup na nuvem só pode ser aberto com a frase secreta: guarde-a em outro lugar, fora deste servidor.
+
+Um backup dos seus arquivos não inclui contas, compartilhamentos, lixeira nem versões antigas. Para isso, guarde também uma cópia do
+banco de dados (`kept backup`).
+
+<!-- #endregion backups-web -->
+
+## 6. Atualização e reversão {#_6-updating-and-rolling-back}
+
+<!-- #region updating -->
+
+O KeptBox consulta o GitHub uma vez por dia para saber se saiu uma versão mais nova, a menos que você desative isso na
+configuração inicial ou na página Administração (ou inicie com `KEPT_UPDATE_URL=off`). Nenhum dado do
+seu servidor é enviado: o GitHub só vê que algum servidor consultou, e de qual endereço. Um
+administrador vê a nova versão em uma linha discreta ao lado da versão no rodapé da barra lateral e
+em *Administração → Atualizações*. Apenas uma correção de falha de segurança aparece como uma faixa no topo de todas as
+páginas. Só versões assinadas com a chave embutida no KeptBox são aceitas.
+
+Com Docker, a imagem é atualizada na pasta onde está o `compose.yml`:
+
+```sh
+docker compose pull && docker compose up -d
+```
+
+Sem Docker, quando o usuário que roda o KeptBox tem permissão para substituir o programa, **Atualizar agora** na
+página Administração instala a atualização após pedir sua senha e reinicia o KeptBox automaticamente. Com a unidade systemd
+acima isso não é permitido de propósito: o programa pertence ao root e o serviço só pode gravar seus dados.
+Nesse caso, a página mostra os comandos:
+
+```sh
+sudo kept update --check    # apenas informa se há uma versão mais nova
+sudo kept update
+sudo systemctl restart keptbox
+```
+
+Uma atualização pode pular qualquer número de versões. Antes de alterar o banco de dados, o KeptBox salva uma
+cópia em `.kept/backups/db-v<old version>-<time>.sqlite`. Um banco gravado por uma versão mais nova
+nunca é aberto por uma versão mais antiga: em vez disso, o servidor recusa iniciar.
+
+Para reverter com Docker: pare o KeptBox, copie esse backup por cima de `.kept/db.sqlite` e inicie a
+imagem anterior.
+
+`kept update` instala apenas uma versão mais nova. O novo binário é testado antes de substituir o antigo,
+e o antigo permanece ao lado dele. O comando não reinicia o servidor para você. `--from` indica
+outro manifesto, inclusive um arquivo local, para um servidor sem internet.
+
+Para voltar atrás sem Docker, pare o servidor primeiro:
+
+```sh
+sudo systemctl stop keptbox
+sudo kept update --rollback --data-dir /srv/kept
+sudo chown -R kept:kept /srv/kept/.kept    # o que o root restaurou volta a pertencer ao serviço
+sudo systemctl start keptbox
+```
+
+Se a nova versão tiver atualizado o banco de dados, o comando para e explica. Adicione `--restore-database` para
+colocar de volta a cópia feita antes da atualização: contas, compartilhamentos e configurações alterados desde então também
+voltam. Arquivos adicionados depois continuam no disco e a próxima varredura os encontra. O banco atual fica
+guardado ao lado como `.before-rollback-<time>`.
+
+Dois servidores não podem rodar na mesma pasta de dados: o segundo recusa iniciar.
+
+<!-- #endregion updating -->
+
+## 7. Configurações {#_7-settings}
+
+<!-- #region settings -->
+
+Todas as configurações têm padrões funcionais. Defina-as como variáveis de ambiente (ou veja `kept serve -h`
+para os parâmetros de linha de comando).
+
+| Variável | Padrão | Significado |
+|---|---|---|
+| `KEPT_DATA_DIR` | `./data` (`/data` no Docker) | Onde ficam os arquivos e o estado |
+| `KEPT_LISTEN` | `:8080` | Endereço e porta |
+| `KEPT_TRUST_PROXY` | `false` | Confiar nos cabeçalhos `X-Forwarded-*` de um proxy reverso |
+| `KEPT_PUBLIC_URL` | — | Endereço externo, ex.: `https://kept.example.com`: tratado como HTTPS para cookies e chaves de acesso |
+| `KEPT_SCAN_INTERVAL` | `15m` | Varredura completa para alterações feitas fora do KeptBox (`0` = desativada) |
+| `KEPT_WATCH` | `true` | Detecta alterações locais na pasta de dados em poucos segundos |
+| `KEPT_PREVIEW_WORKERS` | até 4, conforme o número de CPUs; com menos de 4 GB de memória, metade das CPUs, de 2 a 4 | Miniaturas e listagens de arquivos compactados ao mesmo tempo |
+| `KEPT_VERSION_DAYS` | `90` | Por quanto tempo manter versões antigas de arquivos (as 3 mais novas de cada arquivo ficam sempre; `0` = para sempre) |
+| `KEPT_TRASH_DAYS` | `30` | Excluir itens na lixeira após esse prazo (`0` = nunca) |
+| `KEPT_DISKS` | — | Outras pastas no servidor, exibidas em somente leitura para uma conta, ex.: `alice:Photos=/mnt/hdd/Photos;bob:Backup=/mnt/usb` (veja [Outros discos](#other-disks)) |
+| `KEPT_DISK_ROOTS` | `/mnt:/media:/run/media:/srv:~` | Onde discos e pastas de backup podem ser escolhidos no aplicativo web |
+| `KEPT_BACKUP_TARGETS` | — | Para onde os usuários podem enviar backups criptografados, ex.: `disk=/mnt/usb/backup;cloud=rclone:mycloud:KeptBox` (veja [Backup](#backup)) |
+| `KEPT_UPDATE_URL` | o manifesto de versões no GitHub | Onde a versão mais nova é consultada uma vez por dia. `off`: nunca. Administradores também podem desativar no aplicativo web |
+| `KEPT_DROPBOX_APP_KEY` | — | Chave de um aplicativo do Dropbox, para importar arquivos do Dropbox (Configurações, Importar arquivos). Só a chave: o login usa PKCE e a pessoa cola o código mostrado pelo Dropbox, então não é preciso configurar segredo nem endereço de redirecionamento (ADR 0037). Registre um aplicativo com escopo `files.content.read` e `files.metadata.read` |
+| `KEPT_FACES` | ativado quando há Python e OpenCV | `off` desativa a detecção de rostos em fotos |
+| `KEPT_DATABASE` | — | Vazio: SQLite na pasta de dados. Ou `postgres://user:password@host/name` (veja [PostgreSQL em vez de SQLite](#postgresql-instead-of-sqlite)) |
+| `KEPT_HELPERS` | ativado (Linux, x86-64) | `off`: não baixa ffmpeg, Python nem OpenCV por conta própria (veja [Rostos e miniaturas de vídeos e PDFs](#faces-and-pictures-of-videos-and-pdfs)) |
+| `KEPT_FACES_PYTHON` | o baixado automaticamente; senão `python3` | O Python usado para detectar rostos |
+| `KEPT_FRAMES` | ativado quando há ffmpeg/pdftoppm | `off` desativa miniaturas de vídeos e PDFs |
+| `KEPT_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `KEPT_LOG_FORMAT` | `text` | `text` ou `json` |
+
+<!-- #endregion settings -->
+
+### PostgreSQL em vez de SQLite {#postgresql-instead-of-sqlite}
+
+<!-- #region postgres -->
+
+O SQLite, que vem por padrão, não precisa de nada e dá conta tranquilamente de uma família ou de um pequeno escritório. O PostgreSQL é indicado para
+muitas pessoas usando ao mesmo tempo, ou quando ele já está rodando no servidor.
+
+**O KeptBox configura.** Onde o PostgreSQL estiver instalado, escolha PostgreSQL na configuração inicial (ou na página de administração
+depois) e deixe "O KeptBox configura" selecionado: não precisa digitar nada. O KeptBox cria o banco em
+`.kept/postgres` dentro da pasta de dados, inicia e para junto com ele e acessa o banco
+apenas por um socket em uma pasta que nenhum outro usuário consegue abrir; nada escuta na rede. Ele é copiado
+todo dia junto com os outros backups de banco de dados em `.kept/backups/`. A imagem Docker já vem com o PostgreSQL 17; em
+outra máquina, instale pelo pacote do sistema (`sudo apt install postgresql` no Debian e
+Ubuntu, `sudo dnf install postgresql-server` no Fedora) e clique em "Procurar novamente". O KeptBox não roda
+como root, e o PostgreSQL também não: rode o KeptBox com um usuário próprio (a unidade systemd e a imagem Docker
+já fazem isso). As mensagens dele vão para `.kept/postgres.log`.
+
+O banco permanece na versão principal do PostgreSQL em que foi criado: sistemas que trazem uma versão mais nova
+mantêm a antiga ao lado (Debian e Ubuntu fazem isso), ou o KeptBox avisa na inicialização de qual versão precisa.
+`KEPT_POSTGRES_BIN` indica a pasta dos programas do PostgreSQL se eles estiverem em um local incomum. Para copiar
+a pasta de dados para outra máquina, pare o servidor primeiro: uma pasta de banco copiada enquanto ele roda
+não serve como backup (as cópias diárias em `.kept/backups/` servem).
+
+**Um servidor que já está rodando.** Quando o PostgreSQL já existe e já tem rotina de backup, ou quando o banco precisa ficar
+em outra máquina, dê ao KeptBox um banco vazio só dele (a tela de configuração já preenche o servidor se houver um
+respondendo nesta máquina):
+
+```sh
+sudo -u postgres createuser -P kept && sudo -u postgres createdb -O kept kept
+```
+
+Depois, escolha-o no aplicativo web: a configuração inicial pergunta antes da primeira conta, explicando para que cada opção serve;
+o KeptBox testa o endereço e o guarda em `.kept/database` (legível apenas pelo próprio usuário). Ou informe o endereço
+na inicialização do servidor, o que tem prioridade e pula essa pergunta:
+
+```sh
+KEPT_DATABASE=postgres://kept:password@localhost/kept kept serve
+```
+
+Os arquivos continuam na pasta de dados; só contas, compartilhamentos e configurações vão para o PostgreSQL. A pasta de
+dados e o banco ficam vinculados na primeira inicialização: tentar usar o banco de outra pasta, ou um banco vazio
+onde antes havia um, interrompe a inicialização com uma mensagem (`--new-data` refaz o vínculo).
+
+Para migrar entre os dois depois: acesse a página de administração, em Banco de dados, usando sua senha. O servidor reinicia,
+copia tudo sem atender requisições, verifica cada tabela e só então passa a usar a cópia;
+o banco antigo não é alterado (o arquivo do SQLite vai para `.kept/backups/`). Se der erro, o banco
+em uso continua valendo e a página de administração explica o motivo. Se `KEPT_DATABASE` estiver definida, mude nela; ou, com o
+servidor parado (a origem não é alterada e todas as tabelas são verificadas):
+
+```sh
+kept database copy --to postgres://kept:password@localhost/kept   # SQLite para PostgreSQL
+KEPT_DATABASE=postgres://… kept database copy --to new.sqlite     # PostgreSQL para SQLite
+```
+
+Depois, inicie com (ou sem) `KEPT_DATABASE`; no caso do SQLite, coloque o novo arquivo em `.kept/db.sqlite`. O índice de busca
+dentro dos arquivos é recriado a partir dos arquivos na próxima inicialização. Backups antes de uma atualização, a cópia diária e
+`kept backup` geram arquivos `.keptdump.gz` no PostgreSQL, gravados pelo próprio KeptBox (sem precisar de `pg_dump`).
+
+<!-- #endregion postgres -->
+
+### Rostos e miniaturas de vídeos e PDFs {#faces-and-pictures-of-videos-and-pdfs}
+
+<!-- #region faces -->
+
+Não é preciso instalar nada. No Linux em x86-64, o KeptBox baixa o que precisa uma única vez, na primeira inicialização, dentro da
+pasta de dados (`.kept/helpers`, cerca de 185 MB para baixar): seu próprio Python com OpenCV e PDFium, além do ffmpeg.
+Cada arquivo é conferido com um SHA-256 gravado no KeptBox (ADR 0041). Enquanto isso — ou sem internet —
+todo o resto funciona normalmente, e ele tenta de novo a cada hora. A imagem Docker já traz tudo incluído.
+
+Em um Raspberry Pi (arm64) sem Docker, nada é baixado automaticamente: instale os pacotes do sistema e reinicie o KeptBox:
+`sudo apt install ffmpeg poppler-utils python3-opencv`.
+
+A configuração inicial pergunta como encontrar rostos, e a página de Administração traz a mesma escolha em Rostos nas fotos: *Desativado*, *Leve (SFace)*, livre para qualquer uso, usando cerca de 0,5 GB de memória enquanto novas fotos são lidas, ou *Mais preciso (ArcFace)*, melhor para diferenciar pessoas, com cerca de 1,2 GB e 174 MB extras para baixar, e pesos liberados apenas para uso não comercial. A opção adequada para a memória do servidor já vem selecionada: Desativado abaixo de 3 GB, Leve abaixo de 8 GB e ArcFace a partir de 8 GB. A memória é liberada 5 minutos após a última foto nova.
+
+`KEPT_HELPERS=off` desativa o download automático; nesse caso, são usadas as ferramentas do sistema (`ffmpeg`, `pdftoppm`, `python3` com
+OpenCV 4.8 ou superior para o detector mais preciso), e `KEPT_FACES_PYTHON` permite indicar outro Python.
+
+<!-- #endregion faces -->
+
+### Outros discos {#other-disks}
+
+<!-- #region disks -->
+
+O jeito mais fácil é pelo aplicativo web: *Administração → Discos → Anexar um disco*. Você escolhe uma
+pasta dentro de `/mnt`, `/media`, `/run/media` ou `/srv` (defina outras com `KEPT_DISK_ROOTS`, separadas por
+`:`), como ela aparece (uma pasta compartilhada com os arquivos do disco como estão, ou uma pasta para cada pessoa), quem pode acessá-la,
+se apenas lê ou também grava, e um limite para quem grava. Um disco assim mantém uma pasta `.keptbox`
+na raiz enquanto recebe gravações: os envios em andamento e sua própria lixeira. Os arquivos dele não entram no
+backup noturno. Veja [ADR 0044](adr/0044-disks-of-their-own.md). Os locais de backup são escolhidos do mesmo jeito.
+
+O disco principal também está na lista: a pasta pessoal (`~`) do usuário com que o KeptBox é executado, sem as pastas ocultas. Ali mesmo você pode criar uma pasta nova.
+
+O disco em que estão os dados do próprio KeptBox também pode ser anexado inteiro, com tudo o que já tem. A pasta que contém os dados fica de fora: não aparece, e nada pode ser criado, renomeado ou excluído no seu lugar. Um local de backup continua sem poder conter a pasta de dados, e nenhum disco pode ficar dentro dela.
+
+#### Um servidor WebDAV ou uma nuvem como disco {#a-webdav-server-or-a-cloud-as-a-disk}
+
+Um disco é uma pasta no servidor. Um servidor WebDAV, outro KeptBox ou uma das nuvens que o [rclone](https://rclone.org) conhece vira um quando o rclone o monta ali. Uma vez, com o remoto adicionado pelo `rclone config`, como o usuário com que o KeptBox roda:
+
+```sh
+sudo mkdir /mnt/remote && sudo chown "$USER" /mnt/remote
+rclone mount myremote: /mnt/remote --vfs-cache-mode writes --daemon
+```
+
+Depois anexe `/mnt/remote` em *Administração → Discos*. Enquanto a montagem não está ativa, a pasta fica vazia: o disco aparece como desconectado e nada nele conta como excluído. Mudanças feitas do outro lado aparecem na próxima varredura, não em segundos, e pastas grandes listam mais devagar do que num disco do servidor. Para montá-lo a cada início, rode o mesmo `rclone mount` sem `--daemon` a partir de um serviço systemd que inicie antes do KeptBox.
+
+#### Discos e o serviço systemd {#disks-and-the-systemd-service}
+
+O serviço só pode gravar em `/srv/kept`. Libere cada outro disco em que ele precisar gravar — seja para os dados, para um disco anexado ou
+para backups: rode `sudo systemctl edit keptbox`, adicione estas linhas com a pasta do seu disco e reinicie o serviço.
+
+```ini
+[Unit]
+RequiresMountsFor=/mnt/hdd
+
+[Service]
+ReadWritePaths=/mnt/hdd
+```
+
+#### Discos pelas configurações {#disks-from-the-settings}
+
+`KEPT_DISKS` mostra uma pasta que fica em outro lugar, como `/mnt/hdd/Photos`, como uma
+pasta principal de uma conta. Você pode navegar, ver prévias, baixar e compartilhar, e ela
+não conta na cota. **Um disco configurado assim é somente leitura:** o KeptBox nunca altera nada
+ali, então enviar, renomear, mover ou excluir é recusado. Alterações são detectadas pela
+varredura periódica (`KEPT_SCAN_INTERVAL`), não em segundos. A primeira varredura lê todos os arquivos
+para calcular seus hashes, o que pode levar horas em um disco grande; enquanto isso, o disco já pode ser usado.
+Se o disco não estiver montado, a pasta continua listada e os arquivos simplesmente não abrem
+até ele voltar. Veja [ADR 0014](adr/0014-attached-disks.md).
+
+<!-- #endregion disks -->
+
+### Backup {#backup}
+
+<!-- #region backup-targets -->
+
+`KEPT_BACKUP_TARGETS` oferece aos usuários um local para backups, em *Configurações → Arquivos → Backup*: uma pasta em
+outro disco ou uma nuvem via [rclone](https://rclone.org). Em um disco, o backup é uma cópia simples
+de arquivos comuns em `<target>/<username>/files/`, com arquivos excluídos e alterados
+mantidos por 30 dias em `.deleted/`; criptografar é opcional. Na nuvem, é sempre criptografado.
+
+Para uma nuvem, instale o rclone no servidor, rode `rclone config` uma vez para adicionar um remoto
+(aqui chamado `mycloud`) com o mesmo usuário que roda o KeptBox e depois defina
+`KEPT_BACKUP_TARGETS=cloud=rclone:mycloud:KeptBox`.
+
+Para restaurar um backup criptografado, mesmo em uma máquina nova, bastam o destino e a frase secreta:
+
+```sh
+kept restore --target /mnt/usb/backup --to /some/empty/folder
+kept restore --target rclone:mycloud:KeptBox --to /some/empty/folder
+```
+
+Lixeira, versões antigas e links compartilhados não entram no backup. Veja
+[ADR 0019](adr/0019-encrypted-backup.md).
+
+<!-- #endregion backup-targets -->
+
+### Perda do login em duas etapas {#lost-two-factor-sign-in}
+
+<!-- #region lost-2fa -->
+
+Para alguém que perdeu o celular e os códigos de recuperação: rode `kept reset-2fa <username>` no
+servidor (com `--data-dir`, ou dentro do contêiner).
+
+<!-- #endregion lost-2fa -->
+
+## 8. Solução de problemas {#_8-troubleshooting}
+
+<!-- #region troubleshooting -->
+
+**"o disco com os dados é somente leitura".** Em NTFS, o Windows pode ter deixado o disco marcado como em
+uso: desative a Inicialização Rápida, desligue o Windows por completo ou rode `chkdsk`. Em ext4 e outros, o Linux faz
+isso após erros de disco: verifique o disco com `fsck`.
+
+**"o banco de dados está danificado".** Isso geralmente acontece após uma queda de energia. Seus arquivos são arquivos comuns e
+não são afetados. A mensagem indica a cópia diária mais recente em `.kept/backups`: copie-a por cima de
+`.kept/db.sqlite` e remova os arquivos `-wal` e `-shm` ao lado dela. Sete cópias diárias são mantidas.
+
+**O disco está completamente cheio.** Você ainda consegue entrar: o KeptBox reserva 64 MB para isso e libera esse espaço
+quando o disco enche. Exclua arquivos e esvazie a lixeira, e a reserva volta a ser separada.
+
+- **"Chaves de acesso exigem abrir o servidor pelo nome de domínio com HTTPS"**: você está usando
+  um endereço IP ou HTTP simples. Use uma das opções em [Acessando de fora](#3-reaching-it-from-outside).
+- **Desconectado logo após entrar, atrás de um proxy**: o proxy informa HTTPS, mas o
+  navegador usa HTTP (ou o contrário). Verifique `KEPT_PUBLIC_URL` e se o proxy
+  envia `X-Forwarded-Proto`.
+- **O app Android mostra Offline depois que o servidor foi reinstalado**: agora é outro servidor, e o app não envia nada para um endereço de casa que não conhece. Saia em *Configurações* e entre novamente.
+- **Envios param em 1 MB atrás do nginx**: está faltando `client_max_body_size 0`.
+- **Atualizações em tempo real não chegam atrás do nginx**: está faltando `proxy_buffering off`.
+- **"cannot watch every folder" no log**: árvores de pastas muito grandes atingem o limite do Linux para
+  pastas monitoradas. Aumente-o (`sudo sysctl fs.inotify.max_user_watches=1048576`) ou confie
+  na varredura periódica.
+- **"withholding removals" no log**: muitos arquivos sumiram de uma vez e o KeptBox
+  recusou esquecê-los, caso o disco não estivesse montado. Se você realmente os excluiu,
+  a próxima varredura depois que o armazenamento voltar confirma a remoção. Veja
+  [ADR 0004](adr/0004-changes-outside-keptbox.md).
+- **"O servidor está ficando sem espaço em disco"**: envios são recusados quando sobram menos de
+  512 MB livres, para garantir que o banco de dados sempre possa ser gravado.
+- Veja o log com `docker compose logs -f` ou `journalctl -u keptbox -f`.
+
+<!-- #endregion troubleshooting -->

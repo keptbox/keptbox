@@ -1,0 +1,44 @@
+# Puts the documentation (site/) on GitHub Pages, https://keptbox.github.io/keptbox/. Only when someone who may starts it by
+# hand (Actions → Publish the documentation → Run workflow), and only from main.
+# Needs, once: Settings → Pages → Source: GitHub Actions.
+name: Publish the documentation
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: cd site && pnpm install --frozen-lockfile && pnpm build
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/.vitepress/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

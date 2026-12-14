@@ -1,0 +1,49 @@
+# Dosyalar
+
+<Shot name="files" alt="Dosyalarım içinde bir klasör" />
+
+## Dosya ekleme {#adding-files}
+
+Dosyaları veya klasörleri sayfaya sürükleyin ya da **Yükle** düğmesine basın. Dosya boyutu sınırı yoktur. Bağlantı koparsa
+aynı dosyayı yeniden ekleyin; yükleme kaldığı yerden devam eder.
+
+Aynı adda bir dosya zaten varsa KeptBox size sorar. **Değiştir** eskisini bir sürüm olarak saklar, **İkisini de sakla**
+yenisini başka bir adla ekler.
+
+Veri klasöründeki `files/<username>/` içine başka yollarla kopyaladığınız dosyalar da görünür.
+
+## Dosyalarla çalışma {#working-with-them}
+
+Bir dosya ya da klasörle yapabileceğiniz her şey için üzerine sağ tıklayın veya üç nokta simgesine basın.
+
+<Shot name="file-menu" alt="Bir klasörün menüsü" />
+
+| Tuş | İşlevi |
+|---|---|
+| Ok tuşları, Enter | Listede gezinme, açma |
+| Boşluk | Seçme |
+| Ctrl A | Tümünü seçme |
+| Esc | Seçimi temizleme |
+| Ctrl C, Ctrl X, Ctrl V | Kopyalama, kesme ve sonra açtığınız klasöre yapıştırma |
+| Ctrl Z | Bunlardan sonuncusunu geri alma |
+| Ctrl K | Arama |
+
+Mac'te Ctrl yerine ⌘ kullanın.
+
+## Dosyaları görüntüleme {#looking-at-them}
+
+Resimler, videolar, müzikler, PDF, metin, zip dosyaları ile Word, Excel ve PowerPoint dosyaları tarayıcıda açılır. Yalnızca
+görüntülenirler, düzenlenmezler: bir belgede değişiklik yapmak için onu indirin veya [WebDAV](/use/webdav) üzerinden açın.
+
+## Dosya arama {#finding-them}
+
+<Shot name="search" alt="Ada ve dosya içeriğine göre arama sonuçları" />
+
+Arama; dosya adlarına, metin dosyalarına, Word ve OpenDocument belgelerine ve metin içeren PDF'lerin içine bakar. Taranmış
+bir sayfa resimdir, bu yüzden içindeki kelimeler bulunmaz. Harflerdeki nokta ve aksanlar fark etmez: `cicek` araması `çiçek` sonucunu bulur.
+[Kasadaki](/use/vault) dosyalar sunucu tarafından okunamadığı için hiç aranmaz.
+
+## Alanı ne kaplıyor {#where-the-room-goes}
+
+Menünün en altındaki **Depolama**, en büyük klasör ve dosyalarınızı gösterir ve temizlik yapmanıza yardımcı olur. Sildikleriniz
+çöp kutusundan çıkana kadar yer kaplamaya devam eder.

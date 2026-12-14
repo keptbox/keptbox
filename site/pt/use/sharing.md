@@ -1,0 +1,30 @@
+# Compartilhamento
+
+Clique com o botão direito em um arquivo ou pasta e escolha **Compartilhar link…**. A janela traz as duas opções: links para qualquer pessoa e pessoas com conta no seu servidor.
+
+<Shot name="share" alt="Compartilhando uma pasta: um link ou uma pessoa deste servidor" />
+
+## Com um link {#with-a-link}
+
+Qualquer pessoa com o link pode abri-lo, sem precisar de conta. Você pode definir limites:
+
+- **Ver e baixar**, ou **Somente envio**: uma caixa de entrega onde as pessoas podem adicionar arquivos sem ver nada.
+- uma **data de validade**,
+- uma **senha**, enviada por um canal diferente do link,
+- um **limite de downloads** ou, em uma caixa de entrega, o limite do que pode ser enviado.
+
+Você pode alterar essas opções depois e o endereço continua o mesmo. Desative o link e ele para de funcionar na hora. **Links compartilhados**, no menu, mostra todos os seus links.
+
+As pessoas para quem você envia um link precisam conseguir acessar o seu servidor. Se ele estiver apenas na sua rede de casa ou no Tailscale, elas não conseguirão: veja [Acessar de fora](/start/outside).
+
+## Com pessoas no seu servidor {#with-people-on-your-server}
+
+Digite um nome e clique em **Compartilhar**. Em um arquivo, a pessoa pode ver e baixar. Em uma pasta, você também escolhe se ela pode **adicionar**, **editar** ou **excluir**. Tudo aparece para ela em **Compartilhados comigo**. O que ela excluir vai para a sua lixeira, não para a dela, para que você possa recuperar.
+
+## Álbuns {#albums}
+
+Para compartilhar fotos sem compartilhar uma pasta, compartilhe um [álbum](/use/photos#albums).
+
+## Arquivos no cofre {#files-in-the-vault}
+
+O link para um arquivo no [cofre](/use/vault) carrega a chave na parte do endereço depois do `#`, que os navegadores não enviam ao servidor. Quem tiver o link completo pode abrir o arquivo.

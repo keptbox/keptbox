@@ -1,0 +1,8 @@
+{
+    "KPlugin": {
+        "Description": "KeptBox's menu for files in a KeptBox folder",
+        "Id": "keptboxactions",
+        "MimeTypes": ["application/octet-stream", "inode/directory"],
+        "Name": "KeptBox"
+    }
+}

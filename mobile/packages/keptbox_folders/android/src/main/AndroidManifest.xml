@@ -1,0 +1,28 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- A folder set for 13:15 goes at 13:15. Without it, some minutes later. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <application>
+        <!-- The set time: only the phone's alarm, on this app's behalf, reaches it (K1789, audit A16). -->
+        <receiver android:name=".BackupAlarmReceiver" android:exported="false"/>
+        <!-- What only the system sends; anything else is ignored, not logged. -->
+        <receiver android:name=".BackupTriggerReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.TIME_SET"/>
+                <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"/>
+            </intent-filter>
+        </receiver>
+        <service android:name=".BackupWatchService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Hears new photos, the charger and Wi-Fi at once, to back up to the person's own server."/>
+        </service>
+        <!-- Keeps the app's own backup alive, also with the app in the background. -->
+        <service android:name=".BackupRunService" android:exported="false" android:foregroundServiceType="dataSync"/>
+    </application>
+</manifest>

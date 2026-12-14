@@ -1,0 +1,37 @@
+# Kasa
+
+Kasa, sunucuyu yöneten kişi dahil başka kimsenin okumaması gereken birkaç dosyanız içindir. Bu dosyalar gönderilmeden önce
+tarayıcınızda veya telefonunuzda şifrelenir. Sunucu ne adlarını ne de içindekileri görür.
+
+<Shot name="vault" alt="Açık durumdaki Kasa" />
+
+## Kasa oluşturma {#make-one}
+
+1. **Kasa** bölümünü açın. Tarayıcıda bunun için sunucunuzun `https://` adresi gerekir.
+2. En az 10 karakterlik bir parola belirleyin. Hesap parolanızdan farklı bir parola kullanın.
+3. **Kurtarma anahtarını saklayın.** Yalnızca bir kez gösterilir ve parolayı unutursanız içeri girmenin tek yoludur. Bu sunucu
+   dışında başka bir yerde saklayın.
+
+Hem parolayı hem de kurtarma anahtarını kaybederseniz dosyalar kalıcı olarak gider. Kimse onları sizin için açamaz.
+
+## Kullanım {#use-it}
+
+- Kasa parolasıyla açılır; etkinleştirdiyseniz geçiş anahtarı veya parmak izinizle de açabilirsiniz.
+- **Burada sildikleriniz kalıcı olarak gider.** Kimsenin açamayacağı çöp kutusuna gitmez.
+- Kasaya taşınan dosya önce şifrelenir, ardından aslı ve eski sürümleri silinir. Yedekler gibi daha önceki kopyalar olduğu
+  gibi kalır: dosya bundan sonrası için güvendedir, öncesi için değil.
+- Bir telefon, kasa kilitliyken bile [klasörleri kasaya yedekleyebilir](/use/phone-backup). Bu şekilde dosya ekleyebilir ama
+  okuyamaz. Telefon kaybolursa **Telefonlar** altındaki listeden çıkarın.
+- Uygulamada kasanın **yalnızca uygulamada** açılmasını seçebilirsiniz. Ele geçirilen bir sunucu parolanızı isteyen web
+  sayfasını değiştirebilir; ancak uygulama sunucudan gelmez.
+
+## Sunucunun yine de gördükleri {#what-the-server-still-sees}
+
+Kaç dosya olduğu, boyutları ve ne zaman değiştikleri.
+
+## Nasıl korunuyor {#how-it-is-protected}
+
+Her dosyanın kendi anahtarı vardır ve AES-256-GCM ile şifrelenir. Hepsini açan anahtar yalnızca kasa parolanızla (Argon2id) veya kurtarma anahtarınızla açılır; ikisi de sizde kalır. [Tasarımın tamamı](https://github.com/keptbox/keptbox/blob/main/docs/adr/0017-vault.md) ve
+[kendi incelememiz](https://github.com/keptbox/keptbox/blob/main/docs/reviews/2026-11-vault-review.md) herkese açıktır, böylece herkes bunları kontrol edebilir. Dışarıdan bir firma tarafından henüz denetlenmedi; [yol haritasında](/about/roadmap) yer alıyor.
+
+Yeri doldurulamayacak her şeyde olduğu gibi, kasadakilerin de ikinci bir kopyası olsun.

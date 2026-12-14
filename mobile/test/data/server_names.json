@@ -1,0 +1,86 @@
+[
+ {
+  "in": "DOC-20250916-WA0008.",
+  "out": "DOC-20250916-WA0008．"
+ },
+ {
+  "in": "AUD-20250906-WA0005.",
+  "out": "AUD-20250906-WA0005．"
+ },
+ {
+  "in": "notes ",
+  "out": "notes␠"
+ },
+ {
+  "in": "trailing.. ",
+  "out": "trailing．．␠"
+ },
+ {
+  "in": " leading.txt",
+  "out": "␠leading.txt"
+ },
+ {
+  "in": "a:b?.txt",
+  "out": "a：b？.txt"
+ },
+ {
+  "in": "quote\"star*pipe|.jpg",
+  "out": "quote＂star＊pipe｜.jpg"
+ },
+ {
+  "in": "back\\slash<>.png",
+  "out": "back＼slash＜＞.png"
+ },
+ {
+  "in": "con.txt",
+  "out": "con＿.txt"
+ },
+ {
+  "in": "NUL",
+  "out": "NUL＿"
+ },
+ {
+  "in": "tab\there.txt",
+  "out": "tab␉here.txt"
+ },
+ {
+  "in": "invoice‮fdp.exe",
+  "out": "invoice�fdp.exe"
+ },
+ {
+  "in": ".",
+  "out": "．"
+ },
+ {
+  "in": "..",
+  "out": "．．"
+ },
+ {
+  "in": "",
+  "out": "＿"
+ },
+ {
+  "in": "IMG-20250101-WA0001.jpg",
+  "out": "IMG-20250101-WA0001.jpg"
+ },
+ {
+  "in": ".nomedia",
+  "out": ".nomedia"
+ },
+ {
+  "in": "msgstore.db.crypt14",
+  "out": "msgstore.db.crypt14"
+ },
+ {
+  "in": "Fotoğraf ğüşiöç.jpg",
+  "out": "Fotoğraf ğüşiöç.jpg"
+ },
+ {
+  "in": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.jpg",
+  "out": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.jpg"
+ },
+ {
+  "in": "şşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşş.",
+  "out": "şşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşş"
+ }
+]

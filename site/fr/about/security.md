@@ -1,0 +1,46 @@
+# Confidentialité et sécurité
+
+## Ce qui quitte votre serveur {#what-leaves-your-server}
+
+Rien sur vous ni sur vos fichiers n'est envoyé au projet : pas de télémétrie, pas de compte, pas de pub. Le serveur lui-même ne contacte d'autres services que pour ceci :
+
+| Quoi | Auprès de qui | Pour le désactiver |
+|---|---|---|
+| Vérifier s'il existe une nouvelle version, une fois par jour | GitHub | *Administration → Mises à jour*, ou `KEPT_UPDATE_URL=off` |
+| Les programmes pour les visages, les vidéos et les PDF, une seule fois (pas avec Docker) | GitHub et PyPI | `KEPT_HELPERS=off` |
+| Les modèles pour les visages, une seule fois | GitHub | `KEPT_FACES=off` |
+| Sauvegardes vers un cloud ou importation de fichiers | Le service de votre choix | Ne pas le configurer |
+
+Votre navigateur ou votre téléphone récupère les images de la [carte](/use/photos#the-map) depuis OpenStreetMap, et les images satellite depuis Esri, une fois que
+vous l'avez autorisé.
+
+## Ce qui le protège {#what-protects-it}
+
+- Les mots de passe sont stockés sous forme d'empreintes Argon2id, et les tentatives répétées sont ralenties. Les [clés d'accès et la connexion à deux facteurs](/use/signing-in) sont prises en charge.
+- La base de données est copiée avant chaque mise à niveau, et un disque manquant n'est jamais pris pour des fichiers supprimés.
+- Les mises à jour ne sont installées que si elles sont signées avec la clé du projet.
+
+## Comment on le vérifie {#how-it-is-checked}
+
+- **Par les tests, tous exécutés avant chaque changement** : plus de 1 600, pour le serveur, l'application web et l'application Android. Le code qui protège les fichiers et les comptes est volontairement cassé, afin de vérifier qu'un test le détecte.
+- **En l'attaquant.** La connexion, les liens, les téléversements et le coffre ont des tests qui essaient de les casser, et des [revues](https://github.com/keptbox/keptbox/tree/main/docs/reviews) écrites.
+- **En l'utilisant**, tous les jours, sur un vrai serveur domestique et de vrais téléphones.
+- **Par vous.** Tout le code et les raisons qui le sous-tendent sont ouverts. Un audit par un cabinet externe n'a pas encore été réalisé, et fait partie des choses que [le soutien](https://github.com/keptbox/keptbox#support-keptbox) financera.
+
+## Ce qui dépend de vous {#what-is-up-to-you}
+
+- **Les fichiers ordinaires ne sont pas chiffrés sur le disque du serveur.** Ils restent de simples fichiers, afin qu'ils soient toujours à vous. Si le disque risque d'être volé, chiffrez-le, et gardez les fichiers les plus privés dans le [coffre](/use/vault).
+
+Le [modèle de menaces](https://github.com/keptbox/keptbox/blob/main/docs/threat-model.md) détaille qui pourrait attaquer un serveur, ce qui lui barre la route et où rien ne l'arrête.
+
+## Si vous hébergez un serveur {#if-you-run-a-server}
+
+1. Ne l'exposez pas sur Internet sans HTTPS. [Tailscale](/start/outside#tailscale-simplest-private) est la solution sûre la plus simple.
+2. Activez la connexion à deux facteurs pour l'administrateur.
+3. Gardez une [sauvegarde](/run/backups) à un autre endroit.
+4. [Mettez à jour](/run/updates) dès qu'un correctif de sécurité sort. KeptBox les signale en haut de chaque page.
+
+## Vous avez trouvé une faille ? {#found-a-flaw}
+
+Merci de ne pas ouvrir de ticket public. Utilisez **Report a vulnerability** dans l'[onglet Security](https://github.com/keptbox/keptbox/security) du dépôt.
+[SECURITY.md](https://github.com/keptbox/keptbox/blob/main/SECURITY.md) indique à quoi vous attendre.

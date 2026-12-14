@@ -1,0 +1,54 @@
+# KeptBox: docker compose -f deploy/compose.yml up -d
+# Then open http://localhost:8080 and create the administrator account.
+services:
+  kept:
+    image: ghcr.io/keptbox/keptbox:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    ports:
+      # Reached by every device on your network. Behind a reverse proxy on this machine, use
+      # "127.0.0.1:8080:8080" instead, so that nobody gets past the proxy.
+      - "8080:8080"
+    volumes:
+      # Your files end up in ./data/files/<username>/ as regular files.
+      # Files you copy in there by other means show up within seconds.
+      - ./data:/data
+      # The machine's other disks: with more than one, the setup asks which one your files go on
+      # (they go in a keptbox folder there). Remove these two lines to keep everything in ./data.
+      - /mnt:/mnt:rslave
+      - /media:/media:rslave
+    environment:
+      TZ: UTC
+      # The server runs as the owner of ./data; a new ./data is given to this user (default 1000:1000).
+      # KEPT_UID: "1000"
+      # KEPT_GID: "1000"
+      # Behind a reverse proxy (Caddy, nginx, Tailscale, Cloudflare) that does HTTPS, see
+      # docs/install.md. Only with the port above on 127.0.0.1: whoever reaches KeptBox past the proxy
+      # could otherwise say they come from any address.
+      # KEPT_TRUST_PROXY: "true"
+      # KEPT_PUBLIC_URL: "https://kept.example.com"
+      # Full re-scan of the files folder, for changes made over SMB/NFS
+      # from other machines (local changes are seen within seconds):
+      # KEPT_SCAN_INTERVAL: "15m"
+      # Concurrent thumbnail/archive jobs (default: min(2, CPUs)):
+      # KEPT_PREVIEW_WORKERS: "2"
+      # KEPT_LOG_LEVEL: "info"   # debug, info, warn, error
+      # The database: SQLite in ./data by default. The setup also offers PostgreSQL, which KeptBox
+      # then runs itself in ./data (the image has it). For a PostgreSQL of your own instead, uncomment
+      # this and the postgres service below (docs/install.md, "PostgreSQL instead of SQLite"):
+      # KEPT_DATABASE: "postgres://kept:change-this-password@postgres:5432/kept?sslmode=disable"
+    restart: unless-stopped
+    # Time to finish what it writes, and to stop the PostgreSQL it may run, before Docker stops it hard.
+    stop_grace_period: 1m
+    # depends_on: [postgres]
+
+  # postgres:
+  #   image: postgres:17-alpine
+  #   environment:
+  #     POSTGRES_USER: kept
+  #     POSTGRES_PASSWORD: change-this-password
+  #     POSTGRES_DB: kept
+  #   volumes:
+  #     - ./postgres:/var/lib/postgresql/data
+  #   restart: unless-stopped

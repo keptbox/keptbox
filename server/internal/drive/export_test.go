@@ -1,0 +1,85 @@
+package drive
+
+import (
+	"context"
+	"io"
+	"sync/atomic"
+	"time"
+)
+
+// SetStatfs replaces the disk space probe, for tests.
+func (d *Drive) SetStatfs(f func(string) (free, total int64, ok bool)) { d.statfs = f }
+
+// SetBeforeRestoreCommit runs f just before a restored version is committed.
+func (d *Drive) SetBeforeRestoreCommit(f func()) { d.beforeRestoreCommit = f }
+
+// SetBeforeCommit runs f before each commit; with an error from it nothing is committed and nothing put back,
+// as when the process is killed there.
+func (d *Drive) SetBeforeCommit(f func() error) { d.beforeCommit = f }
+
+// SetNow replaces the clock, for tests.
+func (d *Drive) SetNow(f func() time.Time) { d.now = f }
+
+// ListDisk lists a folder as the scanner sees it, for tests.
+func (d *Drive) ListDisk(dirPath string) (int, error) {
+	m, err := d.listDisk(dirPath, nil, &plan{})
+	return len(m), err
+}
+
+// CountIndexing counts what the scans find on the disk at path from now on, as a disk's first listing does,
+// for tests; it stays until the test ends.
+func (d *Drive) CountIndexing(path string) func() int64 {
+	c := new(atomic.Int64)
+	d.indexing.Store(path, c)
+	return c.Load
+}
+
+// SetBeforeInsert runs f as each part of a scan's new entries goes in, for tests.
+func (d *Drive) SetBeforeInsert(f func()) { d.beforeInsert = f }
+
+// SetBeforeApply runs f between a scan's look at the disk and what it does about it, for tests.
+func (d *Drive) SetBeforeApply(f func()) { d.beforeApply = f }
+
+// SetBeforeCopyList runs f before a copy lists each folder, for tests.
+func (d *Drive) SetBeforeCopyList(f func()) { d.beforeCopyList = f }
+
+// StoreText keeps a file's text in the search index, as its reading does, for tests.
+func (d *Drive) StoreText(ctx context.Context, n Node, text string) error {
+	return d.storeText(ctx, n, text)
+}
+
+// SetMaxZipDirBytes lowers the bound on a zip's list of contents, for tests; it answers how to put it back.
+func SetMaxZipDirBytes(n int64) func() {
+	before := maxZipDirBytes
+	maxZipDirBytes = n
+	return func() { maxZipDirBytes = before }
+}
+
+// DocumentText reads an office document's words, for tests.
+func DocumentText(r io.ReaderAt, size int64, inner string) (string, error) {
+	return documentText(r, size, inner)
+}
+
+// InTurns is inTurns with a plain step, for tests.
+func (d *Drive) InTurns(ctx context.Context, count int, step func(i int) error) error {
+	return d.inTurns(ctx, count, func(_ *turn, i int) error { return step(i) }, nil)
+}
+
+// SizeWalks tells how many walks for an owner's folder sizes run or wait, for tests.
+func (d *Drive) SizeWalks(owner string) (n int) {
+	d.sizeRuns.mu.Lock()
+	defer d.sizeRuns.mu.Unlock()
+	if d.sizeRuns.walking[owner] {
+		n++
+	}
+	if d.sizeRuns.next[owner] != nil {
+		n++
+	}
+	return n
+}
+
+// SetBeforePutBack runs f between a scan's finding where a missing file waits and its putting it back, for tests.
+func (d *Drive) SetBeforePutBack(f func()) { d.beforePutBack = f }
+
+// SetBeforeAlbumAdd runs f between the look at what may go in an album and its going in, for tests.
+func (d *Drive) SetBeforeAlbumAdd(f func()) { d.beforeAlbumAdd = f }

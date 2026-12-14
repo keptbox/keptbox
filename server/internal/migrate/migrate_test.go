@@ -1,0 +1,298 @@
+package migrate_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/keptbox/keptbox/server/internal/db"
+	"github.com/keptbox/keptbox/server/internal/migrate"
+)
+
+func openDB(t *testing.T) (*sql.DB, string) {
+	t.Helper()
+	dir := t.TempDir()
+	d, err := db.Open(context.Background(), filepath.Join(dir, "db.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	return d, dir
+}
+
+func fakeMigrations(n int) fstest.MapFS {
+	fsys := fstest.MapFS{}
+	for i := 1; i <= n; i++ {
+		fsys[fmt.Sprintf("%04d_step.sql", i)] = &fstest.MapFile{Data: []byte(fmt.Sprintf("CREATE TABLE t%d (id INTEGER);", i))}
+	}
+	return fsys
+}
+
+func TestEmbeddedMigrationsApplyCleanly(t *testing.T) {
+	d, dir := openDB(t)
+	ctx := context.Background()
+
+	res, err := migrate.Run(ctx, d, migrate.Embedded(), filepath.Join(dir, "backups"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.From != 0 || res.Applied == 0 || res.To != res.Applied {
+		t.Fatalf("unexpected result %+v", res)
+	}
+	if res.Backup != "" {
+		t.Fatalf("fresh database must not be backed up, got %q", res.Backup)
+	}
+
+	// Running again is a no-op.
+	res2, err := migrate.Run(ctx, d, migrate.Embedded(), filepath.Join(dir, "backups"))
+	if err != nil || res2.Applied != 0 || res2.To != res.To {
+		t.Fatalf("second run: %+v, %v", res2, err)
+	}
+}
+
+func TestSchemaConstraints(t *testing.T) {
+	d, dir := openDB(t)
+	ctx := context.Background()
+	if _, err := migrate.Run(ctx, d, migrate.Embedded(), filepath.Join(dir, "backups")); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) error {
+		_, err := d.ExecContext(ctx, q, args...)
+		return err
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(exec(`INSERT INTO users (id, username, email, display_name, created_at, updated_at) VALUES ('u1', 'a', 'a@example.com', 'A', 0, 0)`))
+	must(exec(`INSERT INTO nodes (id, owner_id, parent_id, name, kind, mtime, created_at) VALUES ('root', 'u1', NULL, '', 'dir', 0, 0)`))
+	must(exec(`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, mtime, created_at) VALUES ('n1', 'u1', 'root', 'Report.pdf', 'report.pdf', 'file', 0, 0)`))
+
+	if exec(`INSERT INTO users (id, username, email, display_name, created_at, updated_at) VALUES ('u2', 'b', 'A@EXAMPLE.COM', 'B', 0, 0)`) == nil {
+		t.Error("emails must be unique case-insensitively")
+	}
+	if exec(`INSERT INTO nodes (id, owner_id, parent_id, name, kind, mtime, created_at) VALUES ('root2', 'u1', NULL, '', 'dir', 0, 0)`) == nil {
+		t.Error("a user must have only one root")
+	}
+	if exec(`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, mtime, created_at) VALUES ('n2', 'u1', 'root', 'report.PDF', 'report.pdf', 'file', 0, 0)`) == nil {
+		t.Error("names must be unique per folder case-insensitively")
+	}
+	if exec(`INSERT INTO nodes (id, owner_id, parent_id, name, kind, mtime, created_at) VALUES ('n3', 'u1', 'missing', 'x', 'file', 0, 0)`) == nil {
+		t.Error("foreign keys must be enforced")
+	}
+	// A trashed node frees its name.
+	must(exec(`UPDATE nodes SET trashed_at = 1 WHERE id = 'n1'`))
+	must(exec(`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, mtime, created_at) VALUES ('n4', 'u1', 'root', 'Report.pdf', 'report.pdf', 'file', 0, 0)`))
+}
+
+func TestUpgradeTakesBackupAndAppliesPending(t *testing.T) {
+	d, dir := openDB(t)
+	ctx := context.Background()
+	backups := filepath.Join(dir, "backups")
+
+	if _, err := migrate.Run(ctx, d, fakeMigrations(2), backups); err != nil {
+		t.Fatal(err)
+	}
+	res, err := migrate.Run(ctx, d, fakeMigrations(5), backups)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.From != 2 || res.To != 5 || res.Applied != 3 {
+		t.Fatalf("unexpected result %+v", res)
+	}
+	if res.Backup == "" {
+		t.Fatal("upgrade of an existing database must take a backup")
+	}
+	// The backup is a usable database at the old version.
+	b, err := db.Open(ctx, res.Backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if v, err := migrate.CurrentVersion(ctx, b); err != nil || v != 2 {
+		t.Fatalf("backup version = %d, %v; want 2", v, err)
+	}
+}
+
+func TestRefusesNewerSchema(t *testing.T) {
+	d, dir := openDB(t)
+	ctx := context.Background()
+	if _, err := migrate.Run(ctx, d, fakeMigrations(3), filepath.Join(dir, "backups")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := migrate.Run(ctx, d, fakeMigrations(2), filepath.Join(dir, "backups"))
+	if !errors.Is(err, migrate.ErrSchemaNewer) {
+		t.Fatalf("downgrade: got %v, want ErrSchemaNewer", err)
+	}
+}
+
+func TestFailedMigrationIsRolledBack(t *testing.T) {
+	d, dir := openDB(t)
+	ctx := context.Background()
+	backups := filepath.Join(dir, "backups")
+	fsys := fakeMigrations(1)
+	if _, err := migrate.Run(ctx, d, fsys, backups); err != nil {
+		t.Fatal(err)
+	}
+	fsys["0002_broken.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE ok_part (id INTEGER); THIS IS NOT SQL;")}
+
+	res, err := migrate.Run(ctx, d, fsys, backups)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if !strings.Contains(err.Error(), res.Backup) || res.Backup == "" {
+		t.Fatalf("error should point to the backup: %v", err)
+	}
+	if v, _ := migrate.CurrentVersion(ctx, d); v != 1 {
+		t.Fatalf("version after failed migration = %d, want 1", v)
+	}
+	var n int
+	d.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE name = 'ok_part'`).Scan(&n)
+	if n != 0 {
+		t.Fatal("partial migration was not rolled back")
+	}
+}
+
+func TestLoadRejectsGapsAndBadNames(t *testing.T) {
+	cases := map[string]fstest.MapFS{
+		"gap":      {"0001_a.sql": {Data: []byte("")}, "0003_c.sql": {Data: []byte("")}},
+		"bad name": {"1_a.sql": {Data: []byte("")}},
+		"dup":      {"0001_a.sql": {Data: []byte("")}, "0001_b.sql": {Data: []byte("")}},
+	}
+	for name, fsys := range cases {
+		if _, err := migrate.Load(fsys); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}
+
+func TestBackupsArePruned(t *testing.T) {
+	d, dir := openDB(t)
+	ctx := context.Background()
+	backups := filepath.Join(dir, "backups")
+	for n := 1; n <= migrate.KeepBackups+3; n++ {
+		if _, err := migrate.Run(ctx, d, fakeMigrations(n), backups); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, _ := os.ReadDir(backups)
+	if len(entries) != migrate.KeepBackups {
+		t.Fatalf("kept %d backups, want %d", len(entries), migrate.KeepBackups)
+	}
+}
+
+// 0027 gives videos already read the day On this day goes by, and leaves photos and the rest alone.
+func TestVideosGetTheirDay(t *testing.T) {
+	d, dir := openDB(t)
+	ctx := context.Background()
+	upTo := func(last string) fstest.MapFS {
+		fsys := fstest.MapFS{}
+		entries, err := fs.ReadDir(migrate.Embedded(), ".")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if e.Name() <= last {
+				data, _ := fs.ReadFile(migrate.Embedded(), e.Name())
+				fsys[e.Name()] = &fstest.MapFile{Data: data}
+			}
+		}
+		return fsys
+	}
+	if _, err := migrate.Run(ctx, d, upTo("0026_~"), filepath.Join(dir, "backups")); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO users (id, username, email, display_name, created_at, updated_at) VALUES ('u1', 'a', 'a@example.com', 'A', 0, 0)`,
+		`INSERT INTO nodes (id, owner_id, parent_id, name, kind, mtime, created_at) VALUES ('root', 'u1', NULL, '', 'dir', 0, 0)`,
+		`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, mtime, created_at) VALUES ('v', 'u1', 'root', 'clip.mp4', 'clip.mp4', 'file', 0, 0)`,
+		`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, mtime, created_at) VALUES ('p', 'u1', 'root', 'a.jpg', 'a.jpg', 'file', 0, 0)`,
+		`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, mtime, created_at) VALUES ('n', 'u1', 'root', 'b.jpg', 'b.jpg', 'file', 0, 0)`,
+		// 2023-12-31 23:30 UTC: the day is the file's, in UTC.
+		`INSERT INTO photo_facts (node_id, rev, taken_at, taken_day, duration_ms) VALUES ('v', 1, 1704065400000, NULL, 5000)`,
+		`INSERT INTO photo_facts (node_id, rev, taken_at, taken_day) VALUES ('p', 1, 1704065400000, 1231)`,
+		`INSERT INTO photo_facts (node_id, rev, taken_at, taken_day) VALUES ('n', 1, NULL, NULL)`,
+	} {
+		if _, err := d.ExecContext(ctx, q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	if _, err := migrate.Run(ctx, d, migrate.Embedded(), filepath.Join(dir, "backups")); err != nil {
+		t.Fatal(err)
+	}
+	day := func(id string) sql.NullInt64 {
+		var v sql.NullInt64
+		if err := d.QueryRowContext(ctx, `SELECT taken_day FROM photo_facts WHERE node_id = ?`, id).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if v := day("v"); !v.Valid || v.Int64 != 1231 {
+		t.Fatalf("video: %+v", v)
+	}
+	if v := day("p"); v.Int64 != 1231 {
+		t.Fatalf("photo: %+v", v)
+	}
+	if v := day("n"); v.Valid {
+		t.Fatalf("a file with no date got a day: %+v", v)
+	}
+}
+
+// PDFs read with no text are read again (0039); those with text, and other files, are left alone.
+func TestPDFsAreReadAgain(t *testing.T) {
+	d, dir := openDB(t)
+	ctx := context.Background()
+	upTo := fstest.MapFS{}
+	entries, err := fs.ReadDir(migrate.Embedded(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() < "0039" {
+			data, _ := fs.ReadFile(migrate.Embedded(), e.Name())
+			upTo[e.Name()] = &fstest.MapFile{Data: data}
+		}
+	}
+	if _, err := migrate.Run(ctx, d, upTo, filepath.Join(dir, "backups")); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO users (id, username, email, display_name, created_at, updated_at) VALUES ('u1', 'a', 'a@example.com', 'A', 0, 0)`,
+		`INSERT INTO nodes (id, owner_id, parent_id, name, kind, mtime, created_at) VALUES ('root', 'u1', NULL, '', 'dir', 0, 0)`,
+		`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, mtime, created_at) VALUES ('empty', 'u1', 'root', 'Lease.PDF', 'lease.pdf', 'file', 0, 0)`,
+		`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, mtime, created_at) VALUES ('read', 'u1', 'root', 'b.pdf', 'b.pdf', 'file', 0, 0)`,
+		`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, mtime, created_at) VALUES ('photo', 'u1', 'root', 'c.jpg', 'c.jpg', 'file', 0, 0)`,
+		`INSERT INTO content_fts (rowid, body) VALUES (7, 'the words of b')`,
+		`INSERT INTO content_index (node_id, rev, doc) VALUES ('empty', 1, NULL), ('read', 1, 7), ('photo', 1, NULL)`,
+	} {
+		if _, err := d.ExecContext(ctx, q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	if _, err := migrate.Run(ctx, d, migrate.Embedded(), filepath.Join(dir, "backups")); err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	rows, err := d.QueryContext(ctx, `SELECT node_id FROM content_index ORDER BY node_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		rows.Scan(&id)
+		left = append(left, id)
+	}
+	if strings.Join(left, ",") != "photo,read" {
+		t.Fatalf("left: %v", left)
+	}
+}

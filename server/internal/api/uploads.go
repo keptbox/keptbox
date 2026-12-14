@@ -1,0 +1,229 @@
+package api
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/keptbox/keptbox/server/internal/drive"
+)
+
+// Resumable uploads implement the tus 1.0.0 core protocol with the creation
+// and termination extensions (https://tus.io/protocols/resumable-upload).
+// Metadata keys: filename, parent_id, on_conflict (rename|replace|fail), mtime (milliseconds).
+
+const tusVersion = "1.0.0"
+
+func tusHeaders(w http.ResponseWriter) {
+	w.Header().Set("Tus-Resumable", tusVersion)
+	w.Header().Set("Cache-Control", "no-store")
+}
+
+func (s *server) tusOptions(w http.ResponseWriter, r *http.Request) {
+	tusHeaders(w)
+	w.Header().Set("Tus-Version", tusVersion)
+	w.Header().Set("Tus-Extension", "creation,termination")
+	w.Header().Set("Tus-Max-Size", strconv.FormatInt(drive.MaxUploadSize, 10))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func checkTus(w http.ResponseWriter, r *http.Request) bool {
+	if r.Header.Get("Tus-Resumable") != tusVersion {
+		w.Header().Set("Tus-Version", tusVersion)
+		writeError(w, http.StatusPreconditionFailed, "tus_version", "Tus-Resumable: 1.0.0 is required")
+		return false
+	}
+	return true
+}
+
+// uploadDate reads the optional mtime of an upload: 0 when there is none. A day
+// of slack allows for a clock that runs ahead.
+func uploadDate(v string) (int64, bool) {
+	if v == "" {
+		return 0, true
+	}
+	ms, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || ms <= 0 || ms > time.Now().Add(24*time.Hour).UnixMilli() {
+		return 0, false
+	}
+	return ms, true
+}
+
+func parseMetadata(h string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, pair := range strings.Split(h, ",") {
+		pair = strings.TrimSpace(pair)
+		if pair == "" {
+			continue
+		}
+		key, val, _ := strings.Cut(pair, " ")
+		dec, err := base64.StdEncoding.DecodeString(strings.TrimSpace(val))
+		if err != nil {
+			return nil, errors.New("Upload-Metadata values must be base64")
+		}
+		out[key] = string(dec)
+	}
+	return out, nil
+}
+
+func (s *server) createUpload(w http.ResponseWriter, r *http.Request) {
+	tusHeaders(w)
+	if !checkTus(w, r) {
+		return
+	}
+	size, err := strconv.ParseInt(r.Header.Get("Upload-Length"), 10, 64)
+	if err != nil || size < 0 {
+		writeError(w, http.StatusBadRequest, "bad_request", "Upload-Length is required")
+		return
+	}
+	meta, err := parseMetadata(r.Header.Get("Upload-Metadata"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	r = s.asMember(r, meta["parent_id"])
+	// A member adds only with that right, and writes over a file only with the right to change (K712).
+	if !may(r, canAdd) {
+		notAllowed(w, "add")
+		return
+	}
+	if meta["on_conflict"] == "replace" && !may(r, canChange) {
+		notAllowed(w, "replace files")
+		return
+	}
+	user := userFrom(r.Context())
+	date, ok := uploadDate(meta["mtime"])
+	if !ok {
+		writeError(w, http.StatusBadRequest, "bad_request", "mtime must be a time in milliseconds, not in the future")
+		return
+	}
+	u, err := s.Drive.CreateUpload(r.Context(), user.ID, meta["parent_id"], meta["filename"], size, meta["on_conflict"])
+	if id := u.ID; err == nil && date > 0 {
+		if u, err = s.Drive.SetUploadDate(r.Context(), u, date); err != nil {
+			s.Drive.CancelUpload(context.WithoutCancel(r.Context()), user.ID, id) // nobody knows of it: it would keep its room for a week
+		}
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Location", "/api/v1/uploads/"+u.ID)
+	w.Header().Set("Upload-Offset", "0")
+	if size == 0 {
+		_, n, err := s.Drive.WriteUpload(r.Context(), user.ID, u.ID, 0, http.NoBody)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		w.Header().Set("Kept-Node-Id", n.ID)
+	}
+	w.WriteHeader(http.StatusCreated)
+}
+
+// ownUpload gives the upload in the path if this request may go on with it: not one a stranger started
+// through a link, and in a shared folder only the member's own (review S3).
+func (s *server) ownUpload(r *http.Request) (drive.Upload, error) {
+	u, err := s.Drive.GetUpload(r.Context(), userFrom(r.Context()).ID, r.PathValue("id"))
+	if err != nil {
+		return drive.Upload{}, err
+	}
+	if u.LinkID != "" {
+		return drive.Upload{}, drive.ErrNotFound
+	}
+	if scope := scopeFrom(r.Context()); scope != nil && u.StartedBy != scope.person {
+		return drive.Upload{}, drive.ErrNotFound
+	}
+	return u, nil
+}
+
+// mayGoOn says whether a member may still send what they started (K1783, audit A6): the rights asked for
+// when it began, as they are now. The owner taking them away stops it; cancelling stays possible.
+func mayGoOn(r *http.Request, u drive.Upload) error {
+	if scopeFrom(r.Context()) == nil {
+		return nil
+	}
+	if !may(r, canAdd) {
+		return errMayNotAdd
+	}
+	if u.OnConflict == "replace" && !may(r, canChange) {
+		return errMayNotReplace
+	}
+	return nil
+}
+
+func (s *server) uploadOffset(w http.ResponseWriter, r *http.Request) {
+	tusHeaders(w)
+	u, err := s.ownUpload(r)
+	if err != nil {
+		w.WriteHeader(http.StatusNotFound) // HEAD: no body
+		return
+	}
+	w.Header().Set("Upload-Offset", strconv.FormatInt(u.Received, 10))
+	w.Header().Set("Upload-Length", strconv.FormatInt(u.Size, 10))
+	w.WriteHeader(http.StatusOK)
+}
+
+// uploadBody is a request's body that another request may end (drive.Interrupter).
+type uploadBody struct {
+	io.Reader
+	w http.ResponseWriter
+}
+
+func (b uploadBody) Interrupt() { http.NewResponseController(b.w).SetReadDeadline(time.Unix(1, 0)) }
+
+func (s *server) writeUpload(w http.ResponseWriter, r *http.Request) {
+	tusHeaders(w)
+	if !checkTus(w, r) {
+		return
+	}
+	if r.Header.Get("Content-Type") != "application/offset+octet-stream" {
+		writeError(w, http.StatusUnsupportedMediaType, "bad_content_type", "Content-Type must be application/offset+octet-stream")
+		return
+	}
+	offset, err := strconv.ParseInt(r.Header.Get("Upload-Offset"), 10, 64)
+	if err != nil || offset < 0 {
+		writeError(w, http.StatusBadRequest, "bad_request", "Upload-Offset is required")
+		return
+	}
+	own, err := s.ownUpload(r)
+	if err == nil {
+		err = mayGoOn(r, own)
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	u, n, err := s.Drive.WriteUpload(r.Context(), userFrom(r.Context()).ID, r.PathValue("id"), offset, uploadBody{r.Body, w})
+	if u.ID != "" {
+		w.Header().Set("Upload-Offset", strconv.FormatInt(u.Received, 10))
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if n != nil {
+		w.Header().Set("Kept-Node-Id", n.ID)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) cancelUpload(w http.ResponseWriter, r *http.Request) {
+	tusHeaders(w)
+	if !checkTus(w, r) {
+		return
+	}
+	if _, err := s.ownUpload(r); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if err := s.Drive.CancelUpload(r.Context(), userFrom(r.Context()).ID, r.PathValue("id")); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

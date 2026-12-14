@@ -1,0 +1,24 @@
+group = 'app.keptbox.folders'
+version = '1.0'
+
+apply plugin: 'com.android.library'
+
+android {
+    namespace = 'app.keptbox.folders'
+    compileSdk = 36
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    defaultConfig {
+        minSdk = 24
+    }
+}
+
+dependencies {
+    implementation "androidx.work:work-runtime:2.11.0"
+    implementation "androidx.concurrent:concurrent-futures:1.2.0"
+    implementation "com.google.guava:listenablefuture:1.0"
+}

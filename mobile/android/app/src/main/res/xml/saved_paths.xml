@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-files-path name="downloads" path="Download/" />
+    <!-- Kept-offline files, handed to another app one by one when the person shares them. -->
+    <files-path name="kept" path="offline/" />
+    <!-- Files fetched to open (and a vault file opened), handed to the app the person picks. The provider
+         is not exported: another app gets one file, only when it is handed over. -->
+    <cache-path name="opened" path="." />
+</paths>

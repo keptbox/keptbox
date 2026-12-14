@@ -1,0 +1,43 @@
+# Arquivos
+
+<Shot name="files" alt="Uma pasta em Meus arquivos" />
+
+## Adicionar arquivos {#adding-files}
+
+Arraste arquivos ou pastas para a página ou clique em **Enviar**. Um arquivo pode ter qualquer tamanho. Se a conexão cair, adicione o mesmo arquivo novamente e o envio continua de onde parou.
+
+Se já houver um arquivo com esse nome, o KeptBox pergunta o que fazer. **Substituir** guarda o antigo como versão, e **Manter ambos** adiciona o novo com outro nome.
+
+Arquivos copiados por outros meios para `files/<username>/`, na pasta de dados, também aparecem aqui.
+
+## Trabalhar com eles {#working-with-them}
+
+Clique com o botão direito em um arquivo ou pasta, ou clique nos três pontinhos, para ver tudo o que você pode fazer.
+
+<Shot name="file-menu" alt="O menu de uma pasta" />
+
+| Tecla | O que faz |
+|---|---|
+| Setas, Enter | Percorrer a lista, abrir |
+| Espaço | Selecionar |
+| Ctrl A | Selecionar tudo |
+| Esc | Limpar a seleção |
+| Ctrl C, Ctrl X, Ctrl V | Copiar, recortar e colar na próxima pasta que você abrir |
+| Ctrl Z | Desfazer a última dessas ações |
+| Ctrl K | Pesquisar |
+
+No Mac, use ⌘ no lugar de Ctrl.
+
+## Visualizar arquivos {#looking-at-them}
+
+Imagens, vídeos, músicas, PDFs, textos, arquivos zip e arquivos do Word, Excel e PowerPoint abrem no navegador. Eles são apenas exibidos, não editados: para alterar um documento, baixe-o ou abra-o via [WebDAV](/use/webdav).
+
+## Encontrar arquivos {#finding-them}
+
+<Shot name="search" alt="Resultados da pesquisa por nome e dentro dos arquivos" />
+
+A pesquisa busca nos nomes e dentro de arquivos de texto, arquivos Word e OpenDocument e PDFs que contêm texto. Uma página digitalizada é uma imagem, então suas palavras não são encontradas. Os acentos não importam: `cicek` encontra `çiçek`. Arquivos no [cofre](/use/vault) nunca são pesquisados pelo servidor, que não consegue lê-los.
+
+## Para onde vai o espaço {#where-the-room-goes}
+
+**Armazenamento**, no rodapé do menu, mostra suas maiores pastas e arquivos e ajuda você a fazer limpeza. O que você exclui continua contando até sair da lixeira.

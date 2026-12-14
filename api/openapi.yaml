@@ -1,0 +1,3890 @@
+openapi: 3.1.0
+info:
+  title: KeptBox API
+  version: 0.2.0-draft
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
+  description: |
+    The contract between the KeptBox server and all clients (web, desktop, mobile).
+    Files are also available over WebDAV at `/dav/` (outside this API; see
+    docs/adr/0009-webdav-and-app-passwords.md).
+    Operations marked `x-status: planned` are designed but not implemented yet.
+
+    Errors always have the shape `{"error": {"code": "...", "message": "..."}}`.
+
+    Authentication: the `kept_session` cookie (browsers) or `Authorization: Bearer <token>`
+    (apps). Browser requests that change data must be same-origin.
+    Changes to a node send `If-Match: "<rev>"`; a stale revision returns 412.
+servers:
+  - url: /api/v1
+security:
+  - session: []
+  - bearer: []
+
+paths:
+  /health:
+    get:
+      operationId: health
+      security: []
+      summary: Liveness, database and disk check
+      tags: [server]
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          description: Database or disk unreachable
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /server/info:
+    get:
+      operationId: serverInfo
+      summary: Server name, version and schema version, for who is signed in
+      tags: [server]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerInfo" }
+
+  /server/home-key:
+    get:
+      operationId: homeKey
+      summary: The key an app uses to recognise this server on the home network
+      tags: [server]
+      responses:
+        "200":
+          description: The key, as hex
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, public_url]
+                properties:
+                  key: { type: string }
+                  public_url:
+                    type: string
+                    description: KEPT_PUBLIC_URL without a trailing slash, empty when not set. An app signed in at a home address uses it as the address for away.
+        default: { $ref: "#/components/responses/Error" }
+
+  /server/proof:
+    get:
+      operationId: homeProof
+      summary: Sign a random text, so that an address can prove it is this server
+      description: >-
+        HMAC-SHA256 with the home key of "keptbox-home:" followed by the nonce. An app asks this
+        before it sends its session to a home address.
+      tags: [server]
+      security: []
+      parameters:
+        - name: nonce
+          in: query
+          required: true
+          schema: { type: string, pattern: "^[A-Za-z0-9_-]{16,128}$" }
+      responses:
+        "200":
+          description: The signature, as hex
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [proof]
+                properties: { proof: { type: string } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /setup/location:
+    post:
+      operationId: setupLocation
+      summary: Choose the disk for the data, on a new server, before any account exists
+      description: >-
+        The server starts again on that disk, so the page has to wait for it. Only a disk from the
+        list of GET /setup is accepted.
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties: { path: { type: string } }
+      responses:
+        "202":
+          description: The server is starting again there
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { folder: { type: string } }
+        "204": { description: The data stays where it is }
+        default: { $ref: "#/components/responses/Error" }
+
+  /setup/database:
+    post:
+      operationId: setupDatabase
+      summary: Choose SQLite or PostgreSQL, on a new server, before any account exists (K1730)
+      description: >-
+        An empty address is SQLite in the data folder; a postgres:// address is tried first (it must answer
+        and hold no KeptBox tables) and kept in the data folder for the server's user alone. `managed` is a
+        PostgreSQL KeptBox runs itself in the data folder (ADR 0048), where PostgreSQL's programs are: made
+        and started once to try it (409 postgres_not_installed where they are not). The server starts again
+        with it, so the page has to wait. Refused once an account exists, or where the start names the
+        database. A few tries a minute from one address.
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                address: { type: string, description: "Empty for SQLite, or postgres://user:password@host:port/name" }
+                managed: { type: boolean, description: "KeptBox's own PostgreSQL, in the data folder; address is not read" }
+      responses:
+        "202": { description: Kept; the server is starting again with it }
+        "204": { description: That database is the one in use }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /setup:
+    get:
+      operationId: setupStatus
+      summary: Whether the server still needs its first account
+      tags: [auth]
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  needs_setup: { type: boolean }
+                  places:
+                    type: array
+                    description: The disks to choose from, only on a new server with more than one
+                    items: { $ref: "#/components/schemas/DataPlace" }
+                  database:
+                    type: object
+                    description: Only while the setup is needed (K1730)
+                    required: [kind, choosable]
+                    properties:
+                      kind: { type: string, enum: [sqlite, postgres, managed], description: "managed: KeptBox's own PostgreSQL (ADR 0048)" }
+                      choosable:
+                        type: boolean
+                        description: False when the start names the database (KEPT_DATABASE), or the server cannot start again by itself
+                      managed: { $ref: "#/components/schemas/ManagedPostgres" }
+                      running:
+                        type: array
+                        description: Where a PostgreSQL answers, only when choosable; host names (port 5432) or socket folders
+                        items: { type: string }
+    post:
+      operationId: setup
+      summary: Create the first (admin) account; refused once any account exists
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewUser" }
+      responses:
+        "201":
+          description: Created and signed in (sets the session cookie)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /auth/login:
+    post:
+      operationId: login
+      summary: Sign in with username or email
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [login, password]
+              properties:
+                login: { type: string }
+                password: { type: string }
+      responses:
+        "200":
+          description: Signed in (sets the session cookie)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /auth/logout:
+    post:
+      operationId: logout
+      summary: Sign out and end the session
+      description: Ends the session of the cookie, and of a Bearer token when one is sent (the app's).
+      tags: [auth]
+      responses:
+        "204": { description: Signed out }
+
+  /me:
+    get:
+      operationId: me
+      summary: The signed-in user
+      tags: [auth]
+      responses:
+        "200":
+          description: The signed-in user and their root folder
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /me/password:
+    post:
+      operationId: changePassword
+      summary: Change your own password; your other sessions are signed out
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, minLength: 10 }
+                remove_app_passwords: { type: boolean, description: "Also turn off all app passwords. Left out, true (K1781): only false keeps them" }
+      responses:
+        "204": { description: Changed }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /me/passkeys:
+    get:
+      operationId: listPasskeys
+      summary: Your passkeys
+      tags: [auth]
+      responses:
+        "200": { description: OK }
+
+  /me/passkeys/begin:
+    post:
+      operationId: beginPasskeyRegistration
+      summary: WebAuthn registration options (PublicKeyCredentialCreationOptions as JSON)
+      description: Needs the server opened by domain name over HTTPS, or as localhost (400 `passkey_host`), and the account's password again (K1780) - a session alone makes no passkey; wrong guesses are held back (429).
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [password], properties: { password: { type: string }, code: { type: string, description: "The two-factor code, or a recovery code, when two-factor is on (401 `totp_required` without one)" } } }
+      responses:
+        "200": { description: Options; pass `publicKey` to navigator.credentials.create }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /me/passkeys/finish:
+    post:
+      operationId: finishPasskeyRegistration
+      summary: Register the credential the browser created
+      tags: [auth]
+      parameters: [{ name: name, in: query, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: PublicKeyCredential as JSON }
+      responses:
+        "201": { description: Added }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /me/passkeys/{id}:
+    delete:
+      operationId: deletePasskey
+      summary: Remove a passkey
+      tags: [auth]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "204": { description: Removed }
+
+  /auth/passkey/begin:
+    post:
+      operationId: beginPasskeyLogin
+      summary: WebAuthn sign-in options (discoverable credentials, no username)
+      tags: [auth]
+      security: []
+      responses:
+        "200": { description: Options; pass `publicKey` to navigator.credentials.get }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /auth/passkey/finish:
+    post:
+      operationId: finishPasskeyLogin
+      summary: Sign in with the assertion the browser made; sets the session cookie
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: PublicKeyCredential as JSON }
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /me/app-passwords:
+    get:
+      operationId: listAppPasswords
+      summary: Your app passwords (for WebDAV); secrets are never shown again
+      tags: [auth]
+      responses:
+        "200": { description: OK }
+    post:
+      operationId: createAppPassword
+      summary: Create an app password for a device
+      description: |
+        Returns `secret` this once. Use it with your username for WebDAV at `/dav/`
+        (HTTP Basic auth). The account password is not accepted there.
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name, password], properties: { name: { type: string, maxLength: 100 }, password: { type: string, description: "The account's password again (K1781): a session alone makes no app password" }, code: { type: string, description: "The two-factor code, or a recovery code, when two-factor is on (401 `totp_required` without one)" } } }
+      responses:
+        "201": { description: Created }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /me/app-passwords/{id}:
+    patch:
+      operationId: renameAppPassword
+      summary: Change what an app password is called (not its secret)
+      tags: [auth]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "204": { description: Renamed }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteAppPassword
+      summary: Turn an app password off
+      tags: [auth]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "204": { description: Turned off }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /me/vault/app-only:
+    put:
+      operationId: setVaultAppOnly
+      summary: Open the vault only in the app (ADR 0017)
+      description: |
+        While set, a browser session (the session cookie) gets no header and cannot write the header,
+        seal an item's name, or start the vault over. Turning it on works from anywhere; turning it
+        off only with the app's token (a Bearer header), so that a page in a browser cannot undo it.
+      tags: [vault]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [on], properties: { on: { type: boolean } } } } }
+      responses:
+        "204": { description: Set }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /me/vault:
+    get:
+      operationId: getVault
+      summary: The vault header, which only the browser can read (ADR 0017)
+      tags: [account]
+      responses:
+        "200":
+          description: "`header` is null and `revision` 0 if there is no vault yet"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [header, revision]
+                properties:
+                  header: { type: [string, "null"], description: Null to a browser while app_only is set }
+                  revision: { type: integer, format: int64 }
+                  app_only: { type: boolean, description: The vault opens only in the app }
+    put:
+      operationId: putVault
+      summary: Create the vault header, or replace the revision read
+      description: Revision 0 creates. Anything but the current revision is refused with 412, so a header is never lost by accident.
+      tags: [account]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [header, revision]
+              properties:
+                header: { type: string, maxLength: 8192 }
+                revision: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: Stored
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision]
+                properties: { revision: { type: integer, format: int64 } }
+        "400": { $ref: "#/components/responses/Error" }
+        "412": { $ref: "#/components/responses/Error" }
+
+  /me/vault/delete:
+    post:
+      operationId: deleteVault
+      summary: Start the vault over, deleting everything in it for good
+      description: >-
+        For someone who lost both the vault password and the recovery key. Asks for the account password
+        again (rate limited). Every sealed file goes through the trash and is purged, the vault folder
+        too, and the header is removed, so the next visit offers a new vault.
+      tags: [vault]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties: { password: { type: string } }
+      responses:
+        "204": { description: Gone }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/vault/items:
+    get:
+      operationId: vaultItems
+      summary: The vault's files, with their sealed names; nothing in the trash
+      tags: [account]
+      responses:
+        "200":
+          description: Items, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, rev, size, meta, created_at]
+                      properties:
+                        id: { type: string }
+                        rev: { type: integer, format: int64 }
+                        size: { type: integer, format: int64 }
+                        meta: { type: string }
+                        created_at: { type: integer, format: int64 }
+
+  /me/vault/items/{id}:
+    put:
+      operationId: putVaultItem
+      summary: Store the sealed name of one of your files
+      tags: [account]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [meta]
+              properties: { meta: { type: string, maxLength: 8192 } }
+      responses:
+        "204": { description: Stored }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /me/backup:
+    get:
+      operationId: backupStatus
+      summary: The places on offer, and your backup to each (ADR 0019, 0027)
+      tags: [account]
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [places]
+                properties:
+                  places: { type: array, items: { $ref: "#/components/schemas/BackupPlaceStatus" } }
+    put:
+      operationId: enableBackup
+      summary: Turn on backup to one of the places
+      description: An empty passphrase means a plain copy, on folders only. Other targets need one.
+      tags: [account]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target, passphrase]
+              properties:
+                target: { type: string }
+                passphrase: { type: string, description: "At least 10 characters (400 `long_passphrase` when far too long), or empty for a plain copy" }
+      responses:
+        "204": { description: Turned on }
+        "400": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /me/backup/off:
+    post:
+      operationId: disableBackup
+      summary: Turn off backup to a place; what is on it stays there
+      tags: [account]
+      requestBody: { $ref: "#/components/requestBodies/BackupTarget" }
+      responses:
+        "204": { description: Turned off }
+
+  /me/backup/folders:
+    put:
+      operationId: setBackupFolders
+      summary: Choose the top-level folders that go in a backup; none means everything
+      tags: [account]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target, folders]
+              properties:
+                target: { type: string }
+                folders: { type: array, items: { type: string } }
+      responses:
+        "204": { description: Stored }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /me/backup/run:
+    post:
+      operationId: runBackup
+      summary: Start a backup now, in the background
+      tags: [account]
+      requestBody: { $ref: "#/components/requestBodies/BackupTarget" }
+      responses:
+        "202": { description: "Started, or running already" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /me/backup/stop:
+    post:
+      operationId: stopBackup
+      summary: Stop what runs at a place; what was sent stays, and the next run goes on
+      tags: [account]
+      requestBody: { $ref: "#/components/requestBodies/BackupTarget" }
+      responses:
+        "204": { description: "Stopped, or nothing was running" }
+
+  /me/backup/snapshots:
+    post:
+      operationId: backupSnapshots
+      summary: What can be brought back from a place, newest first
+      description: >-
+        With your backup to that place on, no passphrase is needed. A passphrase opens a backup the
+        server has no key for, as on a new server. Attempts are limited.
+      tags: [account]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target]
+              properties:
+                target: { type: string }
+                passphrase: { type: string }
+      responses:
+        "200":
+          description: Snapshots
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, time]
+                      properties:
+                        name: { type: string }
+                        time: { type: integer, format: int64 }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/backup/restore:
+    post:
+      operationId: restoreBackup
+      summary: Bring a snapshot back, as a new folder in your files
+      description: Runs in the background. Nothing that exists is changed. Status shows how it goes, and a note how it ended.
+      tags: [account]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target, snapshot]
+              properties:
+                target: { type: string }
+                snapshot: { type: string }
+                passphrase: { type: string }
+      responses:
+        "202": { description: Started }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/totp:
+    get:
+      operationId: totpStatus
+      summary: Whether two-factor sign-in is on (ADR 0020)
+      tags: [account]
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled]
+                properties: { enabled: { type: boolean } }
+
+  /me/totp/start:
+    post:
+      operationId: totpStart
+      summary: Make a secret to add to an authenticator app; needs the password
+      tags: [account]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties: { password: { type: string } }
+      responses:
+        "200":
+          description: The secret, and an otpauth address for a QR code
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secret, uri]
+                properties:
+                  secret: { type: string }
+                  uri: { type: string }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /me/totp/confirm:
+    post:
+      operationId: totpConfirm
+      summary: Turn it on with a first code; returns recovery codes, shown once
+      tags: [account]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties: { code: { type: string } }
+      responses:
+        "200":
+          description: On
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recovery_codes]
+                properties:
+                  recovery_codes: { type: array, items: { type: string } }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /me/totp/disable:
+    post:
+      operationId: totpDisable
+      summary: Turn it off; needs the password and a code
+      tags: [account]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, code]
+              properties:
+                password: { type: string }
+                code: { type: string, description: "The two-factor code, or a recovery code, when two-factor is on (401 `totp_required` without one)" }
+      responses:
+        "204": { description: Off }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /me/disks:
+    get:
+      operationId: disks
+      summary: The disks you reach (ADR 0014, ADR 0044) - your own, and shared ones you were let into
+      tags: [account]
+      responses:
+        "200":
+          description: Disks, by name
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [node_id, name, online, free, total, write, used, backup, photos]
+                      properties:
+                        node_id: { type: string, description: "The folder it shows as; for a shared disk of another's, reached as a member" }
+                        name: { type: string }
+                        online: { type: boolean }
+                        free: { type: integer, format: int64 }
+                        total: { type: integer, format: int64 }
+                        write: { type: boolean, description: You may put files there }
+                        limit: { type: integer, format: int64, description: What you may put there through KeptBox; absent for no limit }
+                        used: { type: integer, format: int64, description: What you put there through KeptBox }
+                        owner: { type: string, description: "Whose files it is in, when not yours" }
+                        backup: { type: boolean, description: Always false - a disk is not in the nightly backup }
+                        photos: { type: boolean, description: "Its photos show in your Photos: your own disk unless left out of Photos, another's when switched on" }
+                        indexing: { type: integer, description: "K1777. While its first listing goes on, how many files and folders it has found so far; absent once done" }
+
+  /me/devices:
+    get:
+      operationId: devices
+      summary: Where you are signed in, most recently used first
+      tags: [account]
+      responses:
+        "200":
+          description: Sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, user_agent, ip, created_at, last_seen_at, current]
+                      properties:
+                        id: { type: string }
+                        user_agent: { type: string }
+                        ip: { type: string }
+                        created_at: { type: integer, format: int64 }
+                        last_seen_at: { type: integer, format: int64 }
+                        current: { type: boolean }
+
+  /me/devices/{id}:
+    delete:
+      operationId: signOutDevice
+      summary: Sign out one of your own devices
+      tags: [account]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Signed out }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /me/devices/sign-out-others:
+    post:
+      operationId: signOutOthers
+      summary: Sign out everywhere but here
+      tags: [account]
+      responses:
+        "204": { description: Signed out }
+
+  /admin/custom-css:
+    get:
+      operationId: getCustomCss
+      summary: The administrator's stylesheet
+      tags: [admin]
+      responses:
+        "200":
+          description: The stylesheet
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [css]
+                properties: { css: { type: string } }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      operationId: setCustomCss
+      summary: Replace the administrator's stylesheet, at most 64 KiB; empty removes it
+      description: Served to everyone at `/custom.css`, after the app's own styles. The Content-Security-Policy does not change.
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [css]
+              properties: { css: { type: string, maxLength: 65536 } }
+      responses:
+        "204": { description: Stored }
+        "403": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+
+  /admin/overview:
+    get:
+      operationId: adminOverview
+      summary: People, files, bytes, disk space and the database in use, sqlite or postgres (administrators only)
+      tags: [admin]
+      responses:
+        "200": { description: OK }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /admin/updates:
+    get:
+      operationId: adminUpdates
+      summary: New versions, as this server knows them (administrators only, ADR 0049)
+      description: >-
+        Only a release whose manifest is signed with a key built into the server is told about. `how` says how
+        this server is updated: `button` (POST /admin/updates/install), `container` (a new image) or
+        `command` (kept update on the server).
+      tags: [admin]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Updates" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      operationId: setUpdateCheck
+      summary: Whether the server asks once a day for the newest release; on unless turned off (administrators only)
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [check]
+              properties: { check: { type: boolean } }
+      responses:
+        "200":
+          description: Stored; asked again (or forgotten) at once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Updates" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /admin/updates/install:
+    post:
+      operationId: installUpdate
+      summary: Put the newest signed release in place and start again (administrators only)
+      description: >-
+        What `kept update` does (signature, hash and size, a trial run, one rename, the old build kept), after the
+        account password. Answered before the server starts again with the new version. Refused where the server is
+        not updated from the web app (a container, Windows).
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties: { password: { type: string } }
+      responses:
+        "202":
+          description: Installed; the server starts again
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version]
+                properties: { version: { type: string } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
+  /updates/app:
+    get:
+      operationId: appUpdate
+      summary: The newest release's Android app, if its build is signed too (anyone signed in)
+      description: The app compares the version with its own. Empty when nothing is known or the administrator turned asking off.
+      tags: [admin]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version: { type: string }
+                  url: { type: string, format: uri }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /admin/users:
+    get:
+      operationId: adminUsers
+      summary: All accounts with storage used (administrators only)
+      tags: [admin]
+      responses:
+        "200": { description: OK }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: adminCreateUser
+      summary: Create an account (administrators only)
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/NewUser" }
+                - type: object
+                  properties:
+                    is_admin: { type: boolean }
+                    quota_bytes: { type: [integer, "null"], format: int64 }
+      responses:
+        "201": { description: Created }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /admin/users/{id}:
+    delete:
+      operationId: adminDeleteUser
+      summary: Delete an account and all its files, for good (administrators only)
+      description: The body must repeat the username. Administrators cannot delete themselves. Nobody gets in as them from the start; with many files it takes a while to answer (ADR 0053).
+      tags: [admin]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm: { type: string }
+      responses:
+        "204": { description: Deleted }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: adminUpdateUser
+      summary: Change an account (administrators only). Fields left out stay as they are.
+      description: |
+        `quota_bytes: null` makes the quota unlimited. `disabled: true` ends the person's
+        sessions and stops their share links. Setting `password` signs them out everywhere.
+        Admins cannot remove their own admin access or disable themselves.
+      tags: [admin]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                display_name: { type: string }
+                email: { type: string }
+                is_admin: { type: boolean }
+                quota_bytes: { type: [integer, "null"], format: int64 }
+                disabled: { type: boolean }
+                password: { type: string, minLength: 10 }
+      responses:
+        "200": { description: Changed }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}:
+    get:
+      operationId: getNode
+      summary: Get a file or folder
+      tags: [files]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: updateNode
+      summary: Rename or move. Requires the revision the change is based on.
+      tags: [files]
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                parent_id: { type: string }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "412": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: trashNode
+      summary: Move to trash (never deletes immediately)
+      tags: [files]
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204": { description: Moved to trash }
+        default: { $ref: "#/components/responses/Error" }
+
+  /nodes/trash:
+    post:
+      operationId: trashNodes
+      summary: Move many to trash at once
+      description: >-
+        K1770. Each item at the revision the person saw, as If-Match does for one. Items in a folder shared
+        with the person go to its owner's trash where they may delete. What may not go is answered in
+        `refused`, each with an error code and message, and stops nothing else.
+      tags: [files]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  maxItems: 10000
+                  items:
+                    type: object
+                    required: [id, rev]
+                    properties:
+                      id: { type: string }
+                      rev: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: What went and what did not
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [trashed, refused]
+                properties:
+                  trashed: { type: array, items: { type: string } }
+                  refused:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, code, message]
+                      properties:
+                        id: { type: string }
+                        code: { type: string, description: "for example stale, not_allowed, not_owner, vault_folder, disk_away" }
+                        message: { type: string }
+        default: { $ref: "#/components/responses/Error" }
+
+  /nodes/move:
+    post:
+      operationId: moveNodes
+      summary: Move many into one folder at once
+      description: K1774. Each at the revision seen. In a folder shared with you, with the right to change there and into a folder of the same share. Those going to another disk are copied, compared and their originals trashed one at a time.
+      tags: [files]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items, parent_id]
+              properties:
+                parent_id: { type: string }
+                items:
+                  type: array
+                  maxItems: 10000
+                  items: { type: object, required: [id, rev], properties: { id: { type: string }, rev: { type: integer, format: int64 } } }
+      responses:
+        "200":
+          description: What moved, as it is now, and what did not
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  moved: { type: array, items: { $ref: "#/components/schemas/Node" } }
+                  refused: { type: array, items: { $ref: "#/components/schemas/Refused" } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /trash/restore:
+    post:
+      operationId: restoreMany
+      summary: Bring many back from the trash at once
+      description: K1774. In a folder shared with you, where you may delete there, as one at a time.
+      tags: [files]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids: { type: array, maxItems: 10000, items: { type: string } }
+      responses:
+        "200":
+          description: What came back, as it is now, and what did not
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  restored: { type: array, items: { $ref: "#/components/schemas/Node" } }
+                  refused: { type: array, items: { $ref: "#/components/schemas/Refused" } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /trash/purge:
+    post:
+      operationId: purgeMany
+      summary: Delete many in your trash for good at once
+      description: K1774. What is not in your trash is said. The files are removed in the background (ADR 0053, GET /trash/deleting).
+      tags: [files]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids: { type: array, maxItems: 10000, items: { type: string } }
+      responses:
+        "200":
+          description: What was deleted, and what was not
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  purged: { type: array, items: { type: string } }
+                  refused: { type: array, items: { $ref: "#/components/schemas/Refused" } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/duplicates/clean:
+    post:
+      operationId: cleanDuplicates
+      summary: Move the extra copies of same files to the trash
+      description: K1775. For each group the one kept and those to go, at the revisions seen. Each is first compared with the one kept, byte for byte; one that differs stays, refused with `not_same`.
+      tags: [nodes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [groups]
+              properties:
+                groups:
+                  type: array
+                  items:
+                    type: object
+                    required: [keep, remove]
+                    properties:
+                      keep: { type: string }
+                      remove:
+                        type: array
+                        items: { type: object, required: [id, rev], properties: { id: { type: string }, rev: { type: integer, format: int64 } } }
+      responses:
+        "200":
+          description: What went, and what stayed with why
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  trashed: { type: array, items: { type: string } }
+                  refused: { type: array, items: { $ref: "#/components/schemas/Refused" } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /albums/{album}/items/remove:
+    post:
+      operationId: removeManyFromAlbum
+      summary: Take many out of an album at once
+      description: K1774. The owner any; a member those they put in. The files stay where they are.
+      tags: [albums]
+      parameters:
+        - { name: album, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids: { type: array, maxItems: 10000, items: { type: string } }
+      responses:
+        "200":
+          description: How many came out
+          content:
+            application/json:
+              schema: { type: object, properties: { removed: { type: integer } } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}/children:
+    get:
+      operationId: listChildren
+      summary: List a folder, folders first, then by name
+      tags: [files]
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+        - { name: limit, in: query, required: false, description: "K819: a part of the folder, 1 to 5000; the answer then has `total`", schema: { type: integer, minimum: 1, maximum: 5000 } }
+        - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createFolder
+      summary: Create a folder
+      tags: [files]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, kind]
+              properties:
+                name: { type: string }
+                kind: { type: string, enum: [dir] }
+                exist_ok: { type: boolean, description: Return an existing folder of that name instead of 409 }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}/path:
+    get:
+      operationId: nodePath
+      summary: Folders from the root down to this node (breadcrumb)
+      tags: [files]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeList" }
+
+  /nodes/{id}/content:
+    get:
+      operationId: content
+      summary: File content. Supports Range. Unsafe types are always sent as attachments.
+      tags: [files]
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+        - { name: download, in: query, schema: { type: string }, description: Any value forces Content-Disposition attachment }
+      responses:
+        "200": { description: Content }
+        "206": { description: Partial content }
+
+  /nodes/{id}/extract:
+    post:
+      operationId: extract
+      summary: Unpack a zip into a new folder beside it, or in a folder chosen
+      description: >-
+        Owner only. The zip is not trusted: the sizes it states are checked against free space and the
+        quota before anything is written, every file is counted while unpacked (one holding more than it
+        says stops it), paths that are absolute or climb out with ".." refuse the whole zip, links and
+        devices are left out, at most 20000 items. It goes into a new folder named after the zip
+        ("name (2)" if taken); if anything fails, that folder goes to the trash. Never into the vault's
+        folder (422 `extract_into_vault`).
+      tags: [files]
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                parent_id: { type: string, description: "The folder to unpack into; the zip's own when left out" }
+      responses:
+        "201":
+          description: The folder it was unpacked into
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}/sha256:
+    get:
+      operationId: sha256
+      summary: The SHA-256 of a file as stored, with the revision read
+      description: >-
+        For an app that uploaded bytes it made itself (a sealed vault file) to check what the server
+        holds without reading it all back. Owner only; not under shared folders or links. Reads the
+        whole file.
+      tags: [files]
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+      responses:
+        "200":
+          description: The hash, as hex
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sha256, rev]
+                properties:
+                  sha256: { type: string }
+                  rev: { type: integer, format: int64 }
+        default: { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}/thumbnail:
+    get:
+      operationId: thumbnail
+      summary: JPEG thumbnail of an image (JPEG, PNG, GIF, BMP, WebP), upright
+      description: |
+        `size` is 256 (default) or 1024, the longest side; images are never upscaled. Pass
+        `v=<rev>` to get a response that can be cached for a year. 415 `no_preview` for other
+        types, 413 `too_large_to_preview` above 40 megapixels (a JPEG up to 120 megapixels is
+        previewed on a server with at least 2 GB of memory, one at a time).
+      tags: [files]
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+        - { name: size, in: query, schema: { type: integer, enum: [256, 512, 768, 1024, 2048] } }
+        - { name: v, in: query, schema: { type: integer } }
+      responses:
+        "200": { description: image/jpeg }
+        "304": { description: Not modified }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+    put:
+      operationId: putThumbnail
+      summary: Store a picture of a video or PDF, made by the owner's browser
+      description: |
+        The server has no video or PDF decoders, so the web app makes the picture itself. Only
+        JPEG, at most 2 MiB and 2048 pixels on the longest side. It is decoded and encoded
+        again, so only its pixels are kept. Refused for other file types (415).
+      tags: [files]
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+        - { name: rev, in: query, required: true, description: The revision the picture shows, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema: { type: string, format: binary }
+      responses:
+        "204": { description: Stored }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}/versions:
+    get:
+      operationId: listVersions
+      summary: Earlier contents of a file, newest first (see docs/adr/0011-retention.md)
+      tags: [files]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      responses:
+        "200": { description: OK }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: trimVersions
+      summary: Keep only the newest versions of a file; yours only, not through a share
+      tags: [files]
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+        - { name: keep, in: query, required: true, description: "How many to keep; must be said, also when 0", schema: { type: integer, minimum: 0 } }
+      responses:
+        "200":
+          description: How many went; their space comes back at the next clean-up
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted]
+                properties:
+                  deleted: { type: integer }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}/versions/{vid}/content:
+    get:
+      operationId: versionContent
+      summary: Download an earlier version (always an attachment)
+      tags: [files]
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+        - { name: vid, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: application/octet-stream }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}/versions/{vid}/restore:
+    post:
+      operationId: restoreVersion
+      summary: Make an earlier version current again; the replaced content becomes a version
+      tags: [files]
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+        - { name: vid, in: path, required: true, schema: { type: string } }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "200": { description: Restored }
+        "412": { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}/text:
+    get:
+      operationId: text
+      summary: The first 1 MiB of a text file as text/plain
+      description: |
+        Decided by content: 415 `not_text` for binary files. The header `Kept-Truncated: true` is set if the file was cut.
+      tags: [files]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      responses:
+        "200": { description: text/plain; charset=utf-8 }
+        "415": { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}/archive:
+    get:
+      operationId: archiveList
+      summary: List a zip, tar, tar.gz, 7z or rar file without extracting it
+      tags: [files]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      responses:
+        "200":
+          description: Up to 10,000 entries
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ArchiveListing" }
+        "415": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}/archive/entry:
+    get:
+      operationId: archiveEntry
+      summary: Download one file from inside an archive; `inline=1` shows pictures, video and audio
+      description: >-
+        Answers a single `Range`, so that players can move through a file. The server unpacks
+        everything before the range to reach it. Under `/public/{token}` ranges are not offered.
+      tags: [files]
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+        - { name: path, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { description: application/octet-stream }
+        "206": { description: The part asked for with `Range` }
+        "416": { description: The range starts past the end of the file }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}/links:
+    get:
+      operationId: nodeLinks
+      summary: Active share links to a node
+      tags: [links]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/ShareLink" } } } }
+    post:
+      operationId: createLink
+      summary: Create a share link (see docs/adr/0007-share-links.md)
+      tags: [links]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 120, description: To tell links apart; empty for none }
+                allow_download: { type: boolean }
+                allow_upload: { type: boolean, description: Folders only; an upload box that cannot list or read }
+                password: { type: string, minLength: 4 }
+                expires_at: { type: [integer, "null"], format: int64 }
+                max_downloads: { type: [integer, "null"], minimum: 1 }
+                max_upload_bytes: { type: [integer, "null"], minimum: 1, description: Upload links only }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareLink" }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}/shares:
+    post:
+      operationId: shareWithAccount
+      summary: Share a node with another account, for viewing and downloading
+      description: |
+        Makes a link that only that account (and the owner) can use, signed in. To anyone else
+        it does not exist, even with the token. Turn it off like any link. Sharing again
+        with the same person returns their link (200). Asking for names too often is held back (429).
+      tags: [links]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username]
+              properties: { username: { type: string } }
+      responses:
+        "200":
+          description: Already shared with them
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareLink" }
+        "201":
+          description: Shared
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareLink" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /me/rewind:
+    get:
+      operationId: rewindRange
+      summary: What Rewind may go back to (K1201)
+      description: "`from`: the first item's time, or as far as old versions are kept, whichever is later. `changes`: the hours with changes since (start in Unix milliseconds, count), for the calendar."
+      tags: [nodes]
+      responses:
+        "200": { description: "from, changes" }
+  /nodes/{id}/at:
+    get:
+      operationId: folderAt
+      summary: A folder as it was at a date, to look at (Rewind, K1137)
+      description: |
+        What was there then and is still kept: items made before the date and not in the trash since before
+        it (`trashed`: in the trash now), and for a file changed since, the version it had then
+        (`version_id`, its `size` then). Not known: where an item was before a move, its name before a
+        rename, anything deleted for good. Nothing changes by looking.
+      tags: [nodes]
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+        - { name: time, in: query, required: true, schema: { type: integer, format: int64 }, description: "Unix milliseconds, in the past" }
+      responses:
+        "200": { description: "items: node, version_id, size, trashed; path: the folders from the root" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /nodes/{id}/rollback:
+    post:
+      operationId: rollback
+      summary: Preview going back to a date, or do it (owner only)
+      description: |
+        Files go back to the content they had, deleted items come back, newer items go to the trash.
+        Nothing is overwritten: what is replaced stays as a version. `apply: false` changes nothing.
+        `unknown` lists files changed outside KeptBox with no earlier version; they stay as they are.
+      tags: [nodes]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [at]
+              properties:
+                at: { type: integer, format: int64, description: "Unix milliseconds, in the past" }
+                apply: { type: boolean }
+      responses:
+        "200":
+          description: The steps, planned or done
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, unknown, failed]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [node, action]
+                      properties:
+                        node: { $ref: "#/components/schemas/Node" }
+                        action: { type: string, enum: [version, restore, trash] }
+                        version: { type: string }
+                  unknown: { type: array, items: { $ref: "#/components/schemas/Node" } }
+                  failed: { type: integer }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}/members:
+    get:
+      operationId: folderMembers
+      summary: Who is in a shared folder (owner only)
+      tags: [links]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      responses:
+        "200":
+          description: Members
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, username, display_name, can_add, can_change, can_delete]
+                      properties:
+                        id: { type: string }
+                        username: { type: string }
+                        display_name: { type: string }
+                        can_add: { type: boolean }
+                        can_change: { type: boolean, description: "Rename, move, replace, an older version back" }
+                        can_delete: { type: boolean, description: To the trash and back from it }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: addFolderMember
+      summary: Let an account work in a folder (ADR 0018)
+      description: |
+        Members read and add inside it; with `can_change` (the default) they also rename, move,
+        replace, restore and delete, as if it were theirs. The server checks this on every request.
+        It stays the owner's, and counts towards the owner's quota. For someone already in, this
+        changes what they may do.
+      tags: [links]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username]
+              properties:
+                username: { type: string }
+                can_add: { type: boolean, default: true }
+                can_change: { type: boolean, default: true }
+                can_delete: { type: boolean, description: "Left out: as can_change" }
+      responses:
+        "204": { description: Added }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}/members/{member}:
+    delete:
+      operationId: removeFolderMember
+      summary: Remove a member, as the owner, or leave, as that member
+      tags: [links]
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+        - { name: member, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /shared/{id}/in-photos:
+    put:
+      operationId: setInPhotos
+      summary: Show the photos and videos of a folder shared with you in your Photos, or stop
+      tags: [links]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["on"]
+              properties: { "on": { type: boolean } }
+      responses:
+        "204": { description: Done }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /shared-by-me:
+    get:
+      operationId: sharedByMe
+      summary: What you share with people on this server
+      description: Your folders that have members, with each member and their rights, your albums that have members, with each and whether they may add, and the links you made for one account.
+      tags: [links]
+      responses:
+        "200": { description: "folders: [{node, members}], albums: [{album, members}], items: links with their node" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /shared/{id}/in-my-files:
+    put:
+      operationId: setInMyFiles
+      summary: Keep a folder shared with you among your own files, or stop
+      description: Only the member's own view changes; the folder stays the owner's, and leaving it ends this too.
+      tags: [links]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["on"]
+              properties: { "on": { type: boolean } }
+      responses:
+        "204": { description: Done }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}/trash:
+    get:
+      operationId: folderTrash
+      summary: What was deleted from a shared folder, for the owner and for members who may delete
+      description: |
+        A member sees what was deleted since the folder is shared, and since it was moved there (ADR 0062).
+        Without the right to delete the answer is 403.
+      tags: [trash]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      responses:
+        "200":
+          description: Items in the trash
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeList" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /shared-with-me:
+    get:
+      operationId: sharedWithMe
+      summary: What other accounts have shared with you, newest first
+      tags: [links]
+      responses:
+        "200":
+          description: Items; open each at its `url`. Anything in the owner's trash is left out, and links that ran out or have a password.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, folders]
+                properties:
+                  folders:
+                    type: array
+                    description: Folders you can change too; open them through the normal node routes
+                    items:
+                      type: object
+                      required: [node, shared_by, can_add, can_change, can_delete, in_my_files]
+                      properties:
+                        node: { $ref: "#/components/schemas/Node" }
+                        shared_by: { type: string }
+                        can_add: { type: boolean }
+                        can_change: { type: boolean }
+                        can_delete: { type: boolean }
+                        in_my_files: { type: boolean, description: You keep it among your own files }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, kind, size, rev, mtime, url, shared_by, shared_at]
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        kind: { type: string, enum: [file, dir] }
+                        size: { type: integer, format: int64 }
+                        mime: { type: [string, "null"] }
+                        rev: { type: integer, format: int64 }
+                        mtime: { type: integer, format: int64 }
+                        url: { type: string }
+                        shared_by: { type: string }
+                        shared_at: { type: integer, format: int64 }
+
+  /links:
+    get:
+      operationId: allLinks
+      summary: All of the user's active links, with their nodes (null if in the trash)
+      description: A link for several has `items`; its node is the first of them.
+      tags: [links]
+      responses:
+        "200": { description: OK }
+    post:
+      operationId: createItemsLink
+      summary: One link for several of one's own items (K813)
+      description: >-
+        Whoever has it sees the items as one folder, and takes them one by one or as one zip. For
+        viewing and downloading only; 2 to 1000 items, each one's own, out of the trash, not all of My
+        files and not the vault's. Its settings are those of any link.
+      tags: [links]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items, allow_download]
+              properties:
+                items: { type: array, items: { type: string }, minItems: 2, maxItems: 1000 }
+                allow_download: { type: boolean }
+                password: { type: string }
+                expires_at: { type: [integer, "null"] }
+                max_downloads: { type: [integer, "null"] }
+                name: { type: string }
+      responses:
+        "201":
+          description: The link
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareLink" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /links/{id}:
+    patch:
+      operationId: updateLink
+      summary: Change a link's settings
+      description: |
+        Fields not sent stay as they are; null removes a limit; an empty `password` removes
+        the password, an empty `name` the name. A new password locks out everyone who entered
+        the old one. What it allows follows the rules for a new link: uploads only into a
+        folder, a link must allow viewing or uploading, and a link for one account stays a way
+        to view and takes no password (400). Setting passwords too often is held back (429).
+      tags: [links]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                expires_at: { type: [integer, "null"] }
+                max_downloads: { type: [integer, "null"] }
+                max_upload_bytes: { type: [integer, "null"] }
+                password: { type: string }
+                name: { type: string, maxLength: 120 }
+                allow_download: { type: boolean }
+                allow_upload: { type: boolean }
+      responses:
+        "200": { description: The link }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: revokeLink
+      summary: Turn a link off for good
+      tags: [links]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "204": { description: Turned off }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /public/{token}:
+    parameters: [{ $ref: "#/components/parameters/LinkToken" }]
+    get:
+      operationId: publicInfo
+      summary: What a link shares
+      description: |
+        No session. 401 `password_required` for protected links until `/unlock` succeeds;
+        nothing about the item is revealed before that. 404 for unknown or turned-off links,
+        410 for expired or used-up ones.
+      tags: [public]
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicLinkInfo" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+
+  /public/{token}/unlock:
+    parameters: [{ $ref: "#/components/parameters/LinkToken" }]
+    post:
+      operationId: publicUnlock
+      summary: Enter a link's password; sets a cookie for that link only
+      tags: [public]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [password], properties: { password: { type: string } } }
+      responses:
+        "204": { description: Unlocked for 12 hours }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /public/{token}/nodes/{id}/children:
+    parameters: [{ $ref: "#/components/parameters/LinkToken" }, { $ref: "#/components/parameters/NodeId" }]
+    get:
+      operationId: publicChildren
+      summary: List a folder inside the share
+      description: |
+        The same scheme applies to `/path`, `/content`, `/thumbnail`, `/text`, `/archive` and
+        `/archive/entry` under `/public/{token}/nodes/{id}`. They behave like the owner's
+        endpoints, but only inside the shared node and only for view links. Content, text and
+        archive entries count towards a download limit, whatever the `Range` header says.
+        A counted `/content` download sets a `kept_download` cookie (12 hours, that file
+        and link only): with it, further requests for that file (seeking, resuming) are
+        free and keep working after the limit is used up.
+      tags: [public]
+      security: []
+      responses:
+        "200": { description: OK }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /public/{token}/uploads:
+    parameters: [{ $ref: "#/components/parameters/LinkToken" }]
+    post:
+      operationId: publicCreateUpload
+      summary: Upload into an upload link's folder (tus 1.0.0)
+      description: |
+        Only `filename` is read from Upload-Metadata: files always go into the shared folder,
+        and a name clash always gets a new name. HEAD, PATCH and DELETE on
+        `/public/{token}/uploads/{uid}` work like the owner's, for uploads started through
+        the same link only. A link can have at most 50 unfinished uploads at a time (429,
+        `too_many_uploads`). Unfinished uploads of a link that is revoked or expires are
+        discarded and stop counting against quotas and disk space.
+      tags: [public]
+      security: []
+      responses:
+        "201": { description: Created }
+        "403": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "507": { $ref: "#/components/responses/Error" }
+
+  /trash:
+    get:
+      operationId: listTrash
+      summary: List the trash
+      tags: [trash]
+      responses:
+        "200":
+          description: Items moved to the trash, newest first
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeList" }
+    delete:
+      operationId: emptyTrash
+      summary: Delete everything in the trash forever
+      tags: [trash]
+      responses:
+        "200":
+          description: >-
+            Number of items deleted forever. They are gone for everyone and take no room of the quota from this
+            answer on; their files are removed in the background (ADR 0053, GET /trash/deleting).
+          content:
+            application/json:
+              schema: { type: object, properties: { deleted: { type: integer } } }
+
+  /trash/deleting:
+    get:
+      operationId: trashDeleting
+      summary: How far the removing of what you deleted forever is
+      tags: [trash]
+      responses:
+        "200":
+          description: Nothing is under way when items is 0
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, files, done]
+                properties:
+                  items: { type: integer, description: What was deleted forever and is not gone yet }
+                  files: { type: integer, format: int64, description: "The files in all of it; 0 until they are counted" }
+                  done: { type: integer, format: int64, description: "Of those, how many are gone" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /trash/search:
+    get:
+      operationId: trashSearch
+      summary: What is in the trash by name, inside trashed folders too (K815); at most 200, folders first
+      tags: [trash]
+      parameters: [{ name: q, in: query, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: The nodes found }
+  /trash/{id}/children:
+    get:
+      operationId: trashChildren
+      summary: What a folder in the trash, or one inside it, holds (K815)
+      tags: [trash]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      responses:
+        "200": { description: The nodes }
+        default: { $ref: "#/components/responses/Error" }
+  /trash/{id}/restore:
+    post:
+      operationId: restore
+      summary: Restore to the original folder (or the root), numbering the name on a clash
+      description: >-
+        An item inside a folder in the trash comes back alone (K815): to its place, the folders above it
+        made again there with their names (or live folders of those names used), the rest staying in
+        the trash.
+      tags: [trash]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      responses:
+        "200":
+          description: Restored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+
+  /search:
+    get:
+      operationId: search
+      summary: Find your files by name and by the words inside them
+      description: >-
+        Nothing in the trash. See docs/adr/0016-content-search.md for which files are read. Hidden files
+        (a name, or a folder above, beginning with a dot) are found too unless no_hidden=1. With any of
+        type, ext, min_size or since_days the name may be left empty; the words inside files answer to
+        the same filters.
+      tags: [nodes]
+      parameters:
+        - { name: q, in: query, required: false, schema: { type: string } }
+        - name: type
+          in: query
+          description: Folders only, or files of one kind
+          schema: { type: string, enum: [folders, images, videos, audio, documents, archives, other] }
+        - name: ext
+          in: query
+          description: Endings separated by commas, such as pdf,docx (at most 20, each at most 16 letters)
+          schema: { type: string }
+        - { name: min_size, in: query, description: Files of at least this many bytes, schema: { type: integer, minimum: 0 } }
+        - { name: since_days, in: query, description: Changed within this many days, schema: { type: integer, minimum: 0 } }
+        - { name: no_hidden, in: query, description: 1 leaves hidden files and folders out, schema: { type: string, enum: ["1"] } }
+      responses:
+        "200":
+          description: Up to 100 names and 50 files with the words in them
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, inside]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Node" } }
+                  inside:
+                    type: array
+                    items:
+                      type: object
+                      required: [node, snippet]
+                      properties:
+                        node: { $ref: "#/components/schemas/Node" }
+                        snippet: { type: string, description: Plain text around the words }
+
+  /files:
+    get:
+      operationId: browseFiles
+      summary: Up to 1,000 of your files, wherever they are
+      tags: [nodes]
+      parameters:
+        - name: type
+          in: query
+          description: Only files of this type. Without it, all files.
+          schema: { type: string, enum: [images, videos, audio, documents, archives, other] }
+        - name: sort
+          in: query
+          description: "`date` is newest first (the default), `oldest` oldest first, `size` largest first, `smallest` smallest first, `taken` by when a photo was taken. `name`, `name-desc`, `type` (the ending, then the name) and `type-desc` sort as people read names: numbers by their value, big and small letters alike; the whole kind is sorted before the page is cut, so the parts come in that order."
+          schema: { type: string, enum: [date, oldest, size, smallest, name, name-desc, type, type-desc, taken] }
+        - name: limit
+          in: query
+          description: How many at most, up to 1000 (the default).
+          schema: { type: integer, minimum: 0, maximum: 1000 }
+        - name: offset
+          in: query
+          description: How many matching files to pass over. The answer's `more` says whether another page follows.
+          schema: { type: integer, minimum: 0 }
+        - name: no_disks
+          in: query
+          description: 1 leaves out what is on attached disks, for suggestions of what to clean up.
+          schema: { type: string, enum: ["1"] }
+        - name: no_hidden
+          in: query
+          description: "1 leaves out hidden files: names beginning with a dot, and everything in a folder whose name does (ADR 0057). Search finds them all the same."
+          schema: { type: string, enum: ["1"] }
+        - name: min_size
+          in: query
+          description: Only files of at least this many bytes.
+          schema: { type: integer, format: int64, minimum: 0 }
+        - name: older_than_days
+          in: query
+          description: Only files not changed for this many days.
+          schema: { type: integer, minimum: 0, maximum: 36500 }
+      responses:
+        "200":
+          description: Files; nothing in the trash
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeList" }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /zip:
+    get:
+      operationId: zipDownload
+      summary: Download files and folders as one zip, streamed
+      tags: [nodes]
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: Repeat for each item
+          schema: { type: array, items: { type: string } }
+      responses:
+        "200": { description: The zip }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /me/export:
+    get:
+      operationId: exportAll
+      summary: Download everything you have (not the trash) as one zip, streamed
+      tags: [nodes]
+      responses:
+        "200": { description: The zip }
+
+  /public/{token}/zip:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: publicZip
+      summary: Download what a link shares as one zip; it counts as one download
+      description: All of it, or the items named with `id` (K729), each inside the link and not in the trash.
+      tags: [links]
+      parameters:
+        - { name: id, in: query, required: false, description: "An item to put in, at most 1000; none: all of it", schema: { type: array, items: { type: string }, maxItems: 1000 }, style: form, explode: true }
+      responses:
+        "200": { description: The zip }
+        default: { $ref: "#/components/responses/Error" }
+  /public/{token}/save:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: publicSave
+      summary: Copy what a link shows into the signed-in person's own files
+      description: >-
+        K729. All of it, or the items named, into My files or a folder of the person's own. The copies are
+        theirs and count towards their storage; it counts as one download, taken only once nothing else
+        refuses. A vault file's link cannot be saved: its bytes are sealed. Needs a session; a link with a
+        password needs it given first.
+      tags: [links]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids: { type: array, items: { type: string }, maxItems: 1000, description: "None: all of it" }
+                parent_id: { type: string, description: "A folder of the person's own; none: My files" }
+      responses:
+        "201":
+          description: The copies
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Node" } }
+        default: { $ref: "#/components/responses/Error" }
+  /me/excluded/{category}:
+    parameters:
+      - name: category
+        in: path
+        required: true
+        description: "`media` is the Photos page's one list: set, it sets both `images` and `videos`; read, it is the folders left out of either. The map and On this day leave those out too."
+        schema: { type: string, enum: [media, images, videos, audio, documents, archives, other] }
+    get:
+      operationId: typeExclusions
+      summary: Folders left out of a kind's list
+      description: Voice recordings out of Audio, say. Only that list leaves them out (`/files?type=`); the files stay where they are.
+      tags: [nodes]
+      responses:
+        "400": { $ref: "#/components/responses/Error" }
+        "200":
+          description: The folders, those alive
+          content:
+            application/json:
+              schema: { type: object, required: [items, disks], properties: { items: { type: array, items: { $ref: "#/components/schemas/Node" } }, disks: { type: object, description: "folder ID → the folder ID of the disk it is on (as /me/disks lists it), for those on a disk", additionalProperties: { type: string } } } }
+    put:
+      operationId: setTypeExclusions
+      summary: Replace the folders left out of a kind's list
+      description: Each must be one of your own folders, or one inside a folder or disk shared with you, alive, not the vault's; otherwise nothing changes. Only your own lists leave them out.
+      tags: [nodes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [folders], properties: { folders: { type: array, maxItems: 200, items: { type: string } } } }
+      responses:
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "200":
+          description: The folders now left out
+          content:
+            application/json:
+              schema: { type: object, required: [items, disks], properties: { items: { type: array, items: { $ref: "#/components/schemas/Node" } }, disks: { type: object, description: "folder ID → the folder ID of the disk it is on (as /me/disks lists it), for those on a disk", additionalProperties: { type: string } } } }
+
+  /me/included/{category}:
+    parameters:
+      - name: category
+        in: path
+        required: true
+        description: "`media` is the Photos page's one list, as for `/me/excluded/{category}`."
+        schema: { type: string, enum: [media, images, videos, audio, documents, archives, other] }
+    get:
+      operationId: typeInclusions
+      summary: Folders a kind's list is kept to
+      description: >-
+        With any, that list shows only what is inside them, less the folders left out of it
+        (`/me/excluded/{category}`); for Photos the map, On this day, people and albums too. Folders shared
+        with you and switched on for Photos are shown as their own switch says. None: everything, as before.
+      tags: [nodes]
+      responses:
+        "400": { $ref: "#/components/responses/Error" }
+        "200":
+          description: The folders, those alive
+          content:
+            application/json:
+              schema: { type: object, required: [items, disks], properties: { items: { type: array, items: { $ref: "#/components/schemas/Node" } }, disks: { type: object, description: "folder ID → the folder ID of the disk it is on (as /me/disks lists it), for those on a disk", additionalProperties: { type: string } } } }
+    put:
+      operationId: setTypeInclusions
+      summary: Replace the folders a kind's list is kept to
+      description: As `PUT /me/excluded/{category}`. An empty list shows everything again.
+      tags: [nodes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [folders], properties: { folders: { type: array, maxItems: 200, items: { type: string } } } }
+      responses:
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "200":
+          description: The folders it is now kept to
+          content:
+            application/json:
+              schema: { type: object, required: [items, disks], properties: { items: { type: array, items: { $ref: "#/components/schemas/Node" } }, disks: { type: object, description: "folder ID → the folder ID of the disk it is on (as /me/disks lists it), for those on a disk", additionalProperties: { type: string } } } }
+
+  /me/included/{category}/suggested:
+    parameters:
+      - name: category
+        in: path
+        required: true
+        schema: { type: string, enum: [media, images, videos, audio, documents, archives, other] }
+    get:
+      operationId: suggestedFolders
+      summary: Folders Photos could be kept to
+      description: >-
+        Your own folders whose photos and videos say when they were taken (in the file, or in its name as a
+        phone names them), and every folder below them too: at least 60% of those directly in each. The
+        topmost such folder, with three or more in all; one with a program's pictures in it or below it is not
+        suggested. Not the folders left out of Photos, not the vault, not folders shared with you. The fullest
+        first, at most 12. Only `media` has suggestions; the other kinds answer an empty list.
+      tags: [nodes]
+      responses:
+        "400": { $ref: "#/components/responses/Error" }
+        "200":
+          description: The suggested folders
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [node, path, above, items, dated]
+                      properties:
+                        node: { $ref: "#/components/schemas/Node" }
+                        path: { type: array, items: { type: string }, description: "The names of the folders above it, from the top, without your own top folder" }
+                        above: { type: array, items: { type: string }, description: "Those folders' IDs, in the same order" }
+                        items: { type: integer, description: "Photos and videos in it and below it" }
+                        dated: { type: integer, description: "Of those, how many say when they were taken" }
+
+  /me/on-this-day:
+    get:
+      operationId: onThisDay
+      summary: Photos and videos of a date in earlier years, by the date the file says it was taken or made
+      description: Not from the folders left out of Photos or Videos (`/me/excluded/media`).
+      tags: [nodes]
+      parameters:
+        - { name: month, in: query, required: true, schema: { type: integer } }
+        - { name: day, in: query, required: true, schema: { type: integer } }
+        - { name: year, in: query, required: true, description: Only years before this one, schema: { type: integer } }
+      responses:
+        "200": { description: "items: node and taken_at" }
+        default: { $ref: "#/components/responses/Error" }
+  /me/photo-places:
+    get:
+      operationId: photoPlaces
+      summary: Where photos were taken, by the GPS in their EXIF
+      description: The newest first, by when they were taken. Not from the folders left out of Photos or Videos (`/me/excluded/media`).
+      tags: [nodes]
+      responses:
+        "200": { description: "items: id, rev, lat, lon" }
+        default: { $ref: "#/components/responses/Error" }
+  /nodes/{id}/copy:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: copyNode
+      summary: Copy a file, or a folder with all it holds, into another folder under a free name
+      description: Also out of a folder shared with you into your own files, and with the right to add into it from them. The copy belongs to, and counts for, whoever owns where it lands.
+      tags: [nodes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [parent_id]
+              properties:
+                parent_id: { type: string }
+      responses:
+        "201": { description: The copy }
+        default: { $ref: "#/components/responses/Error" }
+  /nodes/{id}/compress:
+    post:
+      operationId: compress
+      summary: Make a zip of some items as a new file in this folder
+      description: |
+        The items stay where they are, and the zip gets a free name. With a `password`
+        it is encrypted with AES-256 (the WinZip format, which 7-Zip and others read).
+      tags: [nodes]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, ids]
+              properties:
+                name: { type: string }
+                ids: { type: array, items: { type: string } }
+                password: { type: string }
+      responses:
+        "201":
+          description: The new file
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+
+  /auth/app-code:
+    post:
+      operationId: appCode
+      summary: For the sign-in page, a one-time code for the app that sent this challenge
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [challenge], properties: { challenge: { type: string, description: "base64url SHA-256 of the app's secret" } } }
+      responses:
+        "200": { description: The code }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /auth/app-token:
+    post:
+      operationId: appToken
+      summary: For the app, a session for a code and its secret. Answers like a sign-in
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, verifier]
+              properties:
+                code: { type: string }
+                verifier: { type: string }
+      responses:
+        "200": { description: Signed in }
+        "400": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /auth/app-confirm:
+    post:
+      operationId: appConfirm
+      summary: Marks this session as the app's, with the account password, so it may open the vault
+      description: |
+        A session made from a browser's sign-in code is not trusted as the app's until the account
+        password is given again here (review F1, ADR 0017). Only for a session sent as a Bearer
+        token by a client that says it is the app; a browser cookie never becomes one.
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+                code: { type: string, description: "The authenticator's code, when two-factor is on (answered 401 totp_required without it)" }
+      responses:
+        "204": { description: Confirmed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /admin/storage:
+    get:
+      operationId: adminStorage
+      summary: The disks (those attached here, and those of the server's settings) and backup places, and whether rclone is installed
+      tags: [admin]
+      responses:
+        "200": { description: The disks and places }
+        "403": { $ref: "#/components/responses/Error" }
+  /admin/folders:
+    get:
+      operationId: adminFolders
+      summary: Folders on the server to choose from (KEPT_DISK_ROOTS, ADR 0054). Without a path where to start - the main disk, the other disks, then the roots that hold anything else
+      tags: [admin]
+      parameters:
+        - { name: path, in: query, schema: { type: string } }
+        - { name: for, in: query, schema: { type: string, enum: [disk] }, description: "disk: for a disk, which may hold the data folder below it (its folder that does is left out); otherwise for a backup place, which may not" }
+      responses:
+        "200":
+          description: The folders, and with a path what can be done with it
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [path, name]
+                      properties:
+                        path: { type: string }
+                        name: { type: string }
+                        kind: { type: string, enum: [main, disk], description: "main: the home folder, on the disk the system is on; disk: a disk of its own; absent: a folder" }
+                        data: { type: boolean, description: "KeptBox's own data is on this disk: as a backup place it cannot be chosen whole; as a disk it can, its folder with the data left out" }
+                        free: { type: integer, format: int64 }
+                        total: { type: integer, format: int64 }
+                  here:
+                    type: object
+                    required: [choose, write]
+                    properties:
+                      choose: { type: boolean, description: This folder can be chosen }
+                      why: { type: string, description: Why it cannot }
+                      write: { type: boolean, description: "The server may write in it, so a new folder can be made there" }
+                      hides: { type: string, description: "With for=disk: the name of its folder that holds KeptBox's data, which the disk will not show nor let change" }
+        "403": { $ref: "#/components/responses/Error" }
+  /admin/disks:
+    post:
+      operationId: adminAddDisk
+      summary: Attach a disk (ADR 0044) - how it shows, who reaches it and how, a limit. Asks for the password again. With only user_id, it is attached for that person to read, as before
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, path, password]
+              properties:
+                name: { type: string }
+                path: { type: string }
+                new_folder: { type: string, description: "Made in path, and attached instead of it (ADR 0054)" }
+                layout: { type: string, enum: [shared, each], description: "shared: everyone let in sees the disk as it is; each: a folder each, KeptBox/<username>" }
+                in_photos: { type: boolean, description: Its photos show in Photos; a new disk is left out otherwise }
+                limit: { type: [integer, "null"], format: int64, description: "For everyone who writes; null for none" }
+                people: { type: array, items: { $ref: "#/components/schemas/DiskPerson" } }
+                user_id: { type: string, description: "The older form: a disk for this person to read" }
+                password: { type: string }
+      responses:
+        "201": { description: The disk }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /admin/disks/{id}:
+    put:
+      operationId: adminChangeDisk
+      summary: Change who reaches a disk, the limits, and whether its photos show. The name, the folder and the layout stay
+      tags: [admin]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [people, password]
+              properties:
+                in_photos: { type: boolean }
+                limit: { type: [integer, "null"], format: int64 }
+                people: { type: array, items: { $ref: "#/components/schemas/DiskPerson" } }
+                password: { type: string }
+      responses:
+        "200": { description: The disk }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /admin/disks/{id}/remove:
+    post:
+      operationId: adminRemoveDisk
+      summary: Take a disk away from everyone who reaches it. Nothing on the disk changes
+      tags: [admin]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [password], properties: { password: { type: string } } }
+      responses:
+        "204": { description: Removed }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /admin/backup-places:
+    post:
+      operationId: adminAddBackupPlace
+      summary: Offer a folder or an rclone remote for backups. Asks for the password again
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, password]
+              properties:
+                name: { type: string }
+                path: { type: string }
+                new_folder: { type: string, description: "Made in path, and used instead of it (ADR 0054)" }
+                remote: { type: string, description: "remote:path" }
+                password: { type: string }
+      responses:
+        "201": { description: The place }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /admin/rclone-remotes:
+    get:
+      operationId: adminRcloneRemotes
+      summary: The services rclone is set up for on this server
+      tags: [admin]
+      responses:
+        "200":
+          description: Remotes, each with its kind where rclone says it (drive, webdav, sftp…)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, types]
+                properties:
+                  items: { type: array, items: { type: string } }
+                  types: { type: object, additionalProperties: { type: string } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /admin/backup-places/{name}/remove:
+    post:
+      operationId: adminRemoveBackupPlace
+      summary: Stop offering a place. In use it says whose backups stop; force removes it anyway, and nothing on it is deleted
+      tags: [admin]
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [password], properties: { password: { type: string } } }
+      responses:
+        "204": { description: Removed }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /me/import:
+    get:
+      operationId: importStatus
+      summary: "The latest import from another service: kind, from, state (running, done, failed, stopped), files, bytes, skipped, had (there already from a run before, immich), named (photos whose people's names came along, immich; ADR 0057), folders, phase (listing, folders, files, people, albums), total and total_bytes where known (total_bytes: what is to come, without those there already or left out; bytes count as they come, ADR 0058), error, folder_id"
+      tags: [nodes]
+      responses:
+        "200": { description: "job, or null; dropbox: whether this server can bring files in from Dropbox (K1140)" }
+    post:
+      operationId: importStart
+      summary: Bring files in from a WebDAV folder (kind webdav, url, username, password), a Takeout zip in My files (kind takeout, node_id), Dropbox (kind dropbox, code from its page, after POST /me/import/dropbox) or Immich (kind immich, url, api_key; ADR 0055); runs in the background
+      tags: [nodes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind: { type: string, enum: [webdav, takeout, dropbox, immich] }
+                url: { type: string }
+                code: { type: string, description: "dropbox: the code Dropbox's page showed; a sign-in is used once" }
+                username: { type: string }
+                password: { type: string }
+                api_key: { type: string, description: "immich: an API key made in Immich, used for this run only and kept nowhere. Wrong: import_key_refused; no Immich there: import_not_immich" }
+                node_id: { type: string }
+                no_albums: { type: boolean, description: "immich: leave its albums out; they come unless this is true" }
+                no_people: { type: boolean, description: "immich: leave the names of its people out; they come unless this is true" }
+                no_photos: { type: boolean, description: "immich: leave its photos out; they come unless this is true" }
+                no_videos: { type: boolean, description: "immich: leave its videos out; they come unless this is true. With no_photos too: 400, nothing would come" }
+      responses:
+        "202": { description: Started }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: importStop
+      summary: Stop the running import; what came stays
+      tags: [nodes]
+      responses:
+        "204": { description: Stopped }
+  /me/import/dropbox:
+    post:
+      operationId: importDropboxStart
+      summary: "Begin a Dropbox sign-in (PKCE, no redirect, the server's app key only): the page to open, which shows a code to paste into importStart within 15 minutes"
+      tags: [nodes]
+      responses:
+        "200": { description: "url: Dropbox's page" }
+        "404": { $ref: "#/components/responses/Error" }
+  /admin/backup-hour:
+    put:
+      operationId: adminBackupHour
+      summary: The hour, 0 to 23 in the server's time, at which backups run each night
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [hour], properties: { hour: { type: integer, minimum: 0, maximum: 23 } } }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /me/storage:
+    get:
+      operationId: storageReport
+      summary: Where your storage goes, by type, with the largest files and folders
+      tags: [nodes]
+      parameters:
+        - name: summary
+          in: query
+          description: "1: the kinds and the trash only (largest lists empty), quick and kept between changes, for the app's home (K1733). Without disk it is KeptBox's own disk, the attached disks left out"
+          schema: { type: string, enum: ["1"] }
+        - name: disk
+          in: query
+          description: "A disk's folder (node_id of /me/disks): that disk's kinds, its own trash, its free and total room (ADR 0044)"
+          schema: { type: string }
+      responses:
+        "200":
+          description: The report
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [categories, largest_files, largest_folders, trash_bytes]
+                properties:
+                  free_bytes: { type: integer, description: "What this person can still use: the rest of their quota, within what the disk has" }
+                  total_bytes: { type: integer, description: "Their quota, or without one the size of the disk" }
+                  quota: { type: boolean, description: "Present and true when total_bytes is the person's quota, not a disk: nothing else takes room in it" }
+                  limited_by_disk: { type: boolean, description: "Present and true when the disk has less room left than the rest of the quota, so free_bytes is the disk's" }
+                  categories:
+                    type: array
+                    items:
+                      type: object
+                      required: [category, files, bytes]
+                      properties:
+                        category: { type: string }
+                        files: { type: integer }
+                        bytes: { type: integer }
+                  largest_files:
+                    type: array
+                    items: { $ref: "#/components/schemas/Node" }
+                  largest_folders:
+                    type: array
+                    items:
+                      type: object
+                      required: [node, bytes]
+                      properties:
+                        node: { $ref: "#/components/schemas/Node" }
+                        bytes: { type: integer }
+                  trash_bytes: { type: integer }
+
+  /me/duplicates:
+    get:
+      operationId: duplicates
+      summary: Your identical files, those wasting the most first
+      description: >-
+        Files with the same content, wherever they are in your files. Nothing in the trash or the vault,
+        no empty files, no files not hashed yet. At most 200 groups; the totals are of all of them.
+      tags: [nodes]
+      responses:
+        "200":
+          description: The groups
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [groups, total_groups, wasted_bytes]
+                properties:
+                  total_groups: { type: integer }
+                  wasted_bytes: { type: integer, description: "What is freed by keeping one copy of each" }
+                  groups:
+                    type: array
+                    items:
+                      type: object
+                      required: [size, wasted_bytes, copies]
+                      properties:
+                        size: { type: integer }
+                        wasted_bytes: { type: integer }
+                        copies:
+                          type: array
+                          description: Oldest arrival first
+                          items:
+                            type: object
+                            required: [node, folder]
+                            properties:
+                              node: { $ref: "#/components/schemas/Node" }
+                              folder: { type: string, description: 'Its folder from the root of My files; empty for the root' }
+
+  /me/favorites:
+    get:
+      operationId: favorites
+      summary: What you marked with a heart, the newest mark first
+      description: Your own files and folders, and those in folders shared with you. Nothing in the trash or the vault.
+      tags: [nodes]
+      responses:
+        "200":
+          description: The list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Node" }
+    post:
+      operationId: favoriteMany
+      summary: Mark many as favorites, or unmark them, at once
+      description: K1774.
+      tags: [nodes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids, on]
+              properties:
+                on: { type: boolean }
+                ids: { type: array, maxItems: 10000, items: { type: string } }
+      responses:
+        "200":
+          description: What was marked or unmarked, and what may not be
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  done: { type: array, items: { type: string } }
+                  refused: { type: array, items: { $ref: "#/components/schemas/Refused" } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /albums:
+    get:
+      operationId: albums
+      summary: Your albums and those shared with you, the most recently changed first
+      tags: [albums]
+      responses:
+        "200":
+          description: The list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Album" } }
+    post:
+      operationId: createAlbum
+      summary: Make an album, with some of your photos and videos in it
+      description: |
+        An album shows photos and videos where they are (ADR 0034): it holds references, never files.
+        Of `items`, only your own photos and videos go in; the rest is left out without a word.
+      tags: [albums]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 200 }
+                items: { type: array, maxItems: 1000, items: { type: string } }
+      responses:
+        "201":
+          description: The album
+          content: { application/json: { schema: { $ref: "#/components/schemas/Album" } } }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /albums/{album}:
+    parameters: [{ $ref: "#/components/parameters/AlbumId" }]
+    get:
+      operationId: album
+      summary: An album and whom it is shared with
+      description: To anyone not in it, and while its owner is disabled, it does not exist (404).
+      tags: [albums]
+      responses:
+        "200":
+          description: The album
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [album, members]
+                properties:
+                  album: { $ref: "#/components/schemas/Album" }
+                  members: { type: array, items: { $ref: "#/components/schemas/AlbumMember" } }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: updateAlbum
+      summary: Rename an album or choose its cover, by its owner
+      tags: [albums]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 200 }
+                cover_id: { type: string, description: An item of the album }
+      responses:
+        "200":
+          description: The album
+          content: { application/json: { schema: { $ref: "#/components/schemas/Album" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteAlbum
+      summary: Delete an album, by its owner. No file is touched
+      tags: [albums]
+      responses:
+        "204": { description: Deleted }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /albums/{album}/items:
+    parameters: [{ $ref: "#/components/parameters/AlbumId" }]
+    get:
+      operationId: albumItems
+      summary: What an album shows, the newest taken first
+      description: |
+        Items in the trash, under a folder in the trash, in the vault, or of a disabled account are left
+        out. Of someone else's items, `parent_id` and `content_hash` are null: the album shares a photo,
+        not the folder it is in.
+      tags: [albums]
+      parameters:
+        - { name: limit, in: query, required: false, description: "A part of this many; without it, the whole list", schema: { type: integer, minimum: 1, maximum: 5000 } }
+        - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0 } }
+      responses:
+        "200":
+          description: The items
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/AlbumItem" } }
+                  total: { type: integer, description: With `limit` }
+                  more: { type: boolean, description: "With `limit`: there are more after these" }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: addToAlbum
+      summary: Put some of your own photos and videos in, if you may add
+      tags: [albums]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items: { type: array, minItems: 1, maxItems: 1000, items: { type: string } }
+      responses:
+        "200":
+          description: How many went in, and how many could not
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [added, skipped]
+                properties:
+                  added: { type: integer }
+                  skipped: { type: integer }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /albums/{album}/items/{id}:
+    parameters: [{ $ref: "#/components/parameters/AlbumId" }, { $ref: "#/components/parameters/NodeId" }]
+    delete:
+      operationId: removeFromAlbum
+      summary: Take an item out; the file stays. The owner takes out any, a member what they put in
+      tags: [albums]
+      responses:
+        "204": { description: Taken out }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /albums/{album}/items/{id}/content:
+    parameters: [{ $ref: "#/components/parameters/AlbumId" }, { $ref: "#/components/parameters/NodeId" }]
+    get:
+      operationId: albumItemContent
+      summary: An item's content, for anyone in the album, as /nodes/{id}/content
+      tags: [albums]
+      parameters: [{ name: download, in: query, schema: { type: string } }]
+      responses:
+        "200": { description: The file }
+        "206": { description: Part of it }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /albums/{album}/items/{id}/thumbnail:
+    parameters: [{ $ref: "#/components/parameters/AlbumId" }, { $ref: "#/components/parameters/NodeId" }]
+    get:
+      operationId: albumItemThumbnail
+      summary: An item's thumbnail, for anyone in the album, as /nodes/{id}/thumbnail
+      tags: [albums]
+      parameters:
+        - { name: size, in: query, schema: { type: integer, enum: [256, 512, 768, 1024, 2048] } }
+        - { name: v, in: query, schema: { type: integer } }
+      responses:
+        "200": { description: image/jpeg }
+        "304": { description: Not modified }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /albums/{album}/members:
+    parameters: [{ $ref: "#/components/parameters/AlbumId" }]
+    post:
+      operationId: shareAlbum
+      summary: Share an album with an account, by its owner; asked again, it changes what they may do
+      description: |
+        `can_add` (default true) lets them put their own photos in. Taking it away takes out what they
+        put in.
+      tags: [albums]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username]
+              properties:
+                username: { type: string }
+                can_add: { type: boolean, default: true }
+      responses:
+        "204": { description: Shared }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /albums/{album}/members/{member}:
+    parameters:
+      - { $ref: "#/components/parameters/AlbumId" }
+      - { name: member, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: leaveAlbum
+      summary: End a membership, by the owner or the member; what they put in leaves with them
+      tags: [albums]
+      responses:
+        "204": { description: Ended }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /people:
+    get:
+      operationId: people
+      summary: The people found in your own photos (ADR 0039)
+      description: |
+        Faces are found in the background where the server has python3 with OpenCV, and grouped by person.
+        A person shows once three of their faces are found. Without the helper `available` is false and the
+        list empty; turned off by the administrator, `off` is true too (ADR 0056). Only your own photos: not
+        those of a shared folder nor the vault's.
+      tags: [people]
+      parameters:
+        - { name: hidden, in: query, description: "1: those you hid too", schema: { type: string, enum: ["1"] } }
+      responses:
+        "200":
+          description: The people, those named first, then those found most
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available, items]
+                properties:
+                  available: { type: boolean }
+                  scanned: { type: integer, description: Your photos looked at so far }
+                  total: { type: integer, description: Your photos to look at }
+                  items: { type: array, items: { $ref: "#/components/schemas/Person" } }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /admin/database:
+    get:
+      operationId: adminDatabase
+      summary: The database in use, whether it can be moved here, and how the last move went (K1730)
+      tags: [admin]
+      responses:
+        "200":
+          description: The state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kind, given]
+                properties:
+                  kind: { type: string, enum: [sqlite, postgres, managed] }
+                  managed: { $ref: "#/components/schemas/ManagedPostgres" }
+                  running:
+                    type: array
+                    description: Where a PostgreSQL answers, when the database can be moved
+                    items: { type: string }
+                  address: { type: string, description: PostgreSQL's address without the password }
+                  given: { type: boolean, description: "Named where the server starts (KEPT_DATABASE), so changed there" }
+                  last_move:
+                    type: object
+                    properties:
+                      at: { type: integer, description: Unix milliseconds }
+                      from: { type: string, enum: [sqlite, postgres, managed] }
+                      to: { type: string, enum: [sqlite, postgres, managed] }
+                      rows: { type: integer }
+                      error: { type: string, description: Why it did not happen; the database in use stayed }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: adminMoveDatabase
+      summary: Move to the other database at a start of its own, every row copied and checked
+      description: >-
+        With the administrator's password. A PostgreSQL database is tried first (it must answer and be empty
+        of KeptBox; 502 database_unreachable says what went wrong, without the password). The server starts
+        again, copies the database while it serves nothing, checks every table's rows, and only then works
+        with the copy; the database it leaves is not changed (SQLite's file goes among the backups). A move
+        that fails leaves the database in use and says why in last_move.
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to, password]
+              properties:
+                to: { type: string, enum: [sqlite, postgres, managed] }
+                address: { type: string, description: "postgres://… when to is postgres" }
+                password: { type: string, format: password }
+      responses:
+        "202": { description: Asked for; the server is starting again to copy }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
+  /admin/faces:
+    get:
+      operationId: adminFaces
+      summary: Whether faces are found here, with which OpenCV, and the face model chosen (K1716)
+      tags: [admin]
+      responses:
+        "200":
+          description: The state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available, opencv, model]
+                properties:
+                  available: { type: boolean }
+                  opencv: { type: string, description: Empty when not available }
+                  model: { type: string, enum: [off, light, arcface] }
+                  recommended: { type: string, enum: [off, light, arcface], description: "The one for this server's memory (ADR 0057): off under 3 GB, light under 8 GB, arcface from 8 GB" }
+                  memory: { type: integer, format: int64, description: "The memory KeptBox may use here, in bytes: the machine's or a container's limit; 0 when not known" }
+                  download:
+                    type: object
+                    description: A model on its way, or the last download that failed (K1740)
+                    properties:
+                      file: { type: string, description: Empty when nothing is coming }
+                      done: { type: integer }
+                      total: { type: integer }
+                      error: { type: string }
+                  scanned: { type: integer, description: "Photos read with the model chosen, on the whole server" }
+                  photos: { type: integer, description: Photos there are to read }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      operationId: setAdminFaces
+      summary: Choose the face model; every photo is read again with it, the names kept
+      description: |
+        `light` is OpenCV Zoo's SFace (Apache 2.0). `arcface` is InsightFace's ArcFace as photo apps use it,
+        fetched once (174 MB); its weights are for non-commercial use only.
+        `off` looks for no faces: nothing fetched, no helper started, `GET /people` empty with `off` true,
+        the names kept for when it is on again (ADR 0056).
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model]
+              properties:
+                model: { type: string, enum: [off, light, arcface] }
+      responses:
+        "204": { description: Chosen }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /people/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    patch:
+      operationId: updatePerson
+      summary: Name a person, or hide them from the list
+      tags: [people]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 200, description: Empty takes the name away }
+                hidden: { type: boolean }
+      responses:
+        "204": { description: Done }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /people/{id}/photos:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    get:
+      operationId: personPhotos
+      summary: The photos a person is in, the newest taken first
+      tags: [people]
+      parameters:
+        - { name: limit, in: query, required: false, description: "A part of this many; without it, the whole list", schema: { type: integer, minimum: 1, maximum: 5000 } }
+        - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0 } }
+      responses:
+        "200":
+          description: The photos
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Node" } }
+                  total: { type: integer, description: With `limit` }
+                  more: { type: boolean, description: "With `limit`: there are more after these" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /people/{id}/photos/{node}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: node, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: removeFromPerson
+      summary: Not this person, in this photo. The photo stays where it is
+      tags: [people]
+      responses:
+        "204": { description: Taken out }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /people/{id}/merge:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    post:
+      operationId: mergePerson
+      summary: The same person found twice; this one goes into another
+      description: Faces found by two different models do not go together (409 `faces_differ`).
+      tags: [people]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [into]
+              properties:
+                into: { type: string }
+      responses:
+        "204": { description: Merged }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /faces/{id}/picture:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+    get:
+      operationId: facePicture
+      summary: A face cut out of its photo, square, as JPEG
+      tags: [people]
+      parameters:
+        - { name: size, in: query, schema: { type: integer, enum: [256, 512, 768, 1024, 2048], default: 256 } }
+      responses:
+        "200": { description: image/jpeg }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}/favorite:
+    put:
+      operationId: addFavorite
+      summary: Put a heart on a file or folder, for you alone
+      tags: [nodes]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      responses:
+        "204": { description: "Done, also if it had one" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: removeFavorite
+      summary: Take the heart off
+      tags: [nodes]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      responses:
+        "204": { description: "Done, also if it had none" }
+
+  /files/verify:
+    post:
+      operationId: verifyContents
+      summary: Which of these contents the person has as a live file
+      description: >-
+        For a phone about to delete its own copies. The server reads the files from its disk and hashes them
+        now. Only a file the person can reach, not in the trash and not sealed in the vault, of this exact
+        SHA-256 and size. At most 100 at a time.
+        With known, a sum this revision got earlier will do: for finding candidates, never for what is about to be deleted.
+      tags: [files]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                known: { type: boolean }
+                items:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [sha256, size]
+                    properties:
+                      sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+                      size: { type: integer, format: int64, minimum: 1 }
+      responses:
+        "200":
+          description: Those that are safely there, with a file that holds each
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [sha256, size, id]
+                      properties:
+                        sha256: { type: string }
+                        size: { type: integer, format: int64 }
+                        id: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /users/search:
+    get:
+      operationId: searchUsers
+      summary: People on this server by the start of their username or of any word of their name, to share with
+      description: At least two letters, five results a page, never past the fiftieth, not yourself, not disabled accounts. Limited per account, each page counting.
+      tags: [auth]
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, maximum: 45 } }
+      responses:
+        "200":
+          description: Those found, with no address
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, username, display_name]
+                      properties:
+                        id: { type: string }
+                        username: { type: string }
+                        display_name: { type: string }
+                  more: { type: boolean, description: There is a next page }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /activity:
+    get:
+      operationId: activity
+      summary: What happened to your files most recently, newest first
+      description: A page at a time with `limit`, and `before` the `seq` of the last entry seen.
+      tags: [nodes]
+      parameters:
+        - { name: before, in: query, schema: { type: integer, minimum: 0 }, description: Only entries older than this seq }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 200 } }
+        - name: ops
+          in: query
+          description: Only these kinds, comma-separated (for example `trash,restore`)
+          schema: { type: string, example: "create,update" }
+      responses:
+        "400": { $ref: "#/components/responses/Error" }
+        "200":
+          description: The latest entries, 200 unless `limit` says; `node` is missing once an item is gone for good, and nothing says what it was
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [seq, op, at]
+                      properties:
+                        seq: { type: integer }
+                        op: { type: string, enum: [create, update, move, trash, restore, purge] }
+                        at: { type: integer }
+                        node: { $ref: "#/components/schemas/Node" }
+
+  /trash/{id}/thumbnail:
+    get:
+      operationId: trashThumbnail
+      summary: Thumbnail of an item in the trash (same parameters as a node's thumbnail)
+      tags: [trash]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      responses:
+        "200": { description: A JPEG }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /trash/{id}:
+    delete:
+      operationId: purge
+      summary: Delete forever
+      tags: [trash]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      responses:
+        "204": { description: "Deleted; its files are removed in the background (ADR 0053)" }
+
+  /changes:
+    get:
+      operationId: listChanges
+      summary: Changes since a cursor (see docs/adr/0002-sync-protocol.md)
+      tags: [sync]
+      parameters:
+        - { name: cursor, in: query, required: true, schema: { type: integer, format: int64, minimum: 0 } }
+        - { name: limit, in: query, schema: { type: integer, default: 1000, maximum: 10000 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [changes, cursor, has_more]
+                properties:
+                  changes: { type: array, items: { $ref: "#/components/schemas/Change" } }
+                  cursor: { type: integer, format: int64 }
+                  has_more: { type: boolean }
+        "410":
+          description: Cursor too old; the client must do a full resync
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /events:
+    get:
+      operationId: events
+      summary: Server-Sent Events stream
+      description: |
+        Sends `event: change` whenever the user's files change (from any client, or on
+        disk). The event carries no data; clients re-read what they show, or fetch
+        `/changes` from their cursor. A comment line is sent every 25 s to keep the
+        connection open through proxies.
+        An account can have a limited number open at once (429 `rate_limited` above it).
+      tags: [sync]
+      responses:
+        "200":
+          description: text/event-stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+
+  /uploads:
+    post:
+      operationId: createUpload
+      summary: Start a resumable upload (tus 1.0.0 creation)
+      description: |
+        Headers: `Tus-Resumable: 1.0.0`, `Upload-Length`, and `Upload-Metadata` with base64 values for
+        `filename`, `parent_id` and optionally `on_conflict` (`rename` default, `replace` keeps the old
+        content as a version, `fail`) and `mtime`, the date in milliseconds a new file keeps instead of
+        the time of the upload. A zero-length upload completes immediately.
+      tags: [uploads]
+      responses:
+        "201": { description: Created; Location points to the upload; Kept-Node-Id is set if already complete }
+    options:
+      operationId: tusOptions
+      summary: tus capabilities
+      tags: [uploads]
+      security: []
+      responses:
+        "204": { description: "Tus-Version, Tus-Extension and Tus-Max-Size headers" }
+
+  /uploads/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    head:
+      operationId: uploadOffset
+      summary: Current offset of an upload
+      tags: [uploads]
+      responses:
+        "200": { description: Upload-Offset and Upload-Length headers }
+        "404": { description: Unknown or expired; start a new upload }
+    patch:
+      operationId: writeUpload
+      summary: Append bytes at Upload-Offset (Content-Type application/offset+octet-stream)
+      tags: [uploads]
+      responses:
+        "204": { description: Accepted; Upload-Offset is the new offset; Kept-Node-Id is set when the file is complete }
+        "409": { description: Offset mismatch; HEAD to get the current offset }
+        "423": { description: "`upload_busy`: another request is writing to this upload. Wait a moment, HEAD, and go on. One that has brought nothing for 10 seconds is ended for the newer request" }
+        "403": { description: "K1783. A member of a shared folder whose right to add (or, for a replace, to change) was taken away since the upload began: `not_allowed`; it can still be cancelled" }
+    delete:
+      operationId: cancelUpload
+      summary: Discard an unfinished upload
+      tags: [uploads]
+      responses:
+        "204": { description: Discarded }
+
+components:
+  requestBodies:
+    BackupTarget:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [target]
+            properties: { target: { type: string } }
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: kept_session
+    bearer:
+      type: http
+      scheme: bearer
+
+  parameters:
+    AlbumId:
+      name: album
+      in: path
+      required: true
+      schema: { type: string, description: ULID }
+    NodeId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, description: ULID }
+    LinkToken:
+      name: token
+      in: path
+      required: true
+      schema: { type: string, minLength: 43, maxLength: 43 }
+
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: The node revision this change is based on.
+      schema: { type: string }
+
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Updates:
+      type: object
+      required: [check, address, current, latest, how]
+      properties:
+        check: { type: boolean, description: The administrator lets the server ask }
+        address: { type: boolean, description: "False when this build has no release number, or KEPT_UPDATE_URL=off" }
+        current: { type: string }
+        latest:
+          type: [object, "null"]
+          description: A newer release, signed; null when none is known
+          required: [version, important]
+          properties:
+            version: { type: string }
+            url: { type: string, format: uri, description: What changed }
+            important: { type: boolean, description: It fixes a security flaw }
+        how: { type: string, enum: [button, container, command] }
+    Refused:
+      type: object
+      description: One of many that did not happen, and why (K1770, K1774)
+      required: [id, code, message]
+      properties:
+        id: { type: string }
+        code: { type: string }
+        message: { type: string }
+    DiskPerson:
+      type: object
+      required: [user_id, write]
+      properties:
+        user_id: { type: string }
+        username: { type: string, readOnly: true }
+        write: { type: boolean, description: "Reads and writes; false: reads only" }
+        limit: { type: [integer, "null"], format: int64, description: "Their own limit; null for the disk's" }
+        used: { type: integer, format: int64, readOnly: true, description: What they put there through KeptBox }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [not_found, conflict, invalid_name] }
+            message: { type: string }
+
+    NodeList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Node" } }
+
+    ShareLink:
+      type: object
+      required: [id, node_id, token, url, has_password, allow_download, allow_upload, download_count, created_at]
+      properties:
+        id: { type: string }
+        node_id: { type: string }
+        recipient: { type: [string, "null"], description: "Username, if the link is for one account only" }
+        items: { type: array, items: { type: string }, description: "A link for several (K813): its items, in order; node_id is the first" }
+        name: { type: [string, "null"], description: "The owner's name for it, if given" }
+        token: { type: string }
+        url: { type: string, description: "Path of the public page, e.g. /s/<token>" }
+        has_password: { type: boolean }
+        allow_download: { type: boolean }
+        allow_upload: { type: boolean }
+        expires_at: { type: [integer, "null"], format: int64 }
+        max_downloads: { type: [integer, "null"] }
+        download_count: { type: integer }
+        created_at: { type: integer, format: int64 }
+
+    PublicLinkInfo:
+      type: object
+      description: What a link shows; never who shared it (K716).
+      required: [root, allow_download, allow_upload]
+      properties:
+        root:
+          type: object
+          properties:
+            id: { type: string }
+            name: { type: string }
+            kind: { type: string, enum: [file, dir] }
+            size: { type: integer, format: int64 }
+            mime: { type: [string, "null"] }
+            rev: { type: integer }
+            mtime: { type: integer, format: int64 }
+        allow_download: { type: boolean }
+        allow_upload: { type: boolean }
+        expires_at: { type: [integer, "null"], format: int64 }
+        downloads_left: { type: [integer, "null"] }
+        items: { type: integer, description: "A link for several (K813): how many of its items are there; its root is a folder whose id is the link's" }
+
+    ArchiveListing:
+      type: object
+      required: [format, entries, truncated]
+      properties:
+        format: { type: string, enum: [zip, tar, tgz, 7z, rar] }
+        truncated: { type: boolean }
+        entries:
+          type: array
+          items:
+            type: object
+            required: [path, size, dir, modified]
+            properties:
+              path: { type: string }
+              size: { type: integer, format: int64 }
+              dir: { type: boolean }
+              modified: { type: integer, format: int64, description: "Unix milliseconds, 0 if unknown" }
+              encrypted: { type: boolean }
+
+    NewUser:
+      type: object
+      required: [username, email, password]
+      properties:
+        username: { type: string, pattern: "^[a-z0-9][a-z0-9._-]{1,31}$" }
+        email: { type: string, format: email }
+        display_name: { type: string }
+        password: { type: string, minLength: 10 }
+
+    User:
+      type: object
+      required: [id, username, email, display_name, is_admin]
+      properties:
+        id: { type: string }
+        username: { type: string }
+        email: { type: string }
+        display_name: { type: string }
+        is_admin: { type: boolean }
+        quota_bytes: { type: [integer, "null"] }
+        created_at: { type: integer, format: int64 }
+
+    Me:
+      type: object
+      required: [user, root_id, used_bytes]
+      properties:
+        user: { $ref: "#/components/schemas/User" }
+        root_id: { type: string }
+        used_bytes: { type: integer, format: int64, description: Files including the trash }
+        disk_total: { type: integer, format: int64, description: "Without a quota: the size of the disk the files are on (K1125)" }
+        disk_free: { type: integer, format: int64, description: "Without a quota: what is left on that disk" }
+
+    BackupProgress:
+      type: object
+      required: [phase, files, files_total, bytes, bytes_total]
+      properties:
+        phase: { type: string, enum: [queued, looking, sending, waiting, finishing, restoring] }
+        files: { type: integer }
+        files_total: { type: integer }
+        bytes: { type: integer, format: int64 }
+        bytes_total: { type: integer, format: int64 }
+        until: { type: integer, format: int64, description: "While waiting: when it goes on" }
+    BackupPlaceStatus:
+      type: object
+      required: [name, kind, free_bytes, total_bytes, backup]
+      properties:
+        name: { type: string }
+        kind: { type: string, enum: [folder, cloud], description: A plain copy can be chosen on a folder }
+        free_bytes: { type: [integer, "null"], format: int64 }
+        total_bytes: { type: [integer, "null"], format: int64 }
+        progress: { $ref: "#/components/schemas/BackupProgress" }
+        note: { type: string, description: How the last restore ended }
+        backup:
+          type: [object, "null"]
+          required: [plain, folders, last_run_at, last_ok_at, last_error, files, sent, skipped]
+          properties:
+            plain: { type: boolean }
+            folders: { type: array, items: { type: string }, description: Top-level folders; empty means everything }
+            last_run_at: { type: [integer, "null"], format: int64 }
+            last_ok_at: { type: [integer, "null"], format: int64 }
+            last_error: { type: [string, "null"] }
+            files: { type: [integer, "null"] }
+            sent: { type: [integer, "null"] }
+            skipped: { type: [integer, "null"] }
+    ManagedPostgres:
+      type: object
+      description: Whether KeptBox can run a PostgreSQL of its own here (ADR 0048), only when the database can be chosen
+      required: [available]
+      properties:
+        available: { type: boolean }
+        version: { type: integer, description: PostgreSQL's major version on this machine }
+        why: { type: string, description: "Why not: not installed, or KeptBox runs as root" }
+    DataPlace:
+      type: object
+      required: [path, type, total_bytes, free_bytes, card, current, writable, recommended]
+      properties:
+        path: { type: string }
+        type: { type: string, description: The file system }
+        total_bytes: { type: integer, format: int64 }
+        free_bytes: { type: integer, format: int64 }
+        card: { type: boolean, description: A memory card }
+        current: { type: boolean, description: Where the data is now }
+        writable: { type: boolean, description: Whether the server may write there }
+        recommended: { type: boolean }
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok, error] }
+        error: { type: string }
+        storage: { type: string, enum: [offline], description: Set when the disk with the data is not there }
+
+    ServerInfo:
+      type: object
+      required: [name, version, commit, schema_version, uptime_seconds]
+      properties:
+        name: { type: string }
+        version: { type: string }
+        commit: { type: string }
+        schema_version: { type: integer }
+        uptime_seconds: { type: integer, format: int64 }
+
+    Album:
+      type: object
+      required: [id, name, owner, mine, can_add, count, cover_id, members, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        owner:
+          type: object
+          required: [id, username, display_name]
+          properties:
+            id: { type: string }
+            username: { type: string }
+            display_name: { type: string }
+        mine: { type: boolean, description: You own it }
+        can_add: { type: boolean, description: You may put your own photos in }
+        count: { type: integer }
+        cover_id: { type: [string, "null"], description: An item to show for it }
+        members: { type: integer }
+        created_at: { type: integer }
+        updated_at: { type: integer }
+    Person:
+      type: object
+      required: [id, name, hidden, faces, photos, cover_face_id]
+      properties:
+        id: { type: string }
+        name: { type: string, description: Empty until you name them }
+        hidden: { type: boolean }
+        faces: { type: integer }
+        photos: { type: integer }
+        cover_face_id: { type: string, description: "A face of theirs, for /faces/{id}/picture" }
+    AlbumMember:
+      type: object
+      required: [id, username, display_name, can_add]
+      properties:
+        id: { type: string }
+        username: { type: string }
+        display_name: { type: string }
+        can_add: { type: boolean }
+    AlbumItem:
+      allOf:
+        - { $ref: "#/components/schemas/Node" }
+        - type: object
+          required: [added_by, added_at, mine]
+          properties:
+            added_by: { type: string }
+            added_at: { type: integer }
+            mine: { type: boolean, description: You put it in }
+    Node:
+      type: object
+      required: [id, parent_id, name, kind, size, rev, mtime]
+      properties:
+        id: { type: string }
+        parent_id: { type: [string, "null"] }
+        name: { type: string }
+        kind: { type: string, enum: [file, dir] }
+        size: { type: integer, format: int64 }
+        content_hash: { type: [string, "null"], description: BLAKE3 hex }
+        mime: { type: [string, "null"] }
+        rev: { type: integer, format: int64 }
+        mtime: { type: integer, format: int64, description: Unix milliseconds }
+        trashed_at: { type: [integer, "null"], format: int64 }
+        favorite: { type: boolean, description: "In lists: you marked it with a heart. Left out otherwise." }
+        thumbhash: { type: string, description: "In lists: a very small picture of it (a ThumbHash in base64), to draw at once while the preview comes. Left out when there is none yet." }
+        taken_at:
+          type: integer
+          format: int64
+          description: When it was taken, as the file itself says (EXIF, or a video's header). EXIF has no time zone, so it is the camera's clock read as UTC. Only in folder lists, /files and search.
+        duration_ms:
+          type: integer
+          format: int64
+          description: How long a video runs, once the server has read its header (MP4 and QuickTime). Only in folder lists, /files and search.
+
+    Change:
+      type: object
+      required: [seq, node_id, op, rev]
+      properties:
+        seq: { type: integer, format: int64 }
+        node_id: { type: string }
+        op: { type: string, enum: [create, update, move, trash, restore, purge] }
+        rev: { type: integer, format: int64 }
+        node: { $ref: "#/components/schemas/Node" }

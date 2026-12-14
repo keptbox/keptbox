@@ -1,0 +1,478 @@
+package drive
+
+import (
+	"archive/zip"
+	"bytes"
+	"compress/flate"
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hmac"
+	"crypto/pbkdf2"
+	"crypto/rand"
+	"crypto/sha1"
+	"database/sql"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/keptbox/keptbox/server/internal/auth"
+	"github.com/keptbox/keptbox/server/internal/ids"
+	"github.com/keptbox/keptbox/server/internal/names"
+)
+
+// ZipEntry is one file or folder of a zip being made.
+type ZipEntry struct {
+	Name  string // path inside the zip, with forward slashes; folders end in "/"
+	disk  string
+	Size  int64
+	mtime int64
+}
+
+// ZipEntries lists what a zip of the given items holds: the items themselves
+// and, for folders, everything inside them that is not in the trash. The
+// root stands for its contents. The user must own every item. Each comes once: named again, or inside a folder
+// that is chosen too, it is in there already, and a thousand names of one big folder would be a thousand of it.
+func (d *Drive) ZipEntries(ctx context.Context, userID string, nodeIDs []string) ([]ZipEntry, error) {
+	var out []ZipEntry
+	var walk func(dirID, prefix, dir string) error
+	walk = func(dirID, prefix, dir string) error {
+		children, err := scanNodes(d.db.QueryContext(ctx,
+			`SELECT `+nodeCols+` FROM nodes WHERE parent_id = ? AND trashed_at IS NULL ORDER BY kind, name_key`, dirID))
+		if err != nil {
+			return err
+		}
+		for _, c := range children {
+			p, name := filepath.Join(dir, c.Name), prefix+c.Name
+			if c.IsDir() {
+				out = append(out, ZipEntry{Name: name + "/", mtime: c.Mtime})
+				if err := walk(c.ID, name+"/", p); err != nil {
+					return err
+				}
+			} else {
+				out = append(out, ZipEntry{Name: name, disk: p, Size: c.Size, mtime: c.Mtime})
+			}
+		}
+		return nil
+	}
+	chosen, done := map[string]bool{}, map[string]bool{}
+	for _, id := range nodeIDs {
+		chosen[id] = true
+	}
+	for _, id := range nodeIDs {
+		if done[id] {
+			continue
+		}
+		done[id] = true
+		n, anc, err := d.live(ctx, d.db, userID, id)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(anc[1:], func(a Node) bool { return chosen[a.ID] }) {
+			continue
+		}
+		p, err := d.diskPath(ctx, d.db, anc)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case n.ParentID == nil:
+			err = walk(n.ID, "", p)
+		case n.IsDir():
+			out = append(out, ZipEntry{Name: n.Name + "/", mtime: n.Mtime})
+			err = walk(n.ID, n.Name+"/", p)
+		default:
+			out = append(out, ZipEntry{Name: n.Name, disk: p, Size: n.Size, mtime: n.Mtime})
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// worthCompressing is false for what is compressed already: deflating
+// photos, films or archives costs time and gains nothing.
+func worthCompressing(name string) bool {
+	switch Category("", name) {
+	case CategoryImages, CategoryVideos, CategoryAudio, CategoryArchives:
+		return false
+	}
+	return true
+}
+
+// unreadableList names the files that could not be added, inside the zip.
+const unreadableList = "_files that could not be read.txt"
+
+// WriteZip writes the entries to w as a zip, encrypted with AES-256 if a
+// password is given. A file that cannot be read (changed on disk, reached
+// through a link: see safefs.go) is left out and named in a list in the zip;
+// only a failure of w itself is an error.
+func (d *Drive) WriteZip(ctx context.Context, entries []ZipEntry, w io.Writer, password string) error {
+	zw := zip.NewWriter(w)
+	var unreadable []string
+	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		h := &zip.FileHeader{Name: e.Name, Modified: time.UnixMilli(e.mtime)}
+		if strings.HasSuffix(e.Name, "/") {
+			if _, err := zw.CreateHeader(h); err != nil {
+				return err
+			}
+			continue
+		}
+		if worthCompressing(e.Name) {
+			h.Method = zip.Deflate
+		}
+		f, err := d.openRead(e.disk)
+		if err != nil {
+			d.log.Warn("zip: file left out", "path", e.disk, "err", err)
+			unreadable = append(unreadable, e.Name)
+			continue
+		}
+		if password != "" {
+			err = d.addEncrypted(ctx, zw, h, f, password)
+		} else {
+			var dst io.Writer
+			if dst, err = zw.CreateHeader(h); err == nil {
+				_, err = io.Copy(dst, f)
+			}
+		}
+		f.Close()
+		if err != nil {
+			return err
+		}
+	}
+	if len(unreadable) > 0 {
+		dst, err := zw.Create(unreadableList)
+		if err != nil {
+			return err
+		}
+		if _, err := io.WriteString(dst, strings.Join(unreadable, "\n")+"\n"); err != nil {
+			return err
+		}
+	}
+	return zw.Close()
+}
+
+// WinZip AES encryption, version AE-2 (https://www.winzip.com/en/support/aes-encryption/),
+// which 7-Zip, WinRAR, WinZip and macOS tools read. archive/zip does not
+// encrypt, but it can take an entry that is already encoded.
+const (
+	aesMethod     = 99
+	aesSaltLen    = 16 // AES-256
+	aesKeyLen     = 32
+	aesAuthLen    = 10
+	aesIterations = 1000 // fixed by the format
+)
+
+// addEncrypted compresses and encrypts r into a temporary file first, since
+// the sizes go in front of the data.
+func (d *Drive) addEncrypted(ctx context.Context, zw *zip.Writer, h *zip.FileHeader, r io.Reader, password string) error {
+	file, err := d.TempFile()
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	// On KeptBox's own disk, wherever the zip goes: that room is kept as well, as it fills.
+	held, err := d.holdScratch(ctx, "", d.uploadsDir, 0)
+	if err != nil {
+		return err
+	}
+	defer held.Release()
+	spool := held.Writer(ctx, file)
+
+	salt := make([]byte, aesSaltLen)
+	if _, err := rand.Read(salt); err != nil {
+		return err
+	}
+	keys, err := pbkdf2.Key(sha1.New, password, salt, aesIterations, 2*aesKeyLen+2)
+	if err != nil {
+		return err
+	}
+	encKey, authKey, verifier := keys[:aesKeyLen], keys[aesKeyLen:2*aesKeyLen], keys[2*aesKeyLen:]
+	if _, err := spool.Write(append(salt, verifier...)); err != nil {
+		return err
+	}
+	block, err := aes.NewCipher(encKey)
+	if err != nil {
+		return err
+	}
+	mac := hmac.New(sha1.New, authKey)
+	enc := &aesWriter{w: io.MultiWriter(spool, mac), block: block}
+
+	size := int64(0)
+	counted := &countingReader{r: r, n: &size}
+	actualMethod := h.Method
+	if actualMethod == zip.Deflate {
+		fw, err := flate.NewWriter(enc, flate.DefaultCompression)
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(fw, counted); err != nil {
+			return err
+		}
+		if err := fw.Close(); err != nil {
+			return err
+		}
+	} else if _, err := io.Copy(enc, counted); err != nil {
+		return err
+	}
+	if _, err := spool.Write(mac.Sum(nil)[:aesAuthLen]); err != nil {
+		return err
+	}
+	total, err := file.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+
+	var extra bytes.Buffer
+	for _, v := range []any{uint16(0x9901), uint16(7), uint16(2)} { // id, size, AE-2
+		binary.Write(&extra, binary.LittleEndian, v)
+	}
+	extra.WriteString("AE")
+	extra.WriteByte(3) // AES-256
+	binary.Write(&extra, binary.LittleEndian, actualMethod)
+
+	h.Method = aesMethod
+	h.Flags |= 0x1 // encrypted
+	h.Extra = append(h.Extra, extra.Bytes()...)
+	h.CompressedSize64 = uint64(total)
+	h.UncompressedSize64 = uint64(size)
+	h.CRC32 = 0 // AE-2 leaves it out: the authentication code covers the data
+	dst, err := zw.CreateRaw(h)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(dst, file)
+	return err
+}
+
+type countingReader struct {
+	r io.Reader
+	n *int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	*c.n += int64(n)
+	return n, err
+}
+
+// aesWriter is AES in counter mode as WinZip does it: the counter starts at
+// 1 and is little-endian, unlike the standard library's.
+type aesWriter struct {
+	w       io.Writer
+	block   cipher.Block
+	counter uint64
+	stream  [aes.BlockSize]byte
+	used    int
+}
+
+func (a *aesWriter) Write(p []byte) (int, error) {
+	out := make([]byte, len(p))
+	for i, b := range p {
+		if a.counter == 0 || a.used == aes.BlockSize {
+			a.counter++
+			var c [aes.BlockSize]byte
+			binary.LittleEndian.PutUint64(c[:], a.counter)
+			a.block.Encrypt(a.stream[:], c[:])
+			a.used = 0
+		}
+		out[i] = b ^ a.stream[a.used]
+		a.used++
+	}
+	if _, err := a.w.Write(out); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// Compress makes a zip of the given items as a new file in parentID, under
+// a free name. The items stay where they are.
+func (d *Drive) Compress(ctx context.Context, userID, parentID, name string, nodeIDs []string, password string) (Node, error) {
+	if !strings.HasSuffix(strings.ToLower(name), ".zip") {
+		name += ".zip"
+	}
+	name, err := names.Clean(name)
+	if err != nil {
+		return Node{}, err
+	}
+	if _, _, err := d.liveDir(ctx, d.db, userID, parentID); err != nil {
+		return Node{}, err
+	}
+	entries, err := d.ZipEntries(ctx, userID, nodeIDs)
+	if err != nil {
+		return Node{}, err
+	}
+	var total int64
+	for _, e := range entries {
+		total += e.Size
+	}
+	// About as large as what goes in, at worst; names, encryption and a file that grows meanwhile add to that,
+	// so what is written is counted too.
+	h, err := d.HoldIn(ctx, userID, parentID, total)
+	if err != nil {
+		return Node{}, err
+	}
+	defer h.Release()
+	tmp, err := d.tempFor(ctx, userID, parentID)
+	if err != nil {
+		return Node{}, err
+	}
+	defer d.remove(tmp.Name()) // does nothing once the file is in place
+	err = d.WriteZip(ctx, entries, h.Writer(ctx, tmp), password)
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return Node{}, err
+	}
+	fi, err := d.lstat(tmp.Name())
+	if err != nil {
+		return Node{}, err
+	}
+	sum, err := d.hashFile(tmp.Name())
+	if err != nil {
+		return Node{}, err
+	}
+	u := Upload{ID: ids.New(), UserID: userID, ParentID: parentID, Name: name, Size: fi.Size(), OnConflict: "rename"}
+	return d.commitFile(WithHold(ctx, h), u, tmp.Name(), sum, "application/zip")
+}
+
+// DeleteAccount deletes a user and everything they have, for good: files, trash, versions they alone referred
+// to (collected later, like all unused versions), share links, sessions, unfinished uploads. No one gets in as
+// them from the first moment; the rows then go in short turns, so that a hundred thousand files keep nobody
+// waiting (ADR 0053). Their files are not touched until the database has no account any more: if it stops
+// before that, the account is there, disabled, with its files, and is deleted by asking again.
+func (d *Drive) DeleteAccount(ctx context.Context, userID, username string) error {
+	dir := filepath.Join(d.filesDir, username)
+	if username == "" || filepath.Dir(dir) != d.filesDir {
+		return fmt.Errorf("delete account: unsafe user folder %q", username)
+	}
+	now := d.now().UnixMilli()
+	err := d.write(ctx, func(tx *sql.Tx) (func(), error) {
+		if err := auth.MayGo(ctx, d.db, tx, userID); err != nil {
+			return nil, err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE users SET disabled_at = COALESCE(disabled_at, ?) WHERE id = ?`, now, userID)
+		if err != nil {
+			return nil, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil, ErrNotFound
+		}
+		for _, q := range []string{`DELETE FROM sessions WHERE user_id = ?`, `DELETE FROM app_passwords WHERE user_id = ?`} {
+			if _, err := tx.ExecContext(ctx, q, userID); err != nil {
+				return nil, err
+			}
+		}
+		// What is in their trash, for FinishDeleting to remove once its rows are gone. In the data folder's own
+		// trash only: an attached disk is left as it is.
+		_, err = tx.ExecContext(ctx, `INSERT INTO deletions (node_id, owner_id, path, asked_at)
+			SELECT id, owner_id, id, ? FROM nodes WHERE owner_id = ? AND trashed_at > 0 ON CONFLICT (node_id) DO NOTHING`, now, userID)
+		return nil, err
+	})
+	if err != nil {
+		return err
+	}
+	// A scan passes over a disabled account, but what had begun before (an upload's last byte, a copy) can still
+	// put a row into a folder between two turns: such a folder is left for the next round.
+	for round := 0; ; round++ {
+		ids, err := queryStrings(ctx, d.db, `WITH RECURSIVE sub(id, depth) AS (
+				SELECT id, 0 FROM nodes WHERE owner_id = ? AND parent_id IS NULL
+				UNION ALL
+				SELECT c.id, sub.depth + 1 FROM nodes c JOIN sub ON c.parent_id = sub.id
+			) SELECT id FROM sub WHERE depth > 0 ORDER BY depth DESC`, userID)
+		if err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			break
+		}
+		if round == 20 {
+			return errors.New("delete account: files keep coming in; try again in a moment")
+		}
+		if err := d.inTurns(ctx, len(ids), func(tx *turn, i int) error {
+			_, err := tx.exec(ctx, `DELETE FROM nodes WHERE id = ? AND NOT EXISTS (SELECT 1 FROM nodes c WHERE c.parent_id = ?)`, ids[i], ids[i])
+			return err
+		}, nil); err != nil {
+			return err
+		}
+	}
+	var changes int
+	if err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM change_log WHERE owner_id = ?`, userID).Scan(&changes); err != nil {
+		return err
+	}
+	const part = 500
+	if err := d.inTurns(ctx, changes/part, func(tx *turn, _ int) error {
+		_, err := tx.exec(ctx, `DELETE FROM change_log WHERE seq IN (SELECT seq FROM change_log WHERE owner_id = ? ORDER BY seq LIMIT ?)`, userID, part)
+		return err
+	}, nil); err != nil {
+		return err
+	}
+	var uploads []string
+	err = d.write(ctx, func(tx *sql.Tx) (func(), error) {
+		var err error
+		if uploads, err = queryStrings(ctx, tx, `SELECT id FROM upload_sessions WHERE user_id = ?`, userID); err != nil {
+			return nil, err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, userID)
+		return nil, err
+	})
+	if err != nil {
+		return err
+	}
+	// Out of the way in one step: a new account of the same name must never find these files. FinishDeleting
+	// removes them, also after a restart.
+	gone := filepath.Join(d.trashDir, accountPrefix+userID)
+	if err := os.MkdirAll(d.trashDir, 0o750); err != nil {
+		d.log.Error("delete account: trash folder", "err", err)
+	}
+	if err := os.Rename(dir, gone); err != nil && !errors.Is(err, os.ErrNotExist) {
+		d.log.Error("delete account: could not move the folder aside", "path", dir, "err", err)
+		if err := os.RemoveAll(dir); err != nil {
+			d.log.Error("delete account: removing files failed; remove them by hand", "path", dir, "err", err)
+		}
+	}
+	for _, id := range uploads {
+		d.remove(d.uploadPath(id))
+	}
+	d.wakeDeleting()
+	// The disks in memory are by username: a new account of this name must not get the old one's.
+	if err := d.LoadDisks(ctx); err != nil {
+		d.log.Error("delete account: reading the disks again", "err", err)
+	}
+	return nil
+}
+
+func queryStrings(ctx context.Context, q querier, query string, args ...any) ([]string, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}

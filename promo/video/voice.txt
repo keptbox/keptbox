@@ -1,0 +1,13 @@
+hook|Your whole life is in files.
+things|Photos. Contracts. Memories. Secrets.
+who|So who keeps them safe?
+you|You do. With KeptBox.
+own|Your own cloud. At home, at the office, on any server.
+phone|Your phone backs itself up. Every photo, the moment you take it.
+photos|Every memory by day, on the map, and by the faces you love.
+rewind|Deleted the wrong folder? Rewind it to yesterday.
+vault|Private things go in the Vault, encrypted on your device. Not even the server can read them.
+family|The whole family gets a space of their own. Share anything with one link.
+fast|Written in Go. One small program, fast even on a Raspberry Pi.
+trust|Open source. No trackers. No ads.
+end|KeptBox. Your files, safe with you.

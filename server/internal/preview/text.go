@@ -1,0 +1,35 @@
+package preview
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"unicode/utf8"
+)
+
+var ErrNotText = errors.New("this file is not text")
+
+// MaxText is how much of a text file is shown.
+const MaxText = 1 << 20
+
+// ReadText returns the beginning of a UTF-8 text file. It decides by
+// content, not by extension: files with NUL bytes or invalid UTF-8 are
+// binary. The result is shown as plain text only, never interpreted.
+func ReadText(r io.Reader) (text string, truncated bool, err error) {
+	buf, err := io.ReadAll(io.LimitReader(r, MaxText+utf8.UTFMax))
+	if err != nil {
+		return "", false, err
+	}
+	if len(buf) > MaxText {
+		buf, truncated = buf[:MaxText], true
+		// Do not cut a character in half.
+		for i := 0; i < utf8.UTFMax && len(buf) > 0 && !utf8.Valid(buf); i++ {
+			buf = buf[:len(buf)-1]
+		}
+	}
+	buf = bytes.TrimPrefix(buf, []byte{0xEF, 0xBB, 0xBF}) // UTF-8 BOM
+	if bytes.IndexByte(buf, 0) >= 0 || !utf8.Valid(buf) {
+		return "", false, ErrNotText
+	}
+	return string(buf), truncated, nil
+}

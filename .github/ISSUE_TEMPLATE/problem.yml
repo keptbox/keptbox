@@ -1,0 +1,36 @@
+name: Something is not right
+description: A problem in the server, the web app, the Android app or the documentation
+labels: [problem]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for telling us. Any language is fine. This page is public: please cover names, addresses and anything else that is yours in pictures and logs.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead. You can drop pictures here.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where?
+      options: [The web app, The Android app, The server or installing it, The desktop program, The documentation, I am not sure]
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: At the bottom of the web app's menu, or at the end of Account in the Android app.
+      placeholder: 0.9.0
+  - type: textarea
+    id: setup
+    attributes:
+      label: Your setup, if you know it
+      placeholder: "Docker on a Raspberry Pi 5; or: Android 15, Samsung Galaxy S24"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, if you have any
+      render: text

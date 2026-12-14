@@ -1,0 +1,297 @@
+package backup
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// A plain copy (ADR 0019): the user's files as ordinary files on a disk of
+// their own, readable without KeptBox. There is nobody to hide them from there.
+//
+// A copy that follows every change would also follow a mistake or ransomware, so
+// nothing is removed from it at once: what was deleted or replaced at the source
+// moves to .deleted/<time>/ and goes after MirrorKeepDays.
+
+const (
+	MirrorKeepDays = 30
+	mirrorFiles    = "files"
+	mirrorDeleted  = ".deleted"
+	mirrorMark     = ".keptbox-copy"
+	mirrorStamp    = "20060102-150405"
+)
+
+// ErrTargetGone means the disk with the copy is not there. An unmounted disk
+// leaves an empty folder, and writing into it would fill the wrong disk.
+var ErrTargetGone = errors.New("the backup disk is not connected")
+
+// PrepareMirror marks a folder as a copy, so that later runs can tell the
+// disk is really there.
+func PrepareMirror(dir, name string) error {
+	p := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Join(p, mirrorFiles), 0o750); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(p, mirrorMark), []byte("KeptBox copy\n"), 0o640)
+}
+
+// Mirror brings the copy up to date.
+func Mirror(ctx context.Context, dir, name string, src Source, newHash func() hash.Hash, now time.Time) (Result, error) {
+	var res Result
+	base := filepath.Join(dir, name)
+	if _, err := os.Stat(filepath.Join(base, mirrorMark)); err != nil {
+		return res, ErrTargetGone
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return res, ErrTargetGone
+	}
+	defer root.Close()
+	entries, err := src.Entries(ctx)
+	if err != nil {
+		return res, err
+	}
+	// Before touching anything: a copy that stops halfway helps nobody.
+	var need int64
+	for _, e := range entries {
+		if fi, err := root.Lstat(filepath.Join(mirrorFiles, filepath.FromSlash(e.Path))); !e.Dir && (err != nil || fi.Size() != e.Size || fi.ModTime().UnixMilli() != e.Mtime) {
+			need += e.Size
+		}
+	}
+	if free, ok := freeSpace(base); ok && need > free {
+		return res, tooBig(need, free)
+	}
+	stamp := now.UTC().Format(mirrorStamp)
+	wanted := map[string]bool{}
+	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		rel := filepath.FromSlash(e.Path)
+		if !filepath.IsLocal(rel) {
+			return res, fmt.Errorf("unsafe path %q", e.Path)
+		}
+		wanted[e.Path] = true
+		target := filepath.Join(mirrorFiles, rel)
+		if e.Dir {
+			if fi, err := root.Lstat(target); err == nil && !fi.IsDir() {
+				if err := keepDeleted(root, e.Path, stamp); err != nil {
+					return res, err
+				}
+			}
+			if err := root.MkdirAll(target, 0o750); err != nil {
+				return res, err
+			}
+			continue
+		}
+		fi, err := root.Lstat(target)
+		if err == nil && fi.Mode().IsRegular() && fi.Size() == e.Size && fi.ModTime().UnixMilli() == e.Mtime {
+			res.Files++
+			continue
+		}
+		if e.Hash == "" {
+			res.Skipped++ // not hashed yet: keep what the copy has
+			continue
+		}
+		if err := copyIn(ctx, root, target, e, src, newHash); err != nil {
+			if isDiskError(err) || errors.Is(fullError(err), ErrTargetFull) {
+				return res, fullError(err)
+			}
+			res.Skipped++
+			continue
+		}
+		if fi != nil {
+			// The old contents were moved aside by copyIn.
+			if err := root.MkdirAll(filepath.Dir(filepath.Join(mirrorDeleted, stamp, rel)), 0o750); err != nil {
+				return res, err
+			}
+			if err := root.Rename(target+".old", filepath.Join(mirrorDeleted, stamp, rel)); err != nil {
+				return res, err
+			}
+		}
+		res.Files++
+		res.Uploaded++
+		res.Bytes += e.Size
+	}
+	// A source that suddenly holds nothing is more likely a fault than a choice.
+	if len(wanted) == 0 {
+		return res, errors.New("nothing to copy: leaving the copy as it is")
+	}
+	var gone []string
+	err = fs.WalkDir(root.FS(), mirrorFiles, func(p string, de fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel := strings.TrimPrefix(strings.TrimPrefix(p, mirrorFiles), "/")
+		if rel == "" {
+			return nil
+		}
+		if !wanted[rel] {
+			gone = append(gone, rel)
+			if de.IsDir() {
+				return fs.SkipDir
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return res, err
+	}
+	for _, rel := range gone {
+		if err := keepDeleted(root, rel, stamp); err != nil {
+			return res, err
+		}
+	}
+	return res, pruneDeleted(root, now)
+}
+
+type diskError struct{ error }
+
+func (d diskError) Unwrap() error { return d.error }
+
+func isDiskError(err error) bool {
+	var d diskError
+	return errors.As(err, &d)
+}
+
+// copyIn writes a file next to its place, checks it against its hash, and only
+// then puts it in place. The file it replaces is left as <target>.old.
+func copyIn(ctx context.Context, root *os.Root, target string, e Entry, src Source, newHash func() hash.Hash) error {
+	in, err := src.Open(ctx, e)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := root.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+		return diskError{err}
+	}
+	tmp := target + ".kept-partial"
+	out, err := root.Create(tmp)
+	if err != nil {
+		return diskError{err}
+	}
+	defer root.Remove(tmp)
+	h := newHash()
+	_, err = io.Copy(out, io.TeeReader(in, h))
+	if err == nil {
+		err = out.Sync()
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if hex.EncodeToString(h.Sum(nil)) != e.Hash {
+		return errChanged // it changed while being read; the next run gets it
+	}
+	t := time.UnixMilli(e.Mtime)
+	if err := root.Chtimes(tmp, t, t); err != nil {
+		return diskError{err}
+	}
+	if _, err := root.Lstat(target); err == nil {
+		if err := root.Rename(target, target+".old"); err != nil {
+			return diskError{err}
+		}
+	}
+	if err := root.Rename(tmp, target); err != nil {
+		return diskError{err}
+	}
+	return nil
+}
+
+func keepDeleted(root *os.Root, rel, stamp string) error {
+	to := filepath.Join(mirrorDeleted, stamp, filepath.FromSlash(rel))
+	if err := root.MkdirAll(filepath.Dir(to), 0o750); err != nil {
+		return err
+	}
+	return root.Rename(path.Join(mirrorFiles, rel), to)
+}
+
+func pruneDeleted(root *os.Root, now time.Time) error {
+	list, err := fs.ReadDir(root.FS(), mirrorDeleted)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	limit := now.AddDate(0, 0, -MirrorKeepDays)
+	for _, de := range list {
+		t, err := time.Parse(mirrorStamp, de.Name())
+		if err != nil || !t.Before(limit) {
+			continue // not one of ours, or still kept
+		}
+		if err := root.RemoveAll(filepath.Join(mirrorDeleted, de.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// copyPlain brings a plain copy back: its files, not what was set aside in .deleted.
+func copyPlain(ctx context.Context, from, to string, report func(Progress)) error {
+	var p Progress
+	p.Phase = "restoring"
+	src, err := os.OpenRoot(from)
+	if err != nil {
+		return ErrTargetGone
+	}
+	defer src.Close()
+	dst, err := os.OpenRoot(to)
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
+	return fs.WalkDir(src.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		if d.IsDir() {
+			return dst.MkdirAll(rel, 0o750)
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		in, err := src.Open(rel)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := dst.Create(rel)
+		if err != nil {
+			return err
+		}
+		n, err := io.Copy(out, in)
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			dst.Remove(rel)
+			return err
+		}
+		p.Files++
+		p.Bytes += n
+		report(p)
+		return dst.Chtimes(rel, info.ModTime(), info.ModTime())
+	})
+}

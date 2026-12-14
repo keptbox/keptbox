@@ -1,0 +1,7 @@
+{
+    "KPlugin": {
+        "Description": "Shows which files in a KeptBox folder are kept",
+        "Id": "keptboxoverlay",
+        "Name": "KeptBox"
+    }
+}

@@ -1,0 +1,49 @@
+# Puts the Docker image of a release on ghcr.io, for amd64 and arm64 (a Raspberry Pi). Only when someone who may
+# starts it by hand (Actions → Publish the Docker image → Run workflow), and only from that release's tag.
+name: Publish the Docker image
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The release's number, such as 0.9.0 (its tag, v0.9.0, must be there)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: A release number, and nothing else
+        env:
+          VERSION: ${{ inputs.version }}
+        run: '[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v${{ inputs.version }}
+          persist-credentials: false
+      - id: commit
+        run: echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            VERSION=${{ inputs.version }}
+            COMMIT=${{ steps.commit.outputs.sha }}
+          tags: |
+            ghcr.io/keptbox/keptbox:${{ inputs.version }}
+            ghcr.io/keptbox/keptbox:latest
+          push: true
