@@ -52,8 +52,8 @@ export type Accent = (typeof accents)[number]['id'];
 
 const ACCENT_KEY = 'kept-accent';
 
-// null: not chosen. Then app.css's own ground colour shows: the deep blue in the light, the vivid one in the
-// dark (2026-12-06, the owner).
+// null: not chosen. Then app.css's own ground colour shows: the balanced blue in the light, the vivid one in
+// the dark (2026-12-14, the owner).
 function loadAccent(): Accent | null {
 	try {
 		const kept = localStorage.getItem(ACCENT_KEY) ?? '';
@@ -73,7 +73,7 @@ class ThemeState {
 	get accent(): Accent {
 		if (this.chosen) return this.chosen;
 		const dark = this.current === 'dark' || (this.current === 'system' && darkSystem.current);
-		return dark ? 'b-blue' : 'a-blue';
+		return dark ? 'b-blue' : 'c-blue';
 	}
 
 	setAccent(a: Accent) {

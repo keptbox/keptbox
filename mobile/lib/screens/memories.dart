@@ -339,7 +339,7 @@ class _MemoriesScreenState extends State<MemoriesScreen> with SingleTickerProvid
       ),
       if (widget.onDay != null) IconButton(tooltip: t('Show in Photos'), icon: const Icon(LucideIcons.calendarDays, color: Colors.white, shadows: _soft), onPressed: _toDay),
     ]);
-    return Scaffold(
+    return OnBlack(child: Scaffold(
       backgroundColor: Colors.black,
       body: Listener(
         onPointerDown: _down,
@@ -437,7 +437,7 @@ class _MemoriesScreenState extends State<MemoriesScreen> with SingleTickerProvid
         ]),
       ),
       ),
-    );
+    ));
   }
 }
 

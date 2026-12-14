@@ -12,6 +12,11 @@ export default defineConfig({
 	reporter: [['list']],
 	use: {
 		baseURL: `http://127.0.0.1:${port}`,
+		// The tests read rows, so they start with the list chosen; what nobody chose is tested in web-actions.spec.ts.
+		storageState: {
+			cookies: [],
+			origins: ['127.0.0.1', 'localhost'].map((host) => ({ origin: `http://${host}:${port}`, localStorage: [{ name: 'kept-view', value: 'list' }] }))
+		},
 		trace: 'retain-on-failure',
 		screenshot: 'only-on-failure'
 	},

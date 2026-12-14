@@ -20,5 +20,5 @@ pnpm build    # also checks every link, heading and picture (check.mjs)
   - Whole pages from a translator: `python3 tools/i18n/site.py take LANGUAGE FOLDER`.
   - Which pages changed in English since they were translated: `python3 tools/i18n/site.py`.
 - **Arabic is read from the right.** VitePress's styles say left and right; `config.mts` turns them into start and end while building.
-- **The first page** is `.vitepress/theme/Home.vue`; its words are under `home:` in each language's `index.md`. The photos, the film and the code to scan are in `public/front`.
+- **The first page** is `.vitepress/theme/Home.vue`, its fading screens `Stage.vue`; its words are under `home:` in each language's `index.md`. The photos, the film and the code to scan are in `public/front`.
 - **Texts for AI assistants** (`llms.txt`, `llms-full.txt`, `install.txt`) are made from the English pages by each build, in `config.mts`.

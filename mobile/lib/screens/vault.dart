@@ -1227,7 +1227,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
   }
 
   Widget _thumb(VaultFile f) {
-    if (f.isFolder) return Container(color: context.kb.raised, child: LayoutBuilder(builder: (_, box) => Center(child: Icon(LucideIcons.folder, color: kindColor(Kind.folder), size: (box.biggest.shortestSide * .5).clamp(22, 84)))));
+    if (f.isFolder) return Container(color: context.kb.raised, child: LayoutBuilder(builder: (_, box) => Center(child: Icon(LucideIcons.folder, color: folderColor(context), size: (box.biggest.shortestSide * .5).clamp(22, 84)))));
     final node = _node(f), kind = kindOf(node);
     final icon = Container(color: kindColor(kind).withValues(alpha: .12), child: Center(child: Icon(kindIcon(kind), color: kindColor(kind), size: 28)));
     // A sealed picture made when it came in shows for any kind; a picture without one is small

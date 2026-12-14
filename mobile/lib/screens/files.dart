@@ -285,9 +285,10 @@ class FilesScreen extends StatefulWidget {
 class _FilesScreenState extends State<FilesScreen> {
   List<Node>? items;
   String? error;
-  // Lists of pictures have a choice of their own: a grid suits them whatever the folders are.
+  // Lists of pictures have a choice of their own. Not chosen, both are a grid: files in large tiles, two in a
+  // row (2026-12-14, the owner), pictures three.
   late final _gridKey = widget.startGrid ? 'pictures-grid' : 'files-grid', _columnsKey = '$_gridKey-columns';
-  late final view = ViewChoice(_gridKey, grid: widget.startGrid, columnsKey: _columnsKey, onChange: () {
+  late final view = ViewChoice(_gridKey, grid: true, columns: widget.startGrid ? 3 : 2, columnsKey: _columnsKey, onChange: () {
     if (mounted) setState(() {});
   });
   bool get grid => view.grid;
@@ -1124,12 +1125,12 @@ class _NoServerBannerState extends State<NoServerBanner> {
 
 /// How a list is looked at, kept per kind of list.
 class ViewChoice {
-  ViewChoice(this.key, {this.grid = false, String? columnsKey, required this.onChange}) : columnsKey = columnsKey ?? '$key-columns';
+  ViewChoice(this.key, {this.grid = false, this.columns = 3, String? columnsKey, required this.onChange}) : columnsKey = columnsKey ?? '$key-columns';
   final String key, columnsKey;
   final VoidCallback onChange;
   bool grid;
   bool large = false; // the list with big pictures, the third way to look
-  int columns = 3;
+  int columns;
 
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
@@ -1270,7 +1271,7 @@ class FileCard extends StatelessWidget {
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
                       // Good at two to a row, too big at three.
                       FileName(node.name, style: (box.maxWidth < 140 ? context.type.labelMedium?.copyWith(fontSize: 12) : context.type.labelLarge)?.copyWith(color: context.kb.text)),
-                      if (!node.isDir) Text(formatSize(node.size), maxLines: 1, style: context.type.labelSmall?.copyWith(color: context.kb.muted)),
+                      if (!node.isDir || node.size > 0) Text(formatSize(node.size), maxLines: 1, style: context.type.labelSmall?.copyWith(color: context.kb.muted)),
                     ]),
                   ),
                 ),

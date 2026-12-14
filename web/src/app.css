@@ -5,28 +5,28 @@
  * KeptBox design tokens. Components use these through Tailwind utilities
  * (bg-bg, bg-subtle, text-fg, text-muted, border-line, bg-accent, ...).
  * Rules: neutral greys, one accent colour, no gradients, no glass, no glow.
- * Not chosen, the accent is the deep blue in the light and the vivid one in the dark (2026-12-06, the owner).
+ * Not chosen, the accent is the balanced blue in the light and the vivid one in the dark (2026-12-14, the owner).
  */
 :root {
 	--kc-bg: #ffffff;
 	--kc-subtle: #f6f7f8;
 	--kc-hover: #eef0f2;
-	--kc-selected: #e8f1fb;
+	--kc-selected: #eaf1fb;
 	--kc-line: #e3e5e8;
 	--kc-line-strong: #cfd3d8;
 	--kc-fg: #181b1f;
 	--kc-muted: #5c636c;
 	--kc-faint: #878e97;
-	--kc-accent: #1a6fd8;
-	--kc-accent-hover: #165eb8;
+	--kc-accent: #2f6fdb;
+	--kc-accent-hover: #285eba;
 	--kc-accent-fg: #ffffff;
-	--kc-accent-soft: #e8f1fb;
+	--kc-accent-soft: #eaf1fb;
 	--kc-danger: #b93a32;
 	--kc-success: #2e7d4f;
 	--kc-warning: #a86a12;
-	--kc-focus: #1a6fd866;
+	--kc-focus: #2f6fdb66;
 
-	--kc-type-folder: #1a6fd8;
+	--kc-type-folder: #2f6fdb;
 	/* The side menu (K606): darker text than muted, and the chosen item tinted by the accent. */
 	--kc-side-fg: #22272d; /* a little darker, to read at a glance (K911) */
 	--kc-side-active: color-mix(in srgb, var(--kc-accent) 16%, var(--kc-bg));

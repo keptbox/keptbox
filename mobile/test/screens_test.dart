@@ -173,6 +173,32 @@ void main() {
       expect(find.textContaining('…'), findsNothing);
     });
 
+    // 2026-12-14, the owner: My files opens as large tiles, two in a row; a look chosen before stays.
+    testWidgets('My files not looked at otherwise yet is a grid of large tiles', (tester) async {
+      final client = MockClient((r) async => http.Response(jsonEncode({'items': [for (final n in ['a', 'b', 'c']) file(n, '$n.txt').toJson()]}), 200));
+      Future<void> open(Map<String, Object> kept) async {
+        SharedPreferences.setMockInitialValues(kept);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(app(FilesScreen(api: Api('https://k', token: 't', client: client), folderId: 'f', title: 'F')));
+        for (var i = 0; i < 6; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+          await tester.pump();
+        }
+        expect(find.text('c.txt'), findsOneWidget);
+      }
+
+      int across() => (tester.widget<SliverGrid>(find.byType(SliverGrid)).gridDelegate as SliverGridDelegateWithFixedCrossAxisCount).crossAxisCount;
+      await open({});
+      expect(find.byType(FileCard), findsNWidgets(3));
+      expect(across(), 2);
+      await open({'files-grid': true, 'files-grid-columns': 4});
+      expect(across(), 4, reason: 'the size chosen stays');
+      await open({'files-grid': false});
+      expect(find.byType(FileCard), findsNothing, reason: 'a list chosen stays a list');
+      await open({'files-grid': false, 'files-grid-large': true});
+      expect(tester.widget<FileTile>(find.byType(FileTile).first).large, isTrue);
+    });
+
     testWidgets('a folder seen before shows, says so, and says why a file does not open', (tester) async {
       await tester.runAsync(() => Offline.instance.saveListing('f', [file('a', 'a.txt')]));
       var fails = true;
@@ -1878,6 +1904,9 @@ void main() {
   });
 
   testWidgets('many to the trash in My files: one request, gone at once, the refused back with why (K1770)', (tester) async {
+    tester.view.physicalSize = const Size(400, 800); // a phone: a grid of two
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     final hold = Completer<void>();
     var listStuck = false;
     final asked = <String>[];
@@ -1940,6 +1969,9 @@ void main() {
   });
 
   testWidgets('a long press selects, a second one selects what is between, and back only ends the selection', (tester) async {
+    tester.view.physicalSize = const Size(400, 800); // a phone: a grid of two
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     final client = MockClient((r) async => http.Response(
         jsonEncode({'items': [for (final n in ['a', 'b', 'c', 'd', 'e']) {'id': n, 'name': '$n.txt', 'kind': 'file', 'size': 1, 'rev': 1, 'mtime': 0}]}),
         200));
@@ -1961,7 +1993,7 @@ void main() {
   });
 
   testWidgets('one order for all lists: a change reaches the folder open behind at once', (tester) async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'files-grid': false}); // as a list
     SortOrder.instance = SortOrder();
     addTearDown(() => SortOrder.instance = SortOrder());
     final client = MockClient((r) async => http.Response(
@@ -2152,7 +2184,7 @@ void main() {
   });
 
   testWidgets('files open newest first, and the order chosen last is kept', (tester) async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'files-grid': false}); // as a list
     SortOrder.instance = SortOrder();
     addTearDown(() => SortOrder.instance = SortOrder());
     final client = MockClient((r) async => http.Response(jsonEncode({'items': [
@@ -2623,6 +2655,9 @@ void main() {
     });
 
     testWidgets('only the folder\'s images, in the order shown, and from the one tapped', (tester) async {
+      tester.view.physicalSize = const Size(400, 800); // a phone: a grid of two
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       final client = MockClient((r) async => r.url.path.endsWith('/children')
           ? http.Response(jsonEncode({'items': [
               {'id': 'z', 'name': 'z.png', 'kind': 'file', 'size': 1, 'mime': 'image/png', 'rev': 1, 'mtime': 0},
@@ -2859,6 +2894,7 @@ void main() {
   });
 
   testWidgets('a shared folder I chose to keep is among my folders, marked, with its own menu (K603, K908)', (tester) async {
+    SharedPreferences.setMockInitialValues({'files-grid': false}); // as a list
     final client = MockClient((r) async {
       if (r.url.path.endsWith('/shared-with-me')) {
         return http.Response(jsonEncode({'folders': [{'node': {'id': 's1', 'name': 'Team', 'kind': 'dir', 'size': 0, 'rev': 1, 'mtime': 0}, 'shared_by': 'ali', 'in_my_files': true, 'can_change': false}], 'items': []}), 200);
@@ -2907,7 +2943,7 @@ void main() {
     await tester.pump();
     // K719: filled is the folder's own shape in its colour, with no box round it.
     expect(boxOf(), isNull, reason: 'no box round a filled folder');
-    expect(tester.widget<Icon>(find.byIcon(Icons.folder_rounded)).color, kindColor(Kind.folder));
+    expect(tester.widget<Icon>(find.byIcon(Icons.folder_rounded)).color, KB.dark.accent, reason: 'the accent, not chosen too (2026-12-14)');
     expect(find.byType(ShaderMask), findsNothing);
     await chooseFolderLook(FolderLook.gradient);
     await tester.pump();
@@ -2920,8 +2956,8 @@ void main() {
     expect((await SharedPreferences.getInstance()).getInt('accent'), Accent.ember.index);
     expect((await SharedPreferences.getInstance()).getInt('folder-look'), FolderLook.filled.index);
     expect(KB.light.withAccent(Accent.ember).accent, KB.light.withAccent(Accent.cOrange).accent, reason: 'an earlier accent drawn as its nearest in the balanced family (K910)');
-    // Not chosen: the deep blue in the light, the vivid one in the dark (2026-12-06, the owner).
-    expect(KB.light.withAccent(Accent.blue).accent, KB.light.withAccent(Accent.aBlue).accent);
+    // Not chosen: the balanced blue in the light, the vivid one in the dark (2026-12-14, the owner).
+    expect(KB.light.withAccent(Accent.blue).accent, KB.light.withAccent(Accent.cBlue).accent);
     expect(KB.dark.withAccent(Accent.blue).accent, KB.dark.withAccent(Accent.bBlue).accent);
     expect(KB.light.withAccent(Accent.bBlue).accent, const Color(0xFF0A6CFF), reason: 'the vivid blue, chosen, is vivid in the light too');
     expect(KB.light.withAccent(Accent.bTeal).accent, const Color(0xFF0F9FB8), reason: 'the owner\'s vivid teal');
@@ -2957,9 +2993,9 @@ void main() {
     folderLook.value = FolderLook.gradient;
   });
 
-  // 2026-12-06, the owner: not chosen, the deep blue in the light and the vivid one in the dark, and gradient
+  // 2026-12-14, the owner: not chosen, the balanced blue in the light and the vivid one in the dark, and gradient
   // folders; "KeptBox's original blue" said nowhere. The swatch ticked is the blue on screen.
-  testWidgets('not chosen yet: the deep blue in the light, the vivid one in the dark, gradient folders', (tester) async {
+  testWidgets('not chosen yet: the balanced blue in the light, the vivid one in the dark, gradient folders', (tester) async {
     Color? ticked() {
       for (final e in find.ancestor(of: find.byIcon(LucideIcons.check), matching: find.byType(Container)).evaluate()) {
         final d = (e.widget as Container).decoration;
@@ -2973,7 +3009,7 @@ void main() {
     expect((accentChoice.value, folderLook.value), (Accent.blue, FolderLook.gradient));
     await tester.pumpWidget(MaterialApp(theme: themeOf(KB.light.withAccent(accentChoice.value), Brightness.light), home: const StyleScreen()));
     await tester.pumpAndSettle();
-    expect(ticked(), const Color(0xFF1A6FD8), reason: 'in the light the deep blue, ticked in its open family');
+    expect(ticked(), const Color(0xFF2F6FDB), reason: 'in the light the balanced blue, ticked in its open family');
     // A fresh tree: a theme changing under it would still be half light on its first frame.
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark.withAccent(accentChoice.value), Brightness.dark), home: const StyleScreen()));
@@ -3041,7 +3077,7 @@ void main() {
   });
 
   testWidgets('a file shown where it lies comes to the middle, with the row above the list counted in', (tester) async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'files-grid': false}); // as a list
     final before = SortOrder.instance;
     SortOrder.instance = SortOrder(); // not as a test before left it
     addTearDown(() => SortOrder.instance = before);

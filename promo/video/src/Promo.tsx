@@ -26,10 +26,12 @@ const VOICE: Reading = {
 	cues: { things: [0, 1.16, 2.38, 3.68], you: [0, 1.03], own: [0, 1.46, 2.25, 3.36], phone: [0, 1.54], photos: [0, 1.77, 2.76], rewind: [0, 1.72], vault: [0, 1.97, 3.77], family: [0, 2.4], fast: [0, 1.37, 2.97], trust: [0, 1.24, 2.4], end: [0, 1.29] }
 };
 
-// The song the owner chose of three (Pixabay, free to use), measured by beats.py. Its drums come in at `rise`,
-// stop for eight beats from 52.1 s and are back at 56.45, 72 beats on: where "Written in Go" starts; `last` is its last hit, which then rings out.
+// The song is our own (music.go), written to these scenes: YouTube keeps a Short over a minute off the site when
+// anyone claims its music, and the free song of the cuts before was claimed. Its drums come in at `rise`, make
+// room for the vault and the family, and are back 72 beats on, where "Written in Go" starts; `last` is its last
+// hit, which then rings out.
 // Two versions of it: as it is, and with the voice's own range (300 Hz to 5 kHz) turned down, for under the voice.
-const SONG = { full: 'music3/a-full.wav', bed: 'music3/a-bed.wav', bpm: 111, rise: 17.54, last: 107.77 };
+const SONG = { full: 'music/full.wav', bed: 'music/bed.wav', bpm: 111, rise: 12.432, last: 65.946 };
 
 // Two scenes have no voice: there the music is let go (the owner: "just as I am about to take off, the man talks").
 type Kind = Name | 'burst' | 'rush';

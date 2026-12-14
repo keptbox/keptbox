@@ -4,6 +4,7 @@ import { useData, withBase } from 'vitepress';
 import { computed, nextTick, ref } from 'vue';
 import Gallery from './Gallery.vue';
 import Icon from './Icon.vue';
+import Stage from './Stage.vue';
 
 const { frontmatter } = useData();
 const h = computed(() => frontmatter.value.home);
@@ -52,13 +53,7 @@ async function copy() {
 				<div class="buttons">
 					<a v-for="(a, i) in h.actions" :key="a.link" :class="['kb-button', 'big', { brand: i === 0 }]" :href="to(a.link)"><Icon :name="a.icon" />{{ a.text }}</a>
 				</div>
-				<div class="devices">
-					<div class="window">
-						<i /><i /><i />
-						<img :src="withBase('/shots/my-files-dark.webp')" :alt="h.webAlt" width="1920" height="1200" fetchpriority="high" />
-					</div>
-					<img class="phone" :src="withBase('/shots/phone-home-dark.webp')" :alt="h.phoneAlt" width="540" height="1200" />
-				</div>
+				<Stage />
 			</div>
 		</section>
 
@@ -109,8 +104,14 @@ async function copy() {
 				<p class="scan"><img :src="withBase('/front/android-qr.svg')" :alt="h.android.scan" width="104" height="104" loading="lazy" />{{ h.android.scan }}</p>
 			</div>
 			<div class="phones-two">
-				<img :src="withBase('/shots/phone-photos-dark.webp')" :alt="h.android.photosAlt" width="540" height="1200" loading="lazy" />
-				<img :src="withBase('/shots/phone-backup-dark.webp')" :alt="h.android.backupAlt" width="540" height="1200" loading="lazy" />
+				<div>
+					<img class="on-light" :src="withBase('/shots/phone-photos.webp')" :alt="h.android.photosAlt" width="540" height="1200" loading="lazy" />
+					<img class="on-dark" :src="withBase('/shots/phone-photos-dark.webp')" :alt="h.android.photosAlt" width="540" height="1200" loading="lazy" />
+				</div>
+				<div>
+					<img class="on-light" :src="withBase('/shots/phone-backup.webp')" :alt="h.android.backupAlt" width="540" height="1200" loading="lazy" />
+					<img class="on-dark" :src="withBase('/shots/phone-backup-dark.webp')" :alt="h.android.backupAlt" width="540" height="1200" loading="lazy" />
+				</div>
 			</div>
 		</section>
 

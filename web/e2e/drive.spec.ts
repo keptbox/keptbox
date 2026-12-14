@@ -994,14 +994,14 @@ test('an accent colour is remembered, and custom CSS reaches every page', async 
 	await page.goto('/');
 	const accent = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--kc-accent').trim()).catch(() => ''); // the page may be reloading
 	const blue = await accent();
-	// Not chosen: the deep blue in the light (2026-12-06, the owner), and the menu says so.
-	expect(blue).toBe('#1a6fd8');
+	// Not chosen: the balanced blue in the light (2026-12-14, the owner), and the menu says so.
+	expect(blue).toBe('#2f6fdb');
 	// Chosen in Settings, among three families (K910); the theme menu leads there.
 	await page.getByRole('button', { name: 'Theme' }).click();
 	await page.getByRole('menuitem', { name: 'Accent colour…' }).click();
 	await expect(page).toHaveURL(/\/settings#appearance$/);
 	await expect(page.getByRole('combobox', { name: 'Accent colour' })).toBeInViewport(); // scrolled there (K1008)
-	await expect(page.getByRole('combobox', { name: 'Accent colour' })).toHaveValue('a-blue');
+	await expect(page.getByRole('combobox', { name: 'Accent colour' })).toHaveValue('c-blue');
 	await page.getByRole('combobox', { name: 'Accent colour' }).selectOption('a-violet');
 	await expect.poll(accent).not.toBe(blue);
 	await page.reload();

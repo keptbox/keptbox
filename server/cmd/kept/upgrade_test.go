@@ -312,6 +312,10 @@ func unpack(t *testing.T, file, to string) {
 // startServer runs the real serve path. stop may be called more than once.
 func startServer(t *testing.T, data string) (stop func(), base string) {
 	t.Helper()
+	// Nothing from the internet: the programs KeptBox fetches for faces and previews were still being unpacked
+	// here when the test was over and took its folder away.
+	t.Setenv("KEPT_HELPERS", "off")
+	t.Setenv("KEPT_FACES", "off")
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

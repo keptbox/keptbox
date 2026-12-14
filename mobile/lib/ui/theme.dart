@@ -96,9 +96,7 @@ class KB extends ThemeExtension<KB> {
     final dark = bg.computeLuminance() < .2;
     // The earlier seven drawn as their nearest in the balanced family (K910).
     final shown = switch (a) {
-      // Not chosen (the first blue's place, 2026-12-06, the owner): the deep blue in the light, the vivid one in
-      // the dark.
-      Accent.blue => dark ? Accent.bBlue : Accent.aBlue,
+      Accent.blue => shownAccent(a, dark: dark),
       Accent.plum => Accent.cViolet,
       Accent.ember => Accent.cOrange,
       Accent.graphite => Accent.cGraphite,
@@ -168,7 +166,7 @@ class KB extends ThemeExtension<KB> {
 enum Accent { blue, plum, ember, graphite, indigo, teal, green, rose, aBlue, aIndigo, aViolet, aTeal, aGreen, aOrange, aRose, aGraphite, bBlue, bIndigo, bViolet, bTeal, bGreen, bOrange, bRose, bGraphite, cBlue, cIndigo, cViolet, cTeal, cGreen, cOrange, cRose, cGraphite }
 
 /// The accents as the Style page shows them (K910): three families of eight, each the owner's choice from
-/// a page made to compare them; not chosen, the deep blue in the light and the vivid one in the dark (2026-12-06). The earlier seven are kept for what
+/// a page made to compare them; not chosen, see [shownAccent]. The earlier seven are kept for what
 /// was stored and drawn as their nearest in the balanced family.
 const accentFamilies = <(String, List<Accent>)>[
   ('Deep and clean', [Accent.aBlue, Accent.aIndigo, Accent.aViolet, Accent.aTeal, Accent.aGreen, Accent.aOrange, Accent.aRose, Accent.aGraphite]),
@@ -183,9 +181,9 @@ enum FolderLook { outline, soft, filled, gradient, shaded }
 /// [Accent.blue], the first one's place, is "not chosen": see [shownAccent].
 final accentChoice = ValueNotifier(Accent.blue);
 
-/// The accent drawn on a light or a dark ground: not chosen, the deep blue in the light and the vivid one in
-/// the dark (2026-12-06, the owner); chosen, that one on both.
-Accent shownAccent(Accent a, {required bool dark}) => a != Accent.blue ? a : (dark ? Accent.bBlue : Accent.aBlue);
+/// The accent drawn on a light or a dark ground: not chosen, the balanced blue in the light and the vivid one in
+/// the dark (2026-12-14, the owner); chosen, that one on both.
+Accent shownAccent(Accent a, {required bool dark}) => a != Accent.blue ? a : (dark ? Accent.bBlue : Accent.cBlue);
 final folderLook = ValueNotifier(FolderLook.gradient);
 
 extension KBContext on BuildContext {
@@ -216,6 +214,39 @@ class _Slide extends PageTransitionsBuilder {
       child: SlideTransition(position: Tween(begin: const Offset(.06, 0), end: Offset.zero).animate(curved), child: child),
     );
   }
+}
+
+/// A page on black, whatever the theme: the phone's bars are black as well, with light icons.
+class OnBlack extends StatelessWidget {
+  const OnBlack({super.key, required this.child});
+  final Widget child;
+  static const bars = SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: Brightness.light,
+    statusBarBrightness: Brightness.dark,
+    systemNavigationBarColor: Colors.black,
+    systemNavigationBarIconBrightness: Brightness.light,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AnnotatedRegion(
+      value: bars,
+      child: Theme(data: theme.copyWith(appBarTheme: theme.appBarTheme.copyWith(systemOverlayStyle: bars)), child: child),
+    );
+  }
+}
+
+/// The phone's own bars, above and below: the page's colour under them. Up to Android 14 the phone paints them
+/// itself when not told: a grey strip above a light page and a black one below it.
+SystemUiOverlayStyle phoneBars(KB kb, Brightness brightness) {
+  final dark = brightness == Brightness.dark, icons = dark ? Brightness.light : Brightness.dark;
+  return (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(
+    statusBarColor: Colors.transparent,
+    systemNavigationBarColor: kb.bg,
+    systemNavigationBarIconBrightness: icons,
+  );
 }
 
 ThemeData themeOf(KB c, Brightness brightness) {
@@ -260,7 +291,7 @@ ThemeData themeOf(KB c, Brightness brightness) {
       scrolledUnderElevation: 0,
       centerTitle: false,
       titleTextStyle: type.titleLarge,
-      systemOverlayStyle: brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+      systemOverlayStyle: phoneBars(c, brightness),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,

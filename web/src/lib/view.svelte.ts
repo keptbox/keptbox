@@ -27,9 +27,10 @@ export const PHOTO_SIZES = [5, 7.5, 11, 16];
 export const SIDE_MIN = 240;
 export const SIDE_MAX = 360;
 
-/** How files are shown, remembered per browser. columns 0 means as many as fit. */
+/** How files are shown, remembered per browser; compact until something else is chosen (2026-12-14, the owner).
+ * columns 0 means as many as fit. */
 class FileView {
-	mode = $state<ViewMode>((['grid', 'large', 'compact'] as const).find((m) => m === read('kept-view')) ?? 'list');
+	mode = $state<ViewMode>((['list', 'large', 'grid'] as const).find((m) => m === read('kept-view')) ?? 'compact');
 	columns = $state(Number(read('kept-grid-columns')) || 0);
 	sortKey = $state<SortKey>(sortKeys.find((k) => k === read('kept-sort-key')) ?? 'name');
 	sortDescending = $state(read('kept-sort-descending') === 'true');

@@ -261,8 +261,8 @@ class Glyph extends StatelessWidget {
   }
 }
 
-/// A folder's colour: the soft blue it always had with the blue accent, else the chosen accent (K606).
-Color folderColor(BuildContext context) => accentChoice.value == Accent.blue ? kindColor(Kind.folder) : context.kb.accent;
+/// A folder's colour: the accent, chosen or not (K606; until 2026-12-14 a soft blue when not chosen).
+Color folderColor(BuildContext context) => context.kb.accent;
 
 /// The box a folder's icon sits in, as chosen on the Style sheet (K606). Filled and shaded folders are
 /// the shape itself, with no box round them (K719); a tile in a grid keeps its plain ground.

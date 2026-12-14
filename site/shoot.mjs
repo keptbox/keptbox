@@ -38,6 +38,11 @@ const setting = async (p, tab, name) => {
 
 const shots = {
 	'my-files': async (p) => open(p, '/', 3500),
+	'my-files-grid': async (p) => { // looked at as a grid of large tiles; the next ones as a new browser shows them
+		await p.evaluate(() => { localStorage.setItem('kept-view', 'grid'); localStorage.setItem('kept-grid-columns', '5'); });
+		await open(p, '/', 4500);
+		await p.evaluate(() => { localStorage.removeItem('kept-view'); localStorage.removeItem('kept-grid-columns'); });
+	},
 	document: async (p) => { await open(p, '/'); await p.locator('main').getByText('Garden project.docx', { exact: true }).first().dblclick(); await wait(p, 5000); },
 	photos: async (p) => open(p, '/type/media', 6000),
 	files: async (p) => { await open(p, '/'); await into(p, 'Documents', 'Home'); },

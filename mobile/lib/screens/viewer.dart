@@ -945,12 +945,12 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
       context,
       MaterialPageRoute(
         builder: (_) => _picture.hasMatch(path)
-            ? Scaffold(backgroundColor: Colors.black, appBar: _darkBar(context, name), body: InteractiveViewer(
+            ? OnBlack(child: Scaffold(backgroundColor: Colors.black, appBar: _darkBar(context, name), body: InteractiveViewer(
                   maxScale: 6,
                   // Taken out of the archive on the server first, which can take a while: say so.
                   child: Center(child: Image.network(url, headers: widget.api.auth, loadingBuilder: (_, child, p) => p == null ? child : const CircularProgressIndicator(color: Colors.white70))),
-                ))
-            : Scaffold(backgroundColor: Colors.black, appBar: _darkBar(context, name), body: VideoPage(open: () async => VideoPlayerController.networkUrl(Uri.parse(url), httpHeaders: widget.api.auth, videoPlayerOptions: videoOptions(), viewType: await videoView(url: url, headers: widget.api.auth)), active: true)),
+                )))
+            : OnBlack(child: Scaffold(backgroundColor: Colors.black, appBar: _darkBar(context, name), body: VideoPage(open: () async => VideoPlayerController.networkUrl(Uri.parse(url), httpHeaders: widget.api.auth, videoPlayerOptions: videoOptions(), viewType: await videoView(url: url, headers: widget.api.auth)), active: true))),
       ),
     );
   }
@@ -1663,14 +1663,14 @@ class _LocalViewerState extends State<LocalViewer> {
     if (kind == Kind.pdf) return PdfScreen(name: name, api: api, node: node, onChanged: onChanged, viewer: (c, p) => PdfViewer.file(file.path, controller: c, params: p));
     if (kind == Kind.text) {
       if (served) return TextScreen(api: api, node: node, file: file, onChanged: onChanged);
-      return Scaffold(
+      return OnBlack(child: Scaffold(
         backgroundColor: Colors.black,
         appBar: _darkBar(context, name),
         body: FutureBuilder(
           future: file.readAsString(),
           builder: (_, s) => s.hasData ? SingleChildScrollView(padding: const EdgeInsets.all(Gap.screen), child: SelectableText(s.data!, style: const TextStyle(color: Colors.white70))) : const Center(child: CircularProgressIndicator()),
         ),
-      );
+      ));
     }
     return MediaFrame(
       bar: _darkBar(context, name, background: Colors.black54, actions: [

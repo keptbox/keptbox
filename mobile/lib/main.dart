@@ -59,8 +59,8 @@ Future<void> chooseFolderLook(FolderLook look) async {
   (await SharedPreferences.getInstance()).setInt('folder-look', look.index);
 }
 
-/// The accent and the folders' look, as chosen last. Not chosen: the deep blue in the light, the vivid one in
-/// the dark, and gradient folders (2026-12-06, the owner). The first blue, no longer offered, is "not chosen".
+/// The accent and the folders' look, as chosen last. Not chosen: the balanced blue in the light, the vivid one
+/// in the dark, and gradient folders (2026-12-06, the owner). The first blue, no longer offered, is "not chosen".
 void loadLook(SharedPreferences prefs) {
   accentChoice.value = Accent.values[(prefs.getInt('accent') ?? Accent.blue.index).clamp(0, Accent.values.length - 1)];
   folderLook.value = FolderLook.values[(prefs.getInt('folder-look') ?? FolderLook.gradient.index).clamp(0, FolderLook.values.length - 1)];
@@ -162,7 +162,10 @@ class KeptBoxApp extends StatelessWidget {
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: const [Locale('en'), Locale('tr'), Locale('es'), Locale('de'), Locale('fr'), Locale('pt'), Locale('zh'), Locale('ja'), Locale('ru'), Locale('ar')],
           // The bar is above every page, also a video; the lock above all of it, whatever opened it.
-          builder: (_, child) => AppLock(child: DragClosesMenus(child: Stack(children: [child!, const TransferBar()]))),
+          builder: (context, child) => AnnotatedRegion(
+            value: phoneBars(context.kb, Theme.of(context).brightness), // a page without a bar of its own
+            child: AppLock(child: DragClosesMenus(child: Stack(children: [child!, const TransferBar()]))),
+          ),
           home: Start(session: session ?? Session()),
         );
 }

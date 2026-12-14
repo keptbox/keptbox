@@ -304,7 +304,7 @@ test('nothing lies over the pictures in a dense grid', async ({ page }) => {
 	const picture = (await tile.locator('.aspect-\\[4\\/3\\]').boundingBox())!;
 	expect(button.y).toBeGreaterThanOrEqual(picture.y + picture.height);
 	await page.evaluate(() => {
-		localStorage.removeItem('kept-view');
+		localStorage.setItem('kept-view', 'list');
 		localStorage.removeItem('kept-grid-columns');
 	});
 });

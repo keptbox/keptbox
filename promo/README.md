@@ -3,7 +3,7 @@
 About a minute of KeptBox, 16:9 (`Promo`) and 9:16 (`PromoVertical`), made with
 [Remotion](https://www.remotion.dev) from real screens of a KeptBox server with a made-up family's library,
 cut to the beat of the music. Everything in it can be made again from this folder: the photos are
-free-to-use photographs, the documents and people are made here, the song is free to use (Pixabay) and the
+free-to-use photographs, the documents and people are made here, the song is our own and the
 narration is read by an ElevenLabs voice, through Voyslity (the video's) or SesLab.
 
 1. **The library.** On a machine with Pillow, LibreOffice and ffmpeg:
@@ -45,23 +45,24 @@ narration is read by an ElevenLabs voice, through Voyslity (the video's) or SesL
    **Memories**: 18 of the library's photos with people, trips and evenings, 1280 px high, as
    `public/mem/0.jpg` … `17.jpg` (the prints behind "Memories", the cover, and the last rush of pictures).
 
-6. **Music, font, logo.** The song is "Advertising" music by nastelbom from Pixabay (`…-638582`; free to use, not
-   to be passed on as it is, so not in git), as `public/music3/a.mp3`. Two versions of it: as it is, and with
-   the voice's own range turned down, so that drums and bass stay strong under the voice:
+6. **Music, font, logo.** The song is our own: `music.go` plays it note by note (oscillators, noise, echo; no
+   samples), written to the film's scenes. Nobody can claim it, which matters: YouTube keeps a Short of more than
+   a minute off the site while anyone claims its music, and the free song of the earlier cuts was claimed. Two
+   versions of it: as it is, and with the voice's own range turned down, for under the voice:
 
-       cd promo/video/public/music3
-       ffmpeg -i a.mp3 -ar 48000 a-full.wav
-       ffmpeg -i a-full.wav -af "equalizer=f=450:t=o:w=1.2:g=-5,equalizer=f=1500:t=o:w=1.8:g=-9,equalizer=f=3500:t=o:w=1.4:g=-8" a-bed.wav
+       mkdir -p promo/video/public/music && go run promo/video/music.go promo/video/public/music/full.wav
+       cd promo/video/public/music
+       ffmpeg -i full.wav -af "equalizer=f=450:t=o:w=1.2:g=-5,equalizer=f=1500:t=o:w=1.8:g=-9,equalizer=f=3500:t=o:w=1.4:g=-8,volume=-2.5dB" bed.wav
 
-   For another song, `python3 -I promo/video/beats.py SONG.mp3 OUT.json` gives its tempo, beats and loudness;
-   `SONG` in `src/Promo.tsx` wants the tempo, where the drums come in (`rise`: it lands on "With KeptBox") and
-   its last hit (`last`: the end scene starts on it). Every scene starts on a beat. The music stays level
-   under the voice, short pauses too, and is let go in two scenes where nobody talks (`BREAKS`).
+   A second word after the file's name (`go run … full.wav stats`) prints how loud each part is, scene by scene.
+   If the scenes' lengths change, so must the beats at the top of `music.go` and `rise` and `last` of `SONG` in
+   `src/Promo.tsx`. For a song from elsewhere, `python3 -I promo/video/beats.py SONG.mp3 OUT.json` gives its tempo,
+   beats and loudness; look first whether someone has registered it with YouTube. Every scene starts on a beat.
+   The music stays level under the voice, short pauses too, and is let go in two scenes where nobody talks
+   (`BREAKS`). Only the music changed? Render the sound alone (`--codec=wav`) and put it under the film's picture.
 
        cp web/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2 promo/video/public/inter.woff2
        cp web/static/favicon.svg promo/video/public/logo.svg
-
-   (`music.py` made the music of the first cut, before the song.)
 
 7. **Narration.** One line per scene in `video/voice.txt`, read in one go, so that the tone stays the same
    from line to line, then cut into the lines. Two services read the same ElevenLabs voice; their keys are

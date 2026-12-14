@@ -1187,6 +1187,25 @@ test('a compact view as Google Drive\'s: folders as chips over the files\' tiles
 	await page.getByRole('button', { name: 'List view' }).click();
 });
 
+// 2026-12-14, the owner: the web opens as Google Drive does, until another view is chosen.
+test('with no view chosen, folders are chips over the files\' tiles, and a list chosen stays', async ({ browser }) => {
+	const place = await folder(`Not chosen ${Date.now()}`);
+	await page.request.post(`/api/v1/nodes/${place}/children`, { data: { name: 'Inner', kind: 'dir' } });
+	await put('tile.txt', 'a tile', place);
+	const { cookies } = await page.context().storageState();
+	const ctx = await browser.newContext({ storageState: { cookies, origins: [] } });
+	const fresh = await ctx.newPage();
+	await fresh.goto(`/folder/${place}`);
+	await expect(fresh.locator('[data-chip]').filter({ hasText: 'Inner' })).toBeVisible();
+	await expect(fresh.getByRole('gridcell').filter({ hasText: 'tile.txt' })).toBeVisible();
+	await expect(fresh.getByRole('button', { name: 'Compact view' })).toHaveAttribute('aria-pressed', 'true');
+	await fresh.getByRole('button', { name: 'List view' }).click();
+	await fresh.reload();
+	await expect(fresh.getByRole('button', { name: 'List view' })).toHaveAttribute('aria-pressed', 'true');
+	await expect(fresh.locator('[data-chip]')).toHaveCount(0);
+	await ctx.close();
+});
+
 test('a vault whose password and recovery key are both lost can be started over, with the account password', async ({ browser }) => {
 	await page.request.post('/api/v1/admin/users', { data: { username: 'forgetful', email: 'forgetful@example.com', password: 'a long enough password', is_admin: false, quota_bytes: null } });
 	const ctx = await browser.newContext();

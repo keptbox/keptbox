@@ -15,6 +15,7 @@ import '../local_copy.dart';
 import '../offline.dart';
 import '../phone_copies.dart';
 import '../ui/widgets.dart';
+import '../ui/theme.dart';
 import 'file_sheet.dart' show showDetails;
 import 'viewer.dart' show VideoPage, videoView, videoOptions, videoInOrder, NameTitle, MoreFileActions, ViewerBar;
 
@@ -83,7 +84,9 @@ class MediaFrameState extends State<MediaFrame> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
+  Widget build(BuildContext context) => widget.background == Colors.black ? OnBlack(child: _page(context)) : _page(context);
+
+  Widget _page(BuildContext context) => PopScope(
         canPop: !turned, // back leaves the turned film first, then the screen
         onPopInvokedWithResult: (popped, _) {
           if (!popped) turn(false);
