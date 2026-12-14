@@ -55,7 +55,7 @@ async function copy() {
 				<div class="devices">
 					<div class="window">
 						<i /><i /><i />
-						<img :src="withBase('/shots/photos-dark.webp')" :alt="h.webAlt" width="1920" height="1200" fetchpriority="high" />
+						<img :src="withBase('/shots/my-files-dark.webp')" :alt="h.webAlt" width="1920" height="1200" fetchpriority="high" />
 					</div>
 					<img class="phone" :src="withBase('/shots/phone-home-dark.webp')" :alt="h.phoneAlt" width="540" height="1200" />
 				</div>

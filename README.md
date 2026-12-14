@@ -32,26 +32,35 @@ a web app and an Android app, one small server you own.
 </div>
 
 <p align="center">
-  <img src="docs/assets/photos.jpg" width="100%" alt="The Photos page of the KeptBox web app: a timeline of a family's photos by date">
+  <img src="docs/assets/files.jpg" width="100%" alt="Files and folders in the web app">
 </p>
 
 <table>
   <tr>
-    <td width="33%"><img src="docs/assets/files.jpg" alt="Files and folders in the web app"></td>
-    <td width="33%"><img src="docs/assets/map.jpg" alt="Photos on a map"></td>
+    <td width="33%"><img src="docs/assets/document.jpg" alt="A Word document opened in the browser"></td>
     <td width="33%"><img src="docs/assets/search.jpg" alt="Search by name and inside documents"></td>
+    <td width="33%"><img src="docs/assets/share.jpg" alt="A share link with a password and an end date"></td>
   </tr>
   <tr>
-    <td><img src="docs/assets/onthisday.jpg" alt="On this day: photos from the same day in earlier years"></td>
-    <td><img src="docs/assets/share.jpg" alt="A share link with a password and an end date"></td>
+    <td><img src="docs/assets/vault.jpg" alt="The vault, which the server cannot read"></td>
+    <td><img src="docs/assets/rewind.jpg" alt="Rewind: your files as they were"></td>
+    <td><img src="docs/assets/photos.jpg" alt="The Photos page of the KeptBox web app: a timeline of a family's photos by date"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/map.jpg" alt="Photos on a map"></td>
     <td><img src="docs/assets/music.jpg" alt="Music played in the browser"></td>
+    <td><img src="docs/assets/administration.jpg" alt="People, disks and backups"></td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="docs/assets/phone-home.jpg" width="30%" alt="The Android app's home: free space, latest photos and files">
+  <img src="docs/assets/phone-home.jpg" width="23%" alt="The Android app's home: free space, latest photos and files">
   &nbsp;
-  <img src="docs/assets/phone-photos.jpg" width="30%" alt="The Android app's Photos">
+  <img src="docs/assets/phone-files.jpg" width="23%" alt="My files on the phone">
+  &nbsp;
+  <img src="docs/assets/phone-backup.jpg" width="23%" alt="The app's Backup page">
+  &nbsp;
+  <img src="docs/assets/phone-photos.jpg" width="23%" alt="The Android app's Photos">
 </p>
 
 <p align="center"><sub>A made-up family's library. The photos are from Unsplash (see <a href="#thanks">Thanks</a>).</sub></p>
@@ -202,9 +211,10 @@ by the people who use it. If it is useful to you, you can help it go on:
 
 <p>
   <a href="https://buymeacoffee.com/keptbox"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee" height="36"></a>
+  <a href="docs/funding.md"><img src="https://img.shields.io/badge/Crypto-2f5bd0?style=for-the-badge&logo=bitcoin&logoColor=white" alt="Crypto" height="36"></a>
 </p>
 
-What the money goes to: [docs/funding.md](docs/funding.md). Only trust ways to pay that are listed in that file in this repository.
+Crypto addresses, and what the money goes to: [docs/funding.md](docs/funding.md). Only trust ways to pay that are listed in that file in this repository.
 
 ## License
 

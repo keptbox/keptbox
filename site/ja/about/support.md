@@ -26,6 +26,18 @@ KeptBoxは無料です。これからも無料のまま。広告も投資家も�
 
 </div>
 
+<div class="give">
+
+**暗号資産で支援する**
+
+Bitcoin、Ethereum、Solanaなど。偽物を見分けられるよう、アドレスは公式リポジトリの [docs/funding.md](https://github.com/keptbox/keptbox/blob/main/docs/funding.md) だけに載せています。
+
+<p class="buttons">
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/blob/main/docs/funding.md#crypto">アドレスを見る</a>
+</p>
+
+</div>
+
 ## 使い道 {#what-it-pays-for}
 
 <div class="road next">

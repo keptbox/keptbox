@@ -34,26 +34,35 @@
 </div>
 
 <p align="center">
-  <img src="../../docs/assets/photos.jpg" width="100%" alt="Страница «Фото» в веб-приложении KeptBox: лента семейных фотографий по датам">
+  <img src="../../docs/assets/files.jpg" width="100%" alt="Файлы и папки в веб-приложении">
 </p>
 
 <table>
   <tr>
-    <td width="33%"><img src="../../docs/assets/files.jpg" alt="Файлы и папки в веб-приложении"></td>
-    <td width="33%"><img src="../../docs/assets/map.jpg" alt="Фотографии на карте"></td>
+    <td width="33%"><img src="../../docs/assets/document.jpg" alt="Документ Word, открытый в браузере"></td>
     <td width="33%"><img src="../../docs/assets/search.jpg" alt="Поиск по названию и содержимому документов"></td>
+    <td width="33%"><img src="../../docs/assets/share.jpg" alt="Ссылка для общего доступа с паролем и сроком действия"></td>
   </tr>
   <tr>
-    <td><img src="../../docs/assets/onthisday.jpg" alt="В этот день: фотографии того же дня прошлых лет"></td>
-    <td><img src="../../docs/assets/share.jpg" alt="Ссылка для общего доступа с паролем и сроком действия"></td>
+    <td><img src="../../docs/assets/vault.jpg" alt="Сейф, содержимое которого не может прочитать даже сервер"></td>
+    <td><img src="../../docs/assets/rewind.jpg" alt="Rewind: ваши файлы такими, какими они были"></td>
+    <td><img src="../../docs/assets/photos.jpg" alt="Страница «Фото» в веб-приложении KeptBox: лента семейных фотографий по датам"></td>
+  </tr>
+  <tr>
+    <td><img src="../../docs/assets/map.jpg" alt="Фотографии на карте"></td>
     <td><img src="../../docs/assets/music.jpg" alt="Воспроизведение музыки в браузере"></td>
+    <td><img src="../../docs/assets/administration.jpg" alt="Люди, диски и резервные копии"></td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="../../docs/assets/phone-home.jpg" width="30%" alt="Главный экран приложения для Android: свободное место, последние фото и файлы">
+  <img src="../../docs/assets/phone-home.jpg" width="23%" alt="Главный экран приложения для Android: свободное место, последние фото и файлы">
   &nbsp;
-  <img src="../../docs/assets/phone-photos.jpg" width="30%" alt="Раздел «Фото» в приложении для Android">
+  <img src="../../docs/assets/phone-files.jpg" width="23%" alt="Мои файлы на телефоне">
+  &nbsp;
+  <img src="../../docs/assets/phone-backup.jpg" width="23%" alt="Страница резервного копирования в приложении">
+  &nbsp;
+  <img src="../../docs/assets/phone-photos.jpg" width="23%" alt="Раздел «Фото» в приложении для Android">
 </p>
 
 <p align="center"><sub>Вымышленная семейная библиотека. Фотографии с Unsplash (см. <a href="#благодарности">Благодарности</a>).</sub></p>
@@ -212,6 +221,7 @@ KeptBox бесплатен и имеет открытый исходный ко�
 
 <p>
   <a href="https://buymeacoffee.com/keptbox"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Угостить кофе" height="36"></a>
+  <a href="../../docs/funding.md"><img src="https://img.shields.io/badge/Crypto-2f5bd0?style=for-the-badge&logo=bitcoin&logoColor=white" alt="Crypto" height="36"></a>
 </p>
 
 Криптовалюта и на что идут средства: [docs/funding.md](../../docs/funding.md). Доверяйте только тем

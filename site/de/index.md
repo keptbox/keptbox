@@ -18,7 +18,7 @@ home:
     - icon: sparkles
       text: Mit einer KI einrichten
       link: /de/start/ai
-  webAlt: Die Seite „Fotos“ der Web-App
+  webAlt: Die Seite Meine Dateien der Web-App
   phoneAlt: Die Seite „Start“ der Android-App
   facts:
     - icon: scale
@@ -131,13 +131,15 @@ home:
         text: Weiterempfehlen
         link: /de/about/support#share-it
 gallery:
-  - name: photos
-    text: Jedes Foto, sortiert nach Aufnahmetag
-  - name: files
+  - name: my-files
     text: Meine Dateien
+  - name: document
+    text: Ein im Browser geöffnetes Word-Dokument
   - name: phone-files
     text: Meine Dateien auf dem Smartphone
     phone: true
+  - name: photos
+    text: Jedes Foto, sortiert nach Aufnahmetag
   - name: map
     text: Fotos auf der Karte
   - name: share

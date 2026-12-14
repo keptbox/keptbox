@@ -26,6 +26,18 @@ Le montant que vous voulez. Chaque café aide KeptBox à avancer.
 
 </div>
 
+<div class="give">
+
+**Donnez en crypto**
+
+Bitcoin, Ethereum, Solana et d'autres. Les adresses ne se trouvent qu'à un seul endroit, le fichier [docs/funding.md](https://github.com/keptbox/keptbox/blob/main/docs/funding.md) du dépôt officiel, pour pouvoir repérer une fausse adresse.
+
+<p class="buttons">
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/blob/main/docs/funding.md#crypto">Voir les adresses</a>
+</p>
+
+</div>
+
 ## À quoi ça sert {#what-it-pays-for}
 
 <div class="road next">

@@ -26,6 +26,18 @@ KeptBox бесплатен и остаётся бесплатным. Здесь 
 
 </div>
 
+<div class="give">
+
+**Поддержите в криптовалюте**
+
+Bitcoin, Ethereum, Solana и другие. Адреса хранятся только в одном месте — в файле [docs/funding.md](https://github.com/keptbox/keptbox/blob/main/docs/funding.md) официального репозитория, чтобы поддельный адрес можно было сразу отличить.
+
+<p class="buttons">
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/blob/main/docs/funding.md#crypto">Посмотреть адреса</a>
+</p>
+
+</div>
+
 ## На что идут деньги {#what-it-pays-for}
 
 <div class="road next">

@@ -18,7 +18,7 @@ home:
     - icon: sparkles
       text: 让 AI 陪你一起部署
       link: /zh/start/ai
-  webAlt: 网页应用的“照片”页面
+  webAlt: 网页应用的我的文件页面
   phoneAlt: Android 应用的“主页”页面
   facts:
     - icon: scale
@@ -131,13 +131,15 @@ home:
         text: 推荐给朋友
         link: /zh/about/support#share-it
 gallery:
-  - name: photos
-    text: 每一张照片，按拍摄日期整齐排列
-  - name: files
+  - name: my-files
     text: 我的文件
+  - name: document
+    text: 在浏览器中打开的 Word 文档
   - name: phone-files
     text: 手机上的“我的文件”
     phone: true
+  - name: photos
+    text: 每一张照片，按拍摄日期整齐排列
   - name: map
     text: 地图上的照片足迹
   - name: share

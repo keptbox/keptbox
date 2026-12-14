@@ -34,26 +34,35 @@
 </div>
 
 <p align="center">
-  <img src="../../docs/assets/photos.jpg" width="100%" alt="KeptBox Web 应用的照片页面：按日期排列的家庭照片时间线">
+  <img src="../../docs/assets/files.jpg" width="100%" alt="Web 应用中的文件与文件夹">
 </p>
 
 <table>
   <tr>
-    <td width="33%"><img src="../../docs/assets/files.jpg" alt="Web 应用中的文件与文件夹"></td>
-    <td width="33%"><img src="../../docs/assets/map.jpg" alt="在地图上查看照片"></td>
+    <td width="33%"><img src="../../docs/assets/document.jpg" alt="在浏览器中打开的 Word 文档"></td>
     <td width="33%"><img src="../../docs/assets/search.jpg" alt="按名称和文档内容进行搜索"></td>
+    <td width="33%"><img src="../../docs/assets/share.jpg" alt="带有密码和有效期的分享链接"></td>
   </tr>
   <tr>
-    <td><img src="../../docs/assets/onthisday.jpg" alt="那年今日：往年同一天的照片"></td>
-    <td><img src="../../docs/assets/share.jpg" alt="带有密码和有效期的分享链接"></td>
+    <td><img src="../../docs/assets/vault.jpg" alt="连服务器也无法读取的保险库"></td>
+    <td><img src="../../docs/assets/rewind.jpg" alt="时光回溯：让文件回到从前的样子"></td>
+    <td><img src="../../docs/assets/photos.jpg" alt="KeptBox Web 应用的照片页面：按日期排列的家庭照片时间线"></td>
+  </tr>
+  <tr>
+    <td><img src="../../docs/assets/map.jpg" alt="在地图上查看照片"></td>
     <td><img src="../../docs/assets/music.jpg" alt="在浏览器中播放音乐"></td>
+    <td><img src="../../docs/assets/administration.jpg" alt="人员、磁盘与备份管理"></td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="../../docs/assets/phone-home.jpg" width="30%" alt="Android 应用首页：剩余空间、最新照片和文件">
+  <img src="../../docs/assets/phone-home.jpg" width="23%" alt="Android 应用首页：剩余空间、最新照片和文件">
   &nbsp;
-  <img src="../../docs/assets/phone-photos.jpg" width="30%" alt="Android 应用的照片页面">
+  <img src="../../docs/assets/phone-files.jpg" width="23%" alt="手机上的“我的文件”">
+  &nbsp;
+  <img src="../../docs/assets/phone-backup.jpg" width="23%" alt="应用的备份页面">
+  &nbsp;
+  <img src="../../docs/assets/phone-photos.jpg" width="23%" alt="Android 应用的照片页面">
 </p>
 
 <p align="center"><sub>演示使用的是虚构的家庭媒体库。照片来自 Unsplash（详见<a href="#致谢">致谢</a>）。</sub></p>
@@ -168,6 +177,7 @@ KeptBox 免费且开源，未来也始终如此：大家需要的功能绝不会
 
 <p>
   <a href="https://buymeacoffee.com/keptbox"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="请我喝杯咖啡" height="36"></a>
+  <a href="../../docs/funding.md"><img src="https://img.shields.io/badge/Crypto-2f5bd0?style=for-the-badge&logo=bitcoin&logoColor=white" alt="Crypto" height="36"></a>
 </p>
 
 加密货币捐赠方式及资金用途详见 [docs/funding.md](../../docs/funding.md)。请仅信任本仓库该文件中列出的地址。

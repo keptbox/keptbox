@@ -10,6 +10,7 @@ paywall. Should KeptBox one day earn from companies, it will be with what only c
 
 - **Buy Me a Coffee**: [buymeacoffee.com/keptbox](https://buymeacoffee.com/keptbox), once and any amount.
 - **GitHub Sponsors**, monthly or once: planned. The button at the top of the repository shows it once it is open.
+- **Crypto**, any amount: the addresses are [below](#crypto).
 
 Nobody gets more features for paying. Other ways to help cost nothing: [support KeptBox](https://keptbox.github.io/keptbox/about/support).
 
@@ -22,5 +23,21 @@ Nobody gets more features for paying. Other ways to help cost nothing: [support 
 
 ## Only trust what is listed here
 
-Ways to pay are listed in this file, in the official repository, and nowhere else first. There is no crypto address at the moment: one
-that is said to be KeptBox's is not.
+Ways to pay are listed in this file, in the official repository (github.com/keptbox/keptbox), and nowhere else first. The only crypto
+addresses of KeptBox are the ones in the table below.
+
+## Crypto
+
+Send each coin only on the network named beside it: what is sent on another network is lost. Compare the first and the last
+characters after pasting. Nobody can take a payment back.
+
+| Network | Address |
+|---|---|
+| **Bitcoin** (BTC) | `bc1qp8eyyqvz2ztq9xmcv6mgguwcywmk3p9l4s47wj` |
+| **Ethereum**, **BNB Smart Chain** and other EVM networks | `0xf72959aFF3a745D304a7F899A9792dc97226832D` |
+| **Solana** (SOL) | `4KvJxd75rkLjtACWfwcwtQCQdDyEfSEv3JJQtAnHt8F4` |
+| **TRON** (TRX) | `TB5gMxjxFiKQHwqz7Au5MPMawXLuRY44Cw` |
+| **TON** | `UQBjlRRtr6wUV6EzSgbYB1FcBguMpZzkkk6WAkjcNb7amkPF` |
+| **Litecoin** (LTC) | `ltc1qy3gn7sjkumszwlxeyzveu97zzqh4zckqfphu8d` |
+| **Dogecoin** (DOGE) | `DQ93tyE9kuHDcWzNkeQXr28NLD26cwomHi` |
+| **Bitcoin Cash** (BCH) | `bitcoincash:qzep7arzz0jjjkjwujsh5u3emxeqmgk25uamwms62x` |

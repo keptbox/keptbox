@@ -18,7 +18,7 @@ home:
     - icon: sparkles
       text: Настроить вместе с ИИ
       link: /ru/start/ai
-  webAlt: Страница «Фото» в веб-приложении
+  webAlt: Страница Мои файлы в веб-приложении
   phoneAlt: Страница «Главная» в приложении для Android
   facts:
     - icon: scale
@@ -131,13 +131,15 @@ home:
         text: Рассказать другу
         link: /ru/about/support#share-it
 gallery:
-  - name: photos
-    text: Все фото по дням съёмки
-  - name: files
+  - name: my-files
     text: Мои файлы
+  - name: document
+    text: Документ Word, открытый в браузере
   - name: phone-files
     text: Мои файлы на телефоне
     phone: true
+  - name: photos
+    text: Все фото по дням съёмки
   - name: map
     text: Фото на карте
   - name: share

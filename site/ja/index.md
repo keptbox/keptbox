@@ -18,7 +18,7 @@ home:
     - icon: sparkles
       text: AI と一緒にセットアップ
       link: /ja/start/ai
-  webAlt: Web アプリの「写真」ページ
+  webAlt: Webアプリのマイファイルページ
   phoneAlt: Android アプリの「ホーム」ページ
   facts:
     - icon: scale
@@ -131,13 +131,15 @@ home:
         text: 友だちに教える
         link: /ja/about/support#share-it
 gallery:
-  - name: photos
-    text: 撮影した日ごとに並ぶすべての写真
-  - name: files
+  - name: my-files
     text: マイファイル
+  - name: document
+    text: ブラウザで開いたWord文書
   - name: phone-files
     text: スマートフォンのマイファイル
     phone: true
+  - name: photos
+    text: 撮影した日ごとに並ぶすべての写真
   - name: map
     text: 地図上の写真
   - name: share

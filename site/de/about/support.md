@@ -26,6 +26,18 @@ So viel du möchtest. Jeder einzelne hilft dabei, dass KeptBox weitergeht.
 
 </div>
 
+<div class="give">
+
+**In Krypto spenden**
+
+Bitcoin, Ethereum, Solana und weitere. Die Adressen stehen nur an einem Ort, in der Datei [docs/funding.md](https://github.com/keptbox/keptbox/blob/main/docs/funding.md) im offiziellen Repository, damit sich gefälschte leicht erkennen lassen.
+
+<p class="buttons">
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/blob/main/docs/funding.md#crypto">Adressen ansehen</a>
+</p>
+
+</div>
+
 ## Was damit bezahlt wird {#what-it-pays-for}
 
 <div class="road next">

@@ -1047,6 +1047,7 @@ test('in the dark the files are a panel of their own', async () => {
 			return { radius: main.borderTopLeftRadius, gap: main.marginRight, main: main.backgroundColor, nav: nav.backgroundColor };
 		});
 	await page.goto('/');
+	await expect(page.locator('main')).toBeVisible(); // look() needs the page drawn, which a busy computer does late
 	await page.emulateMedia({ colorScheme: 'dark' });
 	await expect.poll(async () => (await look()).radius).toBe('16px');
 	const dark = await look();

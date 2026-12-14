@@ -103,6 +103,20 @@ Saved travellers cut the time to book for families by half.</p>
 <p class="small">2019 hatchback · plate 34 KB 2026 · Moda Auto Service</p>
 <table><tr><th>Date</th><th>Km</th><th>Work</th></tr><tr><td>2024-05-02</td><td>61,240</td><td>Oil and filters</td></tr>
 <tr><td>2025-05-19</td><td>74,880</td><td>Oil, brake pads (front)</td></tr><tr><td>2026-06-18</td><td>88,310</td><td>Oil, tyres, air conditioning</td></tr></table>"""),
+    # Beside the folders in My files, so that the first page shows files of many kinds.
+    ("Ela's school calendar.pdf", "2026-09-14", "School Calendar 2026-2027", """
+<p class="small">Seaside Nursery School · Ela Aksoy, Starfish group</p>
+<table><tr><th>When</th><th>What</th></tr><tr><td>14 September</td><td>First day</td></tr><tr><td>28 October, afternoon</td><td>Holiday begins</td></tr>
+<tr><td>16-20 November</td><td>Half-term</td></tr><tr><td>18 December</td><td>Winter show, 14:00</td></tr>
+<tr><td>18-29 January</td><td>Winter holiday</td></tr><tr><td>11 June</td><td>Summer picnic</td></tr></table>
+<p>Pick-up is at 16:30. Please send a spare pair of shoes on garden days.</p>"""),
+    ("Garden project.docx", "2026-10-03", "The Garden, Spring 2027", """
+<h2>What goes where</h2><ul><li>Lavender and rosemary along the path</li><li>Tomatoes by the south wall</li>
+<li>A sandpit for Ela under the fig tree</li></ul><h2>To buy</h2><p>Six sacks of soil, cedar boards (2 m), a watering timer.</p>
+<h2>Who does what</h2><p>Can builds the beds in March, Deniz plants in April, Ela waters everything, always.</p>"""),
+    ("Projects/Boat shelf/Boat shelf - plan.pdf", "2026-08-22", "Boat Shelf for Ela's Room", """
+<p class="small">Pine, 18 mm · 120 x 40 x 24 cm</p><table><tr><th>Part</th><th>Pieces</th><th>Size</th></tr><tr><td>Sides</td><td>2</td><td>120 x 24 cm</td></tr>
+<tr><td>Shelves</td><td>3</td><td>38 x 22 cm</td></tr><tr><td>Back</td><td>1</td><td>120 x 40 cm, plywood</td></tr></table>"""),
 ]
 
 SHEETS = [
@@ -118,6 +132,9 @@ SHEETS = [
             ("Ece & Tolga", "Can", "no", ""), ("Elif Kaya", "Deniz", "yes", 1), ("Grandma Nermin", "Deniz", "yes", 1),
             ("Hakan Şen", "Can", "yes", 4), ("İpek Öz", "Deniz", "maybe", ""), ("Kemal & Zeynep", "Can", "yes", 3),
             ("Leyla Arslan", "Deniz", "yes", 2), ("Mert Uçar", "Can", "yes", 4), ("Nil Ateş", "Deniz", "yes", 2)]]]),
+    ("Birthday party.xlsx", "2026-11-28", [
+        ["What", "Who", "Cost", "Done"], ["Cake, with a ferry on it", "Nermin", 1400, "yes"], ["Balloons and lights", "Can", 650, "yes"],
+        ["Invitations, 12", "Deniz", 240, "yes"], ["Puppet show", "Deniz", 2800, ""], ["Small presents", "Can", 1100, ""]]),
 ]
 
 TEXTS = [
@@ -125,6 +142,11 @@ TEXTS = [
      "Wi-Fi: MODA-41-5G\nThe password is on the router's sticker.\n\nAlarm: the code is the one we agreed on.\nBoiler service: every October, call the building manager.\n"),
     ("Documents/Work/Ideas.md", "2026-10-21",
      "# Ideas\n\n- A trip planner that knows the weather\n- Family photo book for Grandma, 2025 edition\n- Learn to make sourdough properly\n- Ela's room: a shelf for her drawings\n"),
+    ("Shopping list.txt", "2026-12-04", "Milk\nEggs\nLemons\nCoffee\nCandles (4)\nBatteries, AA\nSomething nice for Grandma\n"),
+    ("Projects/Website/index.html", "2026-10-30",
+     "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Deniz Aksoy, product designer</title>\n"
+     "  <link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n  <h1>Things that are easy to use</h1>\n</body>\n</html>\n"),
+    ("Projects/Website/style.css", "2026-10-30", "body {\n  font-family: Inter, sans-serif;\n  margin: 4rem auto;\n  max-width: 60ch;\n}\n"),
 ]
 
 # Music: (artist, album, year, [titles], picsum id of the cover, the key's root in Hz).
@@ -260,6 +282,15 @@ def backups(out: str):
     stamp(target, "2025-09-02", 20)
 
 
+def at_the_top(out: str):
+    """A film and an archive beside the folders."""
+    for src, name, day in [("Pictures/2023 Lisbon", "Tram 28.mp4", "2023-05-21"), ("Backups", "Old phone.zip", "2024-12-30")]:
+        folder = os.path.join(out, src)
+        of_kind = [os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith(os.path.splitext(name)[1])]
+        shutil.copyfile(max(of_kind, key=os.path.getsize), os.path.join(out, name))
+        stamp(os.path.join(out, name), day)
+
+
 def main():
     out = os.path.abspath(sys.argv[1])
     cache = os.path.join(os.path.dirname(out), "photo-cache")
@@ -269,6 +300,7 @@ def main():
         music(out, cache, work)
         videos(out)
         backups(out)
+        at_the_top(out)
     print("done")
 
 

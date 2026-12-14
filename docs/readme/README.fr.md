@@ -34,26 +34,35 @@ une application web et une application Android, un seul petit serveur qui vous a
 </div>
 
 <p align="center">
-  <img src="../../docs/assets/photos.jpg" width="100%" alt="La page Photos de l'application web KeptBox : une chronologie des photos d'une famille classées par date">
+  <img src="../../docs/assets/files.jpg" width="100%" alt="Fichiers et dossiers dans l'application web">
 </p>
 
 <table>
   <tr>
-    <td width="33%"><img src="../../docs/assets/files.jpg" alt="Fichiers et dossiers dans l'application web"></td>
-    <td width="33%"><img src="../../docs/assets/map.jpg" alt="Photos sur une carte"></td>
+    <td width="33%"><img src="../../docs/assets/document.jpg" alt="Un document Word ouvert dans le navigateur"></td>
     <td width="33%"><img src="../../docs/assets/search.jpg" alt="Recherche par nom et dans le contenu des documents"></td>
+    <td width="33%"><img src="../../docs/assets/share.jpg" alt="Lien de partage avec mot de passe et date d'expiration"></td>
   </tr>
   <tr>
-    <td><img src="../../docs/assets/onthisday.jpg" alt="Ce jour-là : les photos du même jour les années précédentes"></td>
-    <td><img src="../../docs/assets/share.jpg" alt="Lien de partage avec mot de passe et date d'expiration"></td>
+    <td><img src="../../docs/assets/vault.jpg" alt="Le coffre, illisible pour le serveur"></td>
+    <td><img src="../../docs/assets/rewind.jpg" alt="Rewind : vos fichiers tels qu'ils étaient"></td>
+    <td><img src="../../docs/assets/photos.jpg" alt="La page Photos de l'application web KeptBox : une chronologie des photos d'une famille classées par date"></td>
+  </tr>
+  <tr>
+    <td><img src="../../docs/assets/map.jpg" alt="Photos sur une carte"></td>
     <td><img src="../../docs/assets/music.jpg" alt="Lecture de musique dans le navigateur"></td>
+    <td><img src="../../docs/assets/administration.jpg" alt="Personnes, disques et sauvegardes"></td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="../../docs/assets/phone-home.jpg" width="30%" alt="Écran d'accueil de l'application Android : espace libre, dernières photos et fichiers">
+  <img src="../../docs/assets/phone-home.jpg" width="23%" alt="Écran d'accueil de l'application Android : espace libre, dernières photos et fichiers">
   &nbsp;
-  <img src="../../docs/assets/phone-photos.jpg" width="30%" alt="Photos dans l'application Android">
+  <img src="../../docs/assets/phone-files.jpg" width="23%" alt="Mes fichiers sur le téléphone">
+  &nbsp;
+  <img src="../../docs/assets/phone-backup.jpg" width="23%" alt="La page Sauvegarde de l'application">
+  &nbsp;
+  <img src="../../docs/assets/phone-photos.jpg" width="23%" alt="Photos dans l'application Android">
 </p>
 
 <p align="center"><sub>Bibliothèque d'une famille fictive. Les photos proviennent d'Unsplash (voir <a href="#remerciements">Remerciements</a>).</sub></p>
@@ -213,6 +222,7 @@ l'utilisent. S'il vous est utile, vous pouvez l'aider à continuer :
 
 <p>
   <a href="https://buymeacoffee.com/keptbox"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Offrir un café" height="36"></a>
+  <a href="../../docs/funding.md"><img src="https://img.shields.io/badge/Crypto-2f5bd0?style=for-the-badge&logo=bitcoin&logoColor=white" alt="Crypto" height="36"></a>
 </p>
 
 Cryptomonnaies et utilisation des fonds : [docs/funding.md](../../docs/funding.md). Ne faites

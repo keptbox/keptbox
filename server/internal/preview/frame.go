@@ -127,14 +127,16 @@ func (s *Service) Frame(ctx context.Context, key, name, mime string, f *os.File)
 		release()
 		return ErrUnsupported
 	}
-	release() // StoreThumbnail takes a slot of its own
 	if len(data) == 0 {
 		// Cut off before it had its time, by whoever asked or by a long wait, it says nothing about the file.
+		// Noted before the slot is given on: whoever gets it next asks first whether it was tried.
 		if ctx.Err() == nil || time.Since(began) > frameTimeout/2 {
 			s.noteNoFrame(key)
 		}
+		release()
 		return ErrNoFrame
 	}
+	release() // StoreThumbnail takes a slot of its own
 	return s.StoreThumbnail(ctx, key, data)
 }
 

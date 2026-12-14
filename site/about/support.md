@@ -26,6 +26,18 @@ As much as you like. Every one helps KeptBox go on.
 
 </div>
 
+<div class="give">
+
+**Give in crypto**
+
+Bitcoin, Ethereum, Solana and others. The addresses are in one place only, the file [docs/funding.md](https://github.com/keptbox/keptbox/blob/main/docs/funding.md) in the official repository, so that a false one can be told apart.
+
+<p class="buttons">
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/blob/main/docs/funding.md#crypto">See the addresses</a>
+</p>
+
+</div>
+
 ## What it pays for
 
 <div class="road next">

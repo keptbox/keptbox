@@ -34,26 +34,35 @@
 </div>
 
 <p align="center">
-  <img src="../../docs/assets/photos.jpg" width="100%" alt="صفحة الصور في تطبيق KeptBox للويب: خط زمني لصور عائلة مرتبة حسب التاريخ">
+  <img src="../../docs/assets/files.jpg" width="100%" alt="الملفات والمجلدات في تطبيق الويب">
 </p>
 
 <table>
   <tr>
-    <td width="33%"><img src="../../docs/assets/files.jpg" alt="الملفات والمجلدات في تطبيق الويب"></td>
-    <td width="33%"><img src="../../docs/assets/map.jpg" alt="الصور على الخريطة"></td>
+    <td width="33%"><img src="../../docs/assets/document.jpg" alt="مستند Word مفتوح في المتصفح"></td>
     <td width="33%"><img src="../../docs/assets/search.jpg" alt="البحث بالاسم وداخل المستندات"></td>
+    <td width="33%"><img src="../../docs/assets/share.jpg" alt="رابط مشاركة بكلمة مرور وتاريخ انتهاء"></td>
   </tr>
   <tr>
-    <td><img src="../../docs/assets/onthisday.jpg" alt="في مثل هذا اليوم: صور من اليوم نفسه في السنوات السابقة"></td>
-    <td><img src="../../docs/assets/share.jpg" alt="رابط مشاركة بكلمة مرور وتاريخ انتهاء"></td>
+    <td><img src="../../docs/assets/vault.jpg" alt="الخزنة، التي لا يستطيع الخادم قراءتها"></td>
+    <td><img src="../../docs/assets/rewind.jpg" alt="التراجع الزمني: ملفاتك كما كانت"></td>
+    <td><img src="../../docs/assets/photos.jpg" alt="صفحة الصور في تطبيق KeptBox للويب: خط زمني لصور عائلة مرتبة حسب التاريخ"></td>
+  </tr>
+  <tr>
+    <td><img src="../../docs/assets/map.jpg" alt="الصور على الخريطة"></td>
     <td><img src="../../docs/assets/music.jpg" alt="تشغيل الموسيقى في المتصفح"></td>
+    <td><img src="../../docs/assets/administration.jpg" alt="الأشخاص والأقراص والنسخ الاحتياطي"></td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="../../docs/assets/phone-home.jpg" width="30%" alt="الصفحة الرئيسية لتطبيق Android: المساحة المتوفرة وأحدث الصور والملفات">
+  <img src="../../docs/assets/phone-home.jpg" width="23%" alt="الصفحة الرئيسية لتطبيق Android: المساحة المتوفرة وأحدث الصور والملفات">
   &nbsp;
-  <img src="../../docs/assets/phone-photos.jpg" width="30%" alt="صفحة الصور في تطبيق Android">
+  <img src="../../docs/assets/phone-files.jpg" width="23%" alt="ملفاتي على الهاتف">
+  &nbsp;
+  <img src="../../docs/assets/phone-backup.jpg" width="23%" alt="صفحة النسخ الاحتياطي في التطبيق">
+  &nbsp;
+  <img src="../../docs/assets/phone-photos.jpg" width="23%" alt="صفحة الصور في تطبيق Android">
 </p>
 
 <p align="center"><sub>مكتبة لعائلة افتراضية. الصور من Unsplash (انظر <a href="#شكر-وتقدير">شكر وتقدير</a>).</sub></p>
@@ -169,6 +178,7 @@ KeptBox مجاني ومفتوح المصدر، وسيبقى كذلك: لن تك�
 
 <p>
   <a href="https://buymeacoffee.com/keptbox"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="اشترِ لي قهوة" height="36"></a>
+  <a href="../../docs/funding.md"><img src="https://img.shields.io/badge/Crypto-2f5bd0?style=for-the-badge&logo=bitcoin&logoColor=white" alt="Crypto" height="36"></a>
 </p>
 
 العملات الرقمية، وفيما تُنفق المساهمات: [docs/funding.md](../../docs/funding.md). لا تثق إلا بالعناوين الواردة في ذلك الملف داخل هذا المستودع.

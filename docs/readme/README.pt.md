@@ -34,26 +34,35 @@ um aplicativo web e um aplicativo Android, um pequeno servidor que é seu.
 </div>
 
 <p align="center">
-  <img src="../../docs/assets/photos.jpg" width="100%" alt="A página Fotos do aplicativo web do KeptBox: uma linha do tempo com as fotos de uma família por data">
+  <img src="../../docs/assets/files.jpg" width="100%" alt="Arquivos e pastas no aplicativo web">
 </p>
 
 <table>
   <tr>
-    <td width="33%"><img src="../../docs/assets/files.jpg" alt="Arquivos e pastas no aplicativo web"></td>
-    <td width="33%"><img src="../../docs/assets/map.jpg" alt="Fotos em um mapa"></td>
+    <td width="33%"><img src="../../docs/assets/document.jpg" alt="Um documento do Word aberto no navegador"></td>
     <td width="33%"><img src="../../docs/assets/search.jpg" alt="Busca por nome e dentro de documentos"></td>
+    <td width="33%"><img src="../../docs/assets/share.jpg" alt="Um link de compartilhamento com senha e data de validade"></td>
   </tr>
   <tr>
-    <td><img src="../../docs/assets/onthisday.jpg" alt="Neste dia: fotos do mesmo dia em anos anteriores"></td>
-    <td><img src="../../docs/assets/share.jpg" alt="Um link de compartilhamento com senha e data de validade"></td>
+    <td><img src="../../docs/assets/vault.jpg" alt="O cofre, que o servidor não consegue ler"></td>
+    <td><img src="../../docs/assets/rewind.jpg" alt="Rewind: seus arquivos como estavam"></td>
+    <td><img src="../../docs/assets/photos.jpg" alt="A página Fotos do aplicativo web do KeptBox: uma linha do tempo com as fotos de uma família por data"></td>
+  </tr>
+  <tr>
+    <td><img src="../../docs/assets/map.jpg" alt="Fotos em um mapa"></td>
     <td><img src="../../docs/assets/music.jpg" alt="Música tocando no navegador"></td>
+    <td><img src="../../docs/assets/administration.jpg" alt="Pessoas, discos e backups"></td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="../../docs/assets/phone-home.jpg" width="30%" alt="Tela inicial do aplicativo Android: espaço livre, fotos e arquivos mais recentes">
+  <img src="../../docs/assets/phone-home.jpg" width="23%" alt="Tela inicial do aplicativo Android: espaço livre, fotos e arquivos mais recentes">
   &nbsp;
-  <img src="../../docs/assets/phone-photos.jpg" width="30%" alt="A seção Fotos do aplicativo Android">
+  <img src="../../docs/assets/phone-files.jpg" width="23%" alt="Meus arquivos no celular">
+  &nbsp;
+  <img src="../../docs/assets/phone-backup.jpg" width="23%" alt="A página Backup do aplicativo">
+  &nbsp;
+  <img src="../../docs/assets/phone-photos.jpg" width="23%" alt="A seção Fotos do aplicativo Android">
 </p>
 
 <p align="center"><sub>Biblioteca de uma família fictícia. As fotos são do Unsplash (veja <a href="#agradecimentos">Agradecimentos</a>).</sub></p>
@@ -204,6 +213,7 @@ pelas pessoas que o usam. Se ele é útil para você, você pode ajudar a mantê
 
 <p>
   <a href="https://buymeacoffee.com/keptbox"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Pague um café" height="36"></a>
+  <a href="../../docs/funding.md"><img src="https://img.shields.io/badge/Crypto-2f5bd0?style=for-the-badge&logo=bitcoin&logoColor=white" alt="Crypto" height="36"></a>
 </p>
 
 Criptomoedas e onde o dinheiro é aplicado: [docs/funding.md](../../docs/funding.md). Confie apenas nos endereços que

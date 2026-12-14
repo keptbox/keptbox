@@ -26,6 +26,18 @@ KeptBox 免费，而且会一直免费。没有广告，没有投资人，也不
 
 </div>
 
+<div class="give">
+
+**用加密货币赞助**
+
+支持 Bitcoin、Ethereum、Solana 等。所有地址只放在一个地方，即官方仓库里的 [docs/funding.md](https://github.com/keptbox/keptbox/blob/main/docs/funding.md) 文件，方便辨别假地址。
+
+<p class="buttons">
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/blob/main/docs/funding.md#crypto">查看地址</a>
+</p>
+
+</div>
+
 ## 这些钱花在哪儿 {#what-it-pays-for}
 
 <div class="road next">

@@ -18,7 +18,7 @@ home:
     - icon: sparkles
       text: Laisser une IA l'installer avec vous
       link: /fr/start/ai
-  webAlt: La page Photos de l'application web
+  webAlt: La page Mes fichiers de l'application web
   phoneAlt: La page Accueil de l'application Android
   facts:
     - icon: scale
@@ -131,13 +131,15 @@ home:
         text: En parler autour de vous
         link: /fr/about/support#share-it
 gallery:
-  - name: photos
-    text: Chaque photo, classée par jour
-  - name: files
+  - name: my-files
     text: Mes fichiers
+  - name: document
+    text: Un document Word ouvert dans le navigateur
   - name: phone-files
     text: Mes fichiers sur le téléphone
     phone: true
+  - name: photos
+    text: Chaque photo, classée par jour
   - name: map
     text: Les photos sur la carte
   - name: share

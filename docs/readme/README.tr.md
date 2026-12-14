@@ -34,26 +34,35 @@ bir web uygulaması, bir Android uygulaması ve tamamen size ait küçük bir su
 </div>
 
 <p align="center">
-  <img src="../../docs/assets/photos.jpg" width="100%" alt="KeptBox web uygulamasının Fotoğraflar sayfası: bir ailenin fotoğraflarının tarihe göre zaman tüneli">
+  <img src="../../docs/assets/files.jpg" width="100%" alt="Web uygulamasındaki dosya ve klasörler">
 </p>
 
 <table>
   <tr>
-    <td width="33%"><img src="../../docs/assets/files.jpg" alt="Web uygulamasındaki dosya ve klasörler"></td>
-    <td width="33%"><img src="../../docs/assets/map.jpg" alt="Harita üzerinde fotoğraflar"></td>
+    <td width="33%"><img src="../../docs/assets/document.jpg" alt="Tarayıcıda açılmış bir Word belgesi"></td>
     <td width="33%"><img src="../../docs/assets/search.jpg" alt="Ada göre ve belgelerin içinde arama"></td>
+    <td width="33%"><img src="../../docs/assets/share.jpg" alt="Parola ve bitiş tarihi olan bir paylaşım bağlantısı"></td>
   </tr>
   <tr>
-    <td><img src="../../docs/assets/onthisday.jpg" alt="Geçmiş yıllarda bugün: önceki yılların aynı gününden fotoğraflar"></td>
-    <td><img src="../../docs/assets/share.jpg" alt="Parola ve bitiş tarihi olan bir paylaşım bağlantısı"></td>
+    <td><img src="../../docs/assets/vault.jpg" alt="Sunucunun okuyamadığı kasa"></td>
+    <td><img src="../../docs/assets/rewind.jpg" alt="Geri sar: dosyalarınızın o günkü hâli"></td>
+    <td><img src="../../docs/assets/photos.jpg" alt="KeptBox web uygulamasının Fotoğraflar sayfası: bir ailenin fotoğraflarının tarihe göre zaman tüneli"></td>
+  </tr>
+  <tr>
+    <td><img src="../../docs/assets/map.jpg" alt="Harita üzerinde fotoğraflar"></td>
     <td><img src="../../docs/assets/music.jpg" alt="Tarayıcıda çalınan müzik"></td>
+    <td><img src="../../docs/assets/administration.jpg" alt="Kişiler, diskler ve yedekler"></td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="../../docs/assets/phone-home.jpg" width="30%" alt="Android uygulamasının ana ekranı: boş alan, son fotoğraflar ve dosyalar">
+  <img src="../../docs/assets/phone-home.jpg" width="23%" alt="Android uygulamasının ana ekranı: boş alan, son fotoğraflar ve dosyalar">
   &nbsp;
-  <img src="../../docs/assets/phone-photos.jpg" width="30%" alt="Android uygulamasının Fotoğraflar bölümü">
+  <img src="../../docs/assets/phone-files.jpg" width="23%" alt="Telefonda dosyalarım">
+  &nbsp;
+  <img src="../../docs/assets/phone-backup.jpg" width="23%" alt="Uygulamanın Yedekleme sayfası">
+  &nbsp;
+  <img src="../../docs/assets/phone-photos.jpg" width="23%" alt="Android uygulamasının Fotoğraflar bölümü">
 </p>
 
 <p align="center"><sub>Kurgusal bir ailenin arşivi. Fotoğraflar Unsplash'ten alınmıştır (bkz. <a href="#teşekkürler">Teşekkürler</a>).</sub></p>
@@ -214,6 +223,7 @@ devam etmesine yardımcı olabilirsiniz:
 
 <p>
   <a href="https://buymeacoffee.com/keptbox"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Bana bir kahve ısmarlayın" height="36"></a>
+  <a href="../../docs/funding.md"><img src="https://img.shields.io/badge/Crypto-2f5bd0?style=for-the-badge&logo=bitcoin&logoColor=white" alt="Crypto" height="36"></a>
 </p>
 
 Kripto bağışları ve gelirlerin nereye harcandığı: [docs/funding.md](../../docs/funding.md). Yalnızca

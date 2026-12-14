@@ -18,7 +18,7 @@ home:
     - icon: sparkles
       text: Let an AI set it up with you
       link: /start/ai
-  webAlt: The Photos page of the web app
+  webAlt: The My files page of the web app
   phoneAlt: The Home page of the Android app
   facts:
     - icon: scale
@@ -131,13 +131,15 @@ home:
         text: Tell a friend
         link: /about/support#share-it
 gallery:
-  - name: photos
-    text: Every photo, by the day it was taken
-  - name: files
+  - name: my-files
     text: My files
+  - name: document
+    text: A Word document opened in the browser
   - name: phone-files
     text: My files on the phone
     phone: true
+  - name: photos
+    text: Every photo, by the day it was taken
   - name: map
     text: Photos on the map
   - name: share

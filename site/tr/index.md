@@ -18,7 +18,7 @@ home:
     - icon: sparkles
       text: Yapay zekâ ile kurun
       link: /tr/start/ai
-  webAlt: Web uygulamasının Fotoğraflar sayfası
+  webAlt: Web uygulamasının Dosyalarım sayfası
   phoneAlt: Android uygulamasının ana sayfası
   facts:
     - icon: scale
@@ -131,13 +131,15 @@ home:
         text: Arkadaşınıza anlatın
         link: /tr/about/support#share-it
 gallery:
-  - name: photos
-    text: Çekildikleri güne göre bütün fotoğraflar
-  - name: files
+  - name: my-files
     text: Dosyalarım
+  - name: document
+    text: Tarayıcıda açılmış bir Word belgesi
   - name: phone-files
     text: Telefonda dosyalarım
     phone: true
+  - name: photos
+    text: Çekildikleri güne göre bütün fotoğraflar
   - name: map
     text: Haritada fotoğraflar
   - name: share

@@ -26,6 +26,18 @@ KeptBox مجاني، وسيبقى مجانيًا. لا إعلانات، ولا �
 
 </div>
 
+<div class="give">
+
+**تبرّع بالعملات الرقمية**
+
+Bitcoin وEthereum وSolana وغيرها. العناوين موجودة في مكان واحد فقط، وهو الملف [docs/funding.md](https://github.com/keptbox/keptbox/blob/main/docs/funding.md) في المستودع الرسمي، حتى يمكن تمييز أي عنوان مزيف.
+
+<p class="buttons">
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/blob/main/docs/funding.md#crypto">عرض العناوين</a>
+</p>
+
+</div>
+
 ## أين تذهب مساهمتك {#what-it-pays-for}
 
 <div class="road next">

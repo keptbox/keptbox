@@ -18,7 +18,7 @@ home:
     - icon: sparkles
       text: دع الذكاء الاصطناعي يساعدك في الإعداد
       link: /ar/start/ai
-  webAlt: صفحة الصور في تطبيق الويب
+  webAlt: صفحة ملفاتي في تطبيق الويب
   phoneAlt: الصفحة الرئيسية في تطبيق Android
   facts:
     - icon: scale
@@ -131,13 +131,15 @@ home:
         text: أخبر صديقًا
         link: /ar/about/support#share-it
 gallery:
-  - name: photos
-    text: كل صورة، حسب يوم التقاطها
-  - name: files
+  - name: my-files
     text: ملفاتي
+  - name: document
+    text: مستند Word مفتوح في المتصفح
   - name: phone-files
     text: ملفاتي على الهاتف
     phone: true
+  - name: photos
+    text: كل صورة، حسب يوم التقاطها
   - name: map
     text: الصور على الخريطة
   - name: share

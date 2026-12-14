@@ -26,6 +26,18 @@ Ne kadar isterseniz. Her biri KeptBox'ın devam etmesine yardım eder.
 
 </div>
 
+<div class="give">
+
+**Kripto ile destek olun**
+
+Bitcoin, Ethereum, Solana ve diğerleri. Sahte bir adresin ayırt edilebilmesi için adresler yalnızca tek bir yerde, resmi depodaki [docs/funding.md](https://github.com/keptbox/keptbox/blob/main/docs/funding.md) dosyasında yer alır.
+
+<p class="buttons">
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/blob/main/docs/funding.md#crypto">Adresleri görün</a>
+</p>
+
+</div>
+
 ## Desteğiniz nereye gidiyor? {#what-it-pays-for}
 
 <div class="road next">

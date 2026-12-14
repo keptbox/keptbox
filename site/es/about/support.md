@@ -26,6 +26,18 @@ Lo que tú quieras. Cada uno ayuda a que KeptBox siga adelante.
 
 </div>
 
+<div class="give">
+
+**Dona en cripto**
+
+Bitcoin, Ethereum, Solana y otras. Las direcciones están en un solo lugar, el archivo [docs/funding.md](https://github.com/keptbox/keptbox/blob/main/docs/funding.md) del repositorio oficial, para que se pueda distinguir una falsa.
+
+<p class="buttons">
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/blob/main/docs/funding.md#crypto">Ver las direcciones</a>
+</p>
+
+</div>
+
 ## En qué se invierte {#what-it-pays-for}
 
 <div class="road next">

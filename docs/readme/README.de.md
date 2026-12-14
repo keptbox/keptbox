@@ -34,26 +34,35 @@ eine Web-App und eine Android-App, ein kleiner Server, der dir gehört.
 </div>
 
 <p align="center">
-  <img src="../../docs/assets/photos.jpg" width="100%" alt="Die Foto-Seite der KeptBox-Web-App: eine Zeitleiste mit Familienfotos nach Datum">
+  <img src="../../docs/assets/files.jpg" width="100%" alt="Dateien und Ordner in der Web-App">
 </p>
 
 <table>
   <tr>
-    <td width="33%"><img src="../../docs/assets/files.jpg" alt="Dateien und Ordner in der Web-App"></td>
-    <td width="33%"><img src="../../docs/assets/map.jpg" alt="Fotos auf einer Karte"></td>
+    <td width="33%"><img src="../../docs/assets/document.jpg" alt="Ein im Browser geöffnetes Word-Dokument"></td>
     <td width="33%"><img src="../../docs/assets/search.jpg" alt="Suche nach Dateinamen und in Dokumenten"></td>
+    <td width="33%"><img src="../../docs/assets/share.jpg" alt="Ein Freigabelink mit Passwort und Ablaufdatum"></td>
   </tr>
   <tr>
-    <td><img src="../../docs/assets/onthisday.jpg" alt="An diesem Tag: Fotos vom selben Tag in früheren Jahren"></td>
-    <td><img src="../../docs/assets/share.jpg" alt="Ein Freigabelink mit Passwort und Ablaufdatum"></td>
+    <td><img src="../../docs/assets/vault.jpg" alt="Der Tresor, den nicht einmal der Server lesen kann"></td>
+    <td><img src="../../docs/assets/rewind.jpg" alt="Rewind: deine Dateien, wie sie waren"></td>
+    <td><img src="../../docs/assets/photos.jpg" alt="Die Foto-Seite der KeptBox-Web-App: eine Zeitleiste mit Familienfotos nach Datum"></td>
+  </tr>
+  <tr>
+    <td><img src="../../docs/assets/map.jpg" alt="Fotos auf einer Karte"></td>
     <td><img src="../../docs/assets/music.jpg" alt="Musikwiedergabe im Browser"></td>
+    <td><img src="../../docs/assets/administration.jpg" alt="Personen, Festplatten und Sicherungen"></td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="../../docs/assets/phone-home.jpg" width="30%" alt="Startseite der Android-App: freier Speicherplatz, neueste Fotos und Dateien">
+  <img src="../../docs/assets/phone-home.jpg" width="23%" alt="Startseite der Android-App: freier Speicherplatz, neueste Fotos und Dateien">
   &nbsp;
-  <img src="../../docs/assets/phone-photos.jpg" width="30%" alt="Fotos in der Android-App">
+  <img src="../../docs/assets/phone-files.jpg" width="23%" alt="Meine Dateien auf dem Smartphone">
+  &nbsp;
+  <img src="../../docs/assets/phone-backup.jpg" width="23%" alt="Die Seite „Sicherung“ in der App">
+  &nbsp;
+  <img src="../../docs/assets/phone-photos.jpg" width="23%" alt="Fotos in der Android-App">
 </p>
 
 <p align="center"><sub>Die Mediathek einer fiktiven Familie. Die Fotos stammen von Unsplash (siehe <a href="#danke">Danke</a>).</sub></p>
@@ -211,6 +220,7 @@ KeptBox hilft, kannst du dazu beitragen, dass es weitergeht:
 
 <p>
   <a href="https://buymeacoffee.com/keptbox"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Einen Kaffee spendieren" height="36"></a>
+  <a href="../../docs/funding.md"><img src="https://img.shields.io/badge/Crypto-2f5bd0?style=for-the-badge&logo=bitcoin&logoColor=white" alt="Crypto" height="36"></a>
 </p>
 
 Krypto und wofür das Geld verwendet wird: [docs/funding.md](../../docs/funding.md). Vertraue

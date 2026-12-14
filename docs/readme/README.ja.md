@@ -34,26 +34,35 @@ WebアプリとAndroidアプリ、そして自分の手元で動かせる小さ�
 </div>
 
 <p align="center">
-  <img src="../../docs/assets/photos.jpg" width="100%" alt="KeptBox Webアプリの写真ページ：家族の写真が日付ごとのタイムラインで表示されている画面">
+  <img src="../../docs/assets/files.jpg" width="100%" alt="Webアプリ上のファイルとフォルダ一覧">
 </p>
 
 <table>
   <tr>
-    <td width="33%"><img src="../../docs/assets/files.jpg" alt="Webアプリ上のファイルとフォルダ一覧"></td>
-    <td width="33%"><img src="../../docs/assets/map.jpg" alt="地図上に表示された写真"></td>
+    <td width="33%"><img src="../../docs/assets/document.jpg" alt="ブラウザで開いたWord文書"></td>
     <td width="33%"><img src="../../docs/assets/search.jpg" alt="ファイル名やドキュメント内のテキスト検索"></td>
+    <td width="33%"><img src="../../docs/assets/share.jpg" alt="パスワードと有効期限付きの共有リンク"></td>
   </tr>
   <tr>
-    <td><img src="../../docs/assets/onthisday.jpg" alt="この日の思い出：過去の同じ日の写真"></td>
-    <td><img src="../../docs/assets/share.jpg" alt="パスワードと有効期限付きの共有リンク"></td>
+    <td><img src="../../docs/assets/vault.jpg" alt="サーバーにも読めない金庫"></td>
+    <td><img src="../../docs/assets/rewind.jpg" alt="Rewind: ファイルを以前の状態に"></td>
+    <td><img src="../../docs/assets/photos.jpg" alt="KeptBox Webアプリの写真ページ：家族の写真が日付ごとのタイムラインで表示されている画面"></td>
+  </tr>
+  <tr>
+    <td><img src="../../docs/assets/map.jpg" alt="地図上に表示された写真"></td>
     <td><img src="../../docs/assets/music.jpg" alt="ブラウザ上での音楽再生"></td>
+    <td><img src="../../docs/assets/administration.jpg" alt="ユーザー、ディスク、バックアップ"></td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="../../docs/assets/phone-home.jpg" width="30%" alt="Androidアプリのホーム画面：空き容量、最新の写真とファイル">
+  <img src="../../docs/assets/phone-home.jpg" width="23%" alt="Androidアプリのホーム画面：空き容量、最新の写真とファイル">
   &nbsp;
-  <img src="../../docs/assets/phone-photos.jpg" width="30%" alt="Androidアプリの写真画面">
+  <img src="../../docs/assets/phone-files.jpg" width="23%" alt="スマートフォンのマイファイル">
+  &nbsp;
+  <img src="../../docs/assets/phone-backup.jpg" width="23%" alt="アプリの「バックアップ」ページ">
+  &nbsp;
+  <img src="../../docs/assets/phone-photos.jpg" width="23%" alt="Androidアプリの写真画面">
 </p>
 
 <p align="center"><sub>架空の家族のライブラリです。写真はUnsplashのものを使用しています（<a href="#謝辞">謝辞</a>を参照）。</sub></p>
@@ -168,6 +177,7 @@ KeptBoxは無料のオープンソースソフトウェアであり、今後も�
 
 <p>
   <a href="https://buymeacoffee.com/keptbox"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy me a coffeeで支援する" height="36"></a>
+  <a href="../../docs/funding.md"><img src="https://img.shields.io/badge/Crypto-2f5bd0?style=for-the-badge&logo=bitcoin&logoColor=white" alt="Crypto" height="36"></a>
 </p>
 
 暗号資産での支援方法や資金の使い道については [docs/funding.md](../../docs/funding.md) をご覧ください。このリポジトリ内の同ファイルに記載されているアドレスのみを信頼してください。

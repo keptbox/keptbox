@@ -43,16 +43,32 @@ for P in linux-amd64 linux-arm64; do
 done
 
 if [ $APP = 1 ]; then
-  host sh -c "$MOBILE_ENV; cd '$ROOT/mobile' && flutter build apk --release --split-per-abi --target-platform android-arm64 \
+  # Built in a folder of its own: Dart writes the path it was built at into the app, and that of a home folder
+  # names its owner. Only what git knows goes there, and a link to key.properties.
+  [ -z "$(git -C "$ROOT" status --porcelain -- mobile)" ] || { echo "mobile/ has changes not committed" >&2; exit 2; }
+  B=/var/tmp/keptbox
+  host sh -c "rm -rf $B && mkdir -m 700 $B"
+  git -C "$ROOT" archive HEAD mobile | host tar -x -C $B
+  host ln -s "$ROOT/mobile/android/key.properties" $B/mobile/android/key.properties
+  host sh -c "$MOBILE_ENV; cd $B/mobile && flutter build apk --release --split-per-abi --target-platform android-arm64 \
     --build-name $V --build-number $CODE --dart-define=KEPT_VERSION=$V > '$WORK/publish-app.log' 2>&1; r=\$?; (cd android && ./gradlew --stop >/dev/null 2>&1); exit \$r" \
     || { tail -20 "$WORK/publish-app.log"; exit 1; }
-  APK="$ROOT/mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+  APK="$WORK/publish-$V.apk"
+  host cp $B/mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$APK"
+  host cp $B/mobile/build/app/outputs/mapping/release/mapping.txt "$WORK/mapping-$V.txt" # for crash reports; not published
+  host rm -rf $B
   CERT=$(host sh -c "$MOBILE_ENV; \$(ls -d \$ANDROID_HOME/build-tools/* | tail -1)/apksigner verify --print-certs '$APK'") || { echo "the app is not signed" >&2; exit 1; }
   ! grep -q "CN=Android Debug" <<<"$CERT" || { echo "the app came out signed with the debug key: not released" >&2; exit 1; }
-  cp "$APK" "$OUT/KeptBox.apk" # without the number: releases/latest/download/KeptBox.apk is then always the newest
-  cp "$ROOT/mobile/build/app/outputs/mapping/release/mapping.txt" "$WORK/mapping-$V.txt" # for crash reports; not published
+  mv "$APK" "$OUT/KeptBox.apk" # without the number: releases/latest/download/KeptBox.apk is then always the newest
   bin/kept update sign --key "$KEY" --binary "$OUT/KeptBox.apk" --version "$V" --platform android \
     --url "$BASE/KeptBox.apk" --manifest "$OUT/keptbox.json"
+fi
+
+# Nothing of whoever builds it goes out: not the name, not the home folder, also not inside the app's archive.
+ME=$(id -un); L=$(mktemp -d); trap 'rm -rf "$L"' EXIT
+[ $APP = 0 ] || (cd "$L" && python3 -I -m zipfile -e "$OUT/KeptBox.apk" .)
+if grep -rlaiE "/home/|/$ME/|$ME@" "$L" "$OUT" | while read -r f; do grep -aoiE "/home/$ME|/$ME/[ -~]{0,60}|$ME@[ -~]{0,40}" "$f" | head -3 | sed "s|^|${f##*/}: |"; done | grep .; then
+  echo "the files above name whoever built them: not released" >&2; rm -r "$OUT"; exit 1
 fi
 
 (cd "$OUT" && sha256sum -- * > SHA256SUMS)
