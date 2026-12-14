@@ -30,6 +30,6 @@ Disk tamamen dolmadan önce yüklemeler reddedilir; böylece veritabanına hâl�
 
 ### Kim geliştiriyor? {#who-makes-it}
 
-Bir yazılım mühendisi ve bir yapay zekâ olan Claude, ekip olarak. KeptBox'ın ne olacağına ve nasıl hissettirmesi gerektiğine mühendis karar verir; her gün gerçek bir ev sunucusunda ve gerçek telefonlarda kullanır, her derlemeyi dener ve yeterince iyi olmayanları geri gönderir. Kodun çoğunu Claude yazar. KeptBox, yüzlerce böyle turun sonucunda ortaya çıktı.
+Kıdemli bir yazılım mühendisi ve bir yapay zekâ olan Claude, ekip olarak. KeptBox'ın ne olacağına ve nasıl hissettirmesi gerektiğine mühendis karar verir; her gün gerçek bir ev sunucusunda ve gerçek telefonlarda kullanır, her derlemeyi dener ve yeterince iyi olmayanları geri gönderir. Kodun çoğunu Claude yazar. KeptBox, yüzlerce böyle turun sonucunda ortaya çıktı.
 
 Her değişikliğin tüm testlerden geçmesi gerekir ve her karar [gerekçeleriyle birlikte yazılıdır](https://github.com/keptbox/keptbox/tree/main/docs/adr); böylece yapılan işi kendiniz değerlendirebilirsiniz.

@@ -30,6 +30,6 @@ Uploads werden abgelehnt, noch bevor die Festplatte ganz voll ist. So bleibt die
 
 ### Wer macht es? {#who-makes-it}
 
-Ein Softwareentwickler und Claude, eine KI, als Team. Der Entwickler entscheidet, was KeptBox ist und wie es sich anfühlen soll, nutzt es jeden Tag auf einem echten Heimserver und echten Telefonen, testet jeden Build und weist zurück, was nicht gut genug ist. Claude schreibt den Großteil des Codes. KeptBox ist das Ergebnis von Hunderten solcher Durchgänge.
+Ein Senior-Softwareentwickler und Claude, eine KI, als Team. Der Entwickler entscheidet, was KeptBox ist und wie es sich anfühlen soll, nutzt es jeden Tag auf einem echten Heimserver und echten Telefonen, testet jeden Build und weist zurück, was nicht gut genug ist. Claude schreibt den Großteil des Codes. KeptBox ist das Ergebnis von Hunderten solcher Durchgänge.
 
 Jede Änderung muss alle Tests bestehen, und jede Entscheidung ist [samt Begründung festgehalten](https://github.com/keptbox/keptbox/tree/main/docs/adr), damit du dir selbst ein Bild machen kannst.

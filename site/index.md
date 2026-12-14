@@ -97,7 +97,7 @@ home:
         link: /start/ai
   trust:
     title: Built to be trusted with what matters
-    text: One software engineer and an AI, working as a team. KeptBox is used every day on a real home server and real phones, and everything it does can be read and checked.
+    text: One senior software engineer and an AI, working as a team. KeptBox is used every day on a real home server and real phones, and everything it does can be read and checked.
     numbers:
       - number: "1,600+"
         text: automated tests pass before every change

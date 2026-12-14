@@ -97,7 +97,7 @@ home:
         link: /tr/start/ai
   trust:
     title: Sizin için önemli olana göre yapıldı
-    text: Bir yazılım mühendisi ve bir yapay zekâ, ekip olarak. KeptBox her gün gerçek bir ev sunucusunda ve gerçek telefonlarda kullanılıyor; yaptığı her şey açık, okuyup denetleyebilirsiniz.
+    text: Kıdemli bir yazılım mühendisi ve bir yapay zekâ, ekip olarak. KeptBox her gün gerçek bir ev sunucusunda ve gerçek telefonlarda kullanılıyor; yaptığı her şey açık, okuyup denetleyebilirsiniz.
     numbers:
       - number: "1.600+"
         text: otomatik test her değişiklikten önce geçer

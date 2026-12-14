@@ -97,7 +97,7 @@ home:
         link: /pt/start/ai
   trust:
     title: Feito para confiar no que importa
-    text: Um engenheiro de software e uma IA trabalhando em equipe. O KeptBox é usado todos os dias em um servidor doméstico real e em celulares reais, e tudo o que ele faz pode ser lido e verificado.
+    text: Um engenheiro de software sênior e uma IA trabalhando em equipe. O KeptBox é usado todos os dias em um servidor doméstico real e em celulares reais, e tudo o que ele faz pode ser lido e verificado.
     numbers:
       - number: "1,600+"
         text: testes automatizados passam antes de cada alteração

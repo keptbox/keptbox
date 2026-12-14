@@ -35,7 +35,7 @@ Les envois sont refusés juste avant que le disque ne soit complètement plein, 
 
 ### Qui le développe ? {#who-makes-it}
 
-Un ingénieur logiciel et Claude, une IA, en équipe. L'ingénieur décide de ce qu'est KeptBox et de son expérience d'utilisation, s'en sert chaque jour
+Un ingénieur logiciel senior et Claude, une IA, en équipe. L'ingénieur décide de ce qu'est KeptBox et de son expérience d'utilisation, s'en sert chaque jour
 sur un vrai serveur domestique et de vrais téléphones, teste chaque version et renvoie ce qui n'est pas assez bon. Claude écrit la majeure partie du code. KeptBox est
 le fruit de centaines de ces allers-retours.
 

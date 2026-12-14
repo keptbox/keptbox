@@ -30,6 +30,6 @@ Las subidas se rechazan antes de que el disco se llene del todo, para que la bas
 
 ### ¿Quién lo hace? {#who-makes-it}
 
-Un ingeniero de software y Claude, una IA, trabajando en equipo. El ingeniero decide qué es KeptBox y cómo debe sentirse, lo usa a diario en un servidor casero real y en teléfonos reales, prueba cada compilación y devuelve todo lo que no está a la altura. Claude escribe la mayor parte del código. KeptBox es el resultado de cientos de esas rondas.
+Un ingeniero de software sénior y Claude, una IA, trabajando en equipo. El ingeniero decide qué es KeptBox y cómo debe sentirse, lo usa a diario en un servidor casero real y en teléfonos reales, prueba cada compilación y devuelve todo lo que no está a la altura. Claude escribe la mayor parte del código. KeptBox es el resultado de cientos de esas rondas.
 
 Cada cambio tiene que pasar todas las pruebas, y cada decisión está [documentada con sus motivos](https://github.com/keptbox/keptbox/tree/main/docs/adr), para que puedas juzgar el trabajo por tu cuenta.

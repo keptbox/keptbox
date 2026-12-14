@@ -6,14 +6,14 @@
 
 ### Dosyalarınız, evinizde.
 
-Dosyalarınız ve fotoğraflarınız için hızlı, gizli ve kendi sunucunuzda barındırabileceğiniz bir yuva:<br>
-bir web uygulaması, bir Android uygulaması ve tamamen size ait küçük bir sunucu.
+Dosyalarınız, fotoğraflarınız ve telefon yedekleriniz için kendi özel bulutunuz.<br>
+Sahip olduğunuz bir bilgisayarda çalışan tek bir küçük program. Ücretsiz ve açık kaynak.
 
 [![Son sürüm](https://img.shields.io/github/v/release/keptbox/keptbox?include_prereleases&label=release&color=2f5bd0)](https://github.com/keptbox/keptbox/releases)
 [![Lisans: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-2f5bd0)](../../LICENSE)
 ![Sunucu: Go](https://img.shields.io/badge/server-Go-00add8)
 ![Uygulamalar: Web · Android](https://img.shields.io/badge/apps-web%20·%20Android-555)
-[![Sponsor](https://img.shields.io/badge/sponsor-♥-db61a2)](#keptboxu-destekleyin)
+[![Sponsor](https://img.shields.io/badge/sponsor-♥-db61a2)](#keptboxı-destekleyin)
 
 [English](../../README.md) · **Türkçe** · [Español](README.es.md) ·
 [Deutsch](README.de.md) · [Français](README.fr.md) ·
@@ -21,93 +21,66 @@ bir web uygulaması, bir Android uygulaması ve tamamen size ait küçük bir su
 [日本語](README.ja.md) · [Русский](README.ru.md) ·
 [العربية](README.ar.md)
 
-*Bu bir çeviridir; İngilizce README esas alınır.*
+*Bu bir çeviridir; referans İngilizce README dosyasıdır.*
 
-**[Dokümantasyon](https://keptbox.github.io/keptbox/tr/)** ·
-[Başlangıç](#bir-dakikada-başlayın) ·
-[Özellikler](#neler-sunar) ·
+**[Belgeler](https://keptbox.github.io/keptbox/tr/)** ·
+[Başlayın](#bir-dakikada-başlayın) ·
+[Özellikler](#neler-sunuyor) ·
 [Uygulamalar](#uygulamalar) ·
-[Güvenlik](#doğrulayabileceğiniz-güvenlik) ·
+[Güvenlik](#kontrol-edebileceğiniz-güvenlik) ·
 [Yol haritası](#sırada-ne-var) ·
-[Destek](#keptboxu-destekleyin)
+[Destek](#keptboxı-destekleyin)
 
 </div>
 
 <p align="center">
-  <img src="../../docs/assets/files.jpg" width="100%" alt="Web uygulamasındaki dosya ve klasörler">
+  <img src="../../docs/assets/files.jpg" width="100%" alt="Web uygulamasındaki dosyalar ve klasörler">
 </p>
+
+<table align="center">
+  <tr>
+    <td align="center"><b>~60 MB</b><br>boşta bellek kullanımı</td>
+    <td align="center"><b>1 program</b><br>kurulacak veritabanı yok</td>
+    <td align="center"><b>10 dil</b><br>ve sizin dilinize de açık</td>
+    <td align="center"><b>2,000+ test</b><br>her değişiklikten önce</td>
+    <td align="center"><b>0</b><br>reklam, izleyici, ücretli plan</td>
+  </tr>
+</table>
+
+## Neden KeptBox
+
+- 📱 **Telefonunuz kendini yedekler.** Kamera, WhatsApp ve seçtiğiniz herhangi bir klasör, arka planda kendi diskinize yedeklenir.
+- 🗂️ **Dosyalarınız sıradan dosyalar olarak kalır.** Diskinizdeki normal klasörlerde durur ve her programla açılabilir. KeptBox'ı kullanmayı bıraksanız bile her şey yerli yerinde kalır.
+- 🪶 **Eski bir bilgisayar için bile yeterince hafif.** Boşta yaklaşık 60 MB bellek kullanır. Bir Raspberry Pi 4 veya 1 GB bellekli bir sunucu fazlasıyla yeterlidir.
+- ⏪ **Yanlışlıkla mı sildiniz? Geri dönün.** Çöp kutusu, eski sürümler ve bir klasörün tamamını daha önceki bir tarihteki haline getiren Rewind.
+- 🔒 **Gerçekten gizli.** Geçiş anahtarları, iki adımlı giriş ve sunucunuzun bile okuyamadığı şifreli bir kasa.
+- 👨‍👩‍👧 **Tüm aile için tasarlandı.** Her kişi için ayrı hesap ve depolama limiti, paylaşılan klasörler ve albümler, ayrıca parolalı ve son kullanma tarihli bağlantılar.
+- 🚚 **Taşınması kolay.** Nextcloud, ownCloud, Immich, Dropbox, Google Takeout veya bir NAS'tan her şeyi getirin.
 
 <table>
   <tr>
+    <td width="33%"><img src="../../docs/assets/photos.jpg" alt="KeptBox web uygulamasının Fotoğraflar sayfası: bir ailenin tarihe göre sıralanmış fotoğraf zaman tüneli"></td>
+    <td width="33%"><img src="../../docs/assets/map.jpg" alt="Harita üzerinde fotoğraflar"></td>
     <td width="33%"><img src="../../docs/assets/document.jpg" alt="Tarayıcıda açılmış bir Word belgesi"></td>
-    <td width="33%"><img src="../../docs/assets/search.jpg" alt="Ada göre ve belgelerin içinde arama"></td>
-    <td width="33%"><img src="../../docs/assets/share.jpg" alt="Parola ve bitiş tarihi olan bir paylaşım bağlantısı"></td>
   </tr>
   <tr>
+    <td><img src="../../docs/assets/share.jpg" alt="Parolalı ve son kullanma tarihli bir paylaşım bağlantısı"></td>
+    <td><img src="../../docs/assets/rewind.jpg" alt="Rewind: dosyalarınızın önceki hali"></td>
     <td><img src="../../docs/assets/vault.jpg" alt="Sunucunun okuyamadığı kasa"></td>
-    <td><img src="../../docs/assets/rewind.jpg" alt="Geri sar: dosyalarınızın o günkü hâli"></td>
-    <td><img src="../../docs/assets/photos.jpg" alt="KeptBox web uygulamasının Fotoğraflar sayfası: bir ailenin fotoğraflarının tarihe göre zaman tüneli"></td>
-  </tr>
-  <tr>
-    <td><img src="../../docs/assets/map.jpg" alt="Harita üzerinde fotoğraflar"></td>
-    <td><img src="../../docs/assets/music.jpg" alt="Tarayıcıda çalınan müzik"></td>
-    <td><img src="../../docs/assets/administration.jpg" alt="Kişiler, diskler ve yedekler"></td>
   </tr>
 </table>
 
 <p align="center">
   <img src="../../docs/assets/phone-home.jpg" width="23%" alt="Android uygulamasının ana ekranı: boş alan, son fotoğraflar ve dosyalar">
   &nbsp;
-  <img src="../../docs/assets/phone-files.jpg" width="23%" alt="Telefonda dosyalarım">
+  <img src="../../docs/assets/phone-files.jpg" width="23%" alt="Telefondaki dosyalarım">
   &nbsp;
   <img src="../../docs/assets/phone-backup.jpg" width="23%" alt="Uygulamanın Yedekleme sayfası">
   &nbsp;
   <img src="../../docs/assets/phone-photos.jpg" width="23%" alt="Android uygulamasının Fotoğraflar bölümü">
 </p>
 
-<p align="center"><sub>Kurgusal bir ailenin arşivi. Fotoğraflar Unsplash'ten alınmıştır (bkz. <a href="#teşekkürler">Teşekkürler</a>).</sub></p>
-
----
-
-KeptBox dosyalarınızı ve fotoğraflarınızı kendi evinizde tutar: dosyalarınız
-kendi diskinizde durur, fotoğraflarınız telefonunuzdan yedeklenir, ailenizle paylaşım yaparsınız ve
-arada başka hiç kimse olmaz. Reklam yok, telemetri yok, bizde hesap açmanız gerekmez.
-
-Televizyonun altındaki küçük kutu için tasarlandı: **tek bir program; veritabanı sunucusu yok,
-Redis yok, cron yok**. Bir Raspberry Pi 4 veya 1 GB'lık bir VPS yeterlidir.
-
-## Neden KeptBox
-
-| | |
-|---|---|
-| 🗂️ **Dosyalarınız sıradan dosya olarak kalır** | Her dosya diskinizde normal bir dosyadır. KeptBox kullanmayı bıraksanız bile klasörleriniz yerli yerinde durur. Bir dosya yöneticisi, rsync veya SMB ile dosya kopyalayın; saniyeler içinde görünür. |
-| ⚡ **Tek bir küçük program** | Web uygulamasını da içinde barındıran tek bir Go ikili dosyası. Kurulacak, güncellenecek veya ayakta tutulacak başka hiçbir şey yok. |
-| 🛡️ **Verilerinize zarar veremeyen güncellemeler** | Her yeni sürüm, veritabanını değiştirmeden önce bir kopyasını alır, önceki herhangi bir sürümden yükseltme yapabilir ve daha yeni bir sürüme ait veritabanına dokunmayı reddeder. Gerçek eski derlemelerden kalan veri klasörleriyle test edilir. |
-| 🗑️ **Hiçbir şey sessizce silinmez** | Her şey çöp kutusuna gider, eski sürümler saklanır ve bir klasör herhangi bir tarihteki haline döndürülebilir. Bağlı olmayan bir disk hiçbir zaman "her şey silindi" olarak algılanmaz. |
-| 🔄 **Doğru çalışan eşitleme** | Sunucuda kararlı dosya kimlikleri, revizyonlar ve değişiklik günlüğü tutulur. Yeniden adlandırmalar izlenir, çakışmalarda her iki sürüm de saklanır, yarıda kalan yüklemeler kaldığı yerden devam eder. |
-| 🔒 **Tasarımı gereği gizli** | Geçiş anahtarları (passkey), iki adımlı giriş, sunucunun okuyamadığı şifreli kasa, parola ve son kullanma tarihli paylaşım bağlantıları. |
-
-## Neler sunar
-
-**Dosyalar**: klasörler, her boyutta kaldığı yerden devam edebilen yüklemeler, çöp kutusu, sürümler,
-belirli bir tarihe geri dönme, favoriler, ada göre ve belgelerin içinde arama; görsel, video, ses,
-PDF, metin, arşiv ile Word, Excel ve PowerPoint dosyalarının doğrudan tarayıcıda önizlenmesi.
-
-**Fotoğraflar**: tarihe göre zaman tüneli, harita, başkalarıyla paylaşılan albümler ve
-fotoğraflarınızdaki kişilerin kendi sunucunuzda tespit edilip gruplanması.
-
-**Telefon yedekleme**: kamera ve seçtiğiniz herhangi bir klasör (WhatsApp dahil) arka planda
-yedeklenir; telefondaki albümler albüm olarak korunur.
-
-**Paylaşım**: parola ve bitiş tarihli bağlantılar, diğer hesaplarla paylaşılan klasörler, albümler.
-
-**Aile yöneticisi için**: depolama kotalı hesaplar, birden fazla disk (ortak veya kişi başına bir
-disk), ikinci bir diske şifreli yedekleme, SQLite veya PostgreSQL (KeptBox kendisi kurup
-çalıştırabilir), her dosya yöneticisi ve rclone için WebDAV, Google Takeout, Dropbox, Immich ve diğer
-WebDAV sunucularından içe aktarma.
-
-**Diller**: İngilizce ve Türkçenin yanı sıra Almanca, Arapça, Çince, Fransızca, İspanyolca,
-Japonca, Portekizce ve Rusça (makine çevirisi). [Yanlış olanı düzeltmeye yardım edin](https://keptbox.github.io/keptbox/tr/about/translating) ya da kendi dilinizi ekleyin.
+<p align="center"><sub>Kurgusal bir ailenin arşivi. Fotoğraflar Unsplash kaynaklıdır (bkz. <a href="#teşekkürler">Teşekkürler</a>).</sub></p>
 
 ## Bir dakikada başlayın
 
@@ -117,133 +90,91 @@ curl -O https://raw.githubusercontent.com/keptbox/keptbox/main/deploy/compose.ym
 docker compose up -d
 ```
 
-`http://<your server>:8080` adresini açın ve yönetici hesabını oluşturun. Dosyalarınız
-`./data/files/<username>/` dizininde saklanır.
+`http://<your server>:8080` adresini açın ve hesabınızı oluşturun. Hepsi bu kadar: dosyalarınız `./data/files/<username>/` dizinindedir.
 
-Evinizin dışından HTTPS ile erişim için: Tailscale (en kolayı), Cloudflare Tunnel, Caddy veya nginx;
-her biri için test edilmiş bir yapılandırma mevcuttur. **[Dokümantasyon](https://keptbox.github.io/keptbox/tr/)**
-bunları, her özelliği, yedeklemeleri, güncellemeleri ve sorun gidermeyi kapsar.
-[Kurulum kılavuzu](../../docs/install.md) tek sayfa olarak burada da duruyor.
+Docker kullanmıyor musunuz veya evinizin dışından erişmek mi istiyorsunuz? **[Belgeler](https://keptbox.github.io/keptbox/tr/)** her yöntemi adım adım gösterir.
+
+## Neler sunuyor
+
+| | |
+|---|---|
+| **Dosyalar** | Kaldığı yerden devam eden her boyutta yükleme, ada ve belge içeriğine göre arama, favoriler. PDF, Word, Excel, PowerPoint, video, müzik ve arşivler doğrudan tarayıcıda açılır. |
+| **Fotoğraflar** | Tarihe göre, haritada, albümlerde ve içindeki kişilere göre. Açarsanız yüzler kendi sunucunuzda tanınır (bu özellik daha fazla bellek gerektirir). |
+| **Telefon** | Android uygulamasında otomatik yedekleme, çevrimdışı kullanım için saklanan dosyalar, kasa ve paylaşım. |
+| **Paylaşım** | Parolalı ve son kullanma tarihli bağlantılar, başkalarıyla paylaşılan klasörler ve albümler, ayrıca başkalarının dosya yükleyebileceği bağlantılar. |
+| **Çalıştırma** | Birden fazla disk, ikinci bir diske şifreli yedekleme, imzalı güncellemeler, dosya yöneticiniz ve rclone için WebDAV. Dahili SQLite veya isterseniz PostgreSQL. |
 
 ## Uygulamalar
 
 | | |
 |---|---|
 | **Web** | Her şey, herhangi bir tarayıcıda. Sunucuyla birlikte gelir. |
-| **Android** | Dosyalar, fotoğraflar, yedekleme, çevrimdışı dosyalar, kasa ve paylaşım. APK dosyası [Sürümler](https://github.com/keptbox/keptbox/releases/latest) sayfasında yer alır ve Obtainium uygulamayı güncel tutar. Google Play ve F-Droid yakında geliyor. |
-| **Masaüstü** *(yakında)* | Klasörler bilgisayarınız ile sunucunuz arasında çift yönlü olarak eşit tutulur. Şu anda her dosyanın saklanıp saklanmadığını gösteren Dolphin entegrasyonuyla Linux önizlemesi test ediliyor; ardından Windows ve macOS gelecek. Bkz. [sırada ne var](#sırada-ne-var). |
-| **iOS** | Geliştirme aşamasında. |
-| **Diğer her şey** | WebDAV: Windows Explorer, macOS Finder, Dolphin, Nautilus, rclone. |
+| **Android** | APK dosyası [Sürümler](https://github.com/keptbox/keptbox/releases/latest) sayfasındadır ve Obtainium onu güncel tutar. F-Droid ve Google Play yakında geliyor. |
+| **Masaüstü, iOS** | Geliştirme aşamasında. O zamana kadar: web uygulaması ve Windows, macOS ile Linux'ta WebDAV. |
 
 <p>
   <a href="https://github.com/keptbox/keptbox/releases/latest"><img src="https://img.shields.io/badge/Get%20it%20on-GitHub-181717?style=for-the-badge&logo=github" alt="GitHub'dan edinin" height="40"></a>
   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/keptbox/keptbox"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Obtainium'dan edinin" height="40"></a>
 </p>
 
-Uygulama ve sunucu yeni bir sürüm çıktığında size haber verir ve yalnızca KeptBox anahtarıyla
-imzalanmış sürümlere güvenir. Güncellemek tek bir komuttur; KeptBox'ın kendi programını
-değiştirebildiği yerlerde ise Yönetim bölümündeki tek bir düğme yeter.
+## Kontrol edebileceğiniz güvenlik
 
-## Doğrulayabileceğiniz güvenlik
+- **2,000'den fazla otomatik test**, sunucu, web uygulaması ve Android uygulaması için her değişiklik eklenmeden önce çalışır.
+- **Testler de test edilir.** Dosyaları, hesapları ve paylaşımları koruyan kod, bir testin bunu yakaladığından emin olmak için bilerek bozulur.
+- **Kendimiz saldırıyoruz.** Giriş, paylaşım bağlantıları, yüklemeler ve kasa için sisteme sızmaya çalışan testler vardır ve
+  [yazılı incelemeler](../../docs/reviews/) nelerin bulunduğunu ve düzeltildiğini anlatır.
+- **Güncellemeler imzalıdır,** önce veritabanının bir kopyasını alır ve daha yeni bir sürüme ait veritabanına asla dokunmaz.
+- **Hiçbir şey gizli değildir.** [Tehdit modeli](../../docs/threat-model.md), [başkalarının yaşadığı ihlallerden çıkarılan dersler](../../docs/security-lessons.md)
+  ve [her kararın gerekçesi](../../docs/adr/) bu depodadır.
 
-Bir dosya sunucusu insanların en değerli verilerini tutar; bu nedenle yukarıdaki iddiaların
-arkasındaki her şey, okumanız ve çalıştırmanız için bu depoda yer alır:
+Henüz dışarıdan bir denetim yapılmadı; bu [yol haritasında](#sırada-ne-var) yer alıyor. Her depolama çözümünde olduğu gibi yedeğinizi alın: KeptBox, ona bir yer gösterirseniz her gece bir yedek oluşturur. Bir açık mı buldunuz? Bkz. [SECURITY.md](../../SECURITY.md).
 
-- **Her commit öncesinde çalışan 2.000'den fazla otomatik test.** Sunucu için 889 Go testi (tüm test
-  paketi ikinci kez PostgreSQL üzerinde çalıştırılır), gerçek web uygulamasında gezinip tıklayan 269
-  tarayıcı testi ve Android uygulaması için 903 test. Bir değişiklik ancak bunların tamamı geçtikten
-  sonra kabul edilir.
-- **Test edilen testler.** Dosyaları, hesapları ve paylaşımları koruyan kod, her seferinde bir kural
-  olmak üzere bilerek bozulur ve gerektiğinde bir testin başarısız olduğu kanıtlanır: şu ana kadar
-  neyi bozduğu tek tek belgelenmiş yüzden fazla mutasyon kontrolü yapılmıştır.
-- **Yalnızca test edilmekle kalmaz, saldırı senaryolarına da tabi tutulur.** Giriş, paylaşım
-  bağlantıları, bağlantı üzerinden yüklemeler, kasa ve yabancı kaynaklardan dosya okuyan tüm bileşenler
-  için sistemi zorlayan testler ve yazılı incelemeler bulunur:
-  [paylaşım](../../docs/reviews/2026-11-sharing-review.md),
-  [kasa](../../docs/reviews/2026-11-vault-review.md),
-  [tüm kaynak kodu, ilk sürümden önce](../../docs/reviews/2026-12-before-release.md).
-- **Her karar yazılıdır.** 62 [mimari karar kaydı](../../docs/adr/), neyin seçildiğini ve bunun
-  bedelinin ne olduğunu açıklar.
-- **Hatalar da yazılıdır.** [Güvenlik dersleri](../../docs/security-lessons.md) ve bir
-  [tehdit modeli](../../docs/threat-model.md).
-- **Güvenlik açığı bildirme:** bkz. [SECURITY.md](../../SECURITY.md).
+## KeptBox'ın dilinizi konuşmasına yardım edin
 
-Sürüm 0.9, gerçek bir ev sunucusunda her gün kullanıldıktan sonra çıkan ilk herkese açık sürüm.
-Dışarıdan bir denetim henüz yapılmadı ve aşağıdaki listede duruyor. Her depolamada olduğu gibi
-yedeğinizi tutun: KeptBox'a bir yer verirseniz her gece kendisi bir yedek alır.
+KeptBox İngilizce, Türkçe, Arapça, Çince, Fransızca, Almanca, Japonca, Portekizce, Rusça ve İspanyolca konuşur. Bunların sekizi
+makine çevirisiyle yapıldığı için ana dili o dil olan biri neyin daha doğal durabileceğini hemen fark eder. **Programcı olmanıza gerek yok:**
+[bir cümleyi nasıl düzelteceğinizi veya dilinizi nasıl ekleyeceğinizi burada bulabilirsiniz](https://keptbox.github.io/keptbox/tr/about/translating).
 
-**Bir şeyler ters mi gitti, yoksa eksik mi?** [Sorun bildirin](https://github.com/keptbox/keptbox/issues/new?template=problem.yml)
-ya da [bir fikir önerin](https://github.com/keptbox/keptbox/issues/new?template=idea.yml). Her bildirim okunur.
+Bir şey çalışmıyor ya da eksik mi? [Sorun bildirin](https://github.com/keptbox/keptbox/issues/new?template=problem.yml) veya
+[fikir önerin](https://github.com/keptbox/keptbox/issues/new?template=idea.yml). Her bildirim okunur.
 
 ## Sırada ne var
 
-- **Masaüstü uygulaması**: isteğe bağlı dosyalar özelliğiyle (sunucudaki her şey bilgisayarınızda
-  görünür, açıldığında indirilir) Linux istemcisinin test aşamasından çıkması; ardından Windows ve macOS
-- **iOS uygulaması**
-- **KeptNotes**: notlar kendi klasörlerinde düz Markdown dosyaları olarak durur; arama, paylaşım, yedek
-  ve kasa onlarda da çalışır
-- Android uygulamasının **Google Play** sürümü
-- **Bağımsız bir güvenlik denetimi**
-- İsteğe bağlı bir entegrasyon olarak ofis belgelerinin tarayıcıda düzenlenmesi
+Linux için masaüstü senkronizasyonu, ardından Windows ve macOS · bir iOS uygulaması · F-Droid ve Google Play · dışarıdan bir güvenlik denetimi ·
+düz dosya olarak saklanan notlar. Sıralama ve söz sahibi olmanın yolu için: [yol haritası](https://keptbox.github.io/keptbox/tr/about/roadmap).
 
-Sırası ve nasıl söz sahibi olacağınız: [yol haritası](https://keptbox.github.io/keptbox/tr/about/roadmap).
+## Kim geliştiriyor
 
-## Nasıl geliştiriliyor
+Bir kıdemli yazılım mühendisi ve bir yapay zeka olan Claude, birlikte bir ekip olarak. Mühendis KeptBox'ın ne olacağına ve nasıl hissettireceğine karar verir,
+onu her gün gerçek bir ev sunucusunda ve gerçek telefonlarda kullanır ve yeterince iyi olmayan kısımları geri gönderir. Kodun çoğunu Claude yazar. Kim yazmış olursa olsun
+her değişiklik aynı testlerden ve incelemelerden geçer ve bunların tamamı burada okunabilir ve çalıştırılabilir.
 
-KeptBox, bir yazılım mühendisi ile bir yapay zekâ olan Claude'un ortak işidir. KeptBox'ın ne olduğuna
-ve nasıl hissettirmesi gerektiğine mühendis karar verir; onu her gün gerçek bir ev sunucusunda ve
-gerçek telefonlarda çalıştırır, her derlemeyi dener ve yeterince iyi olmayanı geri gönderir. Kodun
-çoğunu Claude yazar. Buraya tek bir istemle değil, böyle yüzlerce turla geldi. Onu güvenli kılan şey,
-kim yazmış olursa olsun her değişikliğin geçtiği kapıdır: yukarıdaki tüm test paketi, mutasyon
-kontrolleri ve her karar için yazılı bir gerekçe ([ADR'ler](../../docs/adr/)). Bunların hiçbiri için
-sadece sözümüze güvenmeyin: testler, incelemeler ve karar kayıtlarının tamamı okumanız ve çalıştırmanız
-için burada.
+Kendiniz mi derlemek istiyorsunuz? Go 1.27+, Node.js 24+ ve pnpm ile `make build` komutu `./bin/kept` dosyasını oluşturur. Değişiklik yapmak için: [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
-```
-api/       OpenAPI contract, the source of truth for all clients
-server/    Go server (single binary, embeds the web app) and the desktop client
-web/       SvelteKit web app
-mobile/    Flutter app
-desktop/   desktop notes and the Dolphin plugins
-site/      the documentation site
-deploy/    Dockerfile, compose file, Caddy, nginx and systemd configurations
-docs/      decision records, guides
-tools/     the checks and release scripts
-```
+## KeptBox'ı destekleyin
 
-Kaynak koddan derlemek için Go 1.27+, Node.js 24+ ve pnpm gerekir: `make build` komutu `./bin/kept`
-dosyasını üretir, `tools/check.sh` tüm kontrolleri çalıştırır. Bkz. [CONTRIBUTING.md](../../CONTRIBUTING.md).
-
-## KeptBox'u destekleyin
-
-KeptBox özgür ve açık kaynaklıdır ve öyle kalacaktır: insanların ihtiyaç duyduğu özellikler hiçbir
-zaman ücretli olmayacak ve hiçbir ücretsiz özellik ödeme duvarının arkasına alınmayacaktır. Reklam
-yok, telemetri yok, yatırımcı yok: masraflarını onu kullanan kişiler karşılar. İşinize yarıyorsa
-devam etmesine yardımcı olabilirsiniz:
+KeptBox ücretsizdir ve öyle kalacaktır: ücretli plan yok, reklam yok, yatırımcı yok. İşinize yarıyorsa devam etmesine yardımcı olabilirsiniz:
 
 <p>
-  <a href="https://buymeacoffee.com/keptbox"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Bana bir kahve ısmarlayın" height="36"></a>
-  <a href="../../docs/funding.md"><img src="https://img.shields.io/badge/Crypto-2f5bd0?style=for-the-badge&logo=bitcoin&logoColor=white" alt="Crypto" height="36"></a>
+  <a href="https://buymeacoffee.com/keptbox"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Bana bir kahve ısmarla" height="36"></a>
+  <a href="../../docs/funding.md"><img src="https://img.shields.io/badge/Crypto-2f5bd0?style=for-the-badge&logo=bitcoin&logoColor=white" alt="Kripto" height="36"></a>
 </p>
 
-Kripto bağışları ve gelirlerin nereye harcandığı: [docs/funding.md](../../docs/funding.md). Yalnızca
-bu depodaki söz konusu dosyada yer alan adreslere güvenin.
+Yalnızca bu depodaki [docs/funding.md](../../docs/funding.md) dosyasında listelenen ödeme yöntemlerine güvenin.
 
 ## Lisans
 
 - Kod: [GNU AGPL v3](../../LICENSE). Özgürce kullanın, değiştirin ve barındırın. Dağıtırsanız veya
-  bir ağ hizmeti olarak sunarsanız, değişikliklerinizi aynı lisans altında yayımlayın.
-- KeptBox adı ve logosu ticari markalardır ve kod lisansı kapsamında değildir:
+  ağ hizmeti olarak sunarsanız, değişikliklerinizi aynı lisans altında yayınlayın.
+- KeptBox adı ve logosu ticari markadır, kod lisansı kapsamında değildir:
   [TRADEMARK.md](../../TRADEMARK.md).
 - Katkılar [Katkıda Bulunan Lisans Sözleşmesi](../../CLA.md) kapsamında kabul edilir.
 
 ## Teşekkürler
 
-Ekran görüntülerindeki ve tanıtım videosundaki fotoğraflar [Unsplash](https://unsplash.com)
-üzerindeki fotoğrafçılara aittir ve [Lorem Picsum](https://picsum.photos) aracılığıyla sunulmaktadır.
-Her bir fotoğrafı kimin çektiği [promo/dataset/photos.py](../../promo/dataset/photos.py) tarafından
-oluşturulan `credits.txt` dosyasında listelenir. Videonun nasıl yapıldığı:
-[promo/README.md](../../promo/README.md).
-Teşekkür ederiz; ayrıca KeptBox'un üzerine inşa edildiği açık kaynaklı projelere de teşekkürler: Go,
-SQLite, PostgreSQL, Svelte, Flutter ve `go.mod`, `package.json` ile `pubspec.yaml` dosyalarında
-listelenen kütüphaneler.
+Ekran görüntülerindeki ve tanıtım videosundaki fotoğraflar [Unsplash](https://unsplash.com) üzerindeki fotoğrafçılara aittir ve
+[Lorem Picsum](https://picsum.photos) üzerinden sunulur. Her fotoğrafı kimin çektiği
+[promo/dataset/photos.py](../../promo/dataset/photos.py) tarafından oluşturulan `credits.txt` dosyasında listelenir.
+Videonun nasıl yapıldığı: [promo/README.md](../../promo/README.md).
+Kendilerine ve KeptBox'ın üzerine inşa edildiği açık kaynak projelere teşekkürler: Go, SQLite, PostgreSQL,
+Svelte, Flutter ile `go.mod`, `package.json` ve `pubspec.yaml` dosyalarında listelenen kütüphaneler.

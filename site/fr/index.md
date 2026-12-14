@@ -97,7 +97,7 @@ home:
         link: /fr/start/ai
   trust:
     title: Conçu pour mériter votre confiance
-    text: Un ingénieur logiciel et une IA, en équipe. KeptBox tourne chaque jour sur un vrai serveur domestique et de vrais téléphones, et tout ce qu'il fait peut être lu et vérifié.
+    text: Un ingénieur logiciel senior et une IA, en équipe. KeptBox tourne chaque jour sur un vrai serveur domestique et de vrais téléphones, et tout ce qu'il fait peut être lu et vérifié.
     numbers:
       - number: "1,600+"
         text: tests automatisés réussis avant chaque changement

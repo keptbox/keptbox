@@ -97,7 +97,7 @@ home:
         link: /de/start/ai
   trust:
     title: Gemacht, um ihm Wichtiges anzuvertrauen
-    text: Entwickelt von einem Software-Ingenieur und einer KI im Team. KeptBox läuft jeden Tag auf einem echten Heimserver und echten Smartphones – und alles, was es tut, ist offen einsehbar.
+    text: Entwickelt von einem Senior-Software-Ingenieur und einer KI im Team. KeptBox läuft jeden Tag auf einem echten Heimserver und echten Smartphones – und alles, was es tut, ist offen einsehbar.
     numbers:
       - number: "1.600+"
         text: automatisierte Tests laufen vor jeder Änderung erfolgreich durch

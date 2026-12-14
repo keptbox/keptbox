@@ -19,14 +19,19 @@ audit.
 | Nextcloud CVE-2020-8294 and other stored XSS | Saved content ran as script. | User content is never HTML. | Text shown with `textContent`, sandbox CSP on content, strict CSP on the app; a WebDAV XSS was fixed in the review. |
 | Ransomware through sync clients (general) | Encrypted files sync over good copies. Restoring file by file is slow. | Versions are the way back, and need a bulk restore. | Versions exist for changes through KeptBox. **Open:** changes made on the disk keep no version (ADR 0004); no way to roll back a folder to a date. Must be solved before the sync clients. |
 
-## To do before release
+## What became of the list before the release
 
-1. ~~TOTP two-factor sign-in~~ done (ADR 0020).
-2. ~~Update notice~~ done (ADR 0021); ~~signed updates~~ done with `kept update` (ADR 0024).
-3. ~~Roll a folder or account back to a date~~ done (ADR 0022), except files changed on disk.
-4. Decide about readable share tokens: store only a hash, and give up copying a link again?
-5. An outside review of the vault.
-6. Full test of web, mobile and desktop against this list, plus current attacks at that time.
+Done before 0.9.0: two-step sign-in (ADR 0020), the update notice (ADR 0021) and signed updates (ADR 0024), putting a folder or an
+account back to a date (ADR 0022; not for files changed on the disk by other programs), and the full review of the server, the web
+app, the Android app and the desktop program, in two rounds ([what it found](reviews/2026-12-before-release.md)).
+
+Still open, also in the [threat model](threat-model.md):
+
+1. **An outside review**, above all of the vault. So far it was read and attacked by us and by AI models only
+   ([the vault's review](reviews/2026-11-vault-review.md)).
+2. **Share links can be read in the database**, so that a link can be copied again later. Keeping only a hash would end that. For 0.9
+   they stay readable: whoever has the server's disk has the shared files beside them. A copy of the database alone does give away
+   links, but not their passwords, which are hashed.
 
 ## Sources
 

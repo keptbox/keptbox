@@ -35,7 +35,7 @@ Uploads are refused before the disk is quite full, so that the database can stil
 
 ### Who makes it?
 
-One software engineer and Claude, an AI, as a team. The engineer decides what KeptBox is and how it should feel, uses it every day
+One senior software engineer and Claude, an AI, as a team. The engineer decides what KeptBox is and how it should feel, uses it every day
 on a real home server and real phones, tries every build, and sends back what is not good enough. Claude writes most of the code. KeptBox is
 what came out of hundreds of those rounds.
 

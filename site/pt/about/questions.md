@@ -30,6 +30,6 @@ Os envios passam a ser recusados um pouco antes de o disco lotar por completo, p
 
 ### Quem faz o KeptBox? {#who-makes-it}
 
-Um engenheiro de software e o Claude, uma IA, trabalhando em equipe. O engenheiro decide o que o KeptBox é e como deve funcionar na prática, usa o sistema todos os dias em um servidor doméstico real e em celulares reais, testa cada compilação e devolve o que não está bom o suficiente. O Claude escreve a maior parte do código. O KeptBox é o resultado de centenas dessas rodadas.
+Um engenheiro de software sênior e o Claude, uma IA, trabalhando em equipe. O engenheiro decide o que o KeptBox é e como deve funcionar na prática, usa o sistema todos os dias em um servidor doméstico real e em celulares reais, testa cada compilação e devolve o que não está bom o suficiente. O Claude escreve a maior parte do código. O KeptBox é o resultado de centenas dessas rodadas.
 
 Cada alteração precisa passar em todos os testes, e cada decisão fica [registrada com seus motivos](https://github.com/keptbox/keptbox/tree/main/docs/adr), para você poder avaliar o trabalho por conta própria.
