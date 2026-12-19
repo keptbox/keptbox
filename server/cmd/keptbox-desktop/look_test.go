@@ -58,7 +58,7 @@ func TestThePagesDraw(t *testing.T) {
 		// Signed in with two pairs (K1806).
 		two := filepath.Join(dir, "two.json")
 		os.WriteFile(two, []byte(`{"server":"https://box.example","token":"t","username":"ada","folders":[`+
-			`{"local":"/home/ada/KeptBox","remote_id":"n1","remote_path":"My files / ada-laptop"},`+
+			`{"local":"/home/ada/KeptBox","remote_id":"n1","remote_path":"My files / ada-laptop","on_demand":true},`+
 			`{"local":"/home/ada/Documents/Thesis","remote_id":"n2","remote_path":"My files / Thesis"}]}`), 0o600)
 		c2, err := desktop.Open(two)
 		if err != nil {
@@ -87,11 +87,19 @@ func TestThePagesDraw(t *testing.T) {
 		u.statusPage(desktop.Status{State: desktop.Idle})
 		shot("3e-settings")
 		u.tab, u.built = 0, false
-		u.statusPage(desktop.Status{State: desktop.NeedsYou, Err: "many gone"})
+		u.statusPage(desktop.Status{State: desktop.NeedsYou, Err: "many gone",
+			Folders: []desktop.FolderStatus{{Pair: c2.Settings().Folders[0], ManyGone: true, Review: &desktop.DeletionReview{Here: 75, There: 0}}}})
 		shot("4-needs-you")
 		u.statusPage(desktop.Status{State: desktop.Trouble, Err: "the server cannot be reached.", Folders: []desktop.FolderStatus{
 			{Pair: c2.Settings().Folders[1], Err: "the server cannot be reached"}}})
 		shot("5-trouble")
+		quota := int64(30_000_000_000)
+		failed := desktop.Status{State: desktop.Trouble, Storage: &desktop.Storage{Used: 25_000_000_000, Limit: &quota}, Last: at}
+		for i := range 7 {
+			failed.Failures = append(failed.Failures, desktop.Failure{Pair: c2.Settings().Folders[0], Path: fmt.Sprintf("Reports/Project %d/household expenses.xlsx", i+1), Reason: "Not enough disk space. This download must leave at least 1 GB and 5% of the disk free."})
+		}
+		u.statusPage(failed)
+		shot("5b-files")
 		u.adding, u.built = true, false
 		u.w.SetContent(u.frame(u.choosePage(true)))
 		shot("6-add-a-folder")
@@ -175,5 +183,31 @@ func TestSizesForPeople(t *testing.T) {
 		if got := howBig(n); got != want && language != "tr" {
 			t.Errorf("%d: %s", n, got)
 		}
+	}
+}
+
+func TestWarningAndRetryForEveryFile(t *testing.T) {
+	a := test.NewApp()
+	defer test.NewApp()
+	c, _ := desktop.Open(filepath.Join(t.TempDir(), "desktop.json"))
+	u := newUI(a, c)
+	quota := int64(1000)
+	st := desktop.Status{State: desktop.Idle, Storage: &desktop.Storage{Used: 123, Limit: &quota}}
+	for i := range 7 {
+		st.Failures = append(st.Failures, desktop.Failure{Pair: desktop.Pair{Local: "/home/ada"}, Path: fmt.Sprint(i), Reason: "Disk full"})
+	}
+	u.statusPage(st)
+	if len(problems.Objects) != 7 || trayBadge(st) != desktop.Trouble || stateTitle.Text == T("All kept") || storageLine.Text != storageText(st.Storage) {
+		t.Fatal(len(problems.Objects), stateTitle.Text, storageLine.Text)
+	}
+	st.State = desktop.Syncing
+	if trayBadge(st) != desktop.Trouble {
+		t.Fatal("warning disappeared during retry")
+	}
+	st.State = desktop.Idle
+	st.Failures = nil
+	u.statusPage(st)
+	if len(problems.Objects) != 0 || trayBadge(st) != desktop.Idle {
+		t.Fatal("warning still there")
 	}
 }

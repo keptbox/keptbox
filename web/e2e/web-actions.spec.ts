@@ -938,7 +938,9 @@ test('a picture and a film turn in the viewer, whole in the room there is, and g
 	await expect(img).toBeVisible();
 	const room = (await img.boundingBox())!;
 	const asked: string[] = [];
-	const note = (r: { method(): string; url(): string }) => void (r.method() !== 'GET' && asked.push(r.url()));
+	// The film's first frame is sent as its thumbnail in the background (thumbnails.ts makes them only for films and
+	// PDFs, never for a picture); on a busy machine that lands while the picture turns, so it is not counted.
+	const note = (r: { method(): string; url(): string }) => void (r.method() !== 'GET' && !/\/thumbnail\?rev=/.test(r.url()) && asked.push(r.url()));
 	page.on('request', note);
 	await picture.getByRole('button', { name: 'Rotate' }).click();
 	await expect(img).toHaveAttribute('style', /rotate\(90deg\)/);

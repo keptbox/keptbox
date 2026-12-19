@@ -435,7 +435,8 @@ func TestTheMenuOpensTheWebWhereTheFileIs(t *testing.T) {
 	// Asked on the socket: the browser opened there; a pass asked for.
 	var opened atomic.Value
 	c.OpenURL = func(u string) { opened.Store(u) }
-	sock := filepath.Join(t.TempDir(), "keptbox", "desktop.sock")
+	// Leave room for a long test directory in Linux's socket path.
+	sock := filepath.Join(t.TempDir(), "kb", "sock")
 	go c.ServeMarks(ctx, sock)
 	eventually(t, "the socket", func() bool { _, err := os.Stat(sock); return err == nil })
 	if err := desktop.AskAbout(sock, "open", at("docs/b.txt"), desktop.SeeShare); err != nil || opened.Load() != w.url+"/folder/"+docs.ID+"?do=share&show="+b.ID {

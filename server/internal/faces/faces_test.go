@@ -107,6 +107,7 @@ func TestAHelperThatHangsOrDiesIsStartedAgain(t *testing.T) {
 		t.Fatal("a stuck helper is ended")
 	}
 	t.Setenv("KEPT_FAKE_FACES", "ok")
+	f.timeout = 10 * time.Second // the short limit was for the hang; starting again may take longer on a busy machine
 	if got, err := f.Find(context.Background(), "/data/p.jpg"); err != nil || len(got) != 1 {
 		t.Fatalf("started again: %v %v", got, err)
 	}

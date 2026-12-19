@@ -58,6 +58,9 @@ public:
 private:
     static QStringList overlays(const QString &mark)
     {
+        if (mark == QLatin1String("online")) {
+            return {QStringLiteral("folder-cloud")};
+        }
         if (mark == QLatin1String("kept")) {
             return {QStringLiteral("emblem-success")};
         }

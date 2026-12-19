@@ -11,6 +11,23 @@ import (
 // the phone app. Turkish first; the other languages of the apps follow.
 var catalogs = map[string]map[string]string{
 	"tr": {
+		"Files needing attention: %d": "İlgilenmeniz gereken dosya sayısı: %d",
+		"Try again":                   "Yeniden dene",
+		"%s\nMissing here: %d. Missing on the server: %d.": "%s\nBurada eksik: %d. Sunucuda eksik: %d.",
+		"Put back":    "Geri koy",
+		"Delete them": "Sil",
+		"Sync has stopped for the folders below. Choose what to do with the missing files.": "Aşağıdaki klasörlerin eşitlenmesi durdu. Eksik dosyalar için ne yapılacağını seçin.",
+		"Account storage is unavailable.":               "Hesabın depolama bilgisi alınamadı.",
+		"%s used. This account has no quota.":           "%s kullanıldı. Bu hesabın kotası yok.",
+		"%s of %s used on this account.":                "Bu hesapta %s / %s kullanıldı.",
+		"Files on demand":                               "İsteğe bağlı dosyalar",
+		"Online only":                                   "Yalnızca çevrimiçi",
+		"Whole folder":                                  "Tüm klasör",
+		"This folder is not ready. Check the overview.": "Bu klasör hazır değil. Durum sekmesine bakın.",
+		"Manage files…":                                 "Dosyaları yönet…",
+		"Keep on this device":                           "Bu cihazda tut",
+		"Free up space":                                 "Yer aç",
+		"%d files on this device (%s). Online files download when opened.": "Bu cihazda %d dosya var (%s). Çevrimiçi dosyalar açılınca indirilir.",
 		"A folder on your server":    "Sunucunuzda bir klasör",
 		"Both folders are the same.": "İki klasör aynı.",
 		"Cancel":                     "Vazgeç",

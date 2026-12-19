@@ -60,6 +60,7 @@ func TestTheFirstAlphasStateIsRead(t *testing.T) {
 	w.engine()
 	// Known from the old state, a deletion here goes there; unknown, the file would come back.
 	os.Remove(filepath.Join(w.local, "a.txt"))
+	w.approve()
 	if rep := w.sync(); rep.TrashedThere != 1 || rep.Downloaded != 0 {
 		t.Fatalf("the old state was not read: %+v", rep)
 	}
@@ -93,7 +94,7 @@ func TestACutUploadGoesOnFromWhereItGot(t *testing.T) {
 	os.WriteFile(p, content, 0o600)
 	f, _ := os.Open(p)
 	defer f.Close()
-	id, err := r.Upload(w.ctx, w.synced.ID, "big.bin", f, int64(len(content)), time.Now(), false)
+	id, err := r.Upload(w.ctx, w.synced.ID, "big.bin", f, int64(len(content)), time.Now(), nil)
 	if err != nil {
 		t.Fatalf("not gone on: %v", err)
 	}

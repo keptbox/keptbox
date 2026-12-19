@@ -99,6 +99,14 @@ func (w *world) engine() {
 	w.e = e
 }
 
+func (w *world) approve() {
+	w.t.Helper()
+	if _, err := w.e.Sync(w.ctx); !errors.Is(err, desktop.ErrManyGone) {
+		w.t.Fatalf("no review: %v", err)
+	}
+	w.e.AllowManyGone = true
+}
+
 func (w *world) sync() desktop.Report {
 	w.t.Helper()
 	rep, err := w.e.Sync(w.ctx)
@@ -298,6 +306,7 @@ func TestDeletedHereGoesToTheServersTrash(t *testing.T) {
 	w.sync()
 	os.Remove(filepath.Join(w.local, "gone.txt"))
 	os.RemoveAll(filepath.Join(w.local, "Old"))
+	w.approve()
 	rep := w.sync()
 	if rep.TrashedThere < 2 {
 		t.Fatalf("%+v", rep)
@@ -322,6 +331,7 @@ func TestDeletedThereIsKeptHereInTheEnginesTrash(t *testing.T) {
 	if err := w.d.Trash(w.ctx, w.user.ID, n.ID, n.Rev); err != nil {
 		t.Fatal(err)
 	}
+	w.approve()
 	rep := w.sync()
 	if rep.TrashedHere != 1 || !hasEvent(rep, desktop.Event{What: desktop.WentHere, Path: "gone.txt"}) {
 		t.Fatalf("%+v", rep)
@@ -407,6 +417,7 @@ func TestTheStateSurvivesARestart(t *testing.T) {
 		t.Fatalf("did it again: %+v", rep)
 	}
 	os.Remove(filepath.Join(w.local, "a.txt"))
+	w.approve()
 	if rep := w.sync(); rep.TrashedThere != 1 {
 		t.Fatalf("a deletion after a restart: %+v", rep)
 	}
@@ -515,6 +526,10 @@ func TestRandomHistoriesEndTheSame(t *testing.T) {
 					}
 				}
 				rep, err := w.e.Sync(w.ctx)
+				if errors.Is(err, desktop.ErrManyGone) {
+					w.e.AllowManyGone = true
+					rep, err = w.e.Sync(w.ctx)
+				}
 				if err != nil {
 					t.Fatalf("round %d: %v", round, err)
 				}

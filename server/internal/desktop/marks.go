@@ -15,6 +15,7 @@ import (
 
 // What a file or folder in a kept folder is, for the file manager's marks (K1815, ADR 0046).
 const (
+	MarkOnline   = "online"   // Only the server has the bytes.
 	MarkNone     = ""         // not in a kept folder, or never kept by design (the engine's own folder, lock files)
 	MarkKept     = "kept"     // the same here and on the server, as the last pass left it
 	MarkGoing    = "going"    // to be sent or brought: new, changed since, or not looked at yet
@@ -25,6 +26,8 @@ const (
 
 // look is what a pass left, for the marks: read while the next pass runs, so never changed once made.
 type look struct {
+	online  map[string][]string // Names in each folder, for the mount.
+	clouds  map[string]bool     // Folders with online files below them.
 	base    map[string]Entry
 	skipped map[string]bool
 	done    bool // a pass ended well: what is not in the base is not kept yet
@@ -45,7 +48,23 @@ func (e *Engine) publish(done bool) {
 			done = true // a pass that failed leaves the base as true as it was
 		}
 	}
-	e.seen.Store(&look{base: base, skipped: skipped, done: done})
+	online := map[string][]string{}
+	clouds := map[string]bool{}
+	for p, b := range base {
+		if b.Online {
+			dir := path.Dir(p)
+			if dir == "." {
+				dir = ""
+			}
+			online[dir] = append(online[dir], path.Base(p))
+			clouds[""] = true
+			for dir != "" && dir != "." && !clouds[dir] {
+				clouds[dir] = true
+				dir = path.Dir(dir)
+			}
+		}
+	}
+	e.seen.Store(&look{base: base, skipped: skipped, done: done, online: online, clouds: clouds})
 }
 
 func relOf(root, p string) string {
@@ -74,6 +93,9 @@ func (e *Engine) Mark(rel string) string {
 		}
 	}
 	fi, err := os.Lstat(e.abs(rel))
+	if errors.Is(err, os.ErrNotExist) && lk.base[rel].Online {
+		return MarkOnline
+	}
 	if err != nil {
 		return MarkNone
 	}
@@ -88,7 +110,7 @@ func (e *Engine) Mark(rel string) string {
 	}
 	if !fi.IsDir() {
 		b, ok := lk.base[rel]
-		if ok && !b.Dir && b.Size == fi.Size() && b.Mtime == fi.ModTime().UnixNano() {
+		if ok && !b.Dir && !b.Online && b.Size == fi.Size() && b.Mtime == fi.ModTime().UnixNano() {
 			return MarkKept
 		}
 		return MarkGoing
@@ -98,6 +120,9 @@ func (e *Engine) Mark(rel string) string {
 			return MarkGoing
 		}
 	}
+	if lk.clouds[rel] && !lk.done {
+		return MarkOnline
+	}
 	if !lk.done {
 		return MarkGoing // what is in it is not known yet
 	}
@@ -105,6 +130,9 @@ func (e *Engine) Mark(rel string) string {
 		if rel == "" || strings.HasPrefix(p, rel+"/") {
 			return MarkProblem
 		}
+	}
+	if lk.clouds[rel] {
+		return MarkOnline
 	}
 	return MarkKept
 }
@@ -137,15 +165,13 @@ func (c *Client) Mark(p string) string {
 	if !found {
 		return MarkNone
 	}
-	fi, err := os.Lstat(p)
-	if err != nil {
-		return MarkNone
-	}
 	m := MarkGoing // no pass has looked at it yet
 	if e != nil {
 		m = e.Mark(relOf(root, p))
+	} else if _, err := os.Lstat(p); err != nil {
+		return MarkNone
 	}
-	if m == MarkKept && fi.IsDir() && touched {
+	if (m == MarkKept || m == MarkOnline) && touched && (p == root || e.seen.Load().base[relOf(root, p)].Dir) {
 		m = MarkGoing // something in it changed since the last pass
 	}
 	if m == MarkGoing && paused {
@@ -322,7 +348,7 @@ func (c *Client) Kept() (files int, bytes int64) {
 	for _, e := range es {
 		if lk := e.seen.Load(); lk != nil {
 			for _, b := range lk.base {
-				if !b.Dir {
+				if !b.Dir && !b.Online {
 					files++
 					bytes += b.Size
 				}

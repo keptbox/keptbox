@@ -994,6 +994,11 @@ func (d *Drive) updateTx(ctx context.Context, tx *sql.Tx, userID, id string, bas
 
 // Trash moves a node (and everything inside it) to the trash.
 func (d *Drive) Trash(ctx context.Context, userID, id string, baseRev int64) error {
+	return d.TrashChecked(ctx, userID, id, baseRev, false)
+}
+
+// TrashChecked can require a folder to be empty under the same lock.
+func (d *Drive) TrashChecked(ctx context.Context, userID, id string, baseRev int64, emptyOnly bool) error {
 	return d.write(ctx, func(tx *sql.Tx) (func(), error) {
 		n, anc, err := d.live(ctx, tx, userID, id)
 		if err != nil {
@@ -1004,6 +1009,15 @@ func (d *Drive) Trash(ctx context.Context, userID, id string, baseRev int64) err
 		}
 		if n.Rev != baseRev {
 			return nil, ErrStale
+		}
+		if emptyOnly && n.IsDir() {
+			var count int
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM nodes WHERE parent_id = ? AND trashed_at IS NULL", id).Scan(&count); err != nil {
+				return nil, err
+			}
+			if count != 0 {
+				return nil, ErrStale
+			}
 		}
 		from, err := d.diskPath(ctx, tx, anc)
 		if err != nil {

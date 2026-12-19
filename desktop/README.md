@@ -18,3 +18,23 @@ conflict copy ⚠, cannot be kept ✕) by `desktop/dolphin`, a KDE plugin that a
 it on the web, share it, its versions, sync now). Build and try them with `tools/dolphin.sh` (a container:
 nothing installed on the machine). For the person: put `keptboxoverlay.so` and `keptboxactions.so` beside
 the program and turn on Settings → "Show in Dolphin"; the first time, log out and in once.
+
+**Files on demand on Linux** ([ADR 0063](../docs/adr/0063-files-on-demand-on-linux.md)).
+Choose **Files on demand** when adding a folder, or later on the **Folders** tab.
+It starts off. You need fuse3, access to `/dev/fuse` and a running desktop client.
+Existing files stay on disk. The cloud in Dolphin means a file is online only,
+or a folder has some online files. Opening a file downloads it. Previews and
+search tools can open files too.
+
+In **Folders → Manage files…**, select a path or **Whole folder**. The same actions
+are in Dolphin's KeptBox menu.
+
+- **Keep on this device** downloads a copy for offline use. A folder includes future files.
+- **Free up space** leaves the name in place. Close the file first. KeptBox checks
+  the contents against the server before removing a copy.
+
+Offline, the last listing and downloaded files are available. Opening an online file
+needs a connection. Closing the window keeps the client in the tray. Quitting
+unmounts the view and leaves downloaded files and local edits in place. Close files
+before quitting or switching modes. To return to full sync, turn off **Files on
+demand** and let the downloads finish before running an older client.

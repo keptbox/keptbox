@@ -276,19 +276,24 @@ func (r *Remote) Download(ctx context.Context, id string, w io.Writer) error {
 }
 
 // Upload sends a file into parent under name, as a resumable upload: replacing the file of that name
-// when replace is set (the server keeps the one replaced as an older version), else numbered beside it.
+// when a base is supplied (the server keeps the one replaced as an older version), else numbered beside it.
 // It answers the node it became.
-func (r *Remote) Upload(ctx context.Context, parent, name string, content io.Reader, size int64, mtime time.Time, replace bool) (string, error) {
+func (r *Remote) Upload(ctx context.Context, parent, name string, content io.Reader, size int64, mtime time.Time, was *Entry) (string, error) {
 	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 	onConflict := "rename"
-	if replace {
-		onConflict = "replace"
+	if was != nil {
+		onConflict = "replace_if_match"
 	}
 	meta := fmt.Sprintf("filename %s,parent_id %s,on_conflict %s,mtime %s", b64(name), b64(parent), b64(onConflict), b64(strconv.FormatInt(mtime.UnixMilli(), 10)))
 	ctx, moved, done := moving(ctx)
 	defer done()
-	res, err := r.do(ctx, http.MethodPost, "/api/v1/uploads", nil, map[string]string{
-		"Tus-Resumable": "1.0.0", "Upload-Length": strconv.FormatInt(size, 10), "Upload-Metadata": meta})
+	headers := map[string]string{
+		"Tus-Resumable": "1.0.0", "Upload-Length": strconv.FormatInt(size, 10), "Upload-Metadata": meta}
+	if was != nil {
+		headers["If-Match"] = fmt.Sprintf(`"%d"`, was.Rev)
+		headers["Upload-Metadata"] += ",replaces " + b64(was.NodeID)
+	}
+	res, err := r.do(ctx, http.MethodPost, "/api/v1/uploads", nil, headers)
 	if err != nil {
 		return "", err
 	}
@@ -399,4 +404,32 @@ func (r *Remote) Move(ctx context.Context, id, parent, name string, rev int64) (
 // thrown away unseen (412 then).
 func (r *Remote) Trash(ctx context.Context, id string, rev int64) error {
 	return r.json(ctx, http.MethodDelete, "/api/v1/nodes/"+url.PathEscape(id), nil, nil, map[string]string{"If-Match": fmt.Sprintf(`"%d"`, rev)})
+}
+
+// Storage is the account's use in bytes. A nil limit means no quota.
+type Storage struct {
+	Used  int64
+	Limit *int64
+}
+
+func (r *Remote) storage(ctx context.Context) (*Storage, error) {
+	var me struct {
+		Used int64 `json:"used_bytes"`
+		User struct {
+			Limit *int64 `json:"quota_bytes"`
+		} `json:"user"`
+	}
+	if err := r.json(ctx, http.MethodGet, "/api/v1/me", nil, &me, nil); err != nil {
+		return nil, err
+	}
+	return &Storage{Used: me.Used, Limit: me.User.Limit}, nil
+}
+
+func (r *Remote) restore(ctx context.Context, id string) error {
+	return r.json(ctx, http.MethodPost, "/api/v1/trash/"+url.PathEscape(id)+"/restore", nil, nil, nil)
+}
+
+// Do not trash a folder if a new child has arrived since the listing.
+func (r *Remote) trashEmpty(ctx context.Context, id string, rev int64) error {
+	return r.json(ctx, http.MethodDelete, "/api/v1/nodes/"+url.PathEscape(id)+"?empty_only=true", nil, nil, map[string]string{"If-Match": fmt.Sprintf(`"%d"`, rev)})
 }

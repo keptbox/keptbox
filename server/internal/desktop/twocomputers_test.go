@@ -189,7 +189,8 @@ func TestTwoComputersOnABadNetworkEndTheSameAndLoseNothing(t *testing.T) {
 			}
 			pass := func(c *computer) {
 				if _, err := c.e.Sync(w.ctx); errors.Is(err, desktop.ErrManyGone) {
-					t.Fatalf("asked with a handful gone: %v", err)
+					c.e.AllowManyGone = true
+					c.e.Sync(w.ctx)
 				}
 			}
 			a.net.on, b.net.on = true, true

@@ -86,6 +86,25 @@ func (s *server) createUpload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
+	// Older servers reject this mode instead of ignoring the condition.
+	var rev int64
+	if meta["on_conflict"] == "replace_if_match" || r.Header.Values("If-Match") != nil || meta["replaces"] != "" {
+		switch meta["on_conflict"] {
+		case "replace", "replace_if_match":
+			meta["on_conflict"] = "replace"
+		default:
+			writeError(w, 400, "bad_request", "If-Match needs a replacement upload")
+			return
+		}
+		var ok bool
+		if rev, ok = ifMatch(w, r); !ok {
+			return
+		}
+		if rev <= 0 || len(r.Header.Values("If-Match")) != 1 {
+			writeError(w, 400, "bad_request", "Send one positive revision")
+			return
+		}
+	}
 	r = s.asMember(r, meta["parent_id"])
 	// A member adds only with that right, and writes over a file only with the right to change (K712).
 	if !may(r, canAdd) {
@@ -102,7 +121,12 @@ func (s *server) createUpload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "mtime must be a time in milliseconds, not in the future")
 		return
 	}
-	u, err := s.Drive.CreateUpload(r.Context(), user.ID, meta["parent_id"], meta["filename"], size, meta["on_conflict"])
+	var u drive.Upload
+	if rev > 0 {
+		u, err = s.Drive.ReplaceUpload(r.Context(), user.ID, meta["parent_id"], meta["filename"], size, meta["replaces"], rev)
+	} else {
+		u, err = s.Drive.CreateUpload(r.Context(), user.ID, meta["parent_id"], meta["filename"], size, meta["on_conflict"])
+	}
 	if id := u.ID; err == nil && date > 0 {
 		if u, err = s.Drive.SetUploadDate(r.Context(), u, date); err != nil {
 			s.Drive.CancelUpload(context.WithoutCancel(r.Context()), user.ID, id) // nobody knows of it: it would keep its room for a week

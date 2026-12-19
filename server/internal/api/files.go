@@ -167,7 +167,7 @@ func (s *server) trashNode(w http.ResponseWriter, r *http.Request) {
 	if !s.notVaultFolder(w, r) {
 		return
 	}
-	if err := s.Drive.Trash(r.Context(), userFrom(r.Context()).ID, r.PathValue("id"), rev); err != nil {
+	if err := s.Drive.TrashChecked(r.Context(), userFrom(r.Context()).ID, r.PathValue("id"), rev, r.URL.Query().Get("empty_only") == "true"); err != nil {
 		s.fail(w, r, err)
 		return
 	}

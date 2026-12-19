@@ -1086,7 +1086,9 @@ paths:
       parameters:
         - { $ref: "#/components/parameters/NodeId" }
         - { $ref: "#/components/parameters/IfMatch" }
+        - { name: empty_only, in: query, schema: { type: boolean }, description: Refuse to trash a folder with live children. }
       responses:
+        "412": { description: Stale revision or folder no longer empty }
         "204": { description: Moved to trash }
         default: { $ref: "#/components/responses/Error" }
 
@@ -3510,8 +3512,17 @@ paths:
         `filename`, `parent_id` and optionally `on_conflict` (`rename` default, `replace` keeps the old
         content as a version, `fail`) and `mtime`, the date in milliseconds a new file keeps instead of
         the time of the upload. A zero-length upload completes immediately.
+        For a safe replacement use `on_conflict=replace_if_match` with `If-Match: "<rev>"`.
+        Older servers reject this mode. The header also works with `replace`.
+        Include `replaces` in the metadata with the file ID to detect a reused name.
+        The server checks the revision at creation. It saves the ID and revision
+        and checks both again when the last bytes arrive, even after a resume.
+      parameters:
+        - { name: If-Match, in: header, required: false, schema: { type: string }, description: Required for replace_if_match. }
       tags: [uploads]
       responses:
+        "412": { description: The file is missing or has changed }
+        "428": { description: Missing revision for replace_if_match }
         "201": { description: Created; Location points to the upload; Kept-Node-Id is set if already complete }
     options:
       operationId: tusOptions
@@ -3537,6 +3548,7 @@ paths:
       tags: [uploads]
       responses:
         "204": { description: Accepted; Upload-Offset is the new offset; Kept-Node-Id is set when the file is complete }
+        "412": { description: The file changed. The stale upload was discarded. }
         "409": { description: Offset mismatch; HEAD to get the current offset }
         "423": { description: "`upload_busy`: another request is writing to this upload. Wait a moment, HEAD, and go on. One that has brought nothing for 10 seconds is ended for the newer request" }
         "403": { description: "K1783. A member of a shared folder whose right to add (or, for a replace, to change) was taken away since the upload began: `not_allowed`; it can still be cancelled" }

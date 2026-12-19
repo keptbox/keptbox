@@ -119,7 +119,9 @@ func TestTheClientAsksWhenManyAreGone(t *testing.T) {
 	if len(w.there()) != 61 {
 		t.Fatal("deleted before asking")
 	}
-	c.AllowDeletions()
+	if err := c.ResolveDeletions(w.synced.ID, c.Status().Folders[0].Review, false); err != nil {
+		t.Fatal(err)
+	}
 	eventually(t, "gone once allowed", func() bool { return len(w.there()) == 0 })
 }
 
@@ -378,7 +380,9 @@ func TestAllowingDeletionsIsForThePairThatAsked(t *testing.T) {
 	eventually(t, "asked", func() bool { return c.Status().State == desktop.NeedsYou })
 	// Meanwhile many go from the second pair too, unasked yet: the answer is not for them.
 	os.RemoveAll(filepath.Join(second, "box"))
-	c.AllowDeletions()
+	if err := c.ResolveDeletions(w.synced.ID, c.Status().Folders[0].Review, false); err != nil {
+		t.Fatal(err)
+	}
 	eventually(t, "the first pair's gone", func() bool { return len(w.there()) == 0 })
 	eventually(t, "the second pair asks for itself", func() bool {
 		st := c.Status()

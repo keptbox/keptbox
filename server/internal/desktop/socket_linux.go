@@ -31,14 +31,16 @@ import (
 //	← {"op":"sync"}                                      a pass now
 //	→ {"op":"ok"}
 //
+// A mark with on_demand allows "keep" and "free" with the same path.
 // Marks are the Mark* constants. Anything else asked is answered {"op":"error","error":"..."}.
 type message struct {
-	Op      string   `json:"op"`
-	Path    string   `json:"path,omitempty"`
-	Mark    *string  `json:"mark,omitempty"`
-	Folders []string `json:"folders,omitempty"`
-	See     string   `json:"see,omitempty"`
-	Error   string   `json:"error,omitempty"`
+	OnDemand bool     `json:"on_demand,omitempty"`
+	Op       string   `json:"op"`
+	Path     string   `json:"path,omitempty"`
+	Mark     *string  `json:"mark,omitempty"`
+	Folders  []string `json:"folders,omitempty"`
+	See      string   `json:"see,omitempty"`
+	Error    string   `json:"error,omitempty"`
 }
 
 // maxLine bounds one line asked: a path is at most 4096 bytes on Linux.
@@ -255,7 +257,16 @@ func (c *Client) answer(ctx context.Context, conn net.Conn) {
 		switch m.Op {
 		case "mark":
 			mark := c.Mark(m.Path)
-			r = message{Op: "mark", Path: m.Path, Mark: &mark}
+			e, _, _ := c.demandPath(m.Path)
+			r = message{Op: "mark", Path: m.Path, Mark: &mark, OnDemand: e != nil}
+		case "keep", "free":
+			r = message{Op: "ok"}
+			if err := c.SetKept(ctx, m.Path, m.Op == "keep"); err != nil {
+				r = message{Op: "error", Error: err.Error()}
+				if c.ActionError != nil && !errors.Is(err, errNoDemand) {
+					c.ActionError(err)
+				}
+			}
 		case "show":
 			if c.Show != nil {
 				c.Show()

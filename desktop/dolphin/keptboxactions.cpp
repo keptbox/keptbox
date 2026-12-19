@@ -37,6 +37,10 @@ QString tr_(const char *en)
         {QStringLiteral("Open on the web"), QStringLiteral("Web'de aç")},
         {QStringLiteral("Share…"), QStringLiteral("Paylaş…")},
         {QStringLiteral("Version history…"), QStringLiteral("Sürüm geçmişi…")},
+        {QStringLiteral("Online only"), QStringLiteral("Yalnızca çevrimiçi")},
+        {QStringLiteral("Some files are online only"), QStringLiteral("Bazı dosyalar yalnızca çevrimiçi")},
+        {QStringLiteral("Keep on this device"), QStringLiteral("Bu cihazda tut")},
+        {QStringLiteral("Free up space"), QStringLiteral("Yer aç")},
         {QStringLiteral("Sync now"), QStringLiteral("Şimdi eşitle")},
     };
     const QString key = QString::fromUtf8(en);
@@ -131,7 +135,10 @@ public:
         sub->setMenu(menu);
         QString state;
         QString icon;
-        if (mark == QLatin1String("kept")) {
+        if (mark == QLatin1String("online")) {
+            state = dir ? tr_("Some files are online only") : tr_("Online only");
+            icon = QStringLiteral("folder-cloud");
+        } else if (mark == QLatin1String("kept")) {
             state = tr_("Kept on the server"), icon = QStringLiteral("emblem-success");
         } else if (mark == QLatin1String("going")) {
             state = tr_("Not on the server yet"), icon = QStringLiteral("vcs-update-required");
@@ -145,7 +152,7 @@ public:
         QAction *said = menu->addAction(QIcon::fromTheme(icon), state);
         said->setEnabled(false);
         menu->addSeparator();
-        const bool there = top || mark == QLatin1String("kept") || mark == QLatin1String("conflict");
+        const bool there = top || mark == QLatin1String("online") || mark == QLatin1String("kept") || mark == QLatin1String("conflict");
         auto add = [&](const QString &text, const QString &iconName, const QString &op, const QString &see) {
             QAction *a = menu->addAction(QIcon::fromTheme(iconName), text);
             QObject::connect(a, &QAction::triggered, a, [op, path, see] { tell(op, path, see); });
@@ -157,6 +164,11 @@ public:
         }
         if (!dir) {
             add(tr_("Version history…"), QStringLiteral("view-history"), QStringLiteral("open"), QStringLiteral("versions"))->setEnabled(there);
+        }
+        if (m.value(QStringLiteral("on_demand")).toBool() && mark != QLatin1String("problem")) {
+            menu->addSeparator();
+            add(tr_("Keep on this device"), QStringLiteral("download"), QStringLiteral("keep"), QString());
+            add(tr_("Free up space"), QStringLiteral("folder-cloud"), QStringLiteral("free"), QString());
         }
         add(tr_("Sync now"), QStringLiteral("view-refresh"), QStringLiteral("sync"), QString());
         return {sub};

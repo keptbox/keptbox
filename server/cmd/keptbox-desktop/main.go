@@ -76,8 +76,12 @@ func main() {
 		}
 	}
 	ctx, stop := context.WithCancel(context.Background())
-	defer stop()
-	go c.Run(ctx)
+	c.ActionError = func(err error) {
+		fyne.Do(func() { a.SendNotification(fyne.NewNotification(T("KeptBox needs you"), said(err))) })
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); c.Run(ctx) }()
+	defer func() { stop(); <-done }()
 	if marks != nil {
 		go c.Serve(ctx, marks)
 	}
@@ -157,7 +161,7 @@ func (u *ui) notify(st desktop.Status) {
 func pairsKey(s desktop.Settings) string {
 	var k []string
 	for _, p := range s.Folders {
-		k = append(k, p.RemoteID+"\x00"+p.Local)
+		k = append(k, p.RemoteID+"\x00"+p.Local, fmt.Sprint(p.OnDemand))
 	}
 	return strings.Join(k, "\x01")
 }
@@ -190,9 +194,9 @@ func (u *ui) trayMenu() {
 	}
 	items[0].Disabled = true
 	u.desk.SetSystemTrayMenu(fyne.NewMenu("KeptBox", items...)) // Quit is added by Fyne
-	if st.State != u.trayState {
-		u.trayState = st.State
-		u.desk.SetSystemTrayIcon(trayIcon(st.State))
+	if badge := trayBadge(st); badge != u.trayState {
+		u.trayState = badge
+		u.desk.SetSystemTrayIcon(trayIcon(badge))
 	}
 }
 
@@ -221,7 +225,22 @@ func trayIcon(state desktop.State) fyne.Resource {
 	return fyne.NewStaticResource("keptbox-"+string(state)+".svg", []byte(svg))
 }
 
+func trayBadge(st desktop.Status) desktop.State {
+	if len(st.Failures) > 0 {
+		return desktop.Trouble
+	}
+	for _, f := range st.Folders {
+		if f.ManyGone {
+			return desktop.NeedsYou
+		}
+	}
+	return st.State
+}
+
 func trayLine(st desktop.Status) string {
+	if len(st.Failures) > 0 {
+		return fmt.Sprintf(T("Files needing attention: %d"), len(st.Failures))
+	}
 	switch st.State {
 	case desktop.Idle:
 		return T("Up to date")
@@ -442,9 +461,14 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 	errLine := widget.NewLabel("")
 	errLine.Importance = widget.DangerImportance
 	errLine.Wrapping = fyne.TextWrapWord
+	demand := widget.NewCheck(T("Files on demand"), nil)
+	if runtime.GOOS != "linux" {
+		demand.Hide()
+	}
 	start = widget.NewButtonWithIcon(T("Start syncing"), theme.MediaPlayIcon(), nil)
 	start.Importance = widget.HighImportance
 	start.OnTapped = func() {
+		on := demand.Checked
 		start.Disable()
 		go func() {
 			err := func() error {
@@ -464,7 +488,7 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 					}
 					id, path = n.ID, T("My files")+" / "+n.Name
 				}
-				return u.c.Choose(local, id, path)
+				return u.c.ChooseMode(local, id, path, on)
 			}()
 			fyne.Do(func() {
 				start.Enable()
@@ -480,7 +504,7 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 		}()
 	}
 	ready()
-	signOut := widget.NewButton(T("Sign out"), func() { u.c.SignOut() })
+	signOut := widget.NewButton(T("Sign out"), func() { u.run(u.c.SignOut) })
 	signOut.Importance = widget.LowImportance
 	left := fyne.CanvasObject(signOut)
 	if another {
@@ -492,7 +516,7 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 	intro := widget.NewLabel(T("Choose the folder here and the folder on your\nserver that are kept the same. What is in\neither goes to the other."))
 	return container.NewVBox(intro,
 		widget.NewCard("", T("On this computer"), container.NewBorder(nil, nil, nil, pickLocal, localLine)),
-		widget.NewCard("", fmt.Sprintf(T("On %s"), host(s.Server)), container.NewBorder(nil, nil, nil, pickRemote, remoteLine)),
+		widget.NewCard("", fmt.Sprintf(T("On %s"), host(s.Server)), container.NewBorder(nil, nil, nil, pickRemote, remoteLine)), demand,
 		errLine,
 		container.NewHBox(left, layout.NewSpacer(), start))
 }
@@ -580,18 +604,19 @@ func (u *ui) serverFolders(picked func(id, path string)) {
 
 // The status page's parts, kept between refreshes.
 var (
-	stateDot   *canvas.Circle
-	stateTitle *widget.Label
-	stateLine  *widget.Label
-	lastLine   *widget.Label
-	problems   *widget.Label
-	pauseBtn   *widget.Button
-	allowBtn   *widget.Button
-	busy       *widget.ProgressBarInfinite
-	howFar     *widget.ProgressBar
-	howFarSaid string
-	recentBox  *fyne.Container
-	recentCard *widget.Card
+	stateDot    *canvas.Circle
+	stateTitle  *widget.Label
+	stateLine   *widget.Label
+	lastLine    *widget.Label
+	storageLine *widget.Label
+	problems    *fyne.Container
+	pauseBtn    *widget.Button
+	reviews     *fyne.Container
+	busy        *widget.ProgressBarInfinite
+	howFar      *widget.ProgressBar
+	howFarSaid  string
+	recentBox   *fyne.Container
+	recentCard  *widget.Card
 )
 
 // recentShown is how many of the last events the window lists.
@@ -605,6 +630,7 @@ func (u *ui) statusPage(st desktop.Status) {
 	files, size := u.c.Kept()
 	title, line, tone := describe(st, s, files, size)
 	stateTitle.SetText(title)
+	storageLine.SetText(storageText(st.Storage))
 	stateLine.SetText(line)
 	stateDot.FillColor = tone
 	stateDot.Refresh()
@@ -615,19 +641,30 @@ func (u *ui) statusPage(st desktop.Status) {
 		lastLine.SetText(fmt.Sprintf(T("Last looked %s · %d sent, %d brought, %d to the trash, %d conflicts"),
 			st.Last.Format("15:04"), r.Uploaded, r.Downloaded, r.TrashedHere+r.TrashedThere, r.Conflicts))
 	}
-	var lines []string
-	for _, f := range st.Folders { // which pair is in trouble, when there are several
-		if f.Err != "" && !f.ManyGone && len(s.Folders) > 1 {
-			lines = append(lines, filepath.Base(f.Pair.Local)+": "+f.Err)
+	var rows []fyne.CanvasObject
+	add := func(name, reason string, retry func()) {
+		title := widget.NewLabelWithStyle(name, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+		title.Wrapping = fyne.TextWrapWord
+		why := widget.NewLabel(reason)
+		why.Importance = widget.DangerImportance
+		why.Wrapping = fyne.TextWrapWord
+		btn := widget.NewButton(T("Try again"), retry)
+		rows = append(rows, container.NewBorder(nil, nil, nil, container.NewCenter(btn), container.NewVBox(title, why)))
+	}
+	for _, f := range st.Folders {
+		if f.Err != "" && !f.ManyGone {
+			add(f.Pair.Local, f.Err, u.c.SyncNow)
 		}
 	}
-	lines = append(lines, st.Report.Problems...)
-	if len(lines) > 0 {
-		problems.SetText(strings.Join(lines[:min(5, len(lines))], "\n"))
-		problems.Show()
-	} else {
-		problems.Hide()
+	for _, item := range st.Failures {
+		name := item.Pair.Local
+		if item.Path != "" {
+			name += string(filepath.Separator) + filepath.FromSlash(item.Path)
+		}
+		add(name, item.Reason, func() { u.run(func() error { return u.c.Retry(context.Background(), item) }) })
 	}
+	problems.Objects = rows
+	problems.Refresh()
 	if s.Paused {
 		pauseBtn.SetText(T("Resume"))
 		pauseBtn.SetIcon(theme.MediaPlayIcon())
@@ -635,10 +672,26 @@ func (u *ui) statusPage(st desktop.Status) {
 		pauseBtn.SetText(T("Pause"))
 		pauseBtn.SetIcon(theme.MediaPauseIcon())
 	}
-	if st.State == desktop.NeedsYou {
-		allowBtn.Show()
-	} else {
-		allowBtn.Hide()
+	reviews.RemoveAll()
+	for _, f := range st.Folders {
+		if f.Review == nil {
+			continue
+		}
+		label := widget.NewLabel(fmt.Sprintf(T("%s\nMissing here: %d. Missing on the server: %d."), f.Pair.Local, f.Review.Here, f.Review.There))
+		label.Wrapping = fyne.TextWrapWord
+		decide := func(restore bool) {
+			u.run(func() error { return u.c.ResolveDeletions(f.Pair.RemoteID, f.Review, restore) })
+		}
+		del := widget.NewButton(T("Delete them"), func() {
+			dialog.ShowConfirm(T("Delete them on the other side too?"), f.Pair.Local, func(ok bool) {
+				if ok {
+					decide(false)
+				}
+			}, u.w)
+		})
+		del.Importance = widget.DangerImportance
+		back := widget.NewButton(T("Put back"), func() { decide(true) })
+		reviews.Add(container.NewVBox(label, container.NewHBox(back, del)))
 	}
 	switch {
 	case st.State == desktop.Syncing && st.Total > 0: // how far, in the folder being looked at
@@ -703,17 +756,35 @@ func (u *ui) showRecent(recent []desktop.Happened) {
 	recentCard.Show()
 }
 
+func storageText(s *desktop.Storage) string {
+	if s == nil {
+		return T("Account storage is unavailable.")
+	}
+	if s.Limit == nil {
+		return fmt.Sprintf(T("%s used. This account has no quota."), howBig(s.Used))
+	}
+	return fmt.Sprintf(T("%s of %s used on this account."), howBig(s.Used), howBig(*s.Limit))
+}
+
 func describe(st desktop.Status, s desktop.Settings, files int, size int64) (string, string, color.Color) {
 	ok, warn, bad := color.NRGBA{0x2e, 0x9e, 0x5b, 0xff}, color.NRGBA{0xd9, 0x8e, 0x04, 0xff}, color.NRGBA{0xb9, 0x3a, 0x32, 0xff}
+	if len(st.Failures) > 0 && (st.State == desktop.Idle || st.State == desktop.Trouble && st.Err == "") {
+		return T("Cannot sync now"), fmt.Sprintf(T("Files needing attention: %d"), len(st.Failures)), bad
+	}
 	switch st.State {
 	case desktop.Syncing:
 		return T("Syncing"), T("Your files are on their way."), theme.Color(theme.ColorNamePrimary)
 	case desktop.Paused:
 		return T("Paused"), T("Nothing goes until you resume."), warn
 	case desktop.NeedsYou:
-		return T("Needs you"), T("Many files are gone from one side at once. If you deleted them, let the sync go on; if not, put them back first."), bad
+		return T("Needs you"), T("Sync has stopped for the folders below. Choose what to do with the missing files."), bad
 	case desktop.Trouble:
 		return T("Cannot sync now"), fmt.Sprintf(T("%s It tries again by itself."), st.Err), bad
+	}
+	for _, p := range s.Folders {
+		if p.OnDemand {
+			return T("Up to date"), fmt.Sprintf(T("%d files on this device (%s). Online files download when opened."), files, howBig(size)), ok
+		}
 	}
 	if files > 0 { // the person's question: is it backed up? (K1819)
 		return T("All kept"), fmt.Sprintf(T("%d files, %s: the same here and on your server."), files, howBig(size)), ok
@@ -748,26 +819,19 @@ func (u *ui) buildStatus() {
 	stateTitle = widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	stateLine = widget.NewLabel("")
 	stateLine.Wrapping = fyne.TextWrapWord
+	storageLine = widget.NewLabel("")
+	storageLine.Wrapping = fyne.TextWrapWord
 	lastLine = widget.NewLabel("")
 	lastLine.Importance = widget.LowImportance
 	lastLine.Wrapping = fyne.TextWrapWord
-	problems = widget.NewLabel("")
-	problems.Importance = widget.DangerImportance
-	problems.Truncation = fyne.TextTruncateEllipsis // a line each, cut short: wrapped, it is measured wrong
+	problems = container.NewVBox()
 	busy = widget.NewProgressBarInfinite()
 	howFar = widget.NewProgressBar()
 	howFar.TextFormatter = func() string { return howFarSaid }
 	pauseBtn = widget.NewButton(T("Pause"), func() { u.c.Pause(!u.c.Settings().Paused) })
 	syncBtn := widget.NewButtonWithIcon(T("Sync now"), theme.ViewRefreshIcon(), func() { u.c.SyncNow() })
 	syncBtn.Importance = widget.HighImportance
-	allowBtn = widget.NewButtonWithIcon(T("Yes, I deleted them"), theme.ConfirmIcon(), func() {
-		dialog.ShowConfirm(T("Delete them on the other side too?"), T("They go to the trash there, and can be brought back from it."), func(ok bool) {
-			if ok {
-				u.c.AllowDeletions()
-			}
-		}, u.w)
-	})
-	allowBtn.Importance = widget.DangerImportance
+	reviews = container.NewVBox()
 	// Each pair on a line: its folder here and its folder there, each opened with a tap, and let go
 	// (K1806). Long paths are cut short, not wrapped: the list scrolls when there are many.
 	pairs := container.NewVBox()
@@ -782,11 +846,11 @@ func (u *ui) buildStatus() {
 	recentCard = widget.NewCard("", T("Recently"), recentBox)
 	recentCard.Hide()
 	u.recentFor = ""
-	head := widget.NewCard("", "", container.NewVBox(container.NewHBox(container.NewCenter(dot), stateTitle), stateLine, busy, howFar, allowBtn))
+	head := widget.NewCard("", "", container.NewVBox(container.NewHBox(container.NewCenter(dot), stateTitle), stateLine, busy, howFar, reviews))
 	signOut := widget.NewButton(T("Sign out"), func() {
 		dialog.ShowConfirm(T("Sign out?"), T("Nothing is deleted, here or on the server. The sync stops until you sign in again."), func(ok bool) {
 			if ok {
-				u.c.SignOut()
+				u.run(u.c.SignOut)
 			}
 		}, u.w)
 	})
@@ -828,7 +892,7 @@ func (u *ui) buildStatus() {
 	// Three tabs: how it goes and what it did; the folders; the account and the program.
 	tabs := container.NewAppTabs(
 		container.NewTabItemWithIcon(T("Overview"), theme.HomeIcon(), container.NewVScroll(container.NewVBox(head,
-			container.NewHBox(pauseBtn, layout.NewSpacer(), syncBtn), lastLine, problems, recentCard))),
+			container.NewHBox(pauseBtn, layout.NewSpacer(), syncBtn), storageLine, lastLine, problems, recentCard))),
 		container.NewTabItemWithIcon(T("Folders"), theme.FolderIcon(), container.NewBorder(nil,
 			container.NewHBox(layout.NewSpacer(), add), nil, nil, container.NewVScroll(folders))),
 		container.NewTabItemWithIcon(T("Settings"), theme.SettingsIcon(), container.NewVBox(
@@ -894,18 +958,45 @@ func (u *ui) pairRow(s desktop.Settings, p desktop.Pair) fyne.CanvasObject {
 		dialog.ShowConfirm(T("Stop syncing this folder?"), fmt.Sprintf(T("%s and %s stay as they are; nothing is deleted. They are no longer kept the same."),
 			filepath.Base(p.Local), p.RemotePath), func(ok bool) {
 			if ok {
-				u.c.Forget(p.RemoteID)
-				if fm, err := desktop.DefaultFileManager(); err == nil {
-					fm.Unmark(p.Local) // its cloud icon; its place goes when the page is made again
-				}
+				u.run(func() error {
+					if err := u.c.Forget(p.RemoteID); err != nil {
+						return err
+					}
+					if fm, err := desktop.DefaultFileManager(); err == nil {
+						return fm.Unmark(p.Local)
+					}
+					return nil
+				})
 			}
 		}, u.w)
 	})
 	for _, b := range []*widget.Button{here, there, forget} {
 		b.Importance = widget.LowImportance
 	}
-	return container.NewBorder(nil, nil, widget.NewIcon(theme.FolderIcon()), container.NewHBox(here, there, forget),
-		container.NewVBox(name, where))
+	row := container.NewBorder(nil, nil, widget.NewIcon(theme.FolderIcon()), container.NewHBox(here, there, forget), container.NewVBox(name, where))
+	if runtime.GOOS != "linux" {
+		return row
+	}
+	demand := widget.NewCheck(T("Files on demand"), nil)
+	demand.SetChecked(p.OnDemand)
+	demand.OnChanged = func(on bool) {
+		demand.Disable()
+		go func() {
+			err := u.c.SetOnDemand(p.RemoteID, on)
+			fyne.Do(func() {
+				if err != nil {
+					u.built = false
+					u.refresh()
+					dialog.ShowError(err, u.w)
+				}
+			})
+		}()
+	}
+	options := container.NewHBox(demand)
+	if p.OnDemand {
+		options.Add(widget.NewButton(T("Manage files…"), func() { u.manageFiles(p.Local) }))
+	}
+	return container.NewVBox(row, options)
 }
 
 func (u *ui) openFolder(local string) {
@@ -915,4 +1006,51 @@ func (u *ui) openFolder(local string) {
 func storageURL(p string) *url.URL {
 	l, _ := url.Parse(storage.NewFileURI(p).String())
 	return l
+}
+
+// Mounts and transfers can take time. Keep the window responsive.
+func (u *ui) run(action func() error) {
+	go func() {
+		if err := action(); err != nil {
+			fyne.Do(func() { dialog.ShowError(err, u.w) })
+		}
+	}()
+}
+
+func (u *ui) manageFiles(root string) {
+	items := u.c.Items(root)
+	if len(items) == 0 {
+		dialog.ShowInformation(T("Files on demand"), T("This folder is not ready. Check the overview."), u.w)
+		return
+	}
+	var d dialog.Dialog
+	selected := ""
+	choose := func(keep bool) {
+		p := filepath.Join(root, selected)
+		d.Hide()
+		u.run(func() error { return u.c.SetKept(context.Background(), p, keep) })
+	}
+	keep := widget.NewButton(T("Keep on this device"), func() { choose(true) })
+	free := widget.NewButton(T("Free up space"), func() { choose(false) })
+	keep.Disable()
+	free.Disable()
+	list := widget.NewList(func() int { return len(items) }, func() fyne.CanvasObject {
+		label := widget.NewLabel("")
+		label.Truncation = fyne.TextTruncateEllipsis
+		return label
+	}, func(i widget.ListItemID, o fyne.CanvasObject) {
+		text := items[i]
+		if text == "" {
+			text = T("Whole folder")
+		}
+		if u.c.Mark(filepath.Join(root, items[i])) == desktop.MarkOnline {
+			text = T("Online only") + " · " + text
+		}
+		o.(*widget.Label).SetText(text)
+	})
+	list.OnSelected = func(i widget.ListItemID) { selected = items[i]; keep.Enable(); free.Enable() }
+	content := container.NewBorder(nil, container.NewGridWithColumns(2, keep, free), nil, nil, list)
+	d = dialog.NewCustom(filepath.Base(root), T("Cancel"), content, u.w)
+	d.Resize(fyne.NewSize(420, 460))
+	d.Show()
 }

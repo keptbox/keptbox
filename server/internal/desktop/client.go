@@ -34,6 +34,7 @@ var keyring Keyring = systemKeyring{}
 
 // Pair is a folder on this computer and the folder on the server kept the same as it.
 type Pair struct {
+	OnDemand   bool   `json:"on_demand,omitempty"`
 	Local      string `json:"local"`       // the folder on this computer
 	RemoteID   string `json:"remote_id"`   // the folder on the server
 	RemotePath string `json:"remote_path"` // its name, to show
@@ -63,6 +64,7 @@ type FolderStatus struct {
 	Pair     Pair
 	Report   Report
 	Err      string
+	Review   *DeletionReview
 	ManyGone bool // stopped to ask: many gone at once
 }
 
@@ -81,11 +83,13 @@ const (
 
 // Status is the client's state and the last pass: of all the pairs together, and of each.
 type Status struct {
-	State   State
-	Last    time.Time // the last pass that ended
-	Report  Report
-	Err     string
-	Folders []FolderStatus
+	Failures []Failure
+	Storage  *Storage
+	State    State
+	Last     time.Time // the last pass that ended
+	Report   Report
+	Err      string
+	Folders  []FolderStatus
 	// While syncing: the folder being looked at, and how far (paths looked at, of all there are).
 	Doing       string
 	Done, Total int
@@ -105,6 +109,10 @@ const RecentKept = 30
 
 // Client runs the sync of the one folder chosen, in the background, and says how it goes.
 type Client struct {
+	work        sync.Mutex // Do not change a mount during a pass or a menu action.
+	mountView   func(*Engine) error
+	recoverView func(string) error
+
 	path    string // the settings file
 	mu      sync.Mutex
 	s       Settings
@@ -115,14 +123,15 @@ type Client struct {
 	heard   chan struct{} // the server said something changed there
 	listen  []func(Status)
 	// The marks (K1815): what changed here since the last pass, by path, and who hears that marks changed.
-	touched    map[string]time.Time
-	marksHeard []func(root string)
-	hearers    map[int]hearer // the socket's connections, each for as long as it lasts
-	hearerN    int
-	stored     string        // the session as the keyring has it
-	Interval   time.Duration // between passes when nothing is heard; 30 s at first
-	Show       func()        // brings the window up: a second KeptBox started asks for it, on the socket
-	OpenURL    func(string)  // opens the web app in the browser: the file manager's menu asks for it
+	touched     map[string]time.Time
+	marksHeard  []func(root string)
+	hearers     map[int]hearer // the socket's connections, each for as long as it lasts
+	hearerN     int
+	stored      string        // the session as the keyring has it
+	Interval    time.Duration // between passes when nothing is heard; 30 s at first
+	Show        func()        // brings the window up: a second KeptBox started asks for it, on the socket
+	OpenURL     func(string)  // opens the web app in the browser: the file manager's menu asks for it
+	ActionError func(error)   // A menu action failed after Dolphin closed the menu.
 }
 
 // SettingsPath is where the program keeps its settings: the system's place for them.
@@ -137,6 +146,8 @@ func SettingsPath() (string, error) {
 // Open reads the settings at path (none yet is a first start).
 func Open(path string) (*Client, error) {
 	c := &Client{path: path, kick: make(chan struct{}, 1), heard: make(chan struct{}, 1), Interval: 30 * time.Second, engines: map[string]*Engine{}, touched: map[string]time.Time{}, hearers: map[int]hearer{}}
+	c.mountView = c.mountFolder
+	c.recoverView = recoverMount
 	b, err := os.ReadFile(path)
 	switch {
 	case err == nil:
@@ -175,6 +186,8 @@ func (c *Client) stateNow() State {
 		return Choosing
 	case c.s.Paused:
 		return Paused
+	case len(c.status.Failures) > 0:
+		return Trouble
 	}
 	return Idle
 }
@@ -266,11 +279,17 @@ func (c *Client) SignIn(ctx context.Context, server, login, password, code strin
 	if err != nil {
 		return err
 	}
+	c.work.Lock()
+	defer c.work.Unlock()
+	if err := c.stopFolders(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	if c.stored != "" { // a session kept before, under its name
 		keyring.Delete(c.account())
 		c.stored = ""
 	}
+	c.status.Storage = nil
 	c.remote, c.s.Server, c.s.Token, c.s.Username = r, server, r.Token(), login
 	err = c.save()
 	c.mu.Unlock()
@@ -280,6 +299,11 @@ func (c *Client) SignIn(ctx context.Context, server, login, password, code strin
 
 // SignOut forgets the session and the folders; nothing is deleted on either side.
 func (c *Client) SignOut() error {
+	c.work.Lock()
+	defer c.work.Unlock()
+	if err := c.stopFolders(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	c.remote, c.engines = nil, map[string]*Engine{}
 	c.s.Token = ""
@@ -304,6 +328,11 @@ var (
 // Choose adds a pair: the folder here and the folder on the server kept the same, and starts. Neither may
 // be in or hold one already kept: two pairs would then sync the same files twice.
 func (c *Client) Choose(local, remoteID, remotePath string) error {
+	return c.ChooseMode(local, remoteID, remotePath, false)
+}
+
+// ChooseMode sets the choice before the first pass can download anything.
+func (c *Client) ChooseMode(local, remoteID, remotePath string, on bool) error {
 	if fi, err := os.Stat(local); err != nil || !fi.IsDir() {
 		return ErrNoFolder
 	}
@@ -311,6 +340,11 @@ func (c *Client) Choose(local, remoteID, remotePath string) error {
 	if err != nil {
 		return err
 	}
+	if on && within(c.path, local) {
+		return errSettings
+	}
+	c.work.Lock()
+	defer c.work.Unlock()
 	c.mu.Lock()
 	r, have := c.remote, append([]Pair{}, c.s.Folders...)
 	c.mu.Unlock()
@@ -357,7 +391,7 @@ func (c *Client) Choose(local, remoteID, remotePath string) error {
 		}
 	}
 	c.mu.Lock()
-	c.s.Folders = append(c.s.Folders, Pair{Local: local, RemoteID: remoteID, RemotePath: remotePath})
+	c.s.Folders = append(c.s.Folders, Pair{Local: local, RemoteID: remoteID, RemotePath: remotePath, OnDemand: on})
 	c.s.Paused = false
 	delete(c.engines, remoteID) // a state of this folder kept from before is read again
 	err = c.save()
@@ -373,6 +407,11 @@ func (c *Client) Choose(local, remoteID, remotePath string) error {
 // Forget stops keeping a pair the same: nothing is deleted, here or on the server, and its state goes
 // (added again later, it starts as the first time: both sides put together, nothing deleted).
 func (c *Client) Forget(remoteID string) error {
+	c.work.Lock()
+	defer c.work.Unlock()
+	if err := c.stopFolder(remoteID); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	kept := c.s.Folders[:0:0]
 	for _, p := range c.s.Folders {
@@ -386,6 +425,7 @@ func (c *Client) Forget(remoteID string) error {
 	err := c.save()
 	c.mu.Unlock()
 	c.set(func(s *Status) {
+		s.forgetFailures(remoteID)
 		s.State = c.stateNow()
 		var fs []FolderStatus
 		for _, f := range s.Folders {
@@ -458,18 +498,6 @@ func (c *Client) SyncNow() {
 	}
 }
 
-// AllowDeletions says that the many gone at once are meant to go: the next pass goes on with them.
-func (c *Client) AllowDeletions() {
-	c.mu.Lock()
-	for _, f := range c.status.Folders {
-		if e := c.engines[f.Pair.RemoteID]; e != nil && f.ManyGone {
-			e.AllowManyGone = true // only where it stopped to ask
-		}
-	}
-	c.mu.Unlock()
-	c.SyncNow()
-}
-
 func (c *Client) statePath(remoteID string) string {
 	return filepath.Join(filepath.Dir(c.path), "state-"+sanitize(remoteID)+".json")
 }
@@ -485,35 +513,34 @@ func sanitize(s string) string {
 
 // pass runs one sync of each pair, if they may run now.
 func (c *Client) pass(ctx context.Context) {
+	c.work.Lock()
+	defer c.work.Unlock()
 	c.mu.Lock()
-	if c.remote == nil || len(c.s.Folders) == 0 || c.s.Paused {
+	if c.remote == nil || len(c.s.Folders) == 0 {
 		c.mu.Unlock()
 		return
 	}
-	pairs, remote := append([]Pair{}, c.s.Folders...), c.remote
+	pairs, remote, paused := append([]Pair{}, c.s.Folders...), c.remote, c.s.Paused
 	c.mu.Unlock()
-	c.set(func(s *Status) { s.State = Syncing })
+	if !paused {
+		c.set(func(s *Status) { s.State = Syncing })
+	}
 	var all Report
 	var fs []FolderStatus
 	var firstErr error
 	signedOut := false
 	for _, p := range pairs {
-		c.mu.Lock()
-		e := c.engines[p.RemoteID]
-		if e == nil {
-			var err error
-			e, err = NewEngine(Folder{Local: p.Local, RemoteID: p.RemoteID, State: c.statePath(p.RemoteID), Device: c.s.Device}, remote)
-			if err != nil {
-				c.mu.Unlock()
-				fs = append(fs, FolderStatus{Pair: p, Err: err.Error()})
-				if firstErr == nil {
-					firstErr = err
-				}
-				continue
+		e, err := c.startFolder(p, remote)
+		if err != nil {
+			fs = append(fs, FolderStatus{Pair: p, Err: err.Error()})
+			if firstErr == nil {
+				firstErr = err
 			}
-			c.engines[p.RemoteID] = e
+			continue
 		}
-		c.mu.Unlock()
+		if paused {
+			continue
+		}
 		began := time.Now()
 		var said time.Time
 		e.Progress = func(done, total int) {
@@ -524,7 +551,7 @@ func (c *Client) pass(ctx context.Context) {
 			c.set(func(s *Status) { s.Doing, s.Done, s.Total = p.Local, done, total })
 		}
 		rep, err := e.Sync(ctx)
-		f := FolderStatus{Pair: p, Report: rep, ManyGone: errors.Is(err, ErrManyGone)}
+		f := FolderStatus{Pair: p, Report: rep, Review: e.review, ManyGone: e.review != nil}
 		if err != nil {
 			f.Err = err.Error()
 			if firstErr == nil || errors.Is(firstErr, ErrManyGone) && !errors.Is(err, ErrManyGone) {
@@ -562,7 +589,21 @@ func (c *Client) pass(ctx context.Context) {
 			break // the session is over for every pair
 		}
 	}
+	var storage *Storage
+	if !signedOut && (!paused || c.Status().Storage == nil) {
+		storage, _ = remote.storage(ctx)
+	}
+	if paused && firstErr == nil {
+		if storage != nil {
+			c.set(func(s *Status) { s.Storage = storage })
+		}
+		return
+	}
 	c.set(func(s *Status) {
+		s.Storage = storage
+		for _, f := range fs {
+			s.updateFailures(f, c.engines[f.Pair.RemoteID])
+		}
 		s.Last, s.Report, s.Err, s.Folders = time.Now(), all, "", fs
 		s.Doing, s.Done, s.Total = "", 0, 0
 		switch {
@@ -577,6 +618,7 @@ func (c *Client) pass(ctx context.Context) {
 		}
 	})
 	if signedOut {
+		c.stopFolders()
 		c.mu.Lock()
 		c.remote, c.s.Token = nil, ""
 		c.save()
@@ -643,7 +685,13 @@ func (c *Client) hearServer(ctx context.Context) {
 // Run makes passes until ctx ends: when asked, when something changes in the folder (a moment after),
 // when the server says something changed there (a moment after), and every Interval otherwise.
 func (c *Client) Run(ctx context.Context) {
+	defer func() {
+		c.work.Lock()
+		defer c.work.Unlock()
+		c.stopFolders()
+	}()
 	go c.hearServer(ctx)
+	c.SyncNow()
 	w, _ := fsnotify.NewWatcher()
 	watched := map[string]bool{}
 	var events <-chan fsnotify.Event
@@ -659,6 +707,9 @@ func (c *Client) Run(ctx context.Context) {
 		if w != nil {
 			now := map[string]bool{}
 			for _, p := range c.Settings().Folders {
+				if p.OnDemand {
+					continue
+				} // The mount itself tells us about edits.
 				now[p.Local] = true
 				if !watched[p.Local] {
 					addTree(w, p.Local)

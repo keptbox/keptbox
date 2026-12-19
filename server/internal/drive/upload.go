@@ -202,6 +202,18 @@ func (d *Drive) CreateUpload(ctx context.Context, userID, parentID, name string,
 // CreateUploadVia is CreateUpload on behalf of a share link (linkID), whose
 // owner is userID. What the link may receive in all is asked of it here.
 func (d *Drive) CreateUploadVia(ctx context.Context, userID, parentID, name string, size int64, onConflict, linkID string) (Upload, error) {
+	return d.createUpload(ctx, userID, parentID, name, size, onConflict, linkID, "", 0)
+}
+
+// ReplaceUpload binds an upload to a specific file before accepting bytes.
+func (d *Drive) ReplaceUpload(ctx context.Context, userID, parentID, name string, size int64, target string, rev int64) (Upload, error) {
+	if rev <= 0 {
+		return Upload{}, ErrStale
+	}
+	return d.createUpload(ctx, userID, parentID, name, size, "replace", "", target, rev)
+}
+
+func (d *Drive) createUpload(ctx context.Context, userID, parentID, name string, size int64, onConflict, linkID, target string, rev int64) (Upload, error) {
 	name, err := names.Clean(name)
 	if err != nil {
 		return Upload{}, err
@@ -240,6 +252,16 @@ func (d *Drive) CreateUploadVia(ctx context.Context, userID, parentID, name stri
 	// uploads starting: concurrent uploads cannot together exceed a limit.
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if rev > 0 {
+		n, err := d.sibling(ctx, d.db, parentID, name)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return Upload{}, err
+		}
+		if err != nil || n.Rev != rev || target != "" && n.ID != target {
+			return Upload{}, ErrStale
+		}
+		target = n.ID
+	}
 	now := d.now()
 	if linkID != "" {
 		var open int
@@ -266,7 +288,7 @@ func (d *Drive) CreateUploadVia(ctx context.Context, userID, parentID, name stri
 		return Upload{}, err
 	}
 	u := Upload{ID: ids.New(), UserID: userID, ParentID: parentID, Name: name, Size: size, OnConflict: onConflict,
-		ExpiresAt: now.Add(UploadTTL).UnixMilli(), LinkID: linkID}
+		ExpiresAt: now.Add(UploadTTL).UnixMilli(), LinkID: linkID, replaces: target, replacesRev: rev}
 	if who := actorOf(ctx, userID); who != userID {
 		u.StartedBy = who // the member of a shared folder who started it: theirs to go on with (review S3), and their limit
 	}
@@ -276,9 +298,9 @@ func (d *Drive) CreateUploadVia(ctx context.Context, userID, parentID, name stri
 	}
 	f.Close()
 	if _, err := d.db.ExecContext(ctx,
-		`INSERT INTO upload_sessions (id, user_id, parent_id, name, size, received, on_conflict, created_at, expires_at, link_id, started_by)
-		 VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
-		u.ID, userID, parentID, name, size, onConflict, now.UnixMilli(), u.ExpiresAt, nullable(linkID), nullable(u.StartedBy)); err != nil {
+		`INSERT INTO upload_sessions (id, user_id, parent_id, name, size, received, on_conflict, created_at, expires_at, link_id, started_by, replaces, replaces_rev)
+		 VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, userID, parentID, name, size, onConflict, now.UnixMilli(), u.ExpiresAt, nullable(linkID), nullable(u.StartedBy), nullable(target), rev); err != nil {
 		d.remove(d.uploadPath(u.ID))
 		return Upload{}, err
 	}
@@ -301,8 +323,8 @@ func (d *Drive) GetUpload(ctx context.Context, userID, id string) (Upload, error
 	var link, starter sql.NullString
 	var date sql.NullInt64
 	err := d.db.QueryRowContext(ctx,
-		`SELECT id, user_id, parent_id, name, size, on_conflict, expires_at, link_id, mtime, started_by FROM upload_sessions WHERE id = ? AND user_id = ? AND `+sessionLive,
-		id, userID, d.now().UnixMilli()).Scan(&u.ID, &u.UserID, &u.ParentID, &u.Name, &u.Size, &u.OnConflict, &u.ExpiresAt, &link, &date, &starter)
+		`SELECT id, user_id, parent_id, name, size, on_conflict, expires_at, link_id, mtime, started_by, COALESCE(replaces,''), COALESCE(replaces_rev,0) FROM upload_sessions WHERE id = ? AND user_id = ? AND `+sessionLive,
+		id, userID, d.now().UnixMilli()).Scan(&u.ID, &u.UserID, &u.ParentID, &u.Name, &u.Size, &u.OnConflict, &u.ExpiresAt, &link, &date, &starter, &u.replaces, &u.replacesRev)
 	u.LinkID, u.StartedBy = link.String, starter.String
 	u.Mtime = date.Int64
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && u.ExpiresAt <= d.now().UnixMilli()) {
@@ -373,6 +395,12 @@ func (d *Drive) WriteUpload(ctx context.Context, userID, id string, offset int64
 		return u, nil, nil
 	}
 	n, err := d.finishUpload(ctx, u)
+	if errors.Is(err, ErrStale) {
+		// This upload can never finish. Release its quota.
+		if _, drop := d.db.ExecContext(context.WithoutCancel(ctx), "DELETE FROM upload_sessions WHERE id = ?", id); drop == nil {
+			d.remove(d.uploadPath(id))
+		}
+	}
 	if err != nil {
 		return u, nil, err
 	}

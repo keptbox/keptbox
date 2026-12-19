@@ -206,7 +206,7 @@ func TestADiskNotMountedIsNotEverythingDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Mkdir(w.local, 0o755) // the empty folder a disk is mounted on
-	if _, err := w.e.Sync(w.ctx); !errors.Is(err, desktop.ErrManyGone) {
+	if _, err := w.e.Sync(w.ctx); err == nil || !strings.Contains(err.Error(), "disk") {
 		t.Fatalf("an empty folder in its place: %v", err)
 	}
 	if left, _ := os.ReadDir(w.local); len(left) != 0 {
@@ -228,9 +228,9 @@ func TestADiskNotMountedIsNotEverythingDeleted(t *testing.T) {
 	w.sync()
 	w.same()
 	// Emptied by the person, who says so.
-	os.RemoveAll(w.local)
-	os.Mkdir(w.local, 0o755)
-	w.e.AllowManyGone = true
+	os.Remove(filepath.Join(w.local, "a.txt"))
+	os.RemoveAll(filepath.Join(w.local, "c"))
+	w.approve()
 	if rep := w.sync(); rep.TrashedThere == 0 {
 		t.Fatalf("asked and told, it still waits: %+v", rep)
 	}
@@ -387,6 +387,19 @@ func TestANameThatDiffersOnlyInCase(t *testing.T) {
 	if err := os.Link(from, to); err != nil { // one file seen under both names, as there
 		t.Skip(err)
 	}
+	between := to + ".keptbox-renaming"
+	if err := os.WriteFile(between, []byte("unsent"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := desktop.RenameHere(from, to); !errors.Is(err, fs.ErrExist) {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(between); err != nil || string(b) != "unsent" {
+		t.Fatal("overwrote an unrelated local file")
+	}
+	if err := os.Remove(between); err != nil {
+		t.Fatal(err)
+	}
 	if err := desktop.RenameHere(from, to); err != nil {
 		t.Fatal(err)
 	}
@@ -395,6 +408,9 @@ func TestANameThatDiffersOnlyInCase(t *testing.T) {
 	}
 	if _, err := os.Lstat(from); err == nil {
 		t.Fatal("still under the old name")
+	}
+	if _, err := os.Lstat(between); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("left a temporary name")
 	}
 	os.WriteFile(from, []byte("another"), 0o600)
 	if err := desktop.RenameHere(to, from); !errors.Is(err, fs.ErrExist) {
