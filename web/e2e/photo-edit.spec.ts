@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { signedIn } from './helpers.ts';
 import { resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
@@ -172,12 +172,13 @@ test('the version history shows each version, small and after a click large', as
 
 test('on a disk of its own, which keeps no versions, the photo as it was goes to the trash', async () => {
 	mkdirSync('../.e2e-roots/edits', { recursive: true });
+	writeFileSync('../.e2e-roots/edits/note.txt', 'here\n'); // an empty folder on the system's own disk is taken for one that is not mounted
 	const me = await (await page.request.get('/api/v1/me')).json();
 	const added = await page.request.post('/api/v1/admin/disks', { data: { name: 'Edits', path: resolve('../.e2e-roots/edits'), layout: 'shared', people: [{ user_id: me.user.id, write: true }], password: account.password } });
 	expect(added.ok(), await added.text()).toBeTruthy();
 	const disk = await added.json();
 	const mine = async () => (await (await page.request.get('/api/v1/me/disks')).json()).items.find((d: { name: string }) => d.name === 'Edits');
-	await expect.poll(mine, { timeout: 25_000 }).toBeTruthy(); // there once all of the account's files are looked through
+	await expect.poll(mine).toBeTruthy();
 	const id = await put('disk.jpg', await picture(), (await mine()).node_id);
 	const n = await (await page.request.get(`/api/v1/nodes/${id}`)).json();
 	await page.goto(`/folder/${n.parent_id}`);
