@@ -38,7 +38,7 @@
 	<section class="rounded-xl border border-line p-4" aria-label={t('Text in photos')}>
 		<h2 class="mb-1 font-semibold">{t('Text in photos')}</h2>
 		<p class="text-sm text-muted">{t('Reads what is written in photos, such as receipts, signs and screenshots, so that search finds them. Everything is read on this server.')}</p>
-		<p class="mt-2 text-sm text-muted">{t('For languages written with Latin letters. It downloads 13 MB once, uses about 0.7 GB of memory while it reads, and takes hours for a big library.')}</p>
+		<p class="mt-2 text-sm text-muted">{t('For languages written with Latin letters. It downloads 13 MB once, uses about 1.5 GB of memory while it reads, and takes hours for a big library.')}</p>
 		{#if d?.file}
 			<div class="mt-3" role="status">
 				<p class="text-sm">{t('Downloading the model: {done} of {total}', { done: formatSize(d.done), total: formatSize(d.total) })}</p>

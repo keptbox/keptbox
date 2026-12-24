@@ -12,6 +12,7 @@ final class PlatformChannel {
   private let saved = SavedPlaces()
   private let lock = PhoneLock()
   private let cover = Cover()
+  private let reading = SharedReading()
   // What came from outside, until the app asks for it: it may have started the app.
   private static weak var now: PlatformChannel?
   private static var link: String?
@@ -25,11 +26,23 @@ final class PlatformChannel {
       self.answer(call, result)
     }
     Self.now = self
+    NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+      if SharedIn.common?.waits == true { Self.sharedCame() }
+    }
   }
 
-  /// Back from the server's sign-in page in the browser.
+  /// Something was shared from another app (Share/). The app may not have been opened by it: seen at every return as well.
+  private static func sharedCame() { now?.channel.invokeMethod("shared", arguments: nil) }
+
+  /// Where what was shared lies until it is on the server; the app empties it at its start (removeLeftovers).
+  private static var sharedPlace: URL? {
+    FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("shared-in", isDirectory: true)
+  }
+
+  /// Back from the server's sign-in page in the browser, or from sharing in another app.
   static func came(_ url: URL) {
     guard url.scheme == "keptbox" else { return }
+    guard url.host != "shared" else { return sharedCame() }
     link = url.absoluteString
     now?.channel.invokeMethod("signInLink", arguments: nil)
   }
@@ -169,6 +182,25 @@ final class PlatformChannel {
       result(try? saved.place(of: URL(fileURLWithPath: text("path"))))
     #endif
 
+    // Shared from other apps (share_in.dart).
+    case "takeShared":
+      later("shared") {
+        guard let place = Self.sharedPlace, let got = SharedIn.common?.take(into: place) else { return nil }
+        return ["text": false, "refused": got.refused, "files": got.files.map { f in
+          ["uri": f.url.absoluteString, "name": f.url.lastPathComponent, "size": f.size, "mtime": f.changed.map { Int64($0.timeIntervalSince1970 * 1000) } as Any]
+        }]
+      }
+    case "sharedOpen":
+      later("unreadable") { [reading] in try reading.open(text("uri"), in: Self.sharedPlace) }
+    case "sharedRead":
+      let key = a["key"] as? Int ?? 0, offset = (a["offset"] as? NSNumber)?.uint64Value ?? 0, count = a["count"] as? Int ?? 0
+      later("unreadable") { [reading] in FlutterStandardTypedData(bytes: try reading.read(key, at: offset, count)) }
+    case "sharedClose":
+      reading.close(a["key"] as? Int ?? 0)
+      result(nil)
+    case "sharedDone":
+      later("unreadable") { [reading] in reading.remove(text("uri"), in: Self.sharedPlace); return nil }
+
     // Other apps.
     case "openFile":
       result(Outside.show(URL(fileURLWithPath: text("path"))))
@@ -275,5 +307,48 @@ final class Cover {
     over.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     window.addSubview(over)
     view = over
+  }
+}
+
+/// The shared files being uploaded, read a part at a time.
+final class SharedReading {
+  private var open: [Int: FileHandle] = [:]
+  private var next = 1
+  private let lock = NSLock()
+
+  /// Only what lies in [place]: the address comes back from the app, and names one file.
+  private func file(_ uri: String, in place: URL?) throws -> URL {
+    guard let place, let url = URL(string: uri), url.isFileURL,
+          url.standardizedFileURL.path.hasPrefix(place.standardizedFileURL.path + "/") else { throw CocoaError(.fileReadNoPermission) }
+    return url
+  }
+
+  func open(_ uri: String, in place: URL?) throws -> [String: Any] {
+    let handle = try FileHandle(forReadingFrom: file(uri, in: place))
+    let size = try handle.seekToEnd()
+    lock.lock()
+    defer { lock.unlock() }
+    let key = next
+    next += 1
+    open[key] = handle
+    return ["key": key, "size": Int64(size)]
+  }
+
+  func read(_ key: Int, at offset: UInt64, _ count: Int) throws -> Data {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let handle = open[key] else { throw CocoaError(.fileReadNoSuchFile) }
+    try handle.seek(toOffset: offset)
+    return try handle.read(upToCount: count) ?? Data()
+  }
+
+  func close(_ key: Int) {
+    lock.lock()
+    defer { lock.unlock() }
+    try? open.removeValue(forKey: key)?.close()
+  }
+
+  func remove(_ uri: String, in place: URL?) {
+    if let url = try? file(uri, in: place) { try? FileManager.default.removeItem(at: url) }
   }
 }

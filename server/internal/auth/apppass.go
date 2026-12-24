@@ -91,6 +91,9 @@ func (s *Service) AppPasswords(ctx context.Context, userID string) ([]AppPasswor
 		if err := rows.Scan(&a.ID, &a.Name, &a.CreatedAt, &a.LastUsedAt); err != nil {
 			return nil, err
 		}
+		if a.LastUsedAt != nil {
+			*a.LastUsedAt = s.lastUsed(used{app: a.ID}, *a.LastUsedAt)
+		}
 		out = append(out, a)
 	}
 	return out, rows.Err()
@@ -135,8 +138,6 @@ func (s *Service) AuthenticateApp(ctx context.Context, login, secret string) (Us
 		return User{}, ErrBadCredentials
 	}
 	now := s.now()
-	if !lastUsed.Valid || now.Sub(time.UnixMilli(lastUsed.Int64)) > touchInterval {
-		s.note(passID, `UPDATE app_passwords SET last_used_at = ? WHERE id = ?`, now.UnixMilli(), passID)
-	}
+	s.note(used{app: passID}, now, !lastUsed.Valid || now.Sub(time.UnixMilli(lastUsed.Int64)) > touchInterval)
 	return u, nil
 }

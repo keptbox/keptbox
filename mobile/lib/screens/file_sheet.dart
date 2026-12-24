@@ -18,6 +18,7 @@ import 'files.dart' show justMade, markedLong, openFolder;
 import '../locked.dart' show canLock;
 import 'locked.dart' show lockNodes;
 import 'photo_info.dart';
+import 'rewind.dart';
 import 'shell.dart';
 import 'gallery.dart' show MediaFrame, ZoomBox;
 import 'viewer.dart' show VideoPage, openElsewhere, videoOptions, videoView;
@@ -85,8 +86,8 @@ Future<void> keepOffline(BuildContext context, Api api, Node n, {bool ask = fals
 /// [onBar]: what is on the bar this sheet is opened from (share, favorite, offline, open, move, copy, album, trash,
 /// details): it is not here again (the owner, 2026-12-23).
 /// [rights]: in a folder shared with one, only what one may do is offered, nothing that would be refused (K713).
-/// A photo or a video of one's own, which can go into an album (K1714).
-bool albumable(App? app, Node n, bool inShared) => app != null && !inShared && n.album == null && (n.isImage || kindOf(n) == Kind.video);
+/// A photo or a video of one's own, which can go into an album (K1714), or a song into one of songs (ADR 0094).
+bool albumable(App? app, Node n, bool inShared) => app != null && !inShared && n.album == null && !n.locked && (n.isImage || const {Kind.video, Kind.audio}.contains(kindOf(n)));
 
 Future<void> showFileSheet(BuildContext context, Api api, Node n, {App? app, bool inShared = false, Rights rights = Rights.all, Future<void> Function()? changed, required Future<void> Function() trash, String? here, Future<void> Function(Node)? reveal, String? note, List<Widget> extra = const [], Set<String> onBar = const {}, Future<void> Function()? lock, void Function(Node now)? replaced, bool inPhotos = true}) => showPanel(
       context,
@@ -178,6 +179,12 @@ Future<void> showFileSheet(BuildContext context, Api api, Node n, {App? app, boo
             ],
             // Its photos and videos on Photos, or not, from the folder itself (K1704): WhatsApp's stickers, say.
             if (app != null && !inShared && n.isDir) _ShowInPhotos(api: api, folder: n),
+            // The folder as it was on a day, and back to it (the owner, 2026-12-24).
+            if (app != null && !inShared && n.isDir)
+              SheetItem(key: const ValueKey('sheet-rewind'), dense: true, icon: LucideIcons.history, label: t('Go back to a date…'), onTap: () => act(() async {
+                    await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => RewindScreen(app: app, at: (n.id, n.name))));
+                    await after();
+                  })),
             if (app != null && !inShared && canVault([n])) SheetItem(dense: true, icon: LucideIcons.lock, label: t('Move to vault'), onTap: () => act(() => vaultNodes(context, app, [n], after))),
             // A photo or a video, out of sight behind the phone's lock (ADR 0064).
             if (app != null && !inShared && canLock([n])) SheetItem(key: const ValueKey('sheet-lock'), dense: true, icon: LucideIcons.folderLock, label: t('Move to locked folder'), onTap: () => act(lock ?? () => lockNodes(context, app, [n], after))),
@@ -287,7 +294,8 @@ class _ShowInPhotosState extends State<_ShowInPhotos> {
       // Where it lies matters only when Photos is kept to some folders.
       if ((exclusions.kept ?? const {}).isNotEmpty) {
         final p = await widget.api.path(widget.folder.id);
-        above = [for (final n in p) if (n.id != widget.folder.id) n.id];
+        // My files kept to is the files directly in it alone.
+        above = [for (final n in p) if (n.id != widget.folder.id && n.parentId != null) n.id];
       }
       if (mounted) setState(() {});
     } on Object {

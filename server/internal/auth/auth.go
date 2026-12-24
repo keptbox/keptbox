@@ -9,10 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/mail"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/keptbox/keptbox/server/internal/ids"
@@ -38,8 +40,8 @@ var (
 
 const (
 	SessionTTL      = 30 * 24 * time.Hour
-	touchInterval   = 5 * time.Minute
-	sessionTokenLen = 43 // base64url of 32 bytes
+	touchInterval   = 24 * time.Hour // how often it is written when something was last used
+	sessionTokenLen = 43             // base64url of 32 bytes
 )
 
 type User struct {
@@ -56,7 +58,10 @@ type User struct {
 type Service struct {
 	db     *sql.DB
 	now    func() time.Time
-	noting sync.Map // what note writes just now
+	noting atomic.Bool // note is writing just now
+
+	seenMu sync.Mutex
+	seen   seen // not written yet
 }
 
 func New(db *sql.DB) *Service { return &Service{db: db, now: time.Now} }
@@ -376,10 +381,7 @@ func (s *Service) AuthenticateSession(ctx context.Context, token string) (User, 
 	if err != nil {
 		return User{}, false, err
 	}
-	if now.Sub(time.UnixMilli(lastSeen)) > touchInterval {
-		s.note(h, `UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?`,
-			now.UnixMilli(), now.Add(SessionTTL).UnixMilli(), h)
-	}
+	s.note(used{session: h}, now, now.Sub(time.UnixMilli(lastSeen)) > touchInterval)
 	u, err := s.User(ctx, userID)
 	if errors.Is(err, ErrNotFound) || (err == nil && u.Disabled) {
 		return User{}, false, ErrSessionNotFound
@@ -396,28 +398,85 @@ func (s *Service) SessionLives(ctx context.Context, token string) (bool, error) 
 	return n > 0, err
 }
 
+// used is a session, by the hash of its token, or an app password, by its id.
+type used struct{ session, app string }
+
+// seen is when what is used was last used, in milliseconds.
+type seen map[used]int64
+
 // noteWait is how long a request waits for note's write: enough on a server with nothing else to do.
 const noteWait = 50 * time.Millisecond
 
-// note writes when something was last used, apart from the request that used it. A page that is only read
-// must not wait for its turn among the writes: with a long one under way a list took ten seconds, for this
-// line (ADR 0053). key is what is written about, one at a time.
-func (s *Service) note(key, query string, args ...any) {
-	if _, busy := s.noting.LoadOrStore(key, true); busy {
+// note keeps in mind when something was last used. It is written down now and then only (due), and then for
+// everything: a computer that is on asks every half minute, and written every five minutes that kept the disk of the
+// database from ever sleeping (ADR 0096). The write is apart from the request. A page that is only read must not wait
+// for its turn among the writes: with a long one under way a list took ten seconds, for this line (ADR 0053).
+func (s *Service) note(what used, at time.Time, due bool) {
+	s.seenMu.Lock()
+	if s.seen == nil {
+		s.seen = seen{}
+	}
+	s.seen[what] = max(s.seen[what], at.UnixMilli())
+	s.seenMu.Unlock()
+	if !due || !s.noting.CompareAndSwap(false, true) {
 		return
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		defer s.noting.Delete(key)
+		defer s.noting.Store(false)
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		s.db.ExecContext(ctx, query, args...) // not written: the next request does it
+		s.SaveSeen(ctx) // not written: the next request does it
 	}()
 	select {
 	case <-done:
 	case <-time.After(noteWait):
 	}
+}
+
+// SaveSeen writes down when each session and app password was last used: once a day, and when the server stops.
+func (s *Service) SaveSeen(ctx context.Context) error {
+	s.seenMu.Lock()
+	all := maps.Clone(s.seen)
+	s.seenMu.Unlock()
+	if len(all) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for what, at := range all {
+		if what.app != "" {
+			_, err = tx.ExecContext(ctx, `UPDATE app_passwords SET last_used_at = ? WHERE id = ?`, at, what.app)
+		} else {
+			_, err = tx.ExecContext(ctx, `UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?`,
+				at, at+SessionTTL.Milliseconds(), what.session)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.seenMu.Lock()
+	defer s.seenMu.Unlock()
+	for what, at := range all {
+		if s.seen[what] == at { // not used again meanwhile
+			delete(s.seen, what)
+		}
+	}
+	return nil
+}
+
+// lastUsed is when something was last used, given what is written down.
+func (s *Service) lastUsed(what used, written int64) int64 {
+	s.seenMu.Lock()
+	defer s.seenMu.Unlock()
+	return max(s.seen[what], written)
 }
 
 // MarkApp makes a session the app's: after the account password was typed in the app, for a session

@@ -1,0 +1,188 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/layout"
+
+	"github.com/keptbox/keptbox/server/internal/desktop"
+)
+
+// ownLeft says whether one of the person's own folders is not kept yet, and can be.
+func (u *ui) ownLeft() bool {
+	for _, f := range u.own() {
+		if !f.Kept && f.By == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// ownName is what the person calls the folder.
+func ownName(kind string) (name, icon string) {
+	switch kind {
+	case "Desktop":
+		return T("Desktop"), "monitor"
+	case "Documents":
+		return T("Documents"), "file-text"
+	}
+	return T("Pictures"), "image"
+}
+
+// ownPage keeps the Desktop, Documents and Pictures of this computer on the server, all at once. back leaves it.
+func (u *ui) ownPage(back func()) fyne.CanvasObject {
+	s := u.c.Settings()
+	name := fmt.Sprintf(T("%s backup"), s.Device)
+	at := place{name: T("My files")}
+	var all []place
+	wanted := map[string]desktop.OwnFolder{}
+	var start *btn
+	ready := func() {
+		if all == nil || len(wanted) == 0 {
+			start.Disable()
+		} else {
+			start.Enable()
+		}
+	}
+	list := column(2)
+	var order []string
+	for _, f := range u.own() {
+		label, icon := ownName(f.Kind)
+		note, can := f.Local, true
+		switch {
+		case f.Kept:
+			note, can = T("Kept already"), false
+		case f.By != "":
+			note, can = fmt.Sprintf(T("%s keeps this one"), f.By), false
+		}
+		order = append(order, f.Kind)
+		var sign *tick
+		pick := func() {
+			if !can {
+				return
+			}
+			if _, is := wanted[f.Kind]; is {
+				delete(wanted, f.Kind)
+				sign.State = off
+			} else {
+				wanted[f.Kind] = f
+				sign.State = on
+			}
+			sign.Refresh()
+			ready()
+		}
+		sign = newTick(pick)
+		sign.State = off
+		colour := cText
+		var end fyne.CanvasObject = middle(sign)
+		if can {
+			wanted[f.Kind] = f
+			sign.State = on
+		} else {
+			colour, end = cFaint, blank()
+		}
+		list.Add(newRow(sides(14, middle(icon_(icon, cMuted, 22)), column(3, text(label, colour, 14, true), text(note, cMuted, 13, false)), end), pick, nil))
+	}
+	to := text(newFolderIn(at, name), cMuted, 13, false)
+	where := card(cPage, cLine, 14, blank()) // the server's disks, when it has more than its own
+	where.Hide()
+	wrong := newTrouble("")
+	var page fyne.CanvasObject
+	here := func() bool { return page == nil || u.w.Content() == page }
+	keep := func() {
+		var own []desktop.OwnFolder
+		for _, k := range order {
+			if f, is := wanted[k]; is {
+				own = append(own, f)
+			}
+		}
+		to := at
+		start.Disable()
+		wrong.Say("")
+		go func() {
+			ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+			defer stop()
+			failed := func(err error) {
+				inWindow(func() {
+					ready()
+					if here() {
+						wrong.Say(said(err))
+					} else { // the first one is kept, and its page is shown
+						dialog.ShowError(errors.New(said(err)), u.w)
+					}
+				})
+			}
+			doIt := func() {
+				ctx, stop := context.WithTimeout(context.Background(), 2*time.Minute)
+				defer stop()
+				if err := u.c.KeepOwn(ctx, own, to.id, to.name, name); err != nil {
+					failed(err)
+					return
+				}
+				inWindow(func() {
+					if here() {
+						u.adding, u.built = false, false
+						u.refresh()
+					}
+				})
+			}
+			there, err := u.c.OwnThere(ctx, own, to.id, name)
+			if err != nil {
+				failed(err)
+				return
+			}
+			if len(there) == 0 {
+				doIt()
+				return
+			}
+			inWindow(func() {
+				ready()
+				dialog.ShowConfirm(T("Bring them together?"), fmt.Sprintf(T("“%s” on the server has files already: %s. They will come to this computer too, and nothing is replaced."), name, strings.Join(there, ", ")), func(ok bool) {
+					if ok {
+						start.Disable()
+						go doIt()
+					}
+				}, u.w)
+			})
+		}()
+	}
+	start = button(T("Back up"), "", "main", keep)
+	ready()
+	var ask func()
+	ask = func() {
+		u.places(func(got []place, err error) {
+			if !here() {
+				return
+			}
+			if err != nil {
+				wrong.Say(said(err))
+				time.AfterFunc(3*time.Second, func() { inWindow(ask) })
+				return
+			}
+			wrong.Say("")
+			all, at = got, got[0]
+			if len(all) > 1 {
+				rows, _ := placeRows(all, func(p place) {
+					at = p
+					to.SetText(newFolderIn(p, name))
+				})
+				where.Objects[len(where.Objects)-1] = pad(12, 6, 6, 6, column(4, pad(0, 0, 10, 10, text(T("Disk on the server"), cText, 14, true)), rows))
+				where.Show()
+			}
+			ready()
+		})
+	}
+	ask()
+	page = lone(560, T("Back up this computer"), T("The folders stay where they are. What changes in them goes to your server, and what changes there comes here."),
+		card(cPage, cLine, 6, list), where,
+		card(cPage, cLine, 14, sides(14, disc("server", cAccent, cAccentSoft, 40), column(3, text(fmt.Sprintf(T("On %s"), host(s.Server)), cText, 14, true), to), blank())),
+		wrong.box, container.NewHBox(button(T("Cancel"), "", "quiet", back), layout.NewSpacer(), start))
+	return page
+}

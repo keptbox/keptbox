@@ -71,6 +71,7 @@ func newFMWorld(t *testing.T) *fmWorld {
 	os.MkdirAll(w.f.Plugins, 0o755)
 	os.WriteFile(filepath.Join(w.f.Plugins, "keptboxoverlay.so"), []byte("overlay"), 0o755)
 	os.WriteFile(filepath.Join(w.f.Plugins, "keptboxactions.so"), []byte("actions"), 0o755)
+	os.WriteFile(filepath.Join(w.f.Plugins, "keptboxshare.so"), []byte("share"), 0o755)
 	return w
 }
 
@@ -96,6 +97,7 @@ func TestDolphinIsSetUpAndTakenBack(t *testing.T) {
 	for p, want := range map[string]string{
 		filepath.Join(w.f.Home, ".local/lib64/qt6/plugins/kf6/overlayicon/keptboxoverlay.so"):     "overlay",
 		filepath.Join(w.f.Home, ".local/lib64/qt6/plugins/kf6/kfileitemaction/keptboxactions.so"): "actions",
+		filepath.Join(w.f.Home, ".local/lib64/qt6/plugins/kf6/purpose/keptboxshare.so"):           "share",
 		filepath.Join(w.a, ".directory"): "[Desktop Entry]\nIcon=folder-cloud\n",
 		filepath.Join(w.b, ".directory"): "[Dolphin]\nViewMode=1\n",
 	} {

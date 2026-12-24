@@ -54,6 +54,11 @@ object BackgroundSettings {
         for ((pkg, cls) in pages[maker()].orEmpty()) {
             if (open(activity, Intent().setComponent(ComponentName(pkg, cls)))) return
         }
+        openAppPage(activity)
+    }
+
+    /** The app's own page in Android's settings: from there it can be removed. */
+    fun openAppPage(activity: Activity) {
         open(activity, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${activity.packageName}")))
     }
 

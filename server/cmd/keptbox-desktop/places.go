@@ -174,7 +174,7 @@ func (k *walk) fill(kids []desktop.Node) {
 
 // serverFolders lets the person walk the folders of a place on the server and pick one, or make one there. without are the folders in it
 // that are left on the server.
-func (u *ui) serverFolders(from place, all []place, picked func(id, path string, without []desktop.Out)) {
+func (u *ui) serverFolders(w fyne.Window, from place, all []place, picked func(id, path string, without []desktop.Out, folders int)) {
 	r := u.c.Remote()
 	k := newWalk(from, all)
 	wrong := newTrouble("")
@@ -251,17 +251,17 @@ func (u *ui) serverFolders(from place, all []place, picked func(id, path string,
 					}
 				})
 			}()
-		}, u.w)
-		u.w.Canvas().Focus(name)
+		}, w)
+		w.Canvas().Focus(name)
 	})
 	var d *dialog.CustomDialog
 	choose = widget.NewButton(T("Choose this folder"), func() {
 		d.Hide()
-		picked(k.at().id, k.path(), k.held)
+		picked(k.at().id, k.path(), k.held, len(k.inside))
 	})
 	choose.Importance = widget.HighImportance
-	content := container.NewBorder(column(8, sides(6, up, middle(where), fresh), wrong), nil, nil, nil, list)
-	d = dialog.NewCustomWithoutButtons(T("A folder on your server"), content, u.w)
+	content := container.NewBorder(column(8, sides(6, up, middle(where), fresh), wrong.box), nil, nil, nil, list)
+	d = dialog.NewCustomWithoutButtons(T("A folder on your server"), content, w)
 	d.SetButtons([]fyne.CanvasObject{widget.NewButtonWithIcon(T("Cancel"), theme.CancelIcon(), func() { d.Hide() }), choose})
 	d.Resize(fyne.NewSize(460, 480))
 	load()

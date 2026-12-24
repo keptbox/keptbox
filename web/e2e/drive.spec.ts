@@ -1409,10 +1409,8 @@ test('a folder goes back to a date, after a preview', async () => {
 		page.locator('input[type=file][multiple]:not([accept])').setInputFiles([{ name: 'story.txt', mimeType: 'text/plain', buffer: Buffer.from(content) }]);
 	await put('the good text');
 	await expect(row('story.txt')).toBeVisible();
-	await page.waitForTimeout(1100); // the date picker counts in seconds
-	const when = new Date();
-	const pad = (n: number) => String(n).padStart(2, '0');
-	const local = `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}T${pad(when.getHours())}:${pad(when.getMinutes())}:${pad(when.getSeconds())}`.replace(/:00$/, ''); // the field drops zero seconds
+	await page.waitForTimeout(100);
+	const then = Date.now();
 	await page.waitForTimeout(1100);
 	const id = page.url().split('/').pop();
 	const me = await (await page.request.get(`/api/v1/nodes/${id}/children`)).json();
@@ -1423,13 +1421,14 @@ test('a folder goes back to a date, after a preview', async () => {
 	await page.goto('/');
 	await row('Rollback').getByRole('button', { name: /More actions/ }).click();
 	await page.getByRole('menuitem', { name: 'Go back to a date…' }).click();
+	await expect(page.locator('[data-folder]')).toContainText('Rollback');
+	await page.goto(`${page.url()}&time=${then}`); // the calendar counts in minutes, this test in seconds
+	await page.getByRole('button', { name: 'Make it as it was then' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Go back to a date' });
-	await dialog.getByLabel('Date').fill(local);
-	await dialog.getByRole('button', { name: 'Preview' }).click();
 	await expect(dialog.getByText('Deleted items brought back: 1')).toBeVisible();
 	await dialog.getByRole('button', { name: 'Go back', exact: true }).click();
 	await expect(dialog).toHaveCount(0);
-	await row('Rollback').click();
+	await expect(page.getByRole('heading', { name: 'Rollback' })).toBeVisible(); // the folder as it is now
 	await expect(row('story.txt')).toBeVisible();
 });
 
@@ -1732,11 +1731,27 @@ test('a kind\'s list can be kept to only some folders, and back to all', async (
 	await expect(box.getByRole('radio', { name: 'All, except these' })).toBeChecked();
 	await box.getByRole('radio', { name: 'Only these' }).click();
 	await expect(box.getByText('Audio and music shows only what is in these folders.', { exact: false })).toBeVisible();
+	// It begins with the folders that show now (the owner, 2026-12-24): one added is beside them, and nothing goes
+	// until it is taken away.
+	const chosen = box.getByRole('list', { name: 'Only these' });
+	await expect(chosen.getByText('Podcasts only')).toBeVisible();
+	await expect(chosen.getByText('Albums only')).toBeVisible();
+	await box.getByRole('button', { name: 'Close' }).click();
+	await expect(page.getByText('other-show.mp3')).toBeVisible();
+	await page.getByRole('button', { name: 'Choose folders' }).click();
+	await box.getByRole('button', { name: 'Remove Albums only' }).click();
+	await expect(chosen.getByText('Albums only')).toHaveCount(0);
 	await box.getByRole('button', { name: 'Add a folder' }).click();
 	const picker = page.getByRole('dialog', { name: 'Choose a folder' });
 	await picker.getByRole('button', { name: 'Albums only' }).click();
 	await picker.getByRole('button', { name: 'Show this folder' }).click();
-	await expect(box.getByRole('list', { name: 'Only these' }).getByText('Albums only')).toBeVisible();
+	await expect(chosen.getByText('Albums only')).toBeVisible();
+	await expect(chosen.getByText('Podcasts only')).toBeVisible();
+	while ((await chosen.getByRole('button', { name: /^Remove / }).count()) > 1) {
+		const n = await chosen.getByRole('button', { name: /^Remove / }).count();
+		await chosen.getByRole('button', { name: /^Remove (?!Albums only)/ }).first().click();
+		await expect(chosen.getByRole('button', { name: /^Remove / })).toHaveCount(n - 1);
+	}
 	await box.getByRole('button', { name: 'Close' }).click();
 	await expect(page.getByText('kept-song.mp3')).toBeVisible();
 	await expect(page.getByText('other-show.mp3')).toHaveCount(0);
@@ -1775,6 +1790,13 @@ test('Photos kept to some folders suggests the ones with camera photos, not thos
 	await expect(box.getByRole('list', { name: 'Suggested' })).toHaveCount(0); // only when choosing only some
 	await box.getByRole('radio', { name: 'Only these' }).click();
 	const suggested = box.getByRole('list', { name: 'Suggested' });
+	// It begins with all that shows; of what is taken away, the camera's folders are suggested.
+	const chosen = box.getByRole('list', { name: 'Only these' });
+	await expect(chosen.getByText('Program K1826')).toBeVisible();
+	for (let n = await chosen.getByRole('button', { name: /^Remove / }).count(); n > 0; n--) {
+		await chosen.getByRole('button', { name: /^Remove / }).first().click();
+		await expect(chosen.getByRole('button', { name: /^Remove / })).toHaveCount(n - 1);
+	}
 	await expect(suggested.getByText('Camera roll K1826')).toBeVisible();
 	await expect(suggested.getByText('3 photos and videos')).toBeVisible();
 	await expect(suggested.getByText('Program K1826')).toHaveCount(0);

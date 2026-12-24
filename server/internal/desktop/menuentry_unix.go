@@ -41,7 +41,7 @@ func PutMenuEntry(program string, icon []byte) error {
 		return err
 	}
 	return putFile(entry, []byte("[Desktop Entry]\nType=Application\nName=KeptBox\nComment=Keeps a folder the same as a folder on your KeptBox server\nExec="+
-		desktopQuote(program)+"\nIcon="+AppID+"\nTerminal=false\nCategories=Network;FileTransfer;\nStartupWMClass="+AppID+"\n"+menuMark))
+		desktopQuote(program)+" send %F\nIcon="+AppID+"\nTerminal=false\nCategories=Network;FileTransfer;\nStartupWMClass="+AppID+"\n"+menuMark))
 }
 
 func dataHome() (string, error) {

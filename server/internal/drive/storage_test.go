@@ -25,6 +25,8 @@ func TestWhatTheSystemSaysBecomesSomethingPeopleCanActOn(t *testing.T) {
 		{fmt.Errorf("stat: %w", syscall.ENOTCONN), drive.ErrStorageOffline},
 		{errors.New("disk I/O error (778)"), drive.ErrStorageOffline},
 		{fmt.Errorf("write: %w", syscall.EFBIG), drive.ErrFileTooBigForDisk},
+		{fmt.Errorf("rename: %w", syscall.EACCES), drive.ErrDiskPermission},
+		{fmt.Errorf("unlink: %w", syscall.EPERM), drive.ErrDiskPermission},
 		{errors.New("something else"), nil},
 		{fmt.Errorf("open: %w", os.ErrNotExist), nil},
 	} {

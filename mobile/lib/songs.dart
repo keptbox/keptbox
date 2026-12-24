@@ -52,13 +52,14 @@ String plain(String s) => s.toLowerCase().replaceAllMapped(_accent, (m) => _acce
 class SongLibrary extends ChangeNotifier {
   static SongLibrary instance = SongLibrary();
   static const orders = ['title', 'artist', 'album', 'new'];
-  static const _sortKey = 'songs-sort', _kept = 'songs';
+  static const _sortKey = 'songs-sort', _kept = 'songs', _keptOwn = 'song-albums';
 
   List<Node>? songs; // null until something is known
+  List<ServerAlbum> own = []; // the albums of songs people made (ADR 0094)
   bool loading = false, stale = false; // stale: the server did not answer, these are last time's
   Object? failed;
   String sort = 'title';
-  int _round = 0;
+  int _round = 0, _ownRound = 0;
 
   Future<void> load(Api api) async {
     final round = ++_round;
@@ -69,9 +70,12 @@ class SongLibrary extends ChangeNotifier {
       if (orders.contains(order)) sort = order!;
       final had = (await Offline.instance.answer(_kept))?['items'];
       if (round != _round) return;
+      if (await Offline.instance.answer(_keptOwn) case final j? when own.isEmpty) own = Api.musicAlbumsFrom(j);
+      if (round != _round) return;
       if (had is List && had.isNotEmpty) songs = [for (final j in had) Node.fromJson(Map<String, dynamic>.from(j as Map))];
     }
     notifyListeners();
+    unawaited(loadOwn(api));
     final before = songs?.length ?? 0;
     try {
       await for (final (got, all) in api.browseInParts(type: 'audio', sort: 'name')) {
@@ -92,6 +96,17 @@ class SongLibrary extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> loadOwn(Api api) async {
+    final round = ++_ownRound;
+    try {
+      final j = await api.musicAlbumsAnswer();
+      if (round != _ownRound) return;
+      own = Api.musicAlbumsFrom(j);
+      notifyListeners();
+      await Offline.instance.saveAnswer(_keptOwn, j);
+    } catch (_) {} // last time's stay, as the songs do
+  }
+
   Future<void> order(String by) async {
     sort = by;
     notifyListeners();
@@ -99,15 +114,17 @@ class SongLibrary extends ChangeNotifier {
   }
 
   /// Gone to the trash or the locked folder: out of the lists at once.
-  void without(String id) {
-    songs = [for (final s in songs ?? const <Node>[]) if (s.id != id) s];
+  void without(Set<String> ids) {
+    songs = [for (final s in songs ?? const <Node>[]) if (!ids.contains(s.id)) s];
     notifyListeners();
   }
 
   /// Signed out.
   void forget() {
     _round++;
+    _ownRound++;
     songs = failed = null;
+    own = [];
     loading = stale = false;
     notifyListeners();
   }

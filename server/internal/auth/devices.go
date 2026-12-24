@@ -1,7 +1,9 @@
 package auth
 
 import (
+	"cmp"
 	"context"
+	"slices"
 )
 
 // A Device is a signed-in session, as its owner sees it. ID is the start of
@@ -20,7 +22,7 @@ const deviceIDLen = 16
 // Devices lists the user's sessions, most recently used first.
 func (s *Service) Devices(ctx context.Context, userID, currentToken string) ([]Device, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT token_hash, user_agent, ip, created_at, last_seen_at FROM sessions
-		WHERE user_id = ? AND expires_at > ? ORDER BY last_seen_at DESC`, userID, s.now().UnixMilli())
+		WHERE user_id = ? AND expires_at > ?`, userID, s.now().UnixMilli())
 	if err != nil {
 		return nil, err
 	}
@@ -33,9 +35,11 @@ func (s *Service) Devices(ctx context.Context, userID, currentToken string) ([]D
 		if err := rows.Scan(&hash, &d.UserAgent, &d.IP, &d.CreatedAt, &d.LastSeenAt); err != nil {
 			return nil, err
 		}
+		d.LastSeenAt = s.lastUsed(used{session: hash}, d.LastSeenAt)
 		d.ID, d.Current = hash[:deviceIDLen], hash == current
 		out = append(out, d)
 	}
+	slices.SortStableFunc(out, func(a, b Device) int { return cmp.Compare(b.LastSeenAt, a.LastSeenAt) })
 	return out, rows.Err()
 }
 

@@ -230,3 +230,42 @@ func TestTheKeptCopyStandsInAlbums(t *testing.T) {
 		t.Fatalf("hearts %d %v", hearts, err)
 	}
 }
+
+// A copy the disk does not let go (another program made its folder as another user) is refused, with the
+// reason; the other groups' copies go all the same.
+func TestTrashDuplicateGroupsGoesOnPastWhatTheDiskDoesNotAllow(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root may move everything")
+	}
+	e := setup(t)
+	mine, theirs := e.mkdir(e.root, "Mine"), e.mkdir(e.root, "Theirs")
+	a1 := e.upload(mine, "a.jpg", "one", "")
+	a2 := e.upload(theirs, "a.jpg", "one", "")
+	b1 := e.upload(mine, "b.jpg", "two", "")
+	b2 := e.upload(mine, "b2.jpg", "two", "")
+	var groups []drive.DuplicateTrashGroup
+	for _, p := range [][2]string{{a1.ID, a2.ID}, {b1.ID, b2.ID}} {
+		g, refused, err := e.d.SameGroup(e.ctx, e.user.ID, p[0], []string{p[1]})
+		if err != nil || len(refused) != 0 {
+			t.Fatal(refused, err)
+		}
+		groups = append(groups, g)
+	}
+	if err := os.Chmod(e.disk("Theirs"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(e.disk("Theirs"), 0o755) })
+	trashed, refused, err := e.d.TrashDuplicateGroups(e.ctx, e.user.ID, groups)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(trashed) != 1 || trashed[0].ID != b2.ID {
+		t.Fatalf("went: %v", trashed)
+	}
+	if len(refused) != 1 || refused[0].ID != a2.ID || !errors.Is(drive.StorageError(refused[0].Err), drive.ErrDiskPermission) {
+		t.Fatalf("refused: %v", refused)
+	}
+	if e.child(theirs.ID, "a.jpg").ID != a2.ID || readFile(t, e.disk("Theirs", "a.jpg")) != "one" {
+		t.Fatal("the refused copy is not as it was")
+	}
+}

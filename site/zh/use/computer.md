@@ -48,6 +48,14 @@ description: "让你的 Windows、macOS 或 Linux 电脑上的文件夹与 KeptB
 
 <strong>Files on demand</strong>（Linux）会显示所有文件，并在你打开某个文件时下载它。它需要 `fuse3`。你可以在添加文件夹时开启，也可以稍后在 <strong>文件夹</strong> 下开启。
 
+## 桌面、文档和图片 {#own-folders}
+
+首页和 **文件夹** 下的 **备份此电脑** 会立即把这三个文件夹保存在服务器上，它们本身仍留在原处。在服务器上，它们位于以这台电脑命名的文件夹里。由 OneDrive 同步的文件夹会被排除，Mac 上的“照片”“音乐”和“电视”资料库也一样。
+
+## 使用电池时 {#on-battery}
+
+**设置 → 使用电池时暂停**：重新接通电源之前，不会上传或下载任何内容。点 **继续** 会立即恢复。
+
 ## 在文件管理器中 {#in-your-file-manager}
 
 **在 Windows 和 Mac 上**，设置里有两个开关：
@@ -56,6 +64,14 @@ description: "让你的 Windows、macOS 或 Linux 电脑上的文件夹与 KeptB
 - **像磁盘一样显示**：让 KeptBox 文件夹显示在文件资源管理器左侧和“此电脑”中，或者显示在访达的边栏中。
 
 <strong>在 Dolphin 中</strong>（KDE 的文件管理器），每个文件都会显示它是否在服务器上，右键菜单里还有 KeptBox 菜单。在 <strong>Settings → Show in Dolphin</strong> 下开启它。它需要 KDE Plasma 6。
+
+## 在共享菜单中 {#in-the-share-menu}
+
+不在任何 KeptBox 文件夹里的文件，也可以直接从原地上传。选中它们，打开“共享”菜单并选择 KeptBox。会弹出一个小窗口，显示这些文件，并问你要传到服务器上的哪个文件夹；它会记住上次选的文件夹。服务器上的内容不会被覆盖：如果已有同名文件，新文件会自动加上编号。
+
+- **Linux、KDE**：右键点击，选择 **共享 → 上传到 KeptBox**。请先开启 **设置 → Show in Dolphin**，然后注销并重新登录一次。在 Thunar 中位于 **Send To** 下，在 Nemo 中直接位于右键菜单里，在 GNOME 的 **文件** 中位于 **Scripts** 下。
+- **Mac**：右键点击，选择 **共享 → KeptBox**。请先开启 **设置 → 在共享菜单中显示 KeptBox**。
+- **Windows**：右键点击，选择 **发送到 → KeptBox**。在 Windows 11 上位于 **显示更多选项** 下。
 
 ## 新版本 {#new-versions}
 

@@ -132,7 +132,7 @@ func (c *Client) Retry(ctx context.Context, item Failure) error {
 		return nil
 	}
 	if item.action == "" {
-		if c.Settings().Paused {
+		if s := c.Status(); c.Settings().Paused || s.Resting {
 			return errors.New("Resume sync to try again.")
 		}
 		e.mu.Lock()

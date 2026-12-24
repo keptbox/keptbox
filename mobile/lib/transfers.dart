@@ -419,7 +419,8 @@ class Transfers extends ChangeNotifier {
 
   /// The same from anything that can be read in parts, such as a file another app shared. Its size may
   /// take a moment to learn, so it is listed before that.
-  Future<void> uploadData(Api api, UploadData data, String parent, {required String name, int? mtime, bool replace = false}) async {
+  /// [after]: when it is there or was taken away, and its bytes are not needed again. Not after a failure: that can be tried again.
+  Future<void> uploadData(Api api, UploadData data, String parent, {required String name, int? mtime, bool replace = false, Future<void> Function()? after}) async {
     final item = Transfer(name, 0);
     String? key, at; // the same file, shared again after the app had ended, goes on too; without a date it could be another
     try {
@@ -437,6 +438,7 @@ class Transfers extends ChangeNotifier {
         arrived.value++;
       }, gone: () async {
         if (key != null) await ByHand.instance.noteShared(key!, null);
+        await after?.call();
         if (item.cancelled && at != null) await api.dropUpload(at!);
       });
     } on Cancelled {

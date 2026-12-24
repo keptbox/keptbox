@@ -8,6 +8,7 @@
 	import { mediaExclusions } from '#lib/mediaExclusions.svelte.ts';
 	import { disks, loadDisks } from '#lib/disks.svelte.ts';
 	import type { Disk } from '#lib/api.ts';
+	import { session } from '#lib/session.svelte.ts';
 
 	// The folders one kind's list shows: all but those left out (voice recordings out of Audio), or only those
 	// chosen (2026-12-05, the owner: leaving out folder after folder was tiring). The files stay where they are.
@@ -46,7 +47,8 @@
 	}
 
 	// All but some, or only some. Back to all forgets the folders kept to on the server at once; chosen again
-	// while the dialog is open, they come back.
+	// while the dialog is open, they come back. Chosen the first time it begins with the folders that show now
+	// (the owner, 2026-12-24): empty, the first folder added made all the others go.
 	async function way(toOnly: boolean) {
 		only = toOnly;
 		if (!toOnly && kept?.length) {
@@ -54,8 +56,12 @@
 			await saveKept([]);
 		} else if (toOnly && !kept?.length && keptBefore.length) {
 			await saveKept(keptBefore);
+		} else if (toOnly && !kept?.length) {
+			const now = await api.shownFolders(kind).catch(() => null); // an older server: begins empty
+			if (now?.items.length && only && !kept?.length) await saveKept(now.items.map((f) => f.id));
 		}
 	}
+	const nameOf = (f: Node) => (f.id === session.me?.root_id ? t('Files in no folder') : f.name);
 	const diskName = (f: Node) => disks.list.find((d) => d.node_id === f.id || d.node_id === onDisk[f.id])?.name;
 
 	async function save(ids: string[]) {
@@ -162,8 +168,8 @@
 				{#each kept ?? [] as f (f.id)}
 					<li class="flex h-11 items-center gap-3 px-3">
 						<FolderCheck size={18} class="shrink-0 text-accent" />
-						<span class="min-w-0 me-auto"><a href="/folder/{f.id}" class="block truncate hover:underline" onclick={onclose}>{f.name}</a>{#if diskName(f)}<span class="block truncate text-xs text-muted">{diskName(f)}</span>{/if}</span>
-						<button type="button" class="grid size-8 place-items-center rounded-md text-muted hover:bg-hover" aria-label={t('Remove {name}', { name: f.name })} onclick={() => saveKept((kept ?? []).filter((x) => x.id !== f.id).map((x) => x.id))}><X size={16} /></button>
+						<span class="min-w-0 me-auto"><a href={f.id === session.me?.root_id ? '/files' : `/folder/${f.id}`} class="block truncate hover:underline" onclick={onclose}>{nameOf(f)}</a>{#if diskName(f)}<span class="block truncate text-xs text-muted">{diskName(f)}</span>{/if}</span>
+						<button type="button" class="grid size-8 place-items-center rounded-md text-muted hover:bg-hover" aria-label={t('Remove {name}', { name: nameOf(f) })} onclick={() => saveKept((kept ?? []).filter((x) => x.id !== f.id).map((x) => x.id))}><X size={16} /></button>
 					</li>
 				{/each}
 				<li>

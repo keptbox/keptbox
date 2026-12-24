@@ -25,7 +25,7 @@ type FileManager struct {
 }
 
 // The plugins, by their file and the kind of plugin each is.
-var pluginKinds = map[string]string{"keptboxoverlay.so": "overlayicon", "keptboxactions.so": "kfileitemaction"}
+var pluginKinds = map[string]string{"keptboxoverlay.so": "overlayicon", "keptboxactions.so": "kfileitemaction", "keptboxshare.so": "purpose"}
 
 // ErrNoPlugins is a program that came without its Dolphin plugins.
 var ErrNoPlugins = errors.New("the Dolphin plugins are not beside the program")
@@ -80,6 +80,9 @@ const (
 func (f FileManager) Apply(folders []string) (newSession bool, err error) {
 	for name, kind := range pluginKinds {
 		b, err := os.ReadFile(filepath.Join(f.Plugins, name))
+		if kind == "purpose" && errors.Is(err, fs.ErrNotExist) { // a program newer than what came beside it: the marks and the menu go on
+			continue
+		}
 		if err != nil {
 			return false, ErrNoPlugins
 		}

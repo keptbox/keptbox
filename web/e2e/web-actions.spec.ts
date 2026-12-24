@@ -321,6 +321,37 @@ test('Rewind: "Make it as it was then" asks first, then puts the folder back to 
 	await expect(dialog).toHaveCount(0);
 	const names = async () => ((await (await page.request.get(`/api/v1/nodes/${place}/children`)).json()).items as { name: string }[]).map((n) => n.name);
 	await expect.poll(names).toEqual(['kept-then.txt']);
+	await expect(page).toHaveURL(new RegExp(`/folder/${place}$`)); // the folder as it is now
+});
+
+test('a folder goes back from its own menu: its days on the calendar, or another folder chosen there', async () => {
+	const name = `Own days ${Date.now()}`, place = await folder(name);
+	await put('here.txt', 'here', place);
+	await page.goto('/');
+	await page.getByRole('row').filter({ hasText: name }).getByRole('button', { name: /More actions/ }).click();
+	const asked = page.waitForRequest((r) => r.url().includes(`/me/rewind?folder=${place}`));
+	await page.getByRole('menuitem', { name: 'Go back to a date…' }).click();
+	await asked;
+	await expect(page).toHaveURL(new RegExp(`/rewind\\?folder=${place}$`));
+	const which = page.locator('[data-folder]');
+	await expect(which).toContainText(name);
+	await page.getByRole('button', { name: 'Choose a date to go back to' }).click();
+	const cal = page.getByRole('dialog', { name: 'Choose a date' });
+	await expect(cal.locator('[data-changed]')).toHaveCount(1);
+	await cal.locator('[data-day="on"]').last().click();
+	await cal.getByRole('button', { name: 'Rewind' }).click();
+	await expect(page).toHaveURL(new RegExp(`time=\\d+&folder=${place}`)); // that folder's, not all files'
+	await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText(name);
+	// And from the open folder's own menu.
+	await page.goto(`/folder/${place}`);
+	await page.locator('[data-folder-more]').click();
+	await page.getByRole('menuitem', { name: 'Go back to a date…' }).click();
+	await expect(which).toContainText(name);
+	// All of it, chosen on the page itself.
+	await page.goto(`/rewind?folder=${place}`);
+	await which.click();
+	await page.getByRole('dialog', { name: 'Choose a folder' }).getByRole('button', { name: 'Choose', exact: true }).click();
+	await expect(which).toContainText('My files');
 });
 
 // Office files read in the browser (K1743), each with its own icon; what a file of anyone's brings is
@@ -1491,7 +1522,7 @@ test('the account menu holds what is frequent, the settings page the rest, each 
 	await expect(page.getByRole('button', { name: 'Backup', exact: true })).toHaveCount(0);
 	await page.getByRole('tab', { name: 'Files' }).click();
 	await expect(page).toHaveURL(/#files$/);
-	for (const name of ['Backup', 'App passwords (WebDAV)', 'Go back to a date…', 'Export all my files']) {
+	for (const name of ['Backup', 'App passwords (WebDAV)', 'Export all my files']) {
 		await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
 	}
 	await expect(page.locator('[data-pane]').getByRole('dialog', { name: 'Backup' })).toBeVisible(); // the tab's first, beside

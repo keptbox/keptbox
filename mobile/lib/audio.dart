@@ -84,6 +84,28 @@ class SleepTimer extends ChangeNotifier {
   }
 }
 
+/// How the songs are mixed, which the queue may arrange: just_audio only mixes, so the order wanted is given to it as the
+/// next mixing.
+class QueueOrder extends DefaultShuffleOrder {
+  List<int>? next;
+
+  @override
+  void shuffle({int? initialIndex}) {
+    if (next case final n? when n.length == indices.length) {
+      indices.setAll(0, n);
+    } else {
+      super.shuffle(initialIndex: initialIndex);
+    }
+    next = null;
+  }
+}
+
+/// A place in the queue the player is on its way to; each its own, also when two are the same place.
+class _Soon {
+  _Soon(this.at);
+  final int at;
+}
+
 /// Music from the server, streamed, or from the phone's own copy when there is one: that needs no
 /// connection. It goes on in the background, with its controls in the phone's notification, and a
 /// folder's songs play one after the other.
@@ -100,6 +122,23 @@ class Music extends ChangeNotifier {
   AudioPlayer get player => _player ??= AudioPlayer(useProxyForRequestHeaders: false)
     ..currentIndexStream.listen((_) => notifyListeners())
     ..playerStateStream.listen((_) => notifyListeners());
+
+  // The songs change places: until the player says where the one that plays is now, it is where it will be. Without it
+  // another song was named for a moment.
+  _Soon? _soon;
+  Future<void> _placed(int at, Future<void> Function() change) async {
+    final mine = _soon = _Soon(at);
+    notifyListeners();
+    try {
+      await change();
+      if (player.currentIndex != at) await player.currentIndexStream.firstWhere((i) => i == at, orElse: () => null).timeout(const Duration(seconds: 1), onTimeout: () => null);
+    } finally {
+      if (_soon == mine) _soon = null; // else the next change is on its way already
+      notifyListeners();
+    }
+  }
+
+  _Soon? _asked; // the last song asked for: only that one plays
 
   StreamSubscription<Duration>? _end;
   void _watchEnd(bool on) {
@@ -129,7 +168,7 @@ class Music extends ChangeNotifier {
     await loud(1);
   }
 
-  int get index => _player?.currentIndex ?? 0;
+  int get index => _soon?.at ?? _player?.currentIndex ?? 0;
   Node? get current => film != null ? film!.node : queue.isEmpty || index >= queue.length ? null : queue[index];
 
   /// The song for the player's bar. The sound of a locked film goes on only while the app is away.
@@ -186,11 +225,47 @@ class Music extends ChangeNotifier {
   Future<void> remove(int which) async {
     if (which < 0 || which >= queue.length) return;
     if (queue.length == 1) return stop();
+    final at = index, stays = which < at ? at - 1 : min(at, queue.length - 2);
     queue = [...queue]..removeAt(which);
     items = [...items]..removeAt(which);
-    await player.removeAudioSourceAt(which);
+    await _placed(stays, () => player.removeAudioSourceAt(which));
+  }
+
+  /// More songs, right after the one that plays or at the end. With none in the queue they play.
+  Future<void> add(Api? api, List<Node> songs, {bool next = false, Map<String, Uri> local = const {}}) async {
+    if (queue.isEmpty || film != null) return play(api, songs, songs.firstOrNull, local: local, shuffle: false);
+    songs = [for (final n in songs) if (_place(api, n, local) != null) n];
+    if (songs.isEmpty) return;
+    final was = [...order], at = index, all = queue.length, mixed = shuffled, into = next && !mixed ? at + 1 : all;
+    queue = [...queue]..insertAll(into, songs);
+    items = [...items]..insertAll(into, [for (final n in songs) said(n, api)]);
+    await _placed(at, () => player.insertAudioSources(into, [for (final n in songs) _source(api, n, local)]));
+    if (!mixed) return;
+    final after = next ? was.indexOf(at) + 1 : was.length;
+    _order.next = [...was.take(after), for (var i = 0; i < songs.length; i++) all + i, ...was.skip(after)];
+    await player.shuffle();
     notifyListeners();
   }
+
+  /// To another place in the order they are played, both as places in [order] (the owner, 2026-12-24). The one that
+  /// plays plays on.
+  Future<void> move(int from, int to) async {
+    final was = [...order];
+    if (from == to || from < 0 || to < 0 || from >= was.length || to >= was.length) return;
+    if (shuffled) {
+      _order.next = moved(was, from, to);
+      final told = player.shuffle();
+      notifyListeners();
+      return told;
+    }
+    final at = index;
+    queue = moved(queue, from, to);
+    items = moved(items, from, to);
+    await _placed(at == from ? to : at > from && at <= to ? at - 1 : at < from && at >= to ? at + 1 : at, () => player.moveAudioSource(from, to));
+  }
+
+  @visibleForTesting
+  static List<T> moved<T>(List<T> list, int from, int to) => [...list]..removeAt(from)..insert(to, list[from]);
 
   /// Whether the song is a file on the server, with a file's actions.
   bool served(Node song) => api != null && !_onlyHere.contains(song.id);
@@ -202,6 +277,11 @@ class Music extends ChangeNotifier {
     if (Offline.instance.fileOf(n) case final kept?) return Uri.file(kept.path);
     return api == null ? null : Uri.parse(api.contentUrl(n));
   }
+
+  AudioSource _source(Api? api, Node n, Map<String, Uri> local) => switch (_place(api, n, local)!) {
+        final at when at.scheme == 'http' || at.scheme == 'https' => AudioSource.uri(at, headers: api?.auth),
+        final at => AudioSource.uri(at),
+      };
 
   // Said anew when its length is known: the library's own copy drops the headers, and the server refuses the cover then.
   static MediaItem lasting(MediaItem m, Duration? d) => MediaItem(id: m.id, title: m.title, artist: m.artist, album: m.album, artUri: m.artUri, artHeaders: m.artHeaders, duration: d);
@@ -221,6 +301,7 @@ class Music extends ChangeNotifier {
     );
   }
 
+  QueueOrder _order = QueueOrder();
   (LoopMode, bool)? _songs; // how songs were to go on, while the sound of films does
 
   /// Films go on as was chosen for films, in order or the same again; the songs after them as was chosen for songs.
@@ -245,6 +326,10 @@ class Music extends ChangeNotifier {
     if (songs.isEmpty) return;
     this.api = api;
     _onlyHere = onlyHere;
+    final at = first == null ? (shuffle ?? false ? Random().nextInt(songs.length) : 0) : max(0, songs.indexWhere((n) => n.id == first.id));
+    // Until the player has the new songs, its place is one among the old: another song of the album was named, for as
+    // long as the server took (the owner, 2026-12-24).
+    final mine = _soon = _asked = _Soon(at);
     queue = songs;
     items = [for (final n in songs) said(n, api)];
     starting = true;
@@ -253,22 +338,26 @@ class Music extends ChangeNotifier {
     try {
       await asFilm(film, repeat: repeat);
       if (shuffle != null) await player.setShuffleModeEnabled(shuffle);
-      await player.setAudioSources(
-        [
-          for (final n in songs)
-            switch (_place(api, n, local)!) {
-              final at when at.scheme == 'http' || at.scheme == 'https' => AudioSource.uri(at, headers: api?.auth),
-              final at => AudioSource.uri(at),
-            },
-        ],
-        initialIndex: first == null ? (shuffle ?? false ? Random().nextInt(songs.length) : 0) : max(0, songs.indexWhere((n) => n.id == first.id)),
-        initialPosition: start,
-      );
+      Future<void> open() => player.setAudioSources([for (final n in songs) _source(api, n, local)], initialIndex: at, initialPosition: start, shuffleOrder: _order = QueueOrder());
+      if (_asked != mine) return; // another song was tapped meanwhile
+      try {
+        await open();
+      } on PlayerInterruptedException {
+        if (_asked != mine) return;
+        // Tapped again while the player was still being made for the first song, it is left half made, and plays nothing
+        // from then on: it is made anew.
+        await player.stop();
+        if (_asked != mine) return;
+        await open();
+      }
+      if (_asked != mine) return;
+      if (_soon == mine) _soon = null;
       final plays = player.play(); // done only when it stops
       starting = false;
       await plays;
     } finally {
-      if (starting) {
+      if (_soon == mine) _soon = null;
+      if (_asked == mine && starting) {
         starting = false;
         notifyListeners();
       }
@@ -287,6 +376,23 @@ class Music extends ChangeNotifier {
     await player.seekToPrevious();
   }
 
+  /// The place in [queue] of the song that is [by] further on, in the order they are played; null past an end.
+  int? beside(int by) {
+    final order = this.order, at = order.indexOf(index);
+    if (film != null || at < 0 || order.length < 2) return null;
+    final to = loop == LoopMode.all ? (at + by) % order.length : at + by;
+    return to < 0 || to >= order.length ? null : order[to];
+  }
+
+  /// To that song, at once: a swipe back is the song before, also from the middle of this one, where [previous] begins
+  /// it again. Whether there was one.
+  Future<bool> skip(int by) async {
+    final to = beside(by);
+    if (to == null) return false;
+    await _placed(to, () => player.seek(Duration.zero, index: to));
+    return true;
+  }
+
   /// Off, the whole list, this song, and round again.
   Future<void> nextRepeat() async {
     await player.setLoopMode(LoopMode.values[(player.loopMode.index + 1) % LoopMode.values.length]);
@@ -303,6 +409,7 @@ class Music extends ChangeNotifier {
 
   Future<void> stop() async {
     queue = []; // first: the bar goes at once, however long the player takes
+    _asked = _soon = null; // and what is on its way does not begin
     if (film case final f?) {
       unfollow();
       await f.video.pause();
@@ -329,13 +436,13 @@ class MusicControls extends BaseAudioHandler with SeekHandler {
     music.player.playbackEventStream.listen((_) => _publish());
     music.player.playingStream.listen((_) => _publish());
     music.player.currentIndexStream.listen((i) {
-      if (i != null && i < music.items.length) mediaItem.add(music.items[i]);
+      if (i != null && music.index < music.items.length) mediaItem.add(music.items[music.index]);
     });
     // How long it runs is known only once the file is open, from the server or from the phone. The
     // notification needs it to show the time and the bar.
     music.player.durationStream.listen((d) {
-      final i = music.player.currentIndex;
-      if (d == null || i == null || i >= music.items.length || music.items[i].duration == d) return;
+      final i = music.index;
+      if (d == null || i >= music.items.length || music.items[i].duration == d) return;
       music.items[i] = Music.lasting(music.items[i], d);
       mediaItem.add(music.items[i]);
     });
@@ -359,8 +466,7 @@ class MusicControls extends BaseAudioHandler with SeekHandler {
       _starting = music.starting;
       _quiet?.cancel();
       _quiet = null;
-      final i = music.player.currentIndex ?? 0;
-      if (i < music.items.length) mediaItem.add(music.items[i]);
+      if (music.index < music.items.length) mediaItem.add(music.items[music.index]);
       return _publish();
     }
     final v = f.video.value, now = DateTime.now(), says = (f.plays, v.isBuffering, v.isInitialized ? v.duration : null);
@@ -417,7 +523,7 @@ class MusicControls extends BaseAudioHandler with SeekHandler {
       at: p.position,
       buffered: p.bufferedPosition,
       speed: p.speed,
-      index: p.currentIndex,
+      index: music.index,
     );
   }
 

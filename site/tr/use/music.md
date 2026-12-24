@@ -10,12 +10,27 @@ Arama; başlıklara, sanatçılara ve albümlere bakar. Ad, sanatçı, albüm ya
 
 Burada müzik olmayan bir şey mi var, sesli notlar gibi? **Klasörleri seç** seçeneği klasörleri bu sayfanın dışında bırakır ya da sayfayı yalnızca seçtiğiniz klasörlerle sınırlar. Uygulamada bu seçenek *Klasörler* bölümünün sonundadır. Dosyalar yerlerinde kalır.
 
+Kendi kapağı olmayan bir şarkı, kendisi için hep aynı renkte kalan bir plak olarak gösterilir.
+
+Uygulamadaki ilk sayfada ayrıca favorileriniz, en son eklenenler ve bir **Haftanın karışımı** bulunur: çaldıklarınıza göre seçilen, her
+pazartesi yenilenen şarkılar. Çaldıklarınız yalnızca telefonda sayılır ve hiçbir yere gönderilmez.
+
+## Kendi albümleriniz {#albums-of-your-own}
+
+**Albümler**, dosyalarınızda adı geçen albümleri gösterir. Oradaki **+** düğmesiyle (tarayıcıda **Yeni albüm**) istediğiniz şarkılardan kendiniz bir tane oluşturabilirsiniz.
+
+- Bir şarkıyı ve diğerlerini seçmek için basılı tutun, ardından **Albüme ekle** deyin. Tarayıcıda bir şarkının yanındaki kutuyu işaretleyin.
+- Şarkılar verdiğiniz sırada çalar: birini tutamacından çekip başka bir yere taşıyın.
+- **Paylaş**, sunucunuzdaki diğer kişilerin dinlemesine ve izin verirseniz kendi şarkılarını eklemesine olanak tanır.
+
+Bir albüm yalnızca şarkılarınıza işaret eder. Bir şarkıyı çıkarmak ya da albümü silmek hiçbir dosyayı silmez.
+
 ## Çalma {#playing}
 
 **Oynat** bir listeyi başından başlatır, **Karışık çal** ise rastgele sırayla. Alt çubuk, başka sayfalara bakarken de yerinde kalır; uygulamada çubuğa dokunmak şarkıyı açar, yana kaydırmak ise sonrakine geçer.
 
-- **Sıra** sıradaki şarkıları gösterir. Bir şarkıya dokunarak ona atlayın ya da onu listeden çıkarın.
-- **Uyku zamanlayıcısı** müziği bir süre sonra ya da şarkının sonunda durdurur.
+- **Sıra** sıradaki şarkıları gösterir. Bir şarkıya dokunarak ona atlayın, listeden çıkarın ya da uygulamada tutamacından çekip başka bir yere taşıyın.
+- **Uyku zamanlayıcısı** müziği bir süre sonra ya da şarkının sonunda durdurur. Uygulamadaki **Kendin belirle**, istediğiniz dakika veya saat sayısını alır.
 - **Çevrimdışı**, uygulamada şarkıyı telefonda tutar; böylece bağlantı olmadan çalabilirsiniz.
 
 Ekran kapalıyken kontroller telefonun bildiriminde ve kilit ekranında bulunur.

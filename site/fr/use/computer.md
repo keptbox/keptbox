@@ -48,6 +48,14 @@ Ce que vous modifiez sur l'ordinateur apparaît sur le serveur environ deux seco
 
 **Files on demand** (Linux) affiche tous les fichiers et en télécharge un lorsque vous l'ouvrez. Il a besoin de `fuse3`. Activez-le lorsque vous ajoutez un dossier, ou plus tard sous **Folders**.
 
+## Bureau, Documents et Images {#own-folders}
+
+**Sauvegarder cet ordinateur**, sur la première page et sous **Dossiers**, garde ces trois dossiers sur votre serveur aussitôt. Ils restent là où ils sont. Sur le serveur, ils se trouvent dans un dossier portant le nom de l'ordinateur. Les dossiers que OneDrive garde sont laissés de côté, tout comme les bibliothèques Photos, Musique et TV sur un Mac.
+
+## Sur batterie {#on-battery}
+
+**Paramètres → Mettre en pause sur batterie** : rien n'est envoyé ni récupéré tant que l'ordinateur n'est pas rebranché. **Reprendre** continue aussitôt.
+
 ## Dans votre gestionnaire de fichiers {#in-your-file-manager}
 
 **Sur Windows et sur un Mac**, il y a deux interrupteurs dans les paramètres :
@@ -56,6 +64,14 @@ Ce que vous modifiez sur l'ordinateur apparaît sur le serveur environ deux seco
 - **Afficher comme un disque** : vos dossiers KeptBox à gauche de l'Explorateur de fichiers et dans Ce PC, ou dans la barre latérale du Finder.
 
 **Dans Dolphin**, le gestionnaire de fichiers de KDE, chaque fichier indique s'il est sur le serveur, et un clic droit propose un menu KeptBox. Activez-le sous **Settings → Show in Dolphin**. Il nécessite KDE Plasma 6.
+
+## Dans le menu Partager {#in-the-share-menu}
+
+Les fichiers qui ne se trouvent dans aucun de vos dossiers KeptBox peuvent être envoyés depuis l'endroit où ils sont. Sélectionnez-les, ouvrez le menu Partager et choisissez KeptBox. Une petite fenêtre affiche les fichiers et vous demande dans quel dossier de votre serveur les placer ; elle mémorise le dernier utilisé. Rien n'est remplacé sur le serveur : un fichier dont le nom est déjà pris reçoit un numéro.
+
+- **Linux, KDE** : clic droit, **Partager → Envoyer vers KeptBox**. Activez d'abord **Paramètres → Show in Dolphin**, puis déconnectez-vous et reconnectez-vous une fois. Dans Thunar, c'est sous **Envoyer vers**, dans Nemo dans le menu du clic droit, dans Fichiers de GNOME sous **Scripts**.
+- **Mac** : clic droit, **Partager → KeptBox**. Activez d'abord **Paramètres → KeptBox in the Share menu**.
+- **Windows** : clic droit, **Envoyer vers → KeptBox**. Sous Windows 11, c'est sous **Afficher plus d'options**.
 
 ## Nouvelles versions {#new-versions}
 

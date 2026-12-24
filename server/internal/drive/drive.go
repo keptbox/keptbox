@@ -103,14 +103,16 @@ type Drive struct {
 	marker         string             // a file that is only there when the disk is
 	events         *Hub
 	statfs         func(path string) (free, total int64, ok bool)
-	disks          map[string]map[string]mountPoint // attached disks: username, name, where and how
-	disksMu        sync.RWMutex                     // changes when a disk is added in the web app
-	diskWork       sync.WaitGroup                   // scans a disk change started (ADR 0044)
-	diskScan       sync.Map                         // owner/name → the cancel of the scan a disk change started (K1776)
-	indexing       sync.Map                         // a disk's folder → *atomic.Int64, what its first listing found so far (K1777)
-	beforeInsert   func()                           // tests: runs as each part of a listing goes in
-	beforeApply    func()                           // tests: runs between a scan's look at the disk and what it does about it
-	beforeAlbumAdd func()                           // tests: runs between what may go in an album and its going in
+	disks          map[string]map[string]mountPoint         // attached disks: username, name, where and how
+	disksMu        sync.RWMutex                             // changes when a disk is added in the web app
+	disksChanged   chan struct{}                            // the disks were read again
+	diskWork       sync.WaitGroup                           // scans a disk change started (ADR 0044)
+	diskScan       sync.Map                                 // owner/name → the cancel of the scan a disk change started (K1776)
+	indexing       sync.Map                                 // a disk's folder → *atomic.Int64, what its first listing found so far (K1777)
+	beforeInsert   func()                                   // tests: runs as each part of a listing goes in
+	beforeScan     func(user string, leave map[string]bool) // tests: whose folder is scanned, and which disks are left
+	beforeApply    func()                                   // tests: runs between a scan's look at the disk and what it does about it
+	beforeAlbumAdd func()                                   // tests: runs between what may go in an album and its going in
 	beforePutBack  func()
 	beforeCopyList func()     // tests: runs before a copy lists each folder
 	memberSync     sync.Mutex // the disks' memberships made to match their access, one at a time (K1787)
@@ -155,32 +157,33 @@ func New(db *sql.DB, cfg config.Config, log *slog.Logger) *Drive {
 	}
 	roots, home := homeIn(cfg.DiskRoots)
 	return &Drive{
-		prepare:     make(chan struct{}, 1),
-		deleting:    make(chan struct{}, 1),
-		progress:    map[string]*halves{},
-		faces:       make(chan struct{}, 1),
-		texts:       make(chan struct{}, 1),
-		disks:       disks,
-		fixedDisks:  disks,
-		diskRoots:   roots,
-		home:        home,
-		program:     programPath(),
-		dataDir:     cfg.DataDir,
-		db:          db,
-		filesDir:    cfg.FilesDir(),
-		trashDir:    filepath.Join(cfg.StateDir(), "trash"),
-		lockedDir:   filepath.Join(cfg.StateDir(), "locked"),
-		versionsDir: filepath.Join(cfg.StateDir(), "versions"),
-		uploadsDir:  filepath.Join(cfg.StateDir(), "uploads"),
-		holds:       map[*Hold]struct{}{},
-		log:         log,
-		now:         time.Now,
-		uploads:     newUploadState(),
-		UploadQuiet: 10 * time.Second,
-		events:      newHub(),
-		statfs:      statfs,
-		marker:      markerOf(cfg.StateDir()),
-		postgres:    dbpkg.DialectOf(db) == dbpkg.Postgres,
+		prepare:      make(chan struct{}, 1),
+		disksChanged: make(chan struct{}, 1),
+		deleting:     make(chan struct{}, 1),
+		progress:     map[string]*halves{},
+		faces:        make(chan struct{}, 1),
+		texts:        make(chan struct{}, 1),
+		disks:        disks,
+		fixedDisks:   disks,
+		diskRoots:    roots,
+		home:         home,
+		program:      programPath(),
+		dataDir:      cfg.DataDir,
+		db:           db,
+		filesDir:     cfg.FilesDir(),
+		trashDir:     filepath.Join(cfg.StateDir(), "trash"),
+		lockedDir:    filepath.Join(cfg.StateDir(), "locked"),
+		versionsDir:  filepath.Join(cfg.StateDir(), "versions"),
+		uploadsDir:   filepath.Join(cfg.StateDir(), "uploads"),
+		holds:        map[*Hold]struct{}{},
+		log:          log,
+		now:          time.Now,
+		uploads:      newUploadState(),
+		UploadQuiet:  10 * time.Second,
+		events:       newHub(),
+		statfs:       statfs,
+		marker:       markerOf(cfg.StateDir()),
+		postgres:     dbpkg.DialectOf(db) == dbpkg.Postgres,
 	}
 }
 

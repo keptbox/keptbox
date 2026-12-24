@@ -12,6 +12,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
+import '../phone_delete.dart' show PhoneWent;
 import '../phone_words.dart';
 import '../text_drafts.dart';
 import '../audio.dart';
@@ -32,6 +33,7 @@ import '../backup_monitor.dart';
 import '../by_hand.dart';
 import '../transfers.dart';
 import '../ui/theme.dart';
+import '../ui/vinyl.dart';
 import '../ui/widgets.dart';
 import 'locked.dart' show sayLocked;
 import 'folder_picker.dart' show pickFolderAt;
@@ -39,10 +41,10 @@ import 'files.dart';
 import 'my_files.dart';
 import 'new_text.dart';
 import 'home.dart';
+import 'search.dart';
 import 'photos.dart';
 import 'transfers_screen.dart';
 import 'account.dart';
-import 'music.dart' show SongCover;
 import 'player.dart';
 import 'share_targets.dart' show warmShareTargets;
 import '../on_screen_timer.dart';
@@ -91,7 +93,9 @@ void say(BuildContext context, Object message, {Notice kind = Notice.info, Strin
 
 /// Says it went to the trash, with a way back. Lists hear of both. [refused] did not go: how many, and the
 /// first one's why, in the same notice, which is then long enough to be read (K1770).
-void saidTrashed(BuildContext context, Api api, List<Node> nodes, {List<Refused> refused = const []}) {
+/// It says from where they went, the server or this phone too: "moved to the trash" left one guessing (the owner,
+/// 2026-12-24). [phone]: what [afterDelete] answered.
+void saidTrashed(BuildContext context, Api api, List<Node> nodes, {List<Refused> refused = const [], PhoneWent? phone}) {
   Transfers.instance.arrived.value++;
   final not = refused.isEmpty
       ? null
@@ -103,7 +107,13 @@ void saidTrashed(BuildContext context, Api api, List<Node> nodes, {List<Refused>
     return;
   }
   // No name: a long one would take two lines, and the person knows what they just moved.
-  final went = nodes.length == 1 ? t('1 item moved to the trash') : t('{n} items moved to the trash', {'n': nodes.length});
+  final n = nodes.length, too = phone?.went ?? 0, left = phone?.left ?? 0;
+  final went = [
+    if (too == 0) n == 1 ? t('1 item deleted from the server') : t('{n} items deleted from the server', {'n': n})
+    else if (too >= n) n == 1 ? t('1 item deleted from the server and this phone') : t('{n} items deleted from the server and this phone', {'n': n})
+    else t('{n} items deleted from the server, {m} from this phone', {'n': n, 'm': too}),
+    if (left > 0) t('Still on this phone: {n}', {'n': left}),
+  ].join('\n');
   say(
     context,
     not == null ? went : '$went\n$not',
@@ -556,11 +566,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     widget.app.photo.addListener(_toPhoto);
     unawaited(platform.invokeMethod('launcherActions', {'upload': t('Upload'), 'search': t('Search'), 'text': t('New text document')}).catchError((_) => null));
     unawaited(warmShareTargets()); // the apps to share a photo with, before the first Share (2026-12-20)
-    // At start the home page says it in its own banner; the notice is for a line lost on the way.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _started = true;
-      unawaited(_restoreText());
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_restoreText()));
   }
 
   Future<void> _restoreText() async {
@@ -582,7 +588,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   Timer? _asking;
   bool _wasAway = false;
   DateTime? _left; // when the app went from the screen
-  bool _started = false, _saidAway = false, _begun = false;
+  bool _begun = false;
 
   // With the server away it keeps asking, and everything on screen loads again the moment it answers.
   void _lineChanged() {
@@ -597,11 +603,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       Disks.instance.load(widget.app.api); // known before Home asks, so that it shows one look, not two (ADR 0044)
     }
     if (c.unreachable) {
-      // Said once, calmly: the app goes on with what is on the phone (K1401).
-      if (!_wasAway && mounted && _started) {
-        say(context, t('Offline. Files on this phone still open.'), kind: Notice.info);
-        _saidAway = true;
-      }
+      // Home says it (K1401), and nothing else does (the owner, 2026-12-24): the app goes on with what is on the phone.
       _wasAway = true;
       if (_asking == null) {
         _asking = OnScreenTimer.periodic(const Duration(seconds: 15), (_) => c.apply(), away: const Duration(minutes: 5)); // a transfer may wait for it
@@ -615,8 +617,6 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       _wasAway = false;
       Transfers.instance.arrived.value++;
       BackupMonitor.instance.reached(); // a backup that waited for the server
-      if (mounted && _saidAway) say(context, t('Connected again.'), kind: Notice.success);
-      _saidAway = false;
     }
   }
 
@@ -711,7 +711,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       case 'home':
         if (tab != 0) _go(0);
       case 'search':
-        showSearch(context: context, delegate: fileSearch(context, widget.app));
+        openSearch(context, widget.app);
       case 'text':
         _newText(widget.app.me.rootId);
       case 'upload':
@@ -818,40 +818,41 @@ class _Dock extends StatelessWidget {
       ]);
 }
 
-/// "1:04 / 4:12". Nothing until the song says how long it is.
-class _SongClock extends StatelessWidget {
-  const _SongClock({required this.music});
+/// Where the song is, how far that is as a line, and how long it runs: all on one line, in the theme's colour (the owner,
+/// 2026-12-24: over one another they stood crooked where nobody is named).
+class _SongTime extends StatelessWidget {
+  const _SongTime({required this.music});
   final Music music;
   @override
   Widget build(BuildContext context) => StreamBuilder<Duration>(
         stream: music.positions,
-        builder: (context, at) => switch (music.length) {
-          final all? when all > Duration.zero => Text(
-              '${formatDuration(at.data ?? Duration.zero)} / ${formatDuration(all)}',
-              maxLines: 1,
-              style: context.type.bodySmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+        builder: (context, now) {
+          final style = context.type.bodySmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
+          final all = music.length ?? Duration.zero, at = now.data ?? Duration.zero;
+          final part = all <= Duration.zero ? 0.0 : (at.inMilliseconds / all.inMilliseconds).clamp(0.0, 1.0);
+          return Row(children: [
+            Text(formatDuration(at), maxLines: 1, style: style),
+            const SizedBox(width: 9),
+            Expanded(
+              child: ClipRRect(
+                key: const ValueKey('song-line'),
+                borderRadius: BorderRadius.circular(3),
+                child: SizedBox(
+                  height: 3,
+                  child: Stack(fit: StackFit.expand, children: [
+                    ColoredBox(color: context.kb.faint.withValues(alpha: .35)),
+                    FractionallySizedBox(
+                      alignment: AlignmentDirectional.centerStart,
+                      widthFactor: part,
+                      child: DecoratedBox(decoration: BoxDecoration(borderRadius: BorderRadius.circular(3), color: context.kb.accent)),
+                    ),
+                  ]),
+                ),
+              ),
             ),
-          _ => const SizedBox(),
-        },
-      );
-}
-
-class _SongProgress extends StatelessWidget {
-  const _SongProgress({required this.music});
-  final Music music;
-  @override
-  Widget build(BuildContext context) => StreamBuilder<Duration>(
-        stream: music.positions,
-        builder: (context, at) {
-          final all = music.length?.inMilliseconds ?? 0;
-          final part = all <= 0 ? 0.0 : ((at.data?.inMilliseconds ?? 0) / all).clamp(0.0, 1.0);
-          return ClipRRect(
-            borderRadius: BorderRadius.circular(1),
-            child: Stack(children: [
-              Container(color: context.kb.line),
-              FractionallySizedBox(widthFactor: part, child: Container(color: context.kb.text.withValues(alpha: .75))),
-            ]),
-          );
+            const SizedBox(width: 9),
+            Text(all > Duration.zero ? formatDuration(all) : '', maxLines: 1, style: style),
+          ]);
         },
       );
 }
@@ -860,12 +861,12 @@ class _Glass extends StatelessWidget {
   const _Glass({required this.child});
   final Widget child;
   @override
-  // Nearly solid, with no blur: a blur behind it is made again on every frame anything moves below,
+  // Solid, for the names under it showed through; and no blur: that is made again on every frame anything moves below,
   // which on a phone is the cost of a scroll or a page sliding in.
   Widget build(BuildContext context) => ClipRRect(
         borderRadius: BorderRadius.circular(14),
         child: Container(
-          decoration: BoxDecoration(color: context.kb.raised.withValues(alpha: .97), borderRadius: BorderRadius.circular(14), border: Border.all(color: context.kb.line)),
+          decoration: BoxDecoration(color: context.kb.raised, borderRadius: BorderRadius.circular(14), border: Border.all(color: context.kb.line)),
           child: child,
         ),
       );
@@ -900,7 +901,7 @@ class _Nav extends StatelessWidget {
   Widget build(BuildContext context) => ClipRect(
         child: RepaintBoundary(
           child: Container(
-            decoration: BoxDecoration(color: context.kb.bg.withValues(alpha: .98), border: Border(top: BorderSide(color: context.kb.line))),
+            decoration: BoxDecoration(color: context.kb.bg, border: Border(top: BorderSide(color: context.kb.line))),
             child: SafeArea(
               top: false,
               child: SizedBox(
@@ -1057,10 +1058,10 @@ class _MiniPlayerState extends State<MiniPlayer> with TickerProviderStateMixin {
     final music = Music.instance;
     final far = min(width * .25, 80.0); // a slow, short swipe counts too
     final next = dx < -far || velocity < -400, back = dx > far || velocity > 400;
-    if (!next && !back) return _animate(dx, 0, (v) => dx = v);
+    if (!next && !back || music.beside(next ? 1 : -1) == null) return _animate(dx, 0, (v) => dx = v);
     final away = next ? -width : width;
     await _animate(dx, away, (v) => dx = v);
-    next ? music.next() : music.previous();
+    unawaited(music.skip(next ? 1 : -1));
     dx = -away;
     if (mounted) await _animate(-away, 0, (v) => dx = v);
   }
@@ -1095,9 +1096,8 @@ class _MiniPlayerState extends State<MiniPlayer> with TickerProviderStateMixin {
                 child: Tap(
                   onTap: () => openPlayer(context),
                   borderRadius: BorderRadius.circular(14),
-                  child: Stack(children: [
-                    Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 5, 4, 5),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 1, 4, 1), // the rest within the clip, for the record's arm
                     child: Row(children: [
                       Expanded(
                         child: ClipRect(
@@ -1105,21 +1105,25 @@ class _MiniPlayerState extends State<MiniPlayer> with TickerProviderStateMixin {
                             offset: Offset(dx, 0),
                             child: Opacity(
                               opacity: (1 - dx.abs() / (box.maxWidth * .6)).clamp(0, 1).toDouble(),
-                              child: Row(children: [
-                                SongCover(api: music.api, node: song, size: 42),
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(7, 7, 6, 7),
+                                child: Row(children: [
+                                TurningVinyl(
+                                  name: '',
+                                  playing: music.playing,
+                                  size: 42,
+                                  colours: (Color.lerp(context.kb.accent, Colors.white, .16)!, context.kb.accent),
+                                ),
                                 const SizedBox(width: 12),
                                 Expanded(
                                   child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                                     Text(song.songTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
-                                    // Where it is and how long, over the line that shows the same (the owner, 2026-12-23).
-                                    Row(children: [
-                                      Expanded(child: Text(song.songArtist, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodySmall)),
-                                      const SizedBox(width: 8),
-                                      _SongClock(music: music),
-                                    ]),
+                                    const SizedBox(height: 3),
+                                    _SongTime(music: music),
                                   ]),
                                 ),
                               ]),
+                              ),
                             ),
                           ),
                         ),
@@ -1127,10 +1131,7 @@ class _MiniPlayerState extends State<MiniPlayer> with TickerProviderStateMixin {
                       IconButton(tooltip: t(music.playing ? 'Pause' : 'Play'), onPressed: music.toggle, icon: Icon(music.playing ? LucideIcons.pause : LucideIcons.play, size: 22)),
                       IconButton(tooltip: t('Next'), onPressed: music.next, icon: const Icon(LucideIcons.skipForward, size: 20)),
                     ]),
-                    ),
-                    // How far the song is, as a thin line along the bottom.
-                    Positioned(left: 12, right: 12, bottom: 0, height: 2, child: _SongProgress(music: music)),
-                  ]),
+                  ),
                 ),
               ),
             ),

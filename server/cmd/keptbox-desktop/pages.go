@@ -48,15 +48,16 @@ func field(name string, e fyne.CanvasObject) fyne.CanvasObject {
 	return column(5, whole(name, cMuted, 12.5, true), e)
 }
 
-// trouble is a line that says what went wrong, hidden while nothing did.
+// trouble is a line that says what went wrong, hidden while nothing did. It is its box that goes on a page: fyne lays out a
+// type of ours that wraps a container, and never draws it.
 type trouble struct {
-	*fyne.Container
+	box  *fyne.Container
 	said *para
 }
 
 func newTrouble(why string) *trouble {
 	t := &trouble{said: words("", cBad, 13.5)}
-	t.Container = card(cBadSoft, "", 12, t.said)
+	t.box = card(cBadSoft, "", 12, t.said)
 	t.Say(why)
 	return t
 }
@@ -64,9 +65,9 @@ func newTrouble(why string) *trouble {
 func (t *trouble) Say(why string) {
 	t.said.SetText(why)
 	if why == "" {
-		t.Hide()
+		t.box.Hide()
 	} else {
-		t.Show()
+		t.box.Show()
 	}
 }
 
@@ -104,7 +105,7 @@ func (u *ui) signInPage(why string) fyne.CanvasObject {
 	press := func(string) { go_.Tapped(nil) }
 	server.OnSubmitted, login.OnSubmitted, password.OnSubmitted = press, press, press
 	return lone(420, T("Sign in to KeptBox"), T("Your files on this computer and on your own server, always the same."),
-		field(T("Server address"), server), field(T("Username or email"), login), field(T("Password"), password), wrong, go_)
+		field(T("Server address"), server), field(T("Username or email"), login), field(T("Password"), password), wrong.box, go_)
 }
 
 // codePage is the second step of signing in, shown only to an account with two-step sign-in on. The password
@@ -134,7 +135,7 @@ func (u *ui) codePage(server, login, password string) fyne.CanvasObject {
 	code.OnSubmitted = func(string) { go_.Tapped(nil) }
 	back := button(T("Back"), "arrow-left", "quiet", func() { u.w.SetContent(u.signInPage("")) })
 	return lone(420, T("Two-step sign-in"), T("Enter the code from your authenticator app, or one of your recovery codes."),
-		field(T("Code"), code), wrong, go_, back)
+		field(T("Code"), code), wrong.box, go_, back)
 }
 
 // choosePage asks for a pair: the first (with a folder ready on both sides), or another (both chosen).
@@ -152,9 +153,19 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 		localLine.SetText(T("Not chosen yet"))
 		remoteLine.SetText(T("Not chosen yet"))
 	}
+	wrong := newTrouble("")
 	var start *btn
 	ready := func() {
-		if all == nil || another && (local == "" || remoteID == "") {
+		kept := "" // said now, not after "Start syncing"
+		for _, p := range s.Folders {
+			if p.RemoteID == remoteID {
+				kept = fmt.Sprintf(T("“%s” is already synced with %s. Choose another folder."), remotePath, p.Local)
+			} else if local != "" && filepath.Clean(p.Local) == filepath.Clean(local) {
+				kept = fmt.Sprintf(T("“%s” is already synced with %s. Choose another folder."), local, p.RemotePath)
+			}
+		}
+		wrong.Say(kept)
+		if all == nil || another && (local == "" || remoteID == "") || kept != "" {
 			start.Disable()
 		} else {
 			start.Enable()
@@ -168,38 +179,38 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 		})
 	})
 	var out []desktop.Out
-	outLine := text(leftOutSays(nil), cMuted, 13, false)
+	outLine := text(comeHere(nil), cMuted, 13, false)
+	hasFolders := false // in the server's folder that was chosen
 	var outRow fyne.CanvasObject
 	var demand *toggle
+	showOut := func() { // on demand all of it is shown, and nothing downloaded
+		if hasFolders && !demand.On {
+			outRow.Show()
+		} else {
+			outRow.Hide()
+		}
+	}
 	pickRemote := button(T("Choose…"), "", "plain", func() {
-		u.serverFolders(at, all, func(id, path string, without []desktop.Out) {
+		u.serverFolders(u.w, at, all, func(id, path string, without []desktop.Out, folders int) {
+			hasFolders = folders > 0 || len(without) > 0
 			remoteID, remotePath, out = id, path, without
 			remoteLine.SetText(path)
-			outLine.SetText(leftOutSays(out))
-			if !demand.On {
-				outRow.Show()
-			}
+			outLine.SetText(comeHere(out))
+			showOut()
 			ready()
 		})
 	})
 	side := func(pic, name string, where *line, pick *btn) fyne.CanvasObject {
 		return card(cPage, cLine, 14, sides(14, disc(pic, cAccent, cAccentSoft, 40), column(3, text(name, cText, 14, true), where), pick))
 	}
-	outRow = side("folder", T("Folders to sync"), outLine, button(T("Choose…"), "", "plain", func() {
+	outRow = side("folder", T("Folders in it"), outLine, button(T("Choose…"), "", "plain", func() {
 		u.chooseFolders(remoteID, out, func(now []desktop.Out) {
 			out = now
-			outLine.SetText(leftOutSays(now))
+			outLine.SetText(comeHere(now))
 		})
 	}))
 	outRow.Hide() // a folder made now has none in it
-	wrong := newTrouble("")
-	demand = newToggle(false, func(on bool) {
-		if on || remoteID == "" { // on demand all of it is shown, and nothing downloaded
-			outRow.Hide()
-		} else {
-			outRow.Show()
-		}
-	})
+	demand = newToggle(false, func(bool) { showOut() })
 	demandRow := sides(12, blank(), column(3, text(T("Files on demand"), cText, 14, true),
 		words(T("Files are shown here and download when you open them.")+" "+T("While files are on demand, only your account can access this folder."), cMuted, 13)), demand)
 	if runtime.GOOS != "linux" {
@@ -258,13 +269,13 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 			all, at = got, got[0]
 			if len(all) > 1 {
 				rows, _ := placeRows(all, func(p place) {
-					at, remoteID, remotePath, out = p, "", "", nil
+					at, remoteID, remotePath, out, hasFolders = p, "", "", nil, false
 					remoteLine.SetText(newFolderIn(p, s.Device))
 					if another {
 						remoteLine.SetText(T("Not chosen yet"))
 					}
-					outLine.SetText(leftOutSays(nil))
-					outRow.Hide()
+					outLine.SetText(comeHere(nil))
+					showOut()
 					ready()
 				})
 				where.Objects[len(where.Objects)-1] = pad(12, 6, 6, 6, column(4, pad(0, 0, 10, 10, text(T("Disk on the server"), cText, 14, true)), rows))
@@ -284,10 +295,16 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 			u.refresh()
 		})
 	}
+	own := button(T("Back up this computer"), "laptop", "plain", func() {
+		u.w.SetContent(u.ownPage(func() { u.w.SetContent(u.choosePage(false)) }))
+	})
+	if another || !u.ownLeft() {
+		own.Hide()
+	}
 	page = lone(560, title, T("What is in either folder goes to the other, and stays the same from then on."),
 		column(8, side("laptop", T("On this computer"), localLine, pickLocal), where,
 			side("server", fmt.Sprintf(T("On %s"), host(s.Server)), remoteLine, pickRemote), outRow),
-		demandRow, wrong, container.NewHBox(left, layout.NewSpacer(), start))
+		demandRow, wrong.box, container.NewHBox(left, layout.NewSpacer(), own, start))
 	return page
 }
 
@@ -315,6 +332,7 @@ type status struct {
 	said       *para
 	facts      *line
 	sync       *btn
+	open       *btn // the folder, while there is nothing in it
 	pause      *btn
 	pausing    bool
 	going      *fyne.Container
@@ -434,9 +452,15 @@ func (u *ui) overviewPage() fyne.CanvasObject {
 	p.said = words("", cMuted, 14)
 	p.facts = text("", cMuted, 13, false)
 	p.sync = button(T("Sync now"), "refresh-cw", "plain", func() { u.c.SyncNow() })
+	p.open = button(T("Open the folder"), "folder", "main", func() {
+		if f := u.c.Settings().Folders; len(f) > 0 {
+			u.openFolder(f[0].Local)
+		}
+	})
+	p.open.Hide()
 	p.pause = button(T("Pause"), "pause", "plain", nil)
 	p.pause.OnTapped = func() {
-		if u.c.Settings().Paused {
+		if u.c.Settings().Paused || u.c.Status().Resting {
 			u.run(func() error { return u.c.Pause(false) })
 			return
 		}
@@ -456,7 +480,7 @@ func (u *ui) overviewPage() fyne.CanvasObject {
 	p.recentAll.Hide()
 	hero := card(cCard, cLine, 20, column(14,
 		sides(18, p.sign, column(4, p.title, p.said, p.facts), blank()),
-		p.going, across(8, p.sync, p.pause)))
+		p.going, across(8, p.open, p.sync, p.pause)))
 	return pageOf(T("Overview"), nil, hero, p.reviews, p.problemTop, p.recentAll)
 }
 
@@ -522,17 +546,19 @@ func (u *ui) showOverview(st desktop.Status, s desktop.Settings) {
 	}
 	p.facts.SetText(facts)
 	p.facts.Hidden = facts == ""
-	if s.Paused != p.pausing {
-		p.pausing = s.Paused
+	held := s.Paused || st.Resting
+	if held != p.pausing {
+		p.pausing = held
 		p.pause.Icon, p.pause.Kind = "pause", "plain"
 		label := T("Pause")
-		if s.Paused {
+		if held {
 			p.pause.Icon, p.pause.Kind, label = "play", "main", T("Resume")
 		}
 		p.pause.Text = ""
 		p.pause.SetText(label)
 	}
-	p.sync.Hidden = s.Paused || st.State == desktop.Syncing
+	p.sync.Hidden = held || st.State == desktop.Syncing
+	p.open.Hidden = l.title != T("Sync is on. There are no files yet")
 	u.showGoing(st.Going)
 	u.showReviews(st)
 	u.showProblems(st)
@@ -773,7 +799,7 @@ func (r *happened) set(h desktop.Happened) {
 	case desktop.LeftHere:
 		icon, colour, what = "cloud", cMuted, T("Gone from this computer, kept on the server")
 	}
-	r.pic.Set(name, h.What == desktop.LeftHere)
+	r.pic.Set(name, h.Dir || h.What == desktop.LeftHere)
 	r.name.SetText(path.Base(name))
 	where := filepath.Base(h.Local)
 	if d := path.Dir(name); d != "." {
@@ -913,11 +939,21 @@ func (u *ui) foldersPage(s desktop.Settings) fyne.CanvasObject {
 		u.adding, u.built = true, false
 		u.w.SetContent(u.choosePage(true))
 	})
+	var top fyne.CanvasObject = add
+	if u.ownLeft() {
+		top = across(8, button(T("Back up this computer"), "laptop", "plain", func() {
+			u.adding, u.built = true, false
+			u.w.SetContent(u.ownPage(func() {
+				u.adding, u.built = false, false
+				u.refresh()
+			}))
+		}), add)
+	}
 	var cards []fyne.CanvasObject
 	for _, f := range s.Folders {
 		cards = append(cards, u.pairCard(s, f))
 	}
-	return pageOf(T("Folders"), add, cards...)
+	return pageOf(T("Folders"), top, cards...)
 }
 
 // pairCard is one pair: the folder's name, where it is on both sides, what is in it, and its buttons.
@@ -1060,7 +1096,7 @@ func (u *ui) showFolders(st desktop.Status, s desktop.Settings) {
 			wrong = wrong || f.Pair.RemoteID == p.RemoteID && (f.Err != "" || f.Review != nil)
 		}
 		switch {
-		case s.Paused:
+		case s.Paused || st.Resting:
 			icon, fore, soft = "pause", cMuted, cHover
 		case st.State == desktop.Syncing && st.Doing == p.Local:
 			icon, fore, soft = "refresh-cw", cAccent, cAccentSoft
@@ -1135,10 +1171,21 @@ func (u *ui) settingsPage(s desktop.Settings) fyne.CanvasObject {
 		if s.InFileManager {
 			u.inFileManager(true, note) // again: the folders may have changed
 		}
-		row := setting("folder", T("Show in Dolphin"), T("Marks what is kept, and adds KeptBox to the right-click menu."), inDolphin)
+		row := setting("folder", T("Show in Dolphin"), T("Marks what is kept, and adds KeptBox to the right-click and Share menus."), inDolphin)
 		general = append(general, column(0, row, pad(0, 0, 50, 16, note)))
 	}
 	general = append(general, u.fileManagerRows(s)...)
+	if s.RestOnBattery || desktop.HasBattery() {
+		rest := newToggle(s.RestOnBattery, nil)
+		rest.OnChanged = func(on bool) {
+			if err := u.c.SetRestOnBattery(on); err != nil {
+				rest.On = !on
+				rest.Refresh()
+				dialog.ShowError(err, u.w)
+			}
+		}
+		general = append(general, setting("battery-charging", T("Pause on battery"), T("Sync goes on when the computer is plugged in."), rest))
+	}
 	looks := []string{"", "light", "dark"}
 	labels := []string{T("As the system"), T("Light"), T("Dark")}
 	look := widget.NewSelect(labels, nil)
@@ -1269,6 +1316,17 @@ func (u *ui) fileManagerRows(s desktop.Settings) []fyne.CanvasObject {
 		}
 		rows = append(rows, setting("hard-drive", T("Show like a disk"), what, beside))
 	}
+	if canShare {
+		share := newToggle(inShareMenu(), nil)
+		share.OnChanged = func(on bool) {
+			if err := setShareMenu(on); err != nil {
+				share.On = !on
+				share.Refresh()
+				dialog.ShowError(err, u.w)
+			}
+		}
+		rows = append(rows, setting("share-2", T("KeptBox in the Share menu"), T("Upload any file from the Finder, wherever it is."), share))
+	}
 	return rows
 }
 
@@ -1334,6 +1392,9 @@ func describe(st desktop.Status, s desktop.Settings, files int, size int64) inWo
 		}
 		return w
 	case desktop.Paused:
+		if st.Resting && !s.Paused {
+			return inWords{T("Paused on battery"), T("It goes on when the computer is plugged in."), "battery-charging", cMuted, cHover, 2}
+		}
 		said := T("Nothing goes until you resume.")
 		if s.PausedUntil != 0 {
 			at := time.UnixMilli(s.PausedUntil)
@@ -1355,6 +1416,9 @@ func describe(st desktop.Status, s desktop.Settings, files int, size int64) inWo
 	}
 	if files > 0 { // the person's question: is it backed up? (K1819)
 		return good(T("All kept"), fmt.Sprintf(T("%d files, %s: the same here and on your server."), files, howBig(size)))
+	}
+	if len(s.Folders) > 0 && !st.Last.IsZero() { // "Up to date" looked as if nothing had begun
+		return inWords{T("Sync is on. There are no files yet"), fmt.Sprintf(T("Put files into %s and they go to your server. What is added there comes here."), s.Folders[0].Local), "folder", cAccent, cAccentSoft, 2}
 	}
 	return good(T("Up to date"), T("Both folders are the same."))
 }

@@ -119,7 +119,7 @@ KeptBox 在打开数据库时会自动检测磁盘。如果磁盘不支持快速
 2. 在*设置 → 账户 → 管理 → 人员 → 添加人员*中添加需要访问的人，如有需要还可以设置存储配额。其他人无法自行注册。
 3. 可选：添加**通行密钥**（*设置 → 账户 → 通行密钥*），用指纹或手机登录。这需要通过 HTTPS 和域名访问：请参阅[从外部访问](#3-reaching-it-from-outside)。
 
-通过其他方式（如文件管理器、rsync、SMB）复制到 `data/files/<username>/` 中的文件会在几秒内显示出来。从其他设备通过 SMB/NFS 所做的更改，会由定期扫描发现（默认每 15 分钟一次）。
+通过其他方式（如文件管理器、rsync、SMB）复制到 `data/files/<username>/` 中的文件会在几秒内显示出来，放到已添加磁盘上的内容也一样。如果文件夹本身是网络共享（NFS、SMB），KeptBox 会每 15 分钟检查一次更改。
 
 <!-- #endregion first-steps -->
 
@@ -298,8 +298,8 @@ sudo systemctl start keptbox
 | `KEPT_LISTEN` | `:8080` | 监听地址和端口 |
 | `KEPT_TRUST_PROXY` | `false` | 信任来自反向代理的 `X-Forwarded-*` 请求头 |
 | `KEPT_PUBLIC_URL` | — | 外部访问地址，例如 `https://kept.example.com`：供 Cookie 和通行密钥识别 HTTPS |
-| `KEPT_SCAN_INTERVAL` | `15m` | 全量重新扫描间隔，用于发现在 KeptBox 之外所做的更改（`0` = 关闭） |
-| `KEPT_WATCH` | `true` | 在几秒内感知数据文件夹中的本地更改 |
+| `KEPT_SCAN_INTERVAL` | `auto` | 全面检查在 KeptBox 之外所做的更改。`auto`：每天一次，仅对无法监视的位置（如网络共享）每 15 分钟检查一次。也可填具体时间，如 `12h`（`0` = 从不） |
+| `KEPT_WATCH` | `true` | 在几秒内感知数据文件夹和已添加磁盘中的更改 |
 | `KEPT_PREVIEW_WORKERS` | 最多 4 个，与 CPU 核心数相同；内存低于 4 GB 时为 CPU 核心数的一半，介于 2 到 4 个之间 | 同时处理缩略图和压缩包列表的工作线程数 |
 | `KEPT_VERSION_DAYS` | `90` | 旧文件版本的保留天数（每个文件最新的 3 个版本始终保留；`0` = 永久保留） |
 | `KEPT_TRASH_DAYS` | `30` | 回收站中项目的自动删除天数（`0` = 永不删除） |
@@ -396,7 +396,7 @@ sudo mkdir /mnt/remote && sudo chown "$USER" /mnt/remote
 rclone mount myremote: /mnt/remote --vfs-cache-mode writes --daemon
 ```
 
-然后在 *管理 → 存储空间与备份* 中挂载 `/mnt/remote`。挂载断开时文件夹是空的，磁盘会显示为未连接，上面的内容不会被当作已删除。对方那边的改动在下一次扫描时才能看到，而不是几秒内；大文件夹的列出也比服务器本地磁盘慢。若要每次开机都挂载，请在一个先于 KeptBox 启动的 systemd 服务中运行同样的 `rclone mount`，去掉 `--daemon`。
+然后在 *管理 → 存储空间与备份* 中挂载 `/mnt/remote`。挂载断开时文件夹是空的，磁盘会显示为未连接，上面的内容不会被当作已删除。对方那边的改动会在 15 分钟内看到，而不是几秒内；大文件夹的列出也比服务器本地磁盘慢。若要每次开机都挂载，请在一个先于 KeptBox 启动的 systemd 服务中运行同样的 `rclone mount`，去掉 `--daemon`。
 
 #### 磁盘与 systemd 服务 {#disks-and-the-systemd-service}
 
@@ -412,7 +412,7 @@ ReadWritePaths=/mnt/hdd
 
 #### 通过设置挂载的磁盘 {#disks-from-the-settings}
 
-`KEPT_DISKS` 可以把位于别处的文件夹（例如 `/mnt/hdd/Photos`）显示为某个账户下的顶层文件夹。你可以浏览、预览、下载和共享其中的内容，且不计入存储配额。**通过这种方式设置的磁盘为只读：** KeptBox 绝不会修改其中的任何内容，因此上传、重命名、移动或删除操作都会被拒绝。其中的更改由定期扫描（`KEPT_SCAN_INTERVAL`）发现，不会在几秒内生效。首次扫描会读取每个文件以计算哈希值，在大容量磁盘上可能需要数小时；扫描期间磁盘可正常使用。如果磁盘未挂载，该文件夹仍会显示在列表中，只是在磁盘重新接回前无法打开里面的文件。请参阅 [ADR 0014](adr/0014-attached-disks.md)。
+`KEPT_DISKS` 可以把位于别处的文件夹（例如 `/mnt/hdd/Photos`）显示为某个账户下的顶层文件夹。你可以浏览、预览、下载和共享其中的内容，且不计入存储配额。**通过这种方式设置的磁盘为只读：** KeptBox 绝不会修改其中的任何内容，因此上传、重命名、移动或删除操作都会被拒绝。其他程序在那里所做的更改会在几秒内显示。首次扫描会读取每个文件以计算哈希值，在大容量磁盘上可能需要数小时；扫描期间磁盘可正常使用。如果磁盘未挂载，该文件夹仍会显示在列表中，只是在磁盘重新接回前无法打开里面的文件。请参阅 [ADR 0014](adr/0014-attached-disks.md)。
 
 <!-- #endregion disks -->
 
@@ -458,8 +458,10 @@ kept restore --target rclone:mycloud:KeptBox --to /some/empty/folder
 - **重新安装服务器后，Android 应用显示“离线”**：此时它已经是一个新的服务器，应用不会向未知的家庭地址发送任何内容。请在*设置*中退出登录，然后重新登录。
 - **经过 nginx 时上传到 1 MB 就停止**：缺少 `client_max_body_size 0`。
 - **经过 nginx 时收不到实时更新**：缺少 `proxy_buffering off`。
-- **日志中出现“cannot watch every folder”**：目录树非常庞大时，会触及 Linux 监视文件夹数量的上限。可以提高限制（`sudo sysctl fs.inotify.max_user_watches=1048576`），或依赖定期扫描。
+- **日志中出现“cannot watch every folder”**：目录树非常庞大时，会触及 Linux 监视文件夹数量的上限。可以提高限制（`sudo sysctl fs.inotify.max_user_watches=1048576`）；在此之前，KeptBox 会每 15 分钟检查一次那里的更改。
 - **日志中出现“withholding removals”**：大量文件同时消失，KeptBox 为防止只是磁盘未挂载而拒绝将它们从记录中移除。如果这些文件确实是你删除的，等存储恢复后的下一次扫描就会予以确认。请参阅 [ADR 0004](adr/0004-changes-outside-keptbox.md)。
+- **“KeptBox 在服务器磁盘上对此没有权限”**：这个文件或文件夹属于服务器上的另一个用户。当其他程序把文件放到那里时就会这样，常见的是以 root 运行的容器（例如音乐下载器）。把它们的所有权交给运行 KeptBox 的用户，使用 Docker 时默认是 uid 1000（除非 `KEPT_UID` 另有设置）：`sudo chown -R 1000:1000 /path/to/the/folder`。为避免再次出现，请让那个容器也以同一用户运行（在其 compose 文件中写 `user: "1000:1000"`，或设置它的 `PUID` 和 `PGID`）。
+- **硬盘一直不休眠**：没人使用时，KeptBox 除了每天全面检查一次外，不会去打扰磁盘。如果 `KEPT_SCAN_INTERVAL` 设成了很短的时间，请将其移除。网络共享或 mergerfs 这类磁盘池不会主动通知更改，所以会每 15 分钟检查一次。硬盘何时休眠由系统设置，例如通过 `hdparm -S`，备份或其他程序也可能会让硬盘保持唤醒。
 - **“服务器磁盘空间即将用完”**：当剩余可用空间不足 512 MB 时，服务器会拒绝上传，以保证数据库始终能够正常写入。
 - 使用 `docker compose logs -f` 或 `journalctl -u keptbox -f` 查看日志。
 

@@ -42,8 +42,9 @@ La copia de tu teléfono, si existe, se queda tal como se tomó.
 capturas de pantalla. En cada grupo se marca la más nítida. Tú eliges lo que se va, va a la papelera y nada se elimina solo. **Conservar** deja
 una foto fuera a partir de entonces.
 
-**Limpieza → Los más grandes de este teléfono**, en la aplicación, muestra lo que más espacio ocupa en el teléfono y marca lo que KeptBox ya tiene. Lo que
-elijas ahí solo sale del teléfono; KeptBox conserva su copia.
+**Limpieza → Los más grandes de este teléfono** y **Los más antiguos de este teléfono**, en la aplicación, muestran lo que hay en el teléfono y marcan lo que KeptBox ya tiene. Lo que
+elijas ahí solo sale del teléfono; KeptBox conserva su copia. Si algo solo está en el teléfono, la aplicación lo avisa primero y va a la
+papelera del teléfono. Los archivos más grandes y los más antiguos de tu servidor tienen sus propias listas al lado.
 
 Cuando eliminas una foto que está en el teléfono y en KeptBox, la aplicación pregunta de dónde: de este teléfono, de KeptBox o de ambos. Antes
 de que algo salga del teléfono, KeptBox compara su copia con ella. Si no son la misma, la aplicación lo dice y tú decides. Si el servidor no

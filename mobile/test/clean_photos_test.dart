@@ -185,21 +185,79 @@ void main() {
     expect(tile('b1'), findsOneWidget);
   });
 
-  testWidgets('a tap opens the photo; while choosing it chooses, and Back leaves choosing', (tester) async {
+  testWidgets('a tap always opens the photo, also while choosing; its circle and a long press choose', (tester) async {
     await similar(tester);
     await tester.longPress(tile('a1'));
     await tester.pumpAndSettle();
-    await tester.tap(tile('a2'));
+    expect(find.text('1 selected · ${formatSize(1000)}'), findsOneWidget);
+    // Chosen or not, a look at it changes nothing of what is chosen (the owner, 2026-12-24).
+    for (final id in ['a1', 'a2']) {
+      await tester.tap(tile(id));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(ImageScreen), findsOneWidget);
+      Navigator.of(tester.element(find.byType(ImageScreen))).pop();
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected · ${formatSize(1000)}'), findsOneWidget);
+    }
+    await tester.tap(find.byTooltip('Select a2.jpg'));
     await tester.pumpAndSettle();
     expect(find.text('2 selected · ${formatSize(2000)}'), findsOneWidget);
+    await tester.longPress(tile('a2'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected · ${formatSize(1000)}'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('clean-trash')), findsNothing);
     expect(find.byType(SimilarPhotosScreen), findsOneWidget);
-    await tester.tap(tile('a1'));
+  });
+
+  // It shrank, and was read anew at every size on the way: black meanwhile, all of them at "all but the best".
+  testWidgets('choosing leaves the pictures as they are: the same size at every frame', (tester) async {
+    await similar(tester);
+    final was = tester.getSize(photo('a1'));
+    await tester.tap(find.byKey(const ValueKey('similar-all')));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(tester.getSize(photo('a1')), was);
+    }
+    expect(tester.widget<Preview>(photo('a1')).radius, tester.widget<Preview>(photo('a2')).radius);
+  });
+
+  testWidgets('a long list has the handle at its side, and it leads to the end', (tester) async {
+    server.groups = [for (var i = 0; i < 45; i++) (best: 'g$i', items: [for (var k = 0; k < 2 + i % 5; k++) _photo('${k == 0 ? 'g' : 'h$k-'}$i')])];
+    await similar(tester);
+    final list = tester.state<ScrollableState>(find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first).position;
+    final far = list.maxScrollExtent;
+    list.jumpTo(300);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(find.byType(ImageScreen), findsOneWidget);
+    final rail = find.byType(DateRail);
+    expect(rail, findsOneWidget);
+    // The length is known from the beginning, so the handle does not jump under the finger.
+    list.jumpTo(far);
+    await tester.pumpAndSettle();
+    expect(list.maxScrollExtent, moreOrLessEquals(far, epsilon: 1));
+    expect(photo('g44'), findsOneWidget);
+  });
+
+  testWidgets('a group of thousands: only what is on the screen is drawn', (tester) async {
+    server.groups = [(best: 'g0', items: [for (var i = 0; i < 9000; i++) _photo('g$i')])];
+    await similar(tester);
+    expect(find.byType(Preview).evaluate().length, lessThan(60));
+    await tester.tap(find.byKey(const ValueKey('similar-all')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('selected'), findsOneWidget);
+    tester.state<ScrollableState>(find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first).position.jumpTo(1e9);
+    await tester.pumpAndSettle();
+    expect(photo('g8999'), findsOneWidget);
+  });
+
+  testWidgets('in a long language and with large letters the head of a group still fits', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await similar(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.text('All but the best'), findsNWidgets(2));
   });
 
   testWidgets('a long list comes in parts, and all of it', (tester) async {

@@ -672,6 +672,77 @@ func TestADiskBeingListedSaysHowFar(t *testing.T) {
 	}
 }
 
+// A new disk is among the files, for all its people, as soon as it is attached: the look through the whole account, which
+// can take minutes, comes after (the owner, 2026-12-24).
+func TestANewDiskShowsBeforeTheAccountIsLookedThrough(t *testing.T) {
+	e, disk := setupRoots(t)
+	bob := addUser(t, e, "bob")
+	looking := make(chan struct{})
+	e.d.SetBeforeApply(func() { <-looking })
+	m, err := e.d.AttachDisk(e.ctx, e.user.ID, drive.DiskSpec{Name: "Big", Path: disk, Layout: drive.LayoutShared, People: []drive.DiskPerson{{UserID: e.user.ID, Write: true}, {UserID: bob.ID}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	top := e.child(e.root.ID, "Big")
+	if n := e.rows(`SELECT count(*) FROM shared_folders WHERE node_id = ? AND user_id = ?`, top.ID, bob.ID); n != 1 {
+		t.Error("the other one does not reach it yet")
+	}
+	if n := e.rows(`SELECT count(*) FROM type_exclusions WHERE folder_id = ? AND user_id = ?`, top.ID, e.user.ID); n != 2 {
+		t.Errorf("its photos would show for now: %d", n)
+	}
+	if n := e.rows(`SELECT count(*) FROM nodes WHERE parent_id = ?`, top.ID); n != 0 {
+		t.Errorf("listed already: %d", n)
+	}
+	close(looking)
+	e.d.WaitDisks()
+	e.child(e.child(top.ID, "Films").ID, "old.mkv")
+
+	// One each: everyone's own folder.
+	e.d.SetBeforeApply(nil)
+	if err := e.d.RemoveDisk(e.ctx, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.d.WaitDisks()
+	again := make(chan struct{})
+	e.d.SetBeforeApply(func() { <-again })
+	defer func() { close(again); e.d.WaitDisks() }()
+	if _, err := e.d.AttachDisk(e.ctx, e.user.ID, drive.DiskSpec{Name: "Mine", Path: disk, Layout: drive.LayoutEach, InPhotos: true, People: []drive.DiskPerson{{UserID: e.user.ID}, {UserID: bob.ID}}}); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.rows(`SELECT count(*) FROM nodes WHERE name = 'Mine'`); n != 2 {
+		t.Errorf("%d of the two folders are there", n)
+	}
+}
+
+// A folder moved out of the files to become a disk is the same folder still: its links and stars go with it. So it waits
+// for the look through the account, which knows it.
+func TestAFolderThatBecomesADiskStaysItself(t *testing.T) {
+	e, disk := setupRoots(t)
+	mine := filepath.Join(e.cfg.FilesDir(), "alice", "Archive")
+	if err := os.MkdirAll(mine, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mine, "a.txt"), []byte("a"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.d.ScanUser(e.ctx, e.user.ID); err != nil {
+		t.Fatal(err)
+	}
+	was := e.child(e.root.ID, "Archive")
+	file := e.child(was.ID, "a.txt")
+	to := filepath.Join(filepath.Dir(disk), "archive")
+	if err := os.Rename(mine, to); err != nil {
+		t.Fatal(err)
+	}
+	e.attach(drive.DiskSpec{Name: "Old things", Path: to, Layout: drive.LayoutShared, People: []drive.DiskPerson{{UserID: e.user.ID, Write: true}}})
+	if now := e.child(e.root.ID, "Old things"); now.ID != was.ID {
+		t.Error("the folder is another one now")
+	}
+	if now := e.child(was.ID, "a.txt"); now.ID != file.ID {
+		t.Error("the file is another one now")
+	}
+}
+
 // Taken away while its first listing goes on: the listing stops, and nothing of it is left behind.
 func TestADiskTakenAwayWhileListedLeavesNothing(t *testing.T) {
 	e, disk := setupRoots(t)

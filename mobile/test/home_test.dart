@@ -23,6 +23,7 @@ import 'package:keptbox/session.dart';
 import 'package:keptbox/screens/shell.dart';
 import 'package:keptbox/screens/file_sheet.dart' show showFileSheet;
 import 'package:keptbox/screens/photos.dart' show PhotosScreen;
+import 'package:keptbox/transfers.dart';
 import 'package:keptbox/ui/theme.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:keptbox/ui/widgets.dart' show messenger, thumbnailOf;
@@ -556,6 +557,27 @@ void main() {
       await tester.pump();
       expect(find.text('This needs a connection to your server.'), findsOneWidget);
       expect(find.byType(TrashScreen), findsNothing);
+    });
+
+    home('losing the line and having it again says nothing over the page: only Home has its one line', (tester) async {
+      final api = server();
+      final app = App(api: api, me: Me('robin', 'root', 103 << 30), connection: Connection(api, remote: api.base), signOut: () async {});
+      await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), scaffoldMessengerKey: messenger, home: Shell(app: app)));
+      await tester.pump(const Duration(milliseconds: 100));
+      down = true;
+      app.connection.markUnreachable();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.textContaining('Offline. Files on this phone'), findsOneWidget);
+      down = false;
+      final before = Transfers.instance.arrived.value;
+      app.connection.unreachable = false;
+      app.connection.notifyListeners();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(SnackBar), findsNothing);
+      expect(Transfers.instance.arrived.value, greaterThan(before), reason: 'every page loads again by itself');
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
     });
 
     home('a backup asked for meanwhile waits for the server, and is tried when it answers again', (tester) async {

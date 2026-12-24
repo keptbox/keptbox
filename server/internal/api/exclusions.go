@@ -52,6 +52,9 @@ func (s *server) setTypeInclusions(w http.ResponseWriter, r *http.Request) {
 	s.setTypeFolders(w, r, s.Drive.SetTypeInclusions)
 }
 
+// maxListFolders is how many folders one list is kept to or without: everything at the top of a full account fits.
+const maxListFolders = 1000
+
 func (s *server) setTypeFolders(w http.ResponseWriter, r *http.Request, set func(ctx context.Context, userID, category string, folderIDs []string) ([]drive.Node, error)) {
 	var in struct {
 		Folders []string `json:"folders"`
@@ -59,8 +62,8 @@ func (s *server) setTypeFolders(w http.ResponseWriter, r *http.Request, set func
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if len(in.Folders) > 200 {
-		writeError(w, http.StatusBadRequest, "bad_request", "at most 200 folders")
+	if len(in.Folders) > maxListFolders {
+		writeError(w, http.StatusBadRequest, "bad_request", "too many folders")
 		return
 	}
 	items, err := set(r.Context(), userFrom(r.Context()).ID, r.PathValue("category"), in.Folders)
@@ -80,4 +83,14 @@ func (s *server) suggestedFolders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// shownFolders lists the folders a kind's list has something from now: where "Only these" begins (2026-12-24).
+func (s *server) shownFolders(w http.ResponseWriter, r *http.Request) {
+	items, err := s.Drive.ShownFolders(r.Context(), userFrom(r.Context()).ID, r.PathValue("category"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.writeExclusions(w, r, items)
 }

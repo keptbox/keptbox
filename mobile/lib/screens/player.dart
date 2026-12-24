@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart' show LoopMode;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../film_places.dart';
 import '../audio.dart';
@@ -10,6 +12,8 @@ import '../favorites.dart';
 import '../i18n.dart';
 import '../offline.dart';
 import '../songs.dart';
+import '../ui/drag_list.dart';
+import '../ui/cover_colours.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'shell.dart';
@@ -32,9 +36,63 @@ class NowPlaying extends StatefulWidget {
   State<NowPlaying> createState() => _NowPlayingState();
 }
 
-class _NowPlayingState extends State<NowPlaying> {
+class _NowPlayingState extends State<NowPlaying> with SingleTickerProviderStateMixin {
   double down = 0; // how far a finger has drawn the page down
   bool held = false, leaving = false;
+  // How far the pictures are drawn aside: the next one comes in from the right, the one before from the left.
+  final aside = ValueNotifier(0.0);
+  late final slide = AnimationController(vsync: this, duration: const Duration(milliseconds: 200));
+  bool turning = false;
+
+  @override
+  void dispose() {
+    slide.dispose();
+    aside.dispose();
+    super.dispose();
+  }
+
+  Future<void> _slideTo(double to) async {
+    slide.stop();
+    final run = Tween(begin: aside.value, end: to).animate(CurvedAnimation(parent: slide, curve: Curves.easeOutCubic));
+    void tick() => aside.value = run.value;
+    run.addListener(tick);
+    slide.reset();
+    try {
+      await slide.forward().orCancel;
+    } on TickerCanceled {
+      // a finger has taken hold of it again, or the page is gone
+    }
+    run.removeListener(tick);
+  }
+
+  /// To the song beside this one, its picture coming in; where there is none, back into place.
+  Future<void> _turn(int by) async {
+    if (turning) return;
+    final music = Music.instance;
+    if (music.beside(by) == null) return _slideTo(0);
+    turning = true;
+    await _slideTo(-by * MediaQuery.sizeOf(context).width);
+    if (!mounted) return;
+    aside.value = 0;
+    turning = false;
+    await music.skip(by);
+  }
+
+  void _draw(DragUpdateDetails d) {
+    if (turning) return;
+    final to = aside.value + d.delta.dx;
+    // Past an end it gives way only a little.
+    aside.value = Music.instance.beside(to < 0 ? 1 : -1) == null ? aside.value + d.delta.dx * .25 : to;
+  }
+
+  void _drawn(DragEndDetails d) {
+    if (turning) return;
+    final speed = d.primaryVelocity ?? 0, x = aside.value;
+    // As on the bar: a slow, short swipe counts too, and a flick against the way it was drawn takes it back.
+    if (x < 0 && speed < 400 && (x < -64 || speed < -300)) return unawaited(_turn(1));
+    if (x > 0 && speed > -400 && (x > 64 || speed > 300)) return unawaited(_turn(-1));
+    unawaited(_slideTo(0));
+  }
 
   void _leave() {
     if (leaving || !mounted) return;
@@ -55,12 +113,16 @@ class _NowPlayingState extends State<NowPlaying> {
         onVerticalDragStart: (_) => held = true,
         onVerticalDragUpdate: (d) => setState(() => down = (down + d.delta.dy).clamp(0, double.infinity)),
         onVerticalDragEnd: _let,
+        onHorizontalDragStart: (_) => slide.stop(),
+        onHorizontalDragUpdate: _draw,
+        onHorizontalDragEnd: _drawn,
+        onHorizontalDragCancel: () => turning ? null : unawaited(_slideTo(0)),
         child: AnimatedContainer(
           duration: Duration(milliseconds: held ? 0 : 180),
           curve: Curves.easeOut,
           transform: Matrix4.translationValues(0, down, 0),
           child: Scaffold(
-            body: SafeArea(
+            body: _Ground(
               child: ListenableBuilder(
                 listenable: Listenable.merge([Music.instance, SleepTimer.instance, Favorites.instance, Offline.instance]),
                 builder: (context, _) {
@@ -98,90 +160,123 @@ class _NowPlayingState extends State<NowPlaying> {
           if (api != null) IconButton(tooltip: t('More actions'), icon: const Icon(LucideIcons.ellipsisVertical, size: 21), onPressed: () => songMenu(context, api, song)) else const SizedBox(width: 48),
         ]),
       ),
+      const SizedBox(height: 8),
+      // The picture as large as there is room for; what is left over goes between the parts in equal shares, and none of
+      // it over the picture (the owner, 2026-12-24: empty above, and the buttons crowded below).
       Expanded(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(28, 14, 28, 18),
-          child: Center(
-            child: AspectRatio(
-              aspectRatio: 1,
-              child: AnimatedSwitcher(duration: const Duration(milliseconds: 220), child: SongCover(key: ValueKey(song.id), api: music.api, node: song, radius: 22)),
+        child: Column(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Flexible(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 28),
+              child: AspectRatio(aspectRatio: 1, child: _Covers(music: music, aside: aside)),
             ),
           ),
-        ),
-      ),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 28),
-        child: Row(children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(song.songTitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.type.headlineSmall),
-              if (song.songArtist.isNotEmpty) Text(song.songArtist, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodyMedium?.copyWith(color: kb.muted)),
-            ]),
-          ),
-          if (api != null)
-            IconButton(
-              tooltip: loved ? t('Remove from favorites') : t('Add to favorites'),
-              icon: loved ? const Icon(Icons.favorite, size: 26, color: Color(0xFFE5484D)) : Icon(LucideIcons.heart, size: 24, color: kb.text),
-              onPressed: () => guard(context, () => Favorites.instance.toggle(api, song)),
+          Column(mainAxisSize: MainAxisSize.min, children: [
+            const SizedBox(height: 14),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 28),
+              child: Row(children: [
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(song.songTitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.type.headlineSmall),
+                    if (song.songArtist.isNotEmpty) Text(song.songArtist, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodyMedium?.copyWith(color: kb.muted)),
+                  ]),
+                ),
+                if (api != null)
+                  IconButton(
+                    tooltip: loved ? t('Remove from favorites') : t('Add to favorites'),
+                    icon: loved ? const Icon(Icons.favorite, size: 26, color: Color(0xFFE5484D)) : Icon(LucideIcons.heart, size: 24, color: kb.text),
+                    onPressed: () => guard(context, () => Favorites.instance.toggle(api, song)),
+                  ),
+              ]),
             ),
-        ]),
-      ),
-      const SizedBox(height: 10),
-      StreamBuilder<Duration>(
-        stream: music.positions,
-        builder: (_, s) {
-          final at = s.data ?? Duration.zero, all = music.length ?? Duration.zero;
-          return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              SeekBar(position: at, duration: all, onSeek: music.seek),
-              // How far it is, and how long it runs: the slider alone said neither.
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 22),
-                child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                  Text(formatDuration(at > all && all > Duration.zero ? all : at), style: time),
-                  Text(all > Duration.zero ? formatDuration(all) : '', style: time),
-                ]),
+            const SizedBox(height: 10),
+            StreamBuilder<Duration>(
+              stream: music.positions,
+              builder: (_, s) {
+                final at = s.data ?? Duration.zero, all = music.length ?? Duration.zero;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    SeekBar(position: at, duration: all, onSeek: music.seek),
+                    // How far it is, and how long it runs: the slider alone said neither.
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 22),
+                      child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                        Text(formatDuration(at > all && all > Duration.zero ? all : at), style: time),
+                        Text(all > Duration.zero ? formatDuration(all) : '', style: time),
+                      ]),
+                    ),
+                  ]),
+                );
+              },
+            ),
+          ]),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+            child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              IconButton(tooltip: t('Shuffle'), isSelected: music.shuffled, onPressed: music.toggleShuffle, icon: Icon(LucideIcons.shuffle, size: 22, color: music.shuffled ? kb.accent : kb.muted)),
+              IconButton(iconSize: 32, tooltip: t('Previous'), onPressed: music.previous, icon: const Icon(LucideIcons.skipBack)),
+              Tap(
+                onTap: music.toggle,
+                inkOnTop: true,
+                label: t(music.playing ? 'Pause' : 'Play'),
+                borderRadius: BorderRadius.circular(38),
+                child: Container(width: 76, height: 76, decoration: BoxDecoration(color: kb.text, shape: BoxShape.circle), child: Icon(music.playing ? LucideIcons.pause : LucideIcons.play, color: kb.bg, size: 32)),
+              ),
+              IconButton(iconSize: 32, tooltip: t('Next'), onPressed: music.hasNext ? () => music.beside(1) == null ? music.next() : _turn(1) : null, icon: const Icon(LucideIcons.skipForward)),
+              IconButton(
+                tooltip: t('Repeat'),
+                isSelected: music.loop != LoopMode.off,
+                onPressed: music.nextRepeat,
+                icon: Icon(music.loop == LoopMode.one ? LucideIcons.repeat1 : LucideIcons.repeat, size: 22, color: music.loop == LoopMode.off ? kb.muted : kb.accent),
               ),
             ]),
-          );
-        },
-      ),
-      const SizedBox(height: 6),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 18),
-        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          IconButton(tooltip: t('Shuffle'), isSelected: music.shuffled, onPressed: music.toggleShuffle, icon: Icon(LucideIcons.shuffle, size: 22, color: music.shuffled ? kb.accent : kb.muted)),
-          IconButton(iconSize: 32, tooltip: t('Previous'), onPressed: music.previous, icon: const Icon(LucideIcons.skipBack)),
-          Tap(
-            onTap: music.toggle,
-            inkOnTop: true,
-            label: t(music.playing ? 'Pause' : 'Play'),
-            borderRadius: BorderRadius.circular(38),
-            child: Container(width: 76, height: 76, decoration: BoxDecoration(color: kb.text, shape: BoxShape.circle), child: Icon(music.playing ? LucideIcons.pause : LucideIcons.play, color: kb.bg, size: 32)),
           ),
-          IconButton(iconSize: 32, tooltip: t('Next'), onPressed: music.hasNext ? music.next : null, icon: const Icon(LucideIcons.skipForward)),
-          IconButton(
-            tooltip: t('Repeat'),
-            isSelected: music.loop != LoopMode.off,
-            onPressed: music.nextRepeat,
-            icon: Icon(music.loop == LoopMode.one ? LucideIcons.repeat1 : LucideIcons.repeat, size: 22, color: music.loop == LoopMode.off ? kb.muted : kb.accent),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+            child: Row(children: [
+              below(LucideIcons.listMusic, t('Queue'), () => showPanel<void>(context, (_) => const QueuePanel())),
+              below(LucideIcons.moon, sleep.end ? t('At its end') : sleep.on ? t('{n} min', {'n': sleep.left!}) : t('Sleep'), () => showSleep(context), on: sleep.on),
+              if (api != null) below(kept ? LucideIcons.circleCheck : LucideIcons.cloudDownload, kept ? t('On this phone') : t('Offline'), () => keepOffline(context, api, song, ask: true), on: kept),
+            ]),
           ),
-        ]),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-        child: Row(children: [
-          below(LucideIcons.listMusic, t('Queue'), () => showPanel<void>(context, (_) => const QueuePanel())),
-          below(LucideIcons.moon, sleep.end ? t('At its end') : sleep.on ? t('{n} min', {'n': sleep.left!}) : t('Sleep'), () => showSleep(context), on: sleep.on),
-          if (api != null) below(kept ? LucideIcons.circleCheck : LucideIcons.cloudDownload, kept ? t('On this phone') : t('Offline'), () => keepOffline(context, api, song, ask: true), on: kept),
         ]),
       ),
     ]);
   }
 }
 
-/// The songs that come, in the order they will: one tapped plays, and one can be taken out.
+/// The picture of the song, and those of the songs beside it, which come in as they are drawn along.
+class _Covers extends StatelessWidget {
+  const _Covers({required this.music, required this.aside});
+  final Music music;
+  final ValueNotifier<double> aside;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final wide = MediaQuery.sizeOf(context).width, side = box.biggest.shortestSide;
+        final places = {0: music.index, 1: music.beside(1), -1: music.beside(-1)};
+        return OverflowBox(
+          maxWidth: wide,
+          child: ValueListenableBuilder(
+            valueListenable: aside,
+            builder: (context, x, _) => Stack(alignment: Alignment.center, clipBehavior: Clip.none, children: [
+              for (final MapEntry(key: by, value: at) in places.entries)
+                // Those beside it only once they are drawn in, and then the one that is seen.
+                if (at != null && at < music.queue.length && (by == 0 || x * by < 0))
+                  Transform.translate(
+                    key: ValueKey('at-$at${by == 0 ? '' : by}'),
+                    offset: Offset(x + by * wide, 0),
+                    child: SizedBox.square(key: ValueKey('cover-$by'), dimension: side, child: SongCover(api: music.api, node: music.queue[at], radius: 22)),
+                  ),
+            ]),
+          ),
+        );
+      });
+}
+
+/// The songs that come, in the order they will: one tapped plays, one can be taken out, and drawn to another place.
 class QueuePanel extends StatefulWidget {
   const QueuePanel({super.key});
   @override
@@ -223,19 +318,21 @@ class _QueuePanelState extends State<QueuePanel> {
             ]),
           ),
           Flexible(
-            child: ListView.builder(
+            child: DragList(
               controller: list,
               shrinkWrap: order.length < 12,
-              itemExtent: row,
-              itemCount: order.length,
-              itemBuilder: (_, i) {
+              extent: row,
+              count: order.length,
+              onMove: music.move,
+              row: (_, i) {
                 final at = order[i], s = music.queue[at], plays = at == music.index;
                 return InkWell(
                   onTap: () => music.jump(at),
                   child: Padding(
-                    padding: const EdgeInsetsDirectional.only(start: Gap.screen, end: 6),
+                    padding: const EdgeInsetsDirectional.only(end: 6),
                     child: Row(children: [
-                      SongCover(api: music.api, node: s, size: 42),
+                      SizedBox(key: ValueKey('queue-grip-${s.id}'), width: 46, height: row, child: Icon(LucideIcons.gripVertical, size: 20, color: kb.faint, semanticLabel: t('Drag to move'))),
+                      SongCover(api: music.api, node: s, size: 42, plays: plays),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -244,7 +341,7 @@ class _QueuePanelState extends State<QueuePanel> {
                         ]),
                       ),
                       if (plays)
-                        Padding(padding: const EdgeInsets.all(14), child: Icon(LucideIcons.audioLines, size: 20, color: kb.accent, semanticLabel: t('Playing now')))
+                        const SizedBox(width: 48)
                       else
                         IconButton(key: ValueKey('queue-out-${s.id}'), tooltip: t('Take out of the queue'), icon: Icon(LucideIcons.x, size: 18, color: kb.muted), onPressed: () => music.remove(at)),
                     ]),
@@ -293,15 +390,224 @@ Future<void> showSleep(BuildContext context) => showPanel<void>(context, (c) {
               act();
             },
           );
-      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(padding: const EdgeInsets.fromLTRB(22, 0, 22, 2), child: Text(t('Sleep timer'), style: c.type.titleMedium)),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
-          child: Text(sleep.end ? t('It stops at the end of this one.') : sleep.on ? t('It stops in {n} min.', {'n': sleep.left!}) : t('The sound fades and stops by itself.'), style: c.type.bodySmall),
-        ),
-        for (final n in const [15, 30, 45, 60, 90]) line(LucideIcons.moon, t('{n} minutes', {'n': n}), () => sleep.after(Duration(minutes: n))),
-        line(LucideIcons.circleStop, t('At the end of this one'), sleep.atEnd),
-        if (sleep.on) line(LucideIcons.x, t('Turn off'), sleep.off),
-        const SizedBox(height: 8),
-      ]);
+      return SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(padding: const EdgeInsets.fromLTRB(22, 0, 22, 2), child: Text(t('Sleep timer'), style: c.type.titleMedium)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+            child: Text(sleep.end ? t('It stops at the end of this one.') : sleep.on ? t('It stops in {n} min.', {'n': sleep.left!}) : t('The sound fades and stops by itself.'), style: c.type.bodySmall),
+          ),
+          for (final n in const [15, 30, 45, 60]) line(LucideIcons.moon, t('{n} minutes', {'n': n}), () => sleep.after(Duration(minutes: n))),
+          line(LucideIcons.circleStop, t('At the end of this one'), sleep.atEnd),
+          const OwnSleep(),
+          if (sleep.on) line(LucideIcons.x, t('Turn off'), sleep.off),
+          const SizedBox(height: 8),
+        ]),
+      );
     });
+
+/// A time of one's own (the owner, 2026-12-24): by the bar, or written in minutes or hours. Last time's stands there.
+class OwnSleep extends StatefulWidget {
+  const OwnSleep({super.key});
+  @override
+  State<OwnSleep> createState() => _OwnSleepState();
+}
+
+class _OwnSleepState extends State<OwnSleep> {
+  static const _kept = 'sleep-own', most = 180, longest = 24 * 60; // the bar's end, and what can be written
+  final field = TextEditingController();
+  int? minutes = 90;
+  bool hours = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _say();
+    SharedPreferences.getInstance().then((p) {
+      final was = p.getInt(_kept);
+      if (was == null || !mounted) return;
+      setState(() => minutes = was);
+      _say();
+    });
+  }
+
+  @override
+  void dispose() {
+    field.dispose();
+    super.dispose();
+  }
+
+  void _say() {
+    final m = minutes;
+    field.text = m == null ? '' : hours ? (m / 60).toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '') : '$m';
+  }
+
+  void _written(String s) {
+    final n = double.tryParse(s.trim().replaceAll(',', '.'));
+    final m = n == null ? null : (hours ? n * 60 : n).round();
+    setState(() => minutes = m == null || m < 1 || m > longest ? null : m);
+  }
+
+  void _start() {
+    final m = minutes!;
+    SharedPreferences.getInstance().then((p) => p.setInt(_kept, m));
+    Navigator.pop(context);
+    SleepTimer.instance.after(Duration(minutes: m));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final kb = context.kb, m = minutes;
+    final ends = m == null ? null : TimeOfDay.fromDateTime(DateTime.now().add(Duration(minutes: m)));
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      decoration: BoxDecoration(color: kb.raised, borderRadius: BorderRadius.circular(18)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(child: Text(t('Your own time'), style: context.type.titleSmall)),
+          if (ends != null) Text(t('Until {time}', {'time': MaterialLocalizations.of(context).formatTimeOfDay(ends, alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context))}), style: context.type.bodySmall),
+        ]),
+        const SizedBox(height: 12),
+        Row(children: [
+          SizedBox(
+            width: 104,
+            child: TextField(
+              key: const ValueKey('sleep-own'),
+              controller: field,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              textAlign: TextAlign.center,
+              style: context.type.headlineSmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+              decoration: InputDecoration(isDense: true, filled: true, fillColor: kb.surface, contentPadding: const EdgeInsets.symmetric(vertical: 10), semanticCounterText: ''),
+              onChanged: _written,
+              onSubmitted: (_) => minutes == null ? null : _start(),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: SegmentedButton<bool>(
+              showSelectedIcon: false,
+              segments: [ButtonSegment(value: false, label: Text(t('minutes'))), ButtonSegment(value: true, label: Text(t('hours')))],
+              selected: {hours},
+              onSelectionChanged: (v) {
+                setState(() => hours = v.first);
+                _say();
+              },
+            ),
+          ),
+        ]),
+        const SizedBox(height: 14),
+        SleepBar(
+          key: const ValueKey('sleep-bar'),
+          minutes: (m ?? 0).clamp(0, most),
+          most: most,
+          onChanged: (n) {
+            setState(() => minutes = n);
+            _say();
+          },
+        ),
+        const SizedBox(height: 14),
+        FilledButton.icon(
+          key: const ValueKey('sleep-start'),
+          onPressed: m == null ? null : _start,
+          icon: const Icon(LucideIcons.moon, size: 18),
+          label: Text(t('Stop after {time}', {'time': m == null ? '…' : m < 60 ? t('{n} min', {'n': m}) : m % 60 == 0 ? t('{n} h', {'n': m ~/ 60}) : t('{h} h {m} min', {'h': m ~/ 60, 'm': m % 60})})),
+        ),
+      ]),
+    );
+  }
+}
+
+/// The bar of the time: thick, from evening into night, the moon where the finger is.
+class SleepBar extends StatelessWidget {
+  const SleepBar({super.key, required this.minutes, required this.most, required this.onChanged});
+  final int minutes, most;
+  final ValueChanged<int> onChanged;
+  static const _knob = 34.0, _step = 5;
+
+  @override
+  Widget build(BuildContext context) {
+    final kb = context.kb, back = Directionality.of(context) == TextDirection.rtl;
+    void to(int n) {
+      n = n.clamp(_step, most);
+      if (n == minutes) return;
+      HapticFeedback.selectionClick();
+      onChanged(n);
+    }
+
+    return LayoutBuilder(builder: (context, box) {
+      final room = box.maxWidth - _knob, at = room * minutes / most;
+      void touch(Offset p) => to((((back ? box.maxWidth - p.dx : p.dx) - _knob / 2) / room * most / _step).round() * _step);
+      return Semantics(
+        slider: true,
+        label: t('Sleep timer'),
+        value: t('{n} minutes', {'n': minutes}),
+        increasedValue: t('{n} minutes', {'n': (minutes + _step).clamp(_step, most)}),
+        decreasedValue: t('{n} minutes', {'n': (minutes - _step).clamp(_step, most)}),
+        onIncrease: () => to(minutes + _step),
+        onDecrease: () => to(minutes - _step),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (d) => touch(d.localPosition),
+          onHorizontalDragStart: (d) => touch(d.localPosition),
+          onHorizontalDragUpdate: (d) => touch(d.localPosition),
+          child: Column(children: [
+            SizedBox(
+              height: _knob,
+              child: Stack(children: [
+                Positioned.fill(top: 9, bottom: 9, child: DecoratedBox(decoration: BoxDecoration(color: kb.line, borderRadius: BorderRadius.circular(8)))),
+                PositionedDirectional(
+                  start: 0,
+                  top: 9,
+                  bottom: 9,
+                  width: at + _knob / 2,
+                  child: DecoratedBox(decoration: BoxDecoration(gradient: const LinearGradient(begin: AlignmentDirectional.centerStart, end: AlignmentDirectional.centerEnd, colors: [Color(0xFFF0803A), Color(0xFFD9437A), Color(0xFF6A4FF0)]), borderRadius: BorderRadius.circular(8))),
+                ),
+                PositionedDirectional(
+                  start: at,
+                  top: 0,
+                  child: Container(
+                    width: _knob,
+                    height: _knob,
+                    decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black38, blurRadius: 8, offset: Offset(0, 2))]),
+                    child: const Icon(LucideIcons.moon, size: 17, color: Color(0xFF4A35B8)),
+                  ),
+                ),
+              ]),
+            ),
+            const SizedBox(height: 4),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              for (final n in [0, 60, 120, 180]) Text(n == 0 ? '0' : t('{n} h', {'n': n ~/ 60}), style: context.type.labelSmall?.copyWith(color: kb.faint)),
+            ]),
+          ]),
+        ),
+      );
+    });
+  }
+}
+
+/// The page's ground: a little of the cover's colours, from above (the owner, 2026-12-24: all of it grey was cold).
+class _Ground extends StatelessWidget {
+  const _Ground({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([Music.instance, CoverColours.instance]),
+        builder: (context, page) {
+          final song = Music.instance.shown, pictured = song?.song?.cover ?? false;
+          // Without a picture there is nothing to take a colour from: a little of the theme's.
+          final (light, deep) = pictured ? CoverColours.instance.of(Music.instance.api, song) : (context.kb.accent, context.kb.accent);
+          final (top, middle) = pictured ? (.42, .2) : (.2, .08);
+          final ground = Theme.of(context).scaffoldBackgroundColor;
+          return AnimatedContainer(
+            duration: const Duration(milliseconds: 400),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color.lerp(ground, light, top)!, Color.lerp(ground, deep, middle)!, ground], stops: const [0, .5, .95]),
+            ),
+            child: SafeArea(child: page!),
+          );
+        },
+        child: child,
+      );
+}

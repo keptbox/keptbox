@@ -12,7 +12,7 @@ import (
 )
 
 // running is a client of w.local on its own, its uploads over line.
-func running(t *testing.T, w *world, line *wire) *desktop.Client {
+func running(t *testing.T, w *world, line *wire, before ...func(*desktop.Client)) *desktop.Client {
 	t.Helper()
 	c, err := desktop.Open(filepath.Join(t.TempDir(), "desktop.json"))
 	if err != nil {
@@ -26,6 +26,9 @@ func running(t *testing.T, w *world, line *wire) *desktop.Client {
 	}
 	if err := c.Choose(w.local, w.synced.ID, "Laptop"); err != nil {
 		t.Fatal(err)
+	}
+	for _, f := range before {
+		f(c)
 	}
 	ctx, stop := context.WithCancel(w.ctx)
 	done := make(chan struct{})

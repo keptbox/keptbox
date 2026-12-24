@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func env(m map[string]string) func(string) string {
@@ -101,5 +102,24 @@ func TestUpdateAddress(t *testing.T) {
 	}
 	if c, _ := Load([]string{"--update-url", "off"}, func(string) string { return "" }, io.Discard); c.UpdateURL != "" {
 		t.Errorf("--update-url off: %q", c.UpdateURL)
+	}
+}
+
+func TestScanInterval(t *testing.T) {
+	for _, c := range []struct {
+		flag, env string
+		want      time.Duration
+	}{{"", "", ScanAuto}, {"", "auto", ScanAuto}, {"", "12h", 12 * time.Hour}, {"", "0", 0}, {"15m", "12h", 15 * time.Minute}, {"auto", "12h", ScanAuto}} {
+		var args []string
+		if c.flag != "" {
+			args = []string{"-scan-interval", c.flag}
+		}
+		got, err := Load(args, env(map[string]string{"KEPT_SCAN_INTERVAL": c.env}), io.Discard)
+		if err != nil || got.ScanInterval != c.want {
+			t.Errorf("%+v: %v %v", c, got.ScanInterval, err)
+		}
+	}
+	if _, err := Load([]string{"-scan-interval", "-5m"}, env(nil), io.Discard); err == nil {
+		t.Error("took less than nothing")
 	}
 }

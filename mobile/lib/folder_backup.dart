@@ -165,6 +165,9 @@ Future<int> runVaultFolders(Vault vault, FolderPhone phone, List<WatchedFolder> 
 
 String _stamp(FolderEntry e) => '${e.size}:${e.mtime}';
 
+/// Whether this file went to the server as it is now, by what the backup wrote down ([RealFolders.seen]).
+bool sentAlready(Map<String, String> seen, WatchedFolder f, FolderEntry e) => seen['${f.uri}|${e.path}'] == _stamp(e);
+
 /// Where a phone keeps the key it drops into a locked vault with, by account.
 String dropperKey(String rootId) => 'vault-dropper-$rootId';
 

@@ -24,6 +24,8 @@ import '../ui/widgets.dart';
 import '../whats_new.dart';
 import 'backup.dart';
 import 'sections.dart';
+import 'rewind.dart';
+import 'removal.dart';
 import 'server_page.dart';
 import 'links.dart';
 import 'transfers_screen.dart';
@@ -343,6 +345,7 @@ class _AccountScreenState extends State<AccountScreen> {
           Row2(icon: LucideIcons.download, title: t('On this phone'), onTap: () => _open(SavedScreen(api: app.api))),
           Row2(icon: LucideIcons.clock, title: t('Recent'), onTap: () => _open(RecentScreen(api: app.api))),
           Row2(icon: LucideIcons.brushCleaning, title: t('Clean up'), onTap: () => _open(CleanupScreen(api: app.api, app: app))),
+          Row2(key: const ValueKey('account-rewind'), icon: LucideIcons.history, title: t('Rewind'), onTap: () => _open(RewindScreen(app: app))),
           Row2(icon: LucideIcons.trash2, title: t('Trash'), onTap: () => _open(TrashScreen(api: app.api))),
         ]),
         const SizedBox(height: 18),
@@ -368,6 +371,7 @@ class _AccountScreenState extends State<AccountScreen> {
         ]),
         const SizedBox(height: 14),
         RowGroup([
+          Row2(key: const ValueKey('account-removal'), icon: LucideIcons.packageMinus, title: t('Before you remove the app'), subtitle: t('What is only on this phone, and saving it'), onTap: () => _open(RemovalScreen(app: app))),
           Row2(icon: LucideIcons.logOut, title: t('Sign out'), color: context.kb.danger, chevron: false, onTap: app.signOut),
         ]),
       ])),

@@ -19,9 +19,10 @@ import '../ui/widgets.dart';
 import 'shell.dart';
 import 'actions.dart';
 import 'file_sheet.dart';
+import 'rewind.dart';
 import 'sections.dart' show SharedScreen;
 import 'viewer.dart';
-import 'search_filters.dart';
+import 'search.dart';
 
 export '../ui/widgets.dart' show formatSize;
 
@@ -324,7 +325,7 @@ class _FilesScreenState extends State<FilesScreen> {
   // In My files, the shared folders kept there are among my own, sorted with them (K908); still theirs.
   List<Node> get list {
     var own = items ?? <Node>[];
-    if (!LockedMoves.instance.isEmpty) own = [for (final n in own) if (!LockedMoves.instance.hides(n)) n]; // on their way into the locked folder
+    if (LockedMoves.instance.hidesSome) own = [for (final n in own) if (!LockedMoves.instance.hides(n)) n]; // on their way into the locked folder
     // In a folder, the hidden ones only when asked for; one to be shown (a search's) is there all the same.
     if (_folder && !HiddenFiles.instance.shown) own = [for (final n in own) if (!HiddenFiles.isHidden(n) || n.id == shown) n];
     if (widget.hideDisks && Disks.instance.many) {
@@ -472,7 +473,7 @@ class _FilesScreenState extends State<FilesScreen> {
 
   Future<void> _pulled() {
     setState(_placeAnew);
-    return _load();
+    return pulled(context, _load, () => stale);
   }
 
   Future<void> _load() async {
@@ -726,8 +727,8 @@ class _FilesScreenState extends State<FilesScreen> {
     late final TrashResult r;
     if (await guard(context, () async => r = await trashAll(api, nodes)) && mounted) {
       if (r.refused.isNotEmpty) setState(() => items = before?.where((n) => !r.trashed.contains(n.id)).toList());
-      await afterDelete(context, how, r.trashed);
-      if (mounted) saidTrashed(context, api, [for (final n in nodes) if (r.trashed.contains(n.id)) n], refused: r.refused);
+      final phone = await afterDelete(context, how, r.trashed);
+      if (mounted) saidTrashed(context, api, [for (final n in nodes) if (r.trashed.contains(n.id)) n], refused: r.refused, phone: phone);
     }
     await _load();
   }
@@ -747,7 +748,7 @@ class _FilesScreenState extends State<FilesScreen> {
         });
       });
 
-  void _search() => showSearch(context: context, delegate: FileSearch(api, _open, (n) => revealInFolder(context, api, widget.app, n, climbs: false)));
+  void _search() => Navigator.push(context, SearchRoute(SearchPage(api, _open, (n) => revealInFolder(context, api, widget.app, n, climbs: false))));
 
   PreferredSizeWidget _bar() {
     final isRoot = !Navigator.canPop(context);
@@ -805,10 +806,11 @@ class _FilesScreenState extends State<FilesScreen> {
             key: const ValueKey('folder-more'),
             tooltip: t('More options'),
             icon: const Icon(LucideIcons.ellipsisVertical, size: 21),
-            onSelected: (_) => HiddenFiles.instance.set(!HiddenFiles.instance.shown),
+            onSelected: (what) => what == 'rewind' ? _rewind() : HiddenFiles.instance.set(!HiddenFiles.instance.shown),
             // A box, empty or ticked, as on the web: Flutter's own checked item shows nothing while off, and
             // did not read as a thing to tick (the owner, 2026-12-09).
             itemBuilder: (c) => [
+              if (widget.app != null && !widget.inShared) menuLine(c, 'rewind', LucideIcons.history, t('Go back to a date…')),
               PopupMenuItem(
                 value: 'hidden',
                 child: MergeSemantics(
@@ -827,6 +829,13 @@ class _FilesScreenState extends State<FilesScreen> {
         const SizedBox(width: 6),
       ],
     );
+  }
+
+  // This folder as it was on a day, and back to it (the owner, 2026-12-24); from My files, all of them.
+  Future<void> _rewind() async {
+    final app = widget.app!, at = widget.folderId == app.me.rootId ? null : (widget.folderId, widget.title);
+    await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => RewindScreen(app: app, at: at)));
+    if (mounted) await _load();
   }
 
   // What sits above My files' own items: Shared with me, and the shared folders kept here. Part of the
@@ -892,8 +901,8 @@ class _FilesScreenState extends State<FilesScreen> {
   }
 
   Widget _body() {
-    // Not an error to be fixed: working offline, this folder not yet seen on this phone (K1401).
-    if (error != null && items == null) return Empty(icon: LucideIcons.cloudOff, title: t('Working offline'), body: t('Not opened on this phone yet. It shows once you are online.'));
+    // Not an error to be fixed: this folder was not yet seen on this phone (K1401).
+    if (error != null && items == null) return notHere(LucideIcons.folder);
     if (items == null) {
       return ListView(padding: const EdgeInsets.all(Gap.screen), children: [
         for (var i = 0; i < 8; i++)
@@ -970,7 +979,6 @@ class _FilesScreenState extends State<FilesScreen> {
           appBar: _bar(),
           body: Stack(children: [
             Column(children: [
-            if (stale) NoServerBanner(message: t('Offline. The folder as it was last time.'), onRetry: _load, stillAway: () => stale),
             if (arriving case (final have, final total?))
               Padding(
                 key: const ValueKey('arriving'),
@@ -1142,7 +1150,17 @@ class PathBar extends StatelessWidget implements PreferredSizeWidget {
   }
 }
 
-/// Above a list that is not fresh, so that nobody takes it for what is on the server now.
+/// A list pulled down to be fresh. That the server is away stands on Home and nowhere else (the owner, 2026-12-24): a page
+/// shows what it has. Only who asks for the newest is told that it could not come.
+Future<void> pulled(BuildContext context, Future<void> Function() load, bool Function() away) async {
+  await load();
+  if (context.mounted && away()) say(context, t('Still no connection to your server.'), kind: Notice.info);
+}
+
+/// In the place of a list this phone has never seen, with the server away: nobody is told that there is nothing.
+Widget notHere(IconData icon) => Empty(icon: icon, title: t('Not on this phone yet'), body: t('It shows by itself once your server is reached.'));
+
+/// On Home, and only there.
 /// Says that what is shown is from the last visit, or only from the phone. Try again shows that it is
 /// trying, and says so when the server still does not answer (2026-12-05, the owner: a tap did nothing
 /// that could be seen).
@@ -1491,149 +1509,6 @@ class FileTile extends StatelessWidget {
       ),
     ]);
   }
-}
-
-/// Search in everything, wherever it is begun from.
-FileSearch fileSearch(BuildContext context, App app, {VoidCallback? changed}) => FileSearch(
-      app.api,
-      (n) => n.isDir ? openFolder(context, app.api, app, n) : openFile(context, app.api, [n], n, onChanged: changed),
-      (n) => revealInFolder(context, app.api, app, n, climbs: false),
-    );
-
-class FileSearch extends SearchDelegate<void> {
-  FileSearch(this.api, this.open, this.reveal) : super(searchFieldLabel: t('Search in KeptBox'));
-  final Api api;
-  final Future<void> Function(Node) open, reveal;
-
-  // A song found plays on with the songs of its own folder, in the order lists have, not only the
-  // matches nor the folder open behind.
-  Future<void> _song(BuildContext context, Node n) async {
-    var around = [n];
-    try {
-      around = sorted(await api.children(n.parentId!), SortOrder.instance.key, SortOrder.instance.down);
-    } catch (_) {} // without the server: the song alone, from the phone if it has it
-    if (context.mounted) await openFile(context, api, around, n);
-  }
-
-  // A field of its own size in the bar (K1013): the app's form fields are tall and boxed, and the bar's
-  // took the whole height up to the status bar.
-  @override
-  ThemeData appBarTheme(BuildContext context) {
-    final base = Theme.of(context), kb = context.kb;
-    return base.copyWith(
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: kb.raised,
-        isDense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide.none),
-        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide.none),
-        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide(color: kb.accent)),
-        hintStyle: TextStyle(color: kb.faint),
-      ),
-    );
-  }
-
-  @override
-  TextStyle? get searchFieldStyle => const TextStyle(fontSize: 15);
-
-  @override
-  List<Widget> buildActions(BuildContext context) => [
-        // The filters (K7204): accent while any is on. No X: the arrow is the way out (the owner, 2026-12-12).
-        ValueListenableBuilder<SearchFilters>(
-          valueListenable: filters,
-          builder: (c, f, _) => IconButton(
-            key: const ValueKey('search-filters'),
-            tooltip: t('Search filters'),
-            isSelected: f.any,
-            icon: Icon(LucideIcons.slidersHorizontal, color: f.any ? c.kb.accent : null),
-            onPressed: () async {
-              final chosen = await chooseSearchFilters(context, filters.value);
-              if (chosen == null || !context.mounted) return;
-              filters.value = chosen;
-              showResults(context);
-            },
-          ),
-        ),
-      ];
-
-  /// What the search is narrowed to (K7204); a change finds again.
-  final filters = ValueNotifier(const SearchFilters());
-
-  @override
-  Widget buildLeading(BuildContext context) => IconButton(icon: const Icon(LucideIcons.chevronLeft), onPressed: () => close(context, null));
-
-  @override
-  Widget buildSuggestions(BuildContext context) => ValueListenableBuilder<SearchFilters>(
-        valueListenable: filters,
-        builder: (_, f, _) => query.trim().length < 2 && !f.narrows ? _chips(context, f) : buildResults(context),
-      );
-
-  // The chosen filters, each a chip that takes it away.
-  Widget _chips(BuildContext context, SearchFilters f) => f.chips.isEmpty
-      ? const SizedBox()
-      : Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: Wrap(spacing: 8, runSpacing: 6, children: [
-              for (final (label, without) in f.chips)
-                InputChip(
-                  label: Text(label),
-                  visualDensity: VisualDensity.compact,
-                  deleteButtonTooltipMessage: t('Remove filter: {name}', {'name': label}),
-                  onDeleted: () => filters.value = without,
-                ),
-            ]),
-          ),
-        );
-
-  @override
-  Widget buildResults(BuildContext context) => ValueListenableBuilder<SearchFilters>(
-        valueListenable: filters,
-        builder: (_, f, _) => Column(children: [
-          _chips(context, f),
-          Expanded(child: query.trim().isEmpty && !f.narrows ? const SizedBox() : _found(context, f)),
-        ]),
-      );
-
-  Widget _found(BuildContext context, SearchFilters f) => FutureBuilder(
-        future: api.search(query.trim(), f.params),
-        builder: (_, s) {
-          if (s.hasError) return Center(child: Text('${s.error}'));
-          if (!s.hasData) return const Center(child: CircularProgressIndicator());
-          final (:named, :inside) = s.data!;
-          if (named.isEmpty && inside.isEmpty) return Empty(icon: LucideIcons.searchX, title: t('Nothing found'));
-          return ListView.builder(
-            itemCount: named.length + (inside.isEmpty ? 0 : inside.length + 1),
-            itemBuilder: (context, i) {
-              if (i < named.length) return _hit(context, named[i], last: i == named.length - 1);
-              final k = i - named.length - 1;
-              if (k < 0) return Padding(padding: const EdgeInsets.fromLTRB(Gap.screen, 18, Gap.screen, 6), child: Text(t('Inside files'), style: context.type.titleSmall));
-              // Larger, and with the words around: a photo is known by its picture, not its name.
-              return _hit(context, inside[k].node, around: inside[k].around, last: k == inside.length - 1);
-            },
-          );
-        },
-      );
-
-  Widget _hit(BuildContext context, Node n, {String? around, required bool last}) => FileTile(
-        divideAfter: !last,
-        api: api,
-        node: n,
-        large: around != null,
-        detail: around,
-        onTap: () => kindOf(n) == Kind.audio && n.parentId != null ? _song(context, n) : open(n),
-        action: n.parentId == null
-            ? null
-            : IconButton(
-                tooltip: t('Show in folder'),
-                icon: Icon(LucideIcons.folderOpen, size: 19, color: context.kb.faint),
-                // Over the search, not in its place: back comes to it, its words and what it found
-                // (the owner, 2026-12-09).
-                onPressed: () => reveal(n),
-              ),
-      );
 }
 
 class Pill extends StatelessWidget {

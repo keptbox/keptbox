@@ -159,8 +159,8 @@ remplace pas une sauvegarde. `mergerfs` est déconseillé pour le dossier de don
    [Y accéder de l'extérieur](#3-reaching-it-from-outside).
 
 Les fichiers que vous copiez dans `data/files/<username>/` par un autre moyen (gestionnaire de fichiers,
-rsync, SMB) apparaissent en quelques secondes. Les modifications effectuées par SMB/NFS depuis d'autres
-machines sont détectées lors de l'analyse périodique (toutes les 15 minutes par défaut).
+rsync, SMB) apparaissent en quelques secondes, tout comme ce qui est placé sur un disque ajouté. Lorsque le
+dossier lui-même est un partage réseau (NFS, SMB), KeptBox recherche les modifications toutes les 15 minutes.
 
 <!-- #endregion first-steps -->
 
@@ -402,8 +402,8 @@ Tous les réglages ont des valeurs par défaut prêtes à l'emploi. Définissez-
 | `KEPT_LISTEN` | `:8080` | Adresse et port d'écoute |
 | `KEPT_TRUST_PROXY` | `false` | Faire confiance aux en-têtes `X-Forwarded-*` d'un proxy inverse |
 | `KEPT_PUBLIC_URL` | — | Adresse externe, p. ex. `https://kept.example.com` : considérée comme HTTPS pour les cookies et les clés d'accès |
-| `KEPT_SCAN_INTERVAL` | `15m` | Analyse complète pour détecter les changements faits hors de KeptBox (`0` = désactivé) |
-| `KEPT_WATCH` | `true` | Détecter en quelques secondes les changements locaux dans le dossier de données |
+| `KEPT_SCAN_INTERVAL` | `auto` | Tout parcourir pour détecter les changements faits hors de KeptBox. `auto` : une fois par jour, et toutes les 15 minutes seulement ce qui ne peut pas être surveillé, comme les partages réseau. Ou une durée, comme `12h` (`0` = jamais) |
+| `KEPT_WATCH` | `true` | Détecter en quelques secondes les changements dans le dossier de données et sur les disques ajoutés |
 | `KEPT_PREVIEW_WORKERS` | jusqu'à 4, autant que de cœurs CPU ; avec moins de 4 Go de mémoire, la moitié des cœurs, entre 2 et 4 | Nombre de vignettes et de listes d'archives traitées en parallèle |
 | `KEPT_VERSION_DAYS` | `90` | Durée de conservation des anciennes versions de fichiers (les 3 plus récentes sont toujours gardées ; `0` = sans limite) |
 | `KEPT_TRASH_DAYS` | `30` | Suppression des éléments dans la corbeille après ce délai (`0` = jamais) |
@@ -544,7 +544,7 @@ sudo mkdir /mnt/remote && sudo chown "$USER" /mnt/remote
 rclone mount myremote: /mnt/remote --vfs-cache-mode writes --daemon
 ```
 
-Attachez ensuite `/mnt/remote` dans *Administration → Stockage et sauvegarde*. Tant que le montage est absent, le dossier est vide : le disque apparaît comme non connecté et rien de ce qu'il contient ne compte comme supprimé. Les changements faits de l'autre côté sont vus au scan suivant, pas en quelques secondes, et les gros dossiers s'affichent plus lentement que sur un disque du serveur. Pour le monter à chaque démarrage, lancez le même `rclone mount` sans `--daemon` depuis un service systemd qui démarre avant KeptBox.
+Attachez ensuite `/mnt/remote` dans *Administration → Stockage et sauvegarde*. Tant que le montage est absent, le dossier est vide : le disque apparaît comme non connecté et rien de ce qu'il contient ne compte comme supprimé. Les changements faits de l'autre côté sont vus dans les 15 minutes, pas en quelques secondes, et les gros dossiers s'affichent plus lentement que sur un disque du serveur. Pour le monter à chaque démarrage, lancez le même `rclone mount` sans `--daemon` depuis un service systemd qui démarre avant KeptBox.
 
 #### Les disques et le service systemd {#disks-and-the-systemd-service}
 
@@ -565,8 +565,8 @@ ReadWritePaths=/mnt/hdd
 `KEPT_DISKS` affiche un dossier situé ailleurs, comme `/mnt/hdd/Photos`, en tant que dossier racine d'un
 compte. Vous pouvez le parcourir, afficher des aperçus, télécharger et partager, et il ne compte pas dans le
 quota. **Un disque déclaré ici est en lecture seule :** KeptBox n'y modifie jamais rien, donc l'envoi, le
-renommage, le déplacement et la suppression y sont refusés. Les changements sont détectés lors de l'analyse
-périodique (`KEPT_SCAN_INTERVAL`), pas en quelques secondes. La première analyse lit chaque fichier pour
+renommage, le déplacement et la suppression y sont refusés. Les changements qu'y font d'autres programmes
+apparaissent en quelques secondes. La première analyse lit chaque fichier pour
 calculer son empreinte, ce qui peut prendre des heures sur un gros disque ; le disque reste utilisable
 pendant ce temps. Si le disque n'est pas monté, son dossier reste listé et ses fichiers ne peuvent simplement
 pas être ouverts jusqu'à son retour. Voir [ADR 0014](adr/0014-attached-disks.md).
@@ -637,12 +637,23 @@ réserve est aussitôt reconstituée.
 - **Les envois s'arrêtent à 1 Mo derrière nginx** : il manque `client_max_body_size 0`.
 - **Les mises à jour en direct n'arrivent pas derrière nginx** : il manque `proxy_buffering off`.
 - **« cannot watch every folder » dans le journal** : les très grandes arborescences atteignent la limite
-  Linux du nombre de dossiers surveillés. Augmentez-la (`sudo sysctl fs.inotify.max_user_watches=1048576`),
-  ou fiez-vous à l'analyse périodique.
+  Linux du nombre de dossiers surveillés. Augmentez-la (`sudo sysctl fs.inotify.max_user_watches=1048576`) ;
+  d'ici là, KeptBox y recherche les modifications toutes les 15 minutes.
 - **« withholding removals » dans le journal** : beaucoup de fichiers ont disparu d'un coup, et KeptBox a
   refusé de les oublier au cas où le disque ne serait pas monté. Si vous les avez bien supprimés, l'analyse
   suivante une fois le stockage revenu le confirmera. Voir
   [ADR 0004](adr/0004-changes-outside-keptbox.md).
+- **« KeptBox n'a pas l'autorisation pour cela sur le disque du serveur »** : le fichier ou le dossier appartient à un
+  autre utilisateur du serveur. Cela arrive quand un autre programme y dépose des fichiers, souvent un conteneur qui
+  tourne en tant que root (un téléchargeur de musique, par exemple). Donnez-les à l'utilisateur sous lequel KeptBox
+  tourne, l'uid 1000 avec Docker sauf si `KEPT_UID` indique autre chose :
+  `sudo chown -R 1000:1000 /path/to/the/folder`. Pour que le problème ne revienne pas, faites tourner ce conteneur
+  sous le même utilisateur (`user: "1000:1000"` dans son fichier compose, ou ses variables `PUID` et `PGID`).
+- **Un disque dur qui ne se met jamais en veille** : quand personne ne s'en sert, KeptBox laisse les disques tranquilles,
+  à part un parcours complet par jour. Si `KEPT_SCAN_INTERVAL` est réglé sur une durée courte, retirez-le. Un partage
+  réseau ou un ensemble de disques comme mergerfs est parcouru toutes les 15 minutes, car il ne signale pas les
+  changements. Le moment où un disque se met en veille se règle dans le système, avec `hdparm -S` par exemple, et une
+  sauvegarde ou un autre programme peut aussi le garder éveillé.
 - **« Le serveur manque d'espace disque »** : les envois sont refusés tant qu'il resterait moins de 512 Mo
   de libres, afin que la base de données puisse toujours écrire.
 - Consultez le journal avec `docker compose logs -f`, ou `journalctl -u keptbox -f`.

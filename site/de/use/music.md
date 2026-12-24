@@ -10,12 +10,27 @@ Die Suche durchsucht Titel, Interpreten und Alben. Die gewählte Reihenfolge –
 
 Etwas hier, das keine Musik ist, etwa Sprachmemos? **Ordner auswählen** lässt Ordner aus dieser Seite weg oder beschränkt sie auf die von dir gewählten. In der App findest du es am Ende von *Ordner*. Die Dateien bleiben, wo sie sind.
 
+Ohne eigenes Bild wird ein Lied als Schallplatte in einer Farbe angezeigt, die für dieses Lied immer gleich bleibt.
+
+Auf der ersten Seite in der App findest du auch deine Favoriten, was zuletzt hinzugefügt wurde, und einen **Mix der Woche**: Lieder nach dem, was du hörst, jeden
+Montag neu. Was du abspielst, wird nur auf dem Telefon gezählt und nirgendwohin gesendet.
+
+## Eigene Alben {#albums-of-your-own}
+
+**Alben** zeigt die Alben, die in deinen Dateien stehen. Über das **+** dort (**Neues Album** im Browser) erstellst du selbst eines aus beliebigen Liedern.
+
+- Halte ein Lied gedrückt, um es und weitere auszuwählen, dann **Zum Album hinzufügen**. Im Browser setzt du das Häkchen neben einem Lied.
+- Die Lieder laufen in der Reihenfolge, die du festlegst: Ziehe eines an seinem Griff an eine andere Stelle.
+- **Teilen** lässt andere auf deinem Server mithören und eigene Lieder hinzufügen, wenn du es erlaubst.
+
+Ein Album verweist nur auf deine Lieder. Nimmst du eines heraus oder löschst das Album, wird keine Datei gelöscht.
+
 ## Wiedergabe {#playing}
 
 **Abspielen** startet eine Liste von ihrem Anfang, **Zufallswiedergabe** in beliebiger Reihenfolge. Die Leiste unten bleibt, während du dir andere Seiten ansiehst; in der App öffnet ein Tippen darauf das Lied, und ein Wischen zur Seite führt zum nächsten.
 
-- **Warteschlange** zeigt, was als Nächstes kommt. Tippe auf ein Lied, um dorthin zu springen, oder entferne es.
-- **Sleep-Timer** stoppt die Musik nach einer Weile oder am Ende des Liedes.
+- **Warteschlange** zeigt, was als Nächstes kommt. Tippe auf ein Lied, um dorthin zu springen, nimm es heraus oder ziehe es in der App an seinem Griff an eine andere Stelle.
+- **Sleep-Timer** stoppt die Musik nach einer Weile oder am Ende des Liedes. **Eigene Zeit** in der App nimmt eine beliebige Anzahl von Minuten oder Stunden.
 - **Offline**, in der App, behält das Lied auf dem Telefon, um es ohne Verbindung abzuspielen.
 
 Bei ausgeschaltetem Bildschirm befinden sich die Steuerelemente in der Benachrichtigung des Telefons und auf seinem Sperrbildschirm.

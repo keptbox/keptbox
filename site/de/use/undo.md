@@ -14,7 +14,8 @@ Dein Administrator kann ändern, [wie lange](/run/settings) beides aufbewahrt wi
 
 ## Zurückspulen {#rewind}
 
-**Zurückspulen** zeigt deine Dateien so, wie sie zu einem Zeitpunkt deiner Wahl aussahen.
+**Zurückspulen** zeigt deine Dateien so, wie sie zu einem Zeitpunkt deiner Wahl aussahen. Es steht im Menü links; in der App findest du es unter **Einstellungen**.
+Für einen einzelnen Ordner öffne das ⋮-Menü des Ordners und wähle **Zu einem Datum zurückkehren…**: Der Kalender markiert dann die Tage, an denen sich in diesem Ordner etwas geändert hat.
 
 <Shot name="rewind" alt="Meine Dateien, wie sie an einem früheren Abend aussahen" />
 
@@ -29,6 +30,7 @@ Alles kann es nicht:
 - Dateien, die direkt auf der Festplatte des Servers geändert wurden, haben keine Versionen. Sie werden aufgelistet und bleiben unberührt.
 - Verschobene und umbenannte Dateien bleiben an ihrem aktuellen Ort.
 - Es geht nur so weit zurück, wie die Versionen und der Papierkorb reichen.
+- Wenn du ganz *Meine Dateien* zurücksetzt, bleiben der Tresor und alle hinzugefügten Festplatten unberührt. Setze eine Festplatte oder einen Ordner darauf einzeln zurück.
 
 ::: warning Keine Sicherung
 All das liegt auf derselben Festplatte wie deine Dateien. Gegen eine defekte Festplatte oder einen gestohlenen Server brauchst du eine [Sicherung](/run/backups).

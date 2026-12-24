@@ -48,8 +48,14 @@ tê-lo também no seu servidor, selecione-o e escolha **Fazer backup**, ou toque
 vai direto para a pasta bloqueada do seu servidor, onde ninguém o vê também. A cópia no telefone vai embora quando o servidor tiver
 exatamente o mesmo arquivo e você tiver saído da pasta.
 
-Sem conexão, a pasta bloqueada ainda abre em um telefone onde você já a abriu antes, e mostra o que está nesse telefone. Se você
-sair, essas fotos ficam no telefone e voltam a aparecer quando você entrar com a mesma conta.
+Sem conexão, a pasta bloqueada ainda abre com o próprio bloqueio do telefone, e mostra o que está nesse telefone. O que está no seu servidor
+aparece sozinho quando a conexão voltar. Se você sair, as fotos no telefone ficam lá e voltam a aparecer quando você entrar com a mesma conta.
+
+## Antes de remover o aplicativo {#before-you-remove-the-app}
+
+Abra **Configurações** e escolha **Antes de remover o aplicativo**, na parte de baixo. Ela mostra o que está só neste telefone e seria
+excluído com o aplicativo. Você pode fazer backup no seu servidor ou colocar de volta na galeria do telefone, sem precisar de conexão.
+Quando não sobrar nada, ela avisa que você pode remover o aplicativo. Uma nova versão instalada sobre a antiga não exclui nada.
 
 ## Tirar ou excluir {#take-it-out-or-delete-it}
 

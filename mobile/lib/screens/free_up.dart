@@ -1,165 +1,87 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
+import 'dart:math';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:keptbox_folders/keptbox_folders.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:photo_manager/photo_manager.dart';
 
 import '../api.dart';
-import '../camera_backup.dart';
 import '../chores.dart';
 import '../folder_backup.dart';
 import '../free_up_core.dart';
 import '../i18n.dart';
 import '../native_cipher.dart';
-import '../phone.dart';
 import '../phone_delete.dart';
+import '../phone_match.dart';
+import '../phone_media.dart';
+import '../phone_space.dart';
 import '../share_in.dart' show platform;
 import '../transfers.dart' show SavedFile, SavedFiles, savedIn;
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'shell.dart' show guard, say, Notice;
+import 'files.dart' show shortDate;
+import 'shell.dart' show say, Notice;
+import 'viewer.dart' show openFile;
 
-/// The phone as it really is: photos and videos the backup sent, the files of watched folders, and what
-/// was saved from the server to Downloads.
-class RealFreeUp implements FreeUpPhone, KeepsSums {
-  RealFreeUp({this.foldersOnly = false});
-  final bool foldersOnly;
-  final _media = <String, MediaItem>{};
+/// Files of the phone that KeptBox has, besides its photos and films: those of watched folders, and what was saved from
+/// the server to Downloads.
+class RealFreeUp implements FreeUpPhone {
   final _entries = <String, (WatchedFolder, FolderEntry)>{};
   final _saved = <String, SavedFile>{};
 
   @override
-  Future<List<PhoneFile>> files({void Function(int found)? counting}) async {
+  Future<List<PhoneFile>> files() async {
     final out = <PhoneFile>[];
-    if (!foldersOnly) {
-      final phone = RealPhone();
-      if (await phone.hasPermission()) {
-        final sent = await phone.sent();
-        for (final album in await phone.albums()) {
-          for (final item in await album.media()) {
-            if (!sent.contains(item.id) || _media.containsKey('media:${item.id}')) continue;
-            _media['media:${item.id}'] = item;
-            out.add(PhoneFile(key: 'media:${item.id}', name: item.name, isVideo: item.isVideo, when: item.taken ?? 0));
-          }
-          counting?.call(out.length); // an album at a time: the count moves while the phone is looked through
+    for (final s in await SavedFiles.all()) {
+      final key = 'saved:${s.at}';
+      _saved[key] = s;
+      out.add(PhoneFile(key: key, name: s.name, size: s.size, isVideo: kindOfName(s.name, s.mime ?? '') == Kind.video, place: savedIn.place, when: s.when));
+    }
+    final folders = [for (final f in await watchedFolders()) if (!f.toVault) f]; // sealed there: the server cannot say it holds these bytes
+    if (folders.isEmpty) return out;
+    final sent = await RealFolders(() async => false).seen();
+    for (final f in folders) {
+      try {
+        for (final e in await Folders.list(f.uri)) {
+          if (!sentAlready(sent, f, e)) continue;
+          final key = 'folder:${f.uri}|${e.id}', name = e.path.split('/').last;
+          _entries[key] = (f, e);
+          out.add(PhoneFile(key: key, name: name, size: e.size, isVideo: kindOfName(name) == Kind.video, place: f.name, when: e.mtime));
         }
+      } on Exception {
+        // That folder is not there now; the others are.
       }
-    }
-    // Saved from the server to Downloads: the server is checked all the same, byte for byte, as for
-    // the rest, since it may have changed or gone since.
-    if (!foldersOnly) {
-      for (final s in await SavedFiles.all()) {
-        final key = 'saved:${s.at}';
-        _saved[key] = s;
-        out.add(PhoneFile(key: key, name: s.name, size: s.size, isVideo: kindOfName(s.name, s.mime ?? '') == Kind.video, place: savedIn.place, when: s.when));
-      }
-    }
-    for (final f in await watchedFolders()) {
-      if (f.toVault) continue; // sealed there: the server cannot say it holds these bytes
-      for (final e in await Folders.list(f.uri)) {
-        final key = 'folder:${f.uri}|${e.id}';
-        _entries[key] = (f, e);
-        out.add(PhoneFile(key: key, name: e.path.split('/').last, size: e.size, place: f.name, when: e.mtime));
-      }
-      counting?.call(out.length);
     }
     return out;
   }
 
-  // What was read before, with what says it has not changed since: looking again starts where it was.
-  Map<String, dynamic>? _sums;
-  int _unsaved = 0;
-  bool _forgotten = false;
-
-  /// Signed out: they name the person's files, and are not written down again.
   @override
-  void forget() {
-    _forgotten = true;
-    _sums = {};
-  }
-
-  Future<File> _sumsFile() async => File('${(await getApplicationSupportDirectory()).path}/$sumsName');
-
-  Future<void> _saveSums() async {
-    _unsaved = 0;
+  Future<({String sha256, int size})?> read(PhoneFile f) async {
     try {
-      final file = await _sumsFile();
-      if (!_forgotten) file.writeAsStringSync(jsonEncode(_sums)); // at one go: nothing comes in between
-    } on FileSystemException {
-      // Only a saving.
-    }
-  }
-
-  Future<({String sha256, int size})?> _remembered(String stamp, bool fresh, Future<({String sha256, int size})?> Function() read) async {
-    if (_sums == null) {
-      try {
-        final file = await _sumsFile();
-        _sums = await file.exists() ? jsonDecode(await file.readAsString()) as Map<String, dynamic> : {};
-      } on Exception {
-        _sums = {};
-      }
-    }
-    if (!fresh) {
-      final had = _sums![stamp];
-      if (had is List && had.length == 2) return (sha256: had[0] as String, size: had[1] as int);
-    }
-    final now = await read();
-    if (now != null) {
-      _sums![stamp] = [now.sha256, now.size];
-      if (++_unsaved >= 20) await _saveSums();
-    }
-    return now;
-  }
-
-  @override
-  Future<({String sha256, int size})?> read(PhoneFile f, {bool fresh = true}) async {
-    try {
-      if (_media[f.key] case final item?) {
-        return await _remembered('${f.key}|${item.version}|${item.taken}', fresh, () async {
-          final File? file = await item.open();
-          if (file == null || !await file.exists()) return null;
-          final size = await file.length(), sum = await nativeSha256(file);
-          await RealPhone().release();
-          return (sha256: sum, size: size);
-        });
-      }
       if (_saved[f.key] case final saved?) {
         final at = await SavedFiles.path(saved);
         if (at == null) return null;
         final file = File(at);
         return (sha256: await nativeSha256(file), size: await file.length());
       }
-      if (_entries[f.key] case final found?) {
-        final (folder, entry) = found;
-        return await _remembered('${f.key}|${entry.size}|${entry.mtime}', fresh, () async => (sha256: await Folders.sha256(folder.uri, entry.id), size: entry.size));
-      }
+      if (_entries[f.key] case (final folder, final entry)) return (sha256: await Folders.sha256(folder.uri, entry.id), size: entry.size);
     } on Exception {
       // Cannot be read, so it is not called safe.
     }
     return null;
   }
 
+  /// Nothing of these is said by the phone without reading them.
   @override
-  Future<Map<String, int>> stamps(List<PhoneFile> files) async {
-    const kind = 'media:';
-    final there = await PhoneDelete.instance.present([for (final f in files) if (f.key.startsWith(kind)) f.key.substring(kind.length)]);
-    return {for (final e in (there ?? const <String, int>{}).entries) if (e.value > 0) '$kind${e.key}': e.value};
-  }
+  Future<Map<String, int>> stamps(List<PhoneFile> files) async => const {};
 
   @override
   Future<Set<String>> delete(List<PhoneFile> files) async {
     final gone = <String>{};
-    final media = files.where((f) => _media.containsKey(f.key)).toList();
-    if (media.isNotEmpty) {
-      // Android asks the person itself; going back there answers with none.
-      final ids = await PhotoManager.editor.deleteWithIds([for (final f in media) f.key.substring('media:'.length)]);
-      gone.addAll(ids.map((id) => 'media:$id'));
-    }
     for (final f in files) {
       if (_saved[f.key] case final saved?) {
         await SavedFiles.delete(saved);
@@ -184,7 +106,6 @@ class RealFreeUp implements FreeUpPhone, KeepsSums {
   }
 
   Future<Uint8List?> picture(PhoneFile f) async {
-    if (f.key.startsWith('media:')) return phoneThumbnail(f.key.substring('media:'.length));
     if (_saved[f.key] case final saved?) {
       try {
         return await platform.invokeMethod<Uint8List>('savedThumbnail', {'at': saved.at});
@@ -202,247 +123,524 @@ class RealFreeUp implements FreeUpPhone, KeepsSums {
   }
 }
 
-/// What on the phone is safe on the server, all ticked, to be let go of.
+/// The phone's list, read again in the background; what is known already stays on the page meanwhile.
+Future<void> lookAtPhone({bool ask = false}) {
+  final space = PhoneSpace.instance;
+  space.phone ??= Platform.isAndroid ? RealFreeUp() : null;
+  return space.look(ask: ask);
+}
+
+/// Which of the phone's files the page is about.
+enum PhoneShow {
+  safe, // those KeptBox has, to make room
+  largest, oldest, // all of them, each with whether KeptBox has it
+}
+
+/// What takes room on this phone, and a way to let it go. Shown at once (ADR 0095): nothing is read or compared before
+/// something is chosen, and nothing is looked through again after a delete.
 class FreeUpScreen extends StatefulWidget {
-  const FreeUpScreen({super.key, required this.api, this.foldersOnly = false, this.phone});
+  const FreeUpScreen({super.key, required this.api, this.show = PhoneShow.safe});
   final Api api;
-  final bool foldersOnly; // from Files: the watched folders
-  final FreeUpPhone? phone; // a test's
+  final PhoneShow show;
   @override
   State<FreeUpScreen> createState() => _FreeUpScreenState();
 }
 
+enum _Order { largest, oldest, newest }
+
 class _FreeUpScreenState extends State<FreeUpScreen> {
-  // It goes on when the page is left: coming back finds it further on, or finished.
-  late final finder = widget.phone != null ? FreeUpFinder(FreeUp(widget.api, widget.phone!)) : FreeUpFinder.running(widget.api, () => RealFreeUp(foldersOnly: widget.foldersOnly), foldersOnly: widget.foldersOnly);
-  FreeUp get work => finder.work;
-  FreeUpPhone get phone => work.phone;
-  // In the order chosen (K903): newest first, or largest first.
-  bool bySize = false;
-  List<SafeFile> get safe => [...finder.safe]..sort((a, b) => bySize ? b.file.size.compareTo(a.file.size) : b.file.when.compareTo(a.file.when));
+  final space = PhoneSpace.instance;
+  late var order = widget.show == PhoneShow.oldest ? _Order.oldest : _Order.largest;
+  Set<Kind>? kinds; // none: all
+  final chosen = <String>{};
   final grid = ScrollController();
-  String? handleLabel; // what the handle says while held or moving: the date or the size there
-  Timer? handleGone;
-  final off = <String>{}; // unticked
-  int deletedDone = 0, deletedTotal = 0;
-  bool deleting = false;
-  int get done => deleting ? deletedDone : finder.done;
-  int get total => deleting ? deletedTotal : finder.total;
-  bool get looking => finder.looking;
-  String? problemNow;
-  String? get problem => problemNow ?? switch (finder.problem) {
-        null => null,
-        final ApiError e => e.message,
-        _ => t('Something went wrong'),
-      };
-  final _pictures = <String, Future<Uint8List?>>{};
+  (int, int)? going; // comparing before the delete: how many of how many
+  bool stopped = false;
 
-  List<SafeFile> get chosen => safe.where((s) => !off.contains(s.file.key)).toList();
-  int get freed => chosen.fold<int>(0, (n, s) => n + s.file.size);
-
-  void _changed() {
-    if (mounted) setState(() {});
+  // The list as it is ordered now, made once for each change: it was sorted again for every tile, and stood still.
+  var _list = <SpaceItem>[];
+  Object? _made;
+  List<SpaceItem> get list {
+    final key = (space.version, order, kinds);
+    if (_made == key) return _list;
+    _made = key;
+    _list = [for (final i in space.all) if ((i.safe || widget.show != PhoneShow.safe) && (kinds?.contains(_group(i.kind)) ?? true)) i]
+      ..sort(switch (order) {
+        _Order.largest => (a, b) => b.size.compareTo(a.size),
+        _Order.oldest => (a, b) => a.when.compareTo(b.when),
+        _Order.newest => (a, b) => b.when.compareTo(a.when),
+      });
+    return _list;
   }
+
+  static Kind _group(Kind k) => k == Kind.image || k == Kind.video ? k : Kind.other;
+  Iterable<SpaceItem> get _chosen => space.all.where((i) => chosen.contains(i.key));
 
   @override
   void initState() {
     super.initState();
-    finder.addListener(_changed);
-    unawaited(finder.start());
+    space.addListener(_changed);
+    unawaited(lookAtPhone(ask: true));
   }
 
   @override
   void dispose() {
-    finder.removeListener(_changed);
+    _letGo();
+    space.removeListener(_changed);
+    PhoneDelete.instance.forgetAhead();
     grid.dispose();
-    handleGone?.cancel();
     super.dispose();
   }
 
-  // The date or size of what is at the top of the grid now, said beside the handle for a moment.
-  void _scrolled(List<SafeFile> list) {
-    if (!grid.hasClients || list.isEmpty) return;
-    final width = MediaQuery.sizeOf(context).width - 28, cell = (width - 12) / 3 + 6;
-    final at = ((grid.offset / cell).floor() * 3).clamp(0, list.length - 1);
-    final f = list[at].file;
-    final label = bySize ? formatSize(f.size) : (f.when == 0 ? '' : MaterialLocalizations.of(context).formatMediumDate(DateTime.fromMillisecondsSinceEpoch(f.when)));
-    handleGone?.cancel();
-    setState(() => handleLabel = label.isEmpty ? null : label);
-    handleGone = Timer(const Duration(milliseconds: 900), () {
-      if (mounted) setState(() => handleLabel = null);
+  void _changed() {
+    if (!mounted) return;
+    setState(() {
+      if (!space.looking) chosen.retainAll({for (final i in space.all) i.key});
     });
+  }
+
+  void _choose(void Function() change) {
+    if (going != null) return;
+    setState(change);
+    // What is chosen is read and compared meanwhile, so that the delete need not.
+    PhoneDelete.instance.ahead(widget.api, () => [for (final i in _chosen) if (i.photo case final p? when i.node != null) MapEntry(i.node!, p.asset)]);
+  }
+
+  // Held and dragged on, all between are chosen, as on Photos; at the edges the list goes along, faster the nearer.
+  int? _from;
+  bool _adding = true;
+  var _before = <String>{};
+  Offset _finger = Offset.zero;
+  Timer? _edge;
+
+  void _hold(int at, Offset finger) {
+    if (going != null) return;
+    HapticFeedback.selectionClick();
+    _from = at;
+    _finger = finger;
+    _before = {...chosen};
+    _adding = !chosen.contains(list[at].key);
+    _reach(at);
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_follow); // the tile held may leave the screen
+    _edge = Timer.periodic(const Duration(milliseconds: 16), (_) {
+      final room = _room;
+      if (room == null) return;
+      const near = 90.0;
+      final down = (_finger.dy - (room.bottom - near)) / near, up = (room.top + near - _finger.dy) / near;
+      final way = down > 0 ? min(down, 1.6) : up > 0 ? -min(up, 1.6) : 0.0;
+      if (way == 0) return;
+      final p = grid.position, to = (p.pixels + way * way.abs() * 34).clamp(p.minScrollExtent, p.maxScrollExtent);
+      if (to == p.pixels) return;
+      grid.jumpTo(to);
+      _under();
+    });
+  }
+
+  void _follow(PointerEvent e) {
+    if (e is PointerMoveEvent) {
+      _finger = e.position;
+      _under();
+    } else if (e is PointerUpEvent || e is PointerCancelEvent) {
+      _letGo();
+      if (mounted) _choose(() {});
+    }
+  }
+
+  void _letGo() {
+    if (_from == null) return;
+    _from = null;
+    _edge?.cancel();
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_follow);
+  }
+
+  // Where the list is: the finger may be over the bars around it.
+  Rect? get _room => switch (grid.hasClients ? grid.position.context.notificationContext?.findRenderObject() : null) {
+        final RenderBox box => box.localToGlobal(Offset.zero) & box.size,
+        _ => null,
+      };
+
+  void _under() {
+    final room = _room, hit = HitTestResult();
+    if (room == null) return;
+    WidgetsBinding.instance.hitTestInView(hit, Offset(_finger.dx.clamp(room.left + 4, room.right - 4), _finger.dy.clamp(room.top + 8, room.bottom - 8)), View.of(context).viewId);
+    for (final e in hit.path) {
+      if (e.target case RenderMetaData(metaData: final int at)) return _reach(at);
+    }
+  }
+
+  void _reach(int at) {
+    final from = _from;
+    if (from == null) return;
+    final list = this.list;
+    setState(() {
+      chosen
+        ..clear()
+        ..addAll(_before);
+      for (var i = min(from, at); i <= max(from, at) && i < list.length; i++) {
+        _adding ? chosen.add(list[i].key) : chosen.remove(list[i].key);
+      }
+    });
+  }
+
+  void _flip(SpaceItem i) => _choose(() => chosen.contains(i.key) ? chosen.remove(i.key) : chosen.add(i.key));
+
+  void _open(SpaceItem i) {
+    if (i.photo case final p?) {
+      final photos = [for (final x in list) ?x.photo];
+      final at = photos.indexOf(p);
+      unawaited(openFile(context, widget.api, photos.sublist(max(0, at - 200), min(photos.length, at + 200)), p).then((_) => mounted ? space.look() : null));
+    } else {
+      _flip(i);
+    }
   }
 
   Future<void> _delete() async {
-    final list = chosen;
-    if (list.isEmpty) return;
-    // Android asks about photos itself. It does not about the files of a folder.
-    if (list.any((s) => s.file.place.isNotEmpty)) {
-      final sure = await askSure(context, title: t('Delete {n} from this phone?', {'n': list.length}), body: t('{size} comes free. It stays on your server.', {'size': formatSize(freed)}), confirm: t('Delete'), danger: true);
-      if (!sure || !mounted) return;
-    }
-    setState(() {
-      deleting = true;
-      deletedDone = 0;
-      deletedTotal = list.length;
-    });
-    Freed? result;
-    await guard(context, () async {
-      result = await Chores.instance.run(ChoreKind.clean, list.length, (tell) => work.delete(list, onProgress: (d, a) {
-            tell(d);
-            if (mounted) setState(() => deletedDone = d);
-          }));
-    });
+    final all = _chosen.toList(), phone = PhoneDelete.instance;
+    if (all.isEmpty || going != null) return;
+    final held = {for (final i in all) if (i.photo case final p? when i.node != null) i.node!: p.asset};
+    final alone = [for (final i in all) if (i.photo case final p? when i.node == null) p.asset], files = [for (final i in all) ?i.file];
+    final trash = await phone.hasTrash();
     if (!mounted) return;
-    setState(() => deleting = false);
-    final r = result;
-    if (r == null) return;
-    if (r.deleted > 0) {
-      await _lookAgain();
-      if (!mounted) return;
-      say(context, r.kept > 0 ? t('{size} freed. {n} stayed on this phone.', {'size': formatSize(r.bytes), 'n': r.kept}) : t('{size} freed on this phone.', {'size': formatSize(r.bytes)}), kind: r.kept > 0 ? Notice.warning : Notice.success);
-    } else {
-      say(context, t('Nothing was deleted.'), kind: Notice.info);
+    if (alone.isNotEmpty && !await askSure(context,
+        title: alone.length == 1 ? t('One of these is only on this phone') : t('{n} of these are only on this phone', {'n': alone.length}),
+        body: trash ? t('KeptBox has no copy of them. The phone\'s trash keeps them for 30 days, then they are gone.') : t('KeptBox has no copy of them, and this phone has no trash: they are gone for good.'),
+        confirm: t('Delete'),
+        danger: true)) {
+      return;
     }
+    // Android asks about photos itself. It does not about the files of a folder.
+    if (!mounted || files.isNotEmpty && held.isEmpty && alone.isEmpty && !await askSure(context, title: t('Delete {n} from this phone?', {'n': files.length}), body: t('{size} comes free. It stays on your server.', {'size': formatSize(files.fold(0, (n, f) => n + f.size))}), confirm: t('Delete'), danger: true)) return;
+    if (!mounted) return;
+    setState(() {
+      stopped = false;
+      going = (0, held.length + files.length);
+    });
+    final gone = <String>{};
+    var stayed = 0;
+    String? wrong;
+    try {
+      await Chores.instance.run(ChoreKind.clean, held.length + files.length, (tell) async {
+        void said(int done) {
+          tell(done);
+          if (mounted) setState(() => going = (done, held.length + files.length));
+        }
+
+        final sure = <String>[];
+        if (held.isNotEmpty) {
+          // For good, so that the room is there at once: both sides have read the file before it goes.
+          final states = await phone.compare(widget.api, held, known: false, onProgress: said, stop: () => stopped);
+          if (stopped) return;
+          if (states.values.contains(PhoneSame.away)) {
+            wrong = t('KeptBox did not answer. Nothing was deleted.');
+            return;
+          }
+          final changed = await phone.changedSince([for (final e in states.entries) if (e.value.kept) held[e.key]!]);
+          sure.addAll([for (final e in states.entries) if (e.value.kept && !changed.contains(held[e.key])) held[e.key]!]);
+          stayed += states.length - sure.length;
+        }
+        for (final (assets, toTrash) in [(sure, false), (alone, trash)]) {
+          if (assets.isEmpty) continue;
+          await phone.remove(assets, toTrash);
+          final still = await phone.present(assets);
+          gone.addAll([for (final a in assets) if (still != null && !still.containsKey(a)) 'media:$a']);
+        }
+        if (files.isNotEmpty && !stopped) {
+          final r = await FreeUp(widget.api, space.phone!).delete(files, onProgress: (d, _) => said(held.length + d));
+          gone.addAll(r.gone);
+          stayed += r.kept;
+        }
+      }, stop: () => stopped = true);
+    } on Exception catch (e) {
+      wrong = e is ApiError ? e.message : t('Something went wrong');
+    }
+    final freed = [for (final i in all) if (gone.contains(i.key)) i];
+    space.took(gone);
+    if (!mounted) return;
+    setState(() {
+      going = null;
+      chosen.removeAll(gone);
+    });
+    final n = freed.length, only = freed.where((i) => !i.safe).length;
+    final words = [
+      ?wrong,
+      if (n > 0) ...[
+        if (only < n) t('Deleted from this phone: {n} · {size} freed. The server keeps them.', {'n': formatCount(n - only), 'size': formatSize(freed.fold(0, (s, i) => i.safe ? s + i.size : s))}),
+        if (only > 0) trash ? t('Moved to this phone\'s trash: {n}. The server has no copy.', {'n': formatCount(only)}) : t('{n} deleted from this phone.', {'n': formatCount(only)}),
+      ] else if (wrong == null) t('Nothing was deleted.'),
+      if (stayed > 0) t('Still on this phone: {n}. The server has no identical copy.', {'n': formatCount(stayed)}),
+    ];
+    say(context, words.join('\n'), kind: wrong != null || stayed > 0 ? Notice.warning : n > 0 ? Notice.success : Notice.info, long: words.length > 1);
   }
 
-  // What is gone is known to the phone, not to this list.
-  Future<void> _lookAgain() async {
-    setState(off.clear);
-    await finder.start();
-  }
+  Widget _picture(SpaceItem i) => i.photo != null
+      ? PhoneThumb(i.photo!.asset, i.photo!.video, key: ValueKey((i.key, i.photo!.rev)))
+      : _FileThumb(phone: space.phone, item: i, key: ValueKey(i.key));
 
-  Future<Uint8List?> _picture(PhoneFile f) {
-    final p = phone;
-    if (p is! RealFreeUp) return Future.value();
-    return _pictures[f.key] ??= p.picture(f);
-  }
+  String _date(SpaceItem i) => i.when <= 0 ? '' : shortDate(context, i.when);
 
-  Widget _tile(SafeFile s) {
-    final on = !off.contains(s.file.key), kb = context.kb;
-    return Tap(
-      onTap: () => setState(() => on ? off.add(s.file.key) : off.remove(s.file.key)),
-      label: s.file.name,
-      inkOnTop: true,
-      borderRadius: BorderRadius.circular(8),
-      child: Stack(fit: StackFit.expand, children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: FutureBuilder(
-            future: _picture(s.file),
-            builder: (_, shot) => shot.data != null ? Image.memory(shot.data!, fit: BoxFit.cover, gaplessPlayback: true) : ColoredBox(color: kb.raised, child: Center(child: Glyph(s.file.isVideo ? Kind.video : kindOfName(s.file.name), name: s.file.name))),
+  Widget _tile(int at) {
+    final i = list[at];
+    final on = chosen.contains(i.key), kb = context.kb;
+    return Semantics(
+      selected: on,
+      label: '${i.name}, ${formatSize(i.size)}',
+      child: _held(at, Stack(fit: StackFit.expand, children: [
+      Tap(
+        key: ValueKey(i.key),
+        inkOnTop: true,
+        borderRadius: BorderRadius.circular(6),
+        onTap: () => _open(i), // always, to look before one chooses; the circle and a long press choose
+        child: Stack(fit: StackFit.expand, children: [
+          ClipRRect(borderRadius: BorderRadius.circular(6), child: ColoredBox(color: kb.raised, child: _picture(i))),
+          if (on) const ChosenFrame(radius: 6),
+          Positioned(
+            left: 7,
+            bottom: 7,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(color: const Color(0x99000000), borderRadius: BorderRadius.circular(20)),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (i.kind == Kind.video) const Padding(padding: EdgeInsets.only(right: 3), child: Icon(Icons.play_arrow_rounded, size: 13, color: Colors.white)),
+                Text(order == _Order.largest ? formatSize(i.size) : _date(i), style: context.type.labelSmall?.copyWith(color: Colors.white)),
+              ]),
+            ),
           ),
+        ]),
+      ),
+      // Beside the picture's own touch, not under it.
+      Positioned(top: 0, right: 0, child: ChooseCircle(name: i.name, on: on, onTap: () => _flip(i))),
+      ])),
+    );
+  }
+
+  Widget _held(int at, Widget child) => MetaData(
+        metaData: at,
+        behavior: HitTestBehavior.opaque,
+        child: GestureDetector(onLongPressStart: (d) => _hold(at, d.globalPosition), child: child),
+      );
+
+  Widget _row(int at) {
+    final i = list[at];
+    final on = chosen.contains(i.key), kb = context.kb;
+    return _held(at, Tap(
+      key: ValueKey(i.key),
+      onTap: () => _flip(i),
+      child: ColoredBox(
+        color: on ? kb.accentSoft : Colors.transparent,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Gap.screen, 5, 6, 5),
+          child: Row(children: [
+            Tap(label: t('Open'), onTap: () => _open(i), child: ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox.square(dimension: 48, child: ColoredBox(color: kb.raised, child: _picture(i))))),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                FileName(i.name, style: context.type.bodyMedium),
+                Row(children: [
+                  Icon(i.safe ? LucideIcons.cloudCheck : LucideIcons.smartphone, size: 14, color: i.safe ? kb.success : kb.muted),
+                  const SizedBox(width: 4),
+                  Flexible(child: Text([i.safe ? t('Also on the server') : t('Only on this phone'), if (_date(i) case final d when d.isNotEmpty) d].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodySmall)),
+                ]),
+              ]),
+            ),
+            const SizedBox(width: 8),
+            Text(formatSize(i.size), style: context.type.labelLarge?.copyWith(color: kb.text, fontFeatures: const [FontFeature.tabularFigures()])),
+            Checkbox(value: on, onChanged: (_) => _flip(i)),
+          ]),
         ),
-        if (!on) DecoratedBox(decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8))),
-        Positioned(top: 6, right: 6, child: Icon(on ? Icons.check_circle : Icons.circle_outlined, size: 22, color: on ? kb.accent : Colors.white70)),
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(6, 10, 6, 4),
-            decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Colors.black54]), borderRadius: BorderRadius.vertical(bottom: Radius.circular(8))),
-            child: Text(formatSize(s.file.size), maxLines: 1, style: context.type.labelSmall?.copyWith(color: Colors.white)),
-          ),
-        ),
+      ),
+    ));
+  }
+
+  Widget _chips() {
+    final kb = context.kb;
+    Widget chip(String label, bool on, VoidCallback tap) => Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: ChoiceChip(label: Text(label), selected: on, showCheckmark: false, visualDensity: VisualDensity.compact, side: BorderSide(color: on ? Colors.transparent : kb.line), onSelected: (_) => tap()),
+        );
+    return SizedBox(
+      height: 44,
+      child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: Gap.screen), children: [
+        chip(t('All'), kinds == null, () => setState(() => kinds = null)),
+        for (final (kind, label) in [(Kind.video, t('Videos')), (Kind.image, t('Photos')), (Kind.other, t('Files'))])
+          if (kinds?.contains(kind) == true || space.all.any((i) => _group(i.kind) == kind && (i.safe || widget.show != PhoneShow.safe))) chip(label, kinds?.contains(kind) ?? false, () => setState(() => kinds = {kind})),
       ]),
     );
   }
+
+  /// Photos that reached the server another way are not known to be there: they are looked for here, where they are of
+  /// use, and those found are in the list at once (the owner, 2026-12-24: "21 found" on a row that did nothing).
+  Widget _missing() => ListenableBuilder(
+        listenable: PhoneMatch.instance,
+        builder: (context, _) {
+          final m = PhoneMatch.instance;
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(Gap.screen, 18, Gap.screen, 8),
+            child: Column(children: [
+              Text(
+                m.going
+                    ? (m.total == 0 ? t('Looking through the phone…') : t('Comparing with your server: {done} of {total}', {'done': m.done, 'total': m.total}))
+                    : m.failed
+                        ? t('Could not compare now. Try again later.')
+                        : m.ran && m.found > 0
+                            ? t('{n} more were found on the server. They are in the list above.', {'n': formatCount(m.found)})
+                            : m.ran
+                                ? t('The server has no others.')
+                                : t('Photos copied to the server from a computer or another app are not in the list yet.'),
+                textAlign: TextAlign.center,
+                style: context.type.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              if (m.going)
+                LinearProgressIndicator(value: m.total == 0 ? null : m.done / m.total, minHeight: 3)
+              else
+                OutlinedButton.icon(
+                  key: const ValueKey('match'),
+                  icon: const Icon(LucideIcons.scanSearch, size: 17),
+                  label: Text(m.ran ? t('Look again') : t('Look for them')),
+                  onPressed: () => unawaited(m.run(widget.api, byHand: true).then((_) => space.look())),
+                ),
+            ]),
+          );
+        },
+      );
 
   @override
   Widget build(BuildContext context) {
-    final list = chosen, busy = looking || deleting;
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(icon: const Icon(LucideIcons.chevronLeft), onPressed: () => Navigator.pop(context)),
-        titleSpacing: 0,
-        title: Text(t('Free up space')),
-        actions: [
-          if (safe.length > 1)
-            PopupMenuButton<bool>(
+    final kb = context.kb, list = this.list, picked = _chosen.toList(), bytes = picked.fold(0, (n, i) => n + i.size);
+    final all = list.isNotEmpty && list.every((i) => chosen.contains(i.key)), making = widget.show == PhoneShow.safe;
+    final width = MediaQuery.sizeOf(context).width, columns = width > 1000 ? 8 : width > 700 ? 5 : 3;
+    final bottom = SliverPadding(padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 24));
+    return PopScope(
+      canPop: chosen.isEmpty || going != null,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) setState(chosen.clear);
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          backgroundColor: chosen.isEmpty ? null : kb.accentSoft,
+          leading: chosen.isEmpty || going != null
+              ? IconButton(tooltip: t('Back'), icon: const Icon(LucideIcons.chevronLeft), onPressed: () => Navigator.maybePop(context))
+              : IconButton(tooltip: t('Clear selection'), icon: const Icon(LucideIcons.x), onPressed: () => setState(chosen.clear)),
+          titleSpacing: 0,
+          title: Text(chosen.isEmpty ? switch (widget.show) { PhoneShow.safe => t('Free up space'), PhoneShow.largest => t('Largest on this phone'), PhoneShow.oldest => t('Oldest on this phone') } : t('{n} selected', {'n': formatCount(chosen.length)})),
+          actions: [
+            PopupMenuButton<_Order>(
               popUpAnimationStyle: quickMenu,
               tooltip: t('Sort by'),
               icon: const Icon(LucideIcons.arrowDownUp, size: 20),
-              onSelected: (size) => setState(() => bySize = size),
+              onSelected: (o) => setState(() => order = o),
               itemBuilder: (c) => [
-                menuLine(c, false, LucideIcons.calendar, t('Newest first'), on: !bySize),
-                menuLine(c, true, LucideIcons.hardDrive, t('Largest first'), on: bySize),
+                menuLine(c, _Order.largest, LucideIcons.arrowDownWideNarrow, t('Largest first'), on: order == _Order.largest),
+                menuLine(c, _Order.oldest, LucideIcons.history, t('Oldest first'), on: order == _Order.oldest),
+                menuLine(c, _Order.newest, LucideIcons.calendar, t('Newest first'), on: order == _Order.newest),
               ],
             ),
-          if (safe.isNotEmpty)
-            off.isEmpty
-                ? IconButton(tooltip: t('Deselect all'), icon: const Icon(LucideIcons.squareMinus), onPressed: () => setState(() => off.addAll(safe.map((s) => s.file.key))))
-                : IconButton(tooltip: t('Select all'), icon: const Icon(LucideIcons.checkCheck), onPressed: () => setState(off.clear)),
-        ],
-      ),
-      body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (busy)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(Gap.screen, 4, Gap.screen, 8),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(
-                deleting
-                    ? t('Checking again before deleting: {done} of {total}', {'done': done, 'total': total})
-                    : total == 0
-                        ? t('Looking through the phone: {n} found', {'n': finder.listed}) // before the comparing starts (K903)
-                        : t('Comparing with your server: {done} of {total}', {'done': done, 'total': total}),
-                style: context.type.bodySmall,
-              ),
-              const SizedBox(height: 6),
-              LinearProgressIndicator(value: total == 0 ? null : done / total, minHeight: 3),
+            if (list.isNotEmpty && going == null)
+              all
+                  ? IconButton(tooltip: t('Deselect all'), icon: const Icon(LucideIcons.squareMinus), onPressed: () => _choose(chosen.clear))
+                  : IconButton(tooltip: t('Select all'), icon: const Icon(LucideIcons.checkCheck), onPressed: () => _choose(() => chosen.addAll([for (final i in list) i.key]))),
+          ],
+        ),
+        body: Stack(children: [
+          RefreshIndicator(
+            onRefresh: space.look,
+            child: CustomScrollView(controller: grid, physics: const AlwaysScrollableScrollPhysics(), slivers: [
+              if (making && space.safeCount > 0)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(Gap.screen, 6, Gap.screen, 6),
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+                      Text(formatSize(space.safeBytes), style: context.type.headlineMedium),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text(t('can go: {n} are on your server too', {'n': formatCount(space.safeCount)}), style: context.type.bodySmall)),
+                    ]),
+                  ),
+                ),
+              if (space.all.isNotEmpty) SliverToBoxAdapter(child: _chips()),
+              if (list.isEmpty)
+                SliverToBoxAdapter(
+                  child: space.looking && !space.looked
+                      ? const Padding(padding: EdgeInsets.all(60), child: Center(child: CircularProgressIndicator()))
+                      : Padding(
+                          padding: const EdgeInsets.only(top: 40),
+                          child: space.denied
+                              ? Empty(icon: LucideIcons.images, title: t('Cannot read photos on this phone'))
+                              : making
+                                  ? Empty(icon: LucideIcons.circleCheck, title: t('Nothing to free'), body: t('Nothing on this phone is on your server yet, or it has already gone.'))
+                                  : Empty(icon: LucideIcons.images, title: t('Nothing here yet')),
+                        ),
+                )
+              else if (making)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(3, 4, 3, 0),
+                  sliver: SliverGrid.builder(
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: columns, mainAxisSpacing: 3, crossAxisSpacing: 3),
+                    itemCount: list.length,
+                    itemBuilder: (_, i) => _tile(i),
+                  ),
+                )
+              else
+                SliverList.builder(itemCount: list.length, itemBuilder: (_, i) => _row(i)),
+              if (making && !space.denied && (space.looked || list.isNotEmpty)) SliverToBoxAdapter(child: _missing()),
+              bottom,
             ]),
           ),
-        if (problem != null) Padding(padding: const EdgeInsets.fromLTRB(Gap.screen, 4, Gap.screen, 8), child: Text(problem!, style: context.type.bodySmall?.copyWith(color: context.kb.danger))),
-        if (safe.isNotEmpty) Padding(padding: const EdgeInsets.fromLTRB(Gap.screen, 0, Gap.screen, 8), child: Text(t('These are on your server, byte for byte. Untick what you want to keep on the phone.'), style: context.type.bodySmall)),
-        Expanded(
-          child: safe.isEmpty
-              ? (busy ? const SizedBox() : Empty(icon: LucideIcons.circleCheck, title: t('Nothing to free'), body: t('Nothing on this phone is on your server yet, or it has already gone.')))
-              : Stack(children: [
-                  NotificationListener<ScrollUpdateNotification>(
-                    onNotification: (_) {
-                      _scrolled(safe);
-                      return false;
-                    },
-                    // A handle on the right to go through it fast (K903), and beside it the date or the size.
-                    child: Scrollbar(
-                      controller: grid,
-                      interactive: true,
-                      thickness: 8,
-                      radius: const Radius.circular(4),
-                      child: GridView.builder(
-                        controller: grid,
-                        padding: const EdgeInsets.fromLTRB(14, 0, 18, 12),
-                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, mainAxisSpacing: 6, crossAxisSpacing: 6),
-                        itemCount: safe.length,
-                        itemBuilder: (_, i) => _tile(safe[i]),
-                      ),
-                    ),
-                  ),
-                  if (handleLabel case final label?)
-                    Positioned(
-                      right: 22,
-                      top: 12,
-                      child: Container(
-                        key: const ValueKey('handle-label'),
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(color: context.kb.raised, borderRadius: BorderRadius.circular(12), border: Border.all(color: context.kb.line)),
-                        child: Text(label, style: context.type.labelMedium),
-                      ),
-                    ),
-                ]),
-        ),
-        if (safe.isNotEmpty)
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(Gap.screen, 6, Gap.screen, 8), // the SafeArea keeps it above the bar at the bottom
-              child: FilledButton(
-                onPressed: deleting || list.isEmpty ? null : _delete,
-                child: Text(t('Delete {n} from this phone: frees {size}', {'n': list.length, 'size': formatSize(freed)})),
+          if (list.length > 30)
+            Positioned.fill(
+              child: DateRail(
+                controller: grid,
+                labelAt: (f) {
+                  final i = list[(f * (list.length - 1)).round().clamp(0, list.length - 1)];
+                  return order == _Order.largest ? formatSize(i.size) : _date(i);
+                },
               ),
             ),
-          ),
-      ]),
+        ]),
+        bottomNavigationBar: chosen.isEmpty
+            ? null
+            : SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(Gap.screen, 8, Gap.screen, 12),
+                  child: going == null
+                      ? FilledButton.icon(
+                          key: const ValueKey('phone-delete'),
+                          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48), backgroundColor: kb.danger, foregroundColor: Colors.white),
+                          icon: const Icon(LucideIcons.trash2, size: 18),
+                          label: Text(t('Delete from this phone · {size}', {'size': formatSize(bytes)})),
+                          onPressed: _delete,
+                        )
+                      : Row(children: [
+                          Expanded(
+                            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(t('Comparing with your server: {done} of {total}', {'done': going!.$1, 'total': going!.$2}), style: context.type.bodySmall),
+                              const SizedBox(height: 6),
+                              LinearProgressIndicator(value: going!.$1 == 0 || going!.$2 == 0 ? null : going!.$1 / going!.$2, minHeight: 3),
+                            ]),
+                          ),
+                          TextButton(onPressed: () => stopped = true, child: Text(t('Cancel'))),
+                        ]),
+                ),
+              ),
+      ),
     );
   }
+}
+
+/// A file's own small picture where it is one, and what kind it is otherwise.
+class _FileThumb extends StatefulWidget {
+  const _FileThumb({super.key, required this.phone, required this.item});
+  final FreeUpPhone? phone;
+  final SpaceItem item;
+  @override
+  State<_FileThumb> createState() => _FileThumbState();
+}
+
+class _FileThumbState extends State<_FileThumb> {
+  late final picture = switch (widget.phone) { final RealFreeUp p => p.picture(widget.item.file!), _ => Future<Uint8List?>.value() };
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+        future: picture,
+        builder: (_, shot) => shot.data != null ? Image.memory(shot.data!, fit: BoxFit.cover) : Center(child: Glyph(widget.item.kind, name: widget.item.name)),
+      );
 }

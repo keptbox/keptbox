@@ -156,8 +156,8 @@ Yansıtma bir yedek değildir. Veri klasörü için `mergerfs` önerilmez.
    [Dışarıdan erişim](#3-reaching-it-from-outside) bölümüne bakın.
 
 `data/files/<username>/` içine başka yollarla (dosya yöneticisi, rsync, SMB) kopyaladığınız dosyalar
-saniyeler içinde görünür. Başka makinelerden SMB/NFS üzerinden yapılan değişiklikler düzenli taramayla
-(varsayılan olarak 15 dakikada bir) algılanır.
+saniyeler içinde görünür; eklenen bir diske konulanlar da öyle. Klasörün kendisi bir ağ paylaşımıysa
+(NFS, SMB), KeptBox değişiklikleri 15 dakikada bir kontrol eder.
 
 <!-- #endregion first-steps -->
 
@@ -390,8 +390,8 @@ Tüm ayarların çalışan varsayılanları vardır. Bunları ortam değişkeni 
 | `KEPT_LISTEN` | `:8080` | Adres ve port |
 | `KEPT_TRUST_PROXY` | `false` | Ters vekilden gelen `X-Forwarded-*` başlıklarına güvenir |
 | `KEPT_PUBLIC_URL` | — | Dış adres, ör. `https://kept.example.com`: çerezler ve geçiş anahtarları için HTTPS sayılır |
-| `KEPT_SCAN_INTERVAL` | `15m` | KeptBox dışında yapılan değişiklikler için tam tarama (`0` = kapalı) |
-| `KEPT_WATCH` | `true` | Veri klasöründeki yerel değişiklikleri saniyeler içinde görür |
+| `KEPT_SCAN_INTERVAL` | `auto` | KeptBox dışında yapılan değişiklikler için her yere bakar. `auto`: günde bir kez, ağ paylaşımları gibi izlenemeyen yerlerde 15 dakikada bir. Ya da `12h` gibi bir süre (`0` = asla) |
+| `KEPT_WATCH` | `true` | Veri klasöründeki ve eklenen disklerdeki değişiklikleri saniyeler içinde görür |
 | `KEPT_PREVIEW_WORKERS` | en fazla 4, CPU sayısı kadar; 4 GB'tan az bellekte CPU'ların yarısı, 2 ile 4 arası | Aynı anda oluşturulan küçük resimler ve arşiv listeleri |
 | `KEPT_VERSION_DAYS` | `90` | Eski dosya sürümlerini bu süre boyunca saklar (dosya başına en yeni 3 sürüm her zaman saklanır; `0` = sonsuza dek) |
 | `KEPT_TRASH_DAYS` | `30` | Çöp kutusundaki öğeleri bu süreden sonra siler (`0` = asla) |
@@ -526,7 +526,7 @@ sudo mkdir /mnt/remote && sudo chown "$USER" /mnt/remote
 rclone mount myremote: /mnt/remote --vfs-cache-mode writes --daemon
 ```
 
-Sonra `/mnt/remote` klasörünü *Yönetim → Depolama ve yedekleme* bölümünden bağlayın. Bağlantı yokken klasör boştur; disk bağlı değil görünür ve üzerindeki hiçbir şey silinmiş sayılmaz. Öbür tarafta yapılan değişiklikler saniyeler içinde değil, bir sonraki taramada görülür; büyük klasörler de sunucunun kendi diskindekinden daha yavaş listelenir. Her açılışta bağlanması için aynı `rclone mount` komutunu `--daemon` olmadan, KeptBox'tan önce başlayan bir systemd servisinden çalıştırın.
+Sonra `/mnt/remote` klasörünü *Yönetim → Depolama ve yedekleme* bölümünden bağlayın. Bağlantı yokken klasör boştur; disk bağlı değil görünür ve üzerindeki hiçbir şey silinmiş sayılmaz. Öbür tarafta yapılan değişiklikler saniyeler içinde değil, 15 dakika içinde görülür; büyük klasörler de sunucunun kendi diskindekinden daha yavaş listelenir. Her açılışta bağlanması için aynı `rclone mount` komutunu `--daemon` olmadan, KeptBox'tan önce başlayan bir systemd servisinden çalıştırın.
 
 #### Diskler ve systemd servisi {#disks-and-the-systemd-service}
 
@@ -547,8 +547,8 @@ ReadWritePaths=/mnt/hdd
 `KEPT_DISKS`, `/mnt/hdd/Photos` gibi başka bir yerde duran bir klasörü tek bir hesabın en üst düzey klasörü
 olarak gösterir. Göz atabilir, önizleyebilir, indirebilir ve paylaşabilirsiniz; kotadan sayılmaz. **Orada
 tanımlanan bir disk salt okunurdur:** KeptBox orada asla bir değişiklik yapmaz; bu yüzden içine yükleme,
-yeniden adlandırma, taşıma ya da silme reddedilir. Değişiklikler saniyeler içinde değil, düzenli taramayla
-(`KEPT_SCAN_INTERVAL`) algılanır. İlk tarama özet değerini hesaplamak için her dosyayı okur; büyük bir diskte
+yeniden adlandırma, taşıma ya da silme reddedilir. Başka programların orada yaptığı değişiklikler
+saniyeler içinde görünür. İlk tarama özet değerini hesaplamak için her dosyayı okur; büyük bir diskte
 bu saatler sürebilir, ancak disk bu sırada kullanılabilir. Disk bağlı değilse klasörü listede kalır ve disk geri
 gelene kadar dosyaları açılamaz. Bkz. [ADR 0014](adr/0014-attached-disks.md).
 
@@ -613,10 +613,22 @@ alanı bırakır. Dosyaları silip çöp kutusunu boşalttığınızda bu alan y
 - **nginx arkasında yüklemeler 1 MB'ta duruyor**: `client_max_body_size 0` eksiktir.
 - **nginx arkasında anlık güncellemeler gelmiyor**: `proxy_buffering off` eksiktir.
 - **Günlükte "cannot watch every folder"**: çok büyük klasör ağaçları Linux'un izlenen klasör sınırına takılır.
-  Sınırı yükseltin (`sudo sysctl fs.inotify.max_user_watches=1048576`) ya da düzenli taramaya güvenin.
+  Sınırı yükseltin (`sudo sysctl fs.inotify.max_user_watches=1048576`); o zamana kadar KeptBox oradaki
+  değişiklikleri 15 dakikada bir kontrol eder.
 - **Günlükte "withholding removals"**: bir anda çok sayıda dosya ortadan kayboldu ve KeptBox diskin bağlı
   olmama ihtimaline karşı onları unutmayı reddetti. Gerçekten siz sildiyseniz, depolama geri geldikten sonraki
   tarama bunu onaylar. Bkz. [ADR 0004](adr/0004-changes-outside-keptbox.md).
+- **"KeptBox'ın sunucu diskinde bunun için izni yok"**: dosya ya da klasör sunucudaki başka bir kullanıcıya
+  aittir. Bu durum, oraya başka bir program (çoğu zaman root olarak çalışan bir konteyner, örneğin bir müzik
+  indirici) dosya koyduğunda olur. Sahipliğini KeptBox'ın çalıştığı kullanıcıya verin; `KEPT_UID` farklı
+  ayarlanmadıysa Docker'da bu uid 1000'dir: `sudo chown -R 1000:1000 /path/to/the/folder`. Sorunun tekrar
+  etmemesi için o konteyneri de aynı kullanıcıyla çalıştırın (compose dosyasında `user: "1000:1000"` ya da
+  `PUID` ve `PGID` ile).
+- **Hiç durmayan sabit disk**: kimse kullanmazken KeptBox günde bir kez her şeye göz atmak dışında
+  diskleri rahat bırakır. `KEPT_SCAN_INTERVAL` kısa bir süreye ayarlandıysa kaldırın. Bir ağ paylaşımı
+  ya da mergerfs gibi bir disk havuzu neyin değiştiğini bildirmediğinden 15 dakikada bir kontrol edilir.
+  Diskin ne zaman uyuyacağı sistemden ayarlanır, örneğin `hdparm -S` ile; bir yedekleme ya da başka bir
+  program da diski uyanık tutabilir.
 - **"Sunucunun disk alanı bitiyor"**: veritabanına her zaman yazılabilmesi için 512 MB'tan az boş alan
   kalacaksa yüklemeler reddedilir.
 - Günlüğü `docker compose logs -f` veya `journalctl -u keptbox -f` ile görebilirsiniz.

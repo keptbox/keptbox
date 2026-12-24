@@ -28,7 +28,7 @@ import '../ui/widgets.dart';
 import 'actions.dart';
 import 'account.dart' show memoriesKey;
 import 'file_sheet.dart' show showFileSheet;
-import 'files.dart' show NoServerBanner, revealInFolder;
+import 'files.dart' show notHere, pulled, revealInFolder;
 import 'locked.dart' show lockNodes, openLocked;
 import 'map.dart';
 import 'photo_search.dart';
@@ -287,6 +287,7 @@ class _PhotosScreenState extends State<PhotosScreen> with SingleTickerProviderSt
     _verticalRest?.cancel();
     _fingers.dispose();
     _dragEnd();
+    PhoneDelete.instance.expectNone(); // after the drag, which looks ahead for what it chose
     for (final c in _scrolls.values) {
       c.dispose();
     }
@@ -647,7 +648,7 @@ class _PhotosScreenState extends State<PhotosScreen> with SingleTickerProviderSt
       if (tab != 'videos') (items: images ?? const [], more: _coming.contains('images')),
       if (tab != 'photos') (items: videos ?? const [], more: _coming.contains('videos')),
     ]);
-    if (!LockedMoves.instance.isEmpty) list.removeWhere(LockedMoves.instance.hides);
+    if (LockedMoves.instance.hidesSome) list.removeWhere(LockedMoves.instance.hides);
     _sorted[tab] = (images, videos, _coming, list);
     return list;
   }
@@ -706,7 +707,16 @@ class _PhotosScreenState extends State<PhotosScreen> with SingleTickerProviderSt
     });
   }
 
-  void _pick(Node n) => setState(() => selected.contains(n.id) ? selected.remove(n.id) : selected.add(n.id));
+  void _pick(Node n) {
+    setState(() => selected.contains(n.id) ? selected.remove(n.id) : selected.add(n.id));
+    _mayGo();
+  }
+
+  // The bin may be next: whether this phone has them too is found out meanwhile.
+  void _mayGo() {
+    if (selected.isEmpty) PhoneDelete.instance.expectNone();
+    if (!picking && selected.isNotEmpty && !_library) PhoneDelete.instance.expect([for (final n in shown) if (n is! PhonePhoto && selected.contains(n.id)) n]);
+  }
 
   // Choosing by dragging: from the photo held to the one under the finger, kept in step with what
   // was chosen before; the list scrolls by itself near the top or bottom edge.
@@ -802,6 +812,7 @@ class _PhotosScreenState extends State<PhotosScreen> with SingleTickerProviderSt
     _followingIndex = {};
     anchor = null;
     finger = null;
+    _mayGo();
   }
 
   List<Node> get chosen => shown.where((n) => selected.contains(n.id)).toList();
@@ -860,8 +871,8 @@ class _PhotosScreenState extends State<PhotosScreen> with SingleTickerProviderSt
         final how = await beforeDelete(context, [n], api: api);
         if (how == null || !mounted) return;
         if (await guard(context, () => api.trash(n))) {
-          if (mounted) await afterDelete(context, how, {n.id});
-          if (mounted) saidTrashed(context, api, [n]);
+          final phone = mounted ? await afterDelete(context, how, {n.id}) : null;
+          if (mounted) saidTrashed(context, api, [n], phone: phone);
           await _after();
         }
       }, reveal: (n) => revealInFolder(context, api, widget.app, n), lock: () => _lockSelection([n]), inPhotos: source != null || filter != 'all');
@@ -1068,8 +1079,8 @@ class _PhotosScreenState extends State<PhotosScreen> with SingleTickerProviderSt
         videos = before.$2?.where((n) => !r.trashed.contains(n.id)).toList();
       });
     }
-    await afterDelete(context, how, r.trashed);
-    if (mounted) saidTrashed(context, api, [for (final n in nodes) if (r.trashed.contains(n.id)) n], refused: r.refused);
+    final phone = await afterDelete(context, how, r.trashed);
+    if (mounted) saidTrashed(context, api, [for (final n in nodes) if (r.trashed.contains(n.id)) n], refused: r.refused, phone: phone);
   }
 
   /// The list as it was before a delete that did not happen, with what came in meanwhile kept.
@@ -1399,13 +1410,12 @@ class _PhotosScreenState extends State<PhotosScreen> with SingleTickerProviderSt
         key: ValueKey('photos-$tab'),
         child: Stack(children: [
           RefreshIndicator(
-        onRefresh: _load,
+        onRefresh: () => pulled(context, _load, () => stale),
         child: CustomScrollView(controller: scroll, physics: _pinching ? const NeverScrollableScrollPhysics() : null, slivers: [
           SliverToBoxAdapter(child: _title(tab)),
           // Out of the way going down, back at once going up: one may forget what one is looking at.
           if (source == null) SliverPersistentHeader(floating: true, delegate: _TabsHeader(_tabs(), this)),
           // Only under All: someone looking for a photo in Photos or Videos has no use for them.
-          if (stale) SliverToBoxAdapter(child: NoServerBanner(message: t('Offline. Your photos from last time.'), onRetry: _load, stillAway: () => stale)),
           if (tab == 'all' && memories.isNotEmpty && source == null)
             SliverToBoxAdapter(
               child: Padding(
@@ -1422,6 +1432,8 @@ class _PhotosScreenState extends State<PhotosScreen> with SingleTickerProviderSt
               padding: const EdgeInsets.all(Gap.screen),
               sliver: SliverGrid.count(crossAxisCount: columns, mainAxisSpacing: 4, crossAxisSpacing: 4, children: [for (var i = 0; i < 15; i++) const Skeleton(height: 100, radius: 12)]),
             )
+          else if (list.isEmpty && stale && source?.emptyTitle == null && source?.phoneFolder == null)
+            SliverFillRemaining(hasScrollBody: false, child: notHere(LucideIcons.images))
           else if (list.isEmpty)
             SliverFillRemaining(hasScrollBody: false, child: Empty(icon: source?.emptyIcon ?? LucideIcons.images, title: source?.emptyTitle != null ? source!.emptyTitle! : source != null ? t('Nothing in it yet') : t('No photos yet'), body: source != null ? source!.empty : t('Turn on camera backup, and they arrive here.')))
           else

@@ -159,7 +159,7 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	defer release()
 	// After the lock: a second start that is refused must not touch the first one's mark.
-	stopMark := keepRunningMark(cfg, log)
+	stopMark := keepRunningMark(cfg, log, time.Minute)
 	defer stopMark()
 
 	// KeptBox's own PostgreSQL (ADR 0048), under the lock: no other server runs on this data folder.
@@ -214,6 +214,13 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 
 	authSvc := auth.New(database)
+	defer func() { // before the database is closed
+		saveCtx, cancelSave := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelSave()
+		if err := authSvc.SaveSeen(saveCtx); err != nil {
+			log.Warn("when devices were last used was not written", "err", err)
+		}
+	}()
 	drv := drive.New(database, cfg, log)
 	drv.PDFText, _ = exec.LookPath("pdftotext") // search inside PDFs where poppler is installed (always in the image)
 	if err := drv.LoadDisks(ctx); err != nil {
@@ -314,13 +321,16 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 			askRestart()
 		})
 	})
+	stopping := make(chan struct{})
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           api.New(api.Deps{Restart: askRestart, DB: database, Config: cfg, Log: log, Backup: backups, Updates: updates, InstallUpdate: installUpdate, UpdateHow: updateHow, Auth: authSvc, Drive: drv, Preview: prev, Share: links, FacesOn: facesOn, FacesOpenCV: facesOpenCV, FacesStatus: facesStatus, TextsStatus: textsStatus}),
+		Handler:           api.New(api.Deps{Restart: askRestart, Stopping: stopping, DB: database, Config: cfg, Log: log, Backup: backups, Updates: updates, InstallUpdate: installUpdate, UpdateHow: updateHow, Auth: authSvc, Drive: drv, Preview: prev, Share: links, FacesOn: facesOn, FacesOpenCV: facesOpenCV, FacesStatus: facesStatus, TextsStatus: textsStatus}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		// No Read/WriteTimeout: large uploads and downloads must not be cut off.
 	}
+
+	srv.RegisterOnShutdown(func() { close(stopping) })
 
 	errc := make(chan error, 1)
 	go func() {
@@ -620,13 +630,26 @@ func newLogger(cfg config.Config, w io.Writer) *slog.Logger {
 	return slog.New(slog.NewTextHandler(w, opts))
 }
 
-// keepRunningMark notes, a minute at a time, that the server is running, and takes the note away on a
-// clean stop. A note found at start means the server went without stopping: killed, out of memory, or the
+// lastSaved is when the database on this machine was last written: SQLite's log and file, or that of KeptBox's own
+// PostgreSQL. With a PostgreSQL elsewhere there is nothing here to look at.
+func lastSaved(cfg config.Config) (last time.Time) {
+	files, _ := filepath.Glob(filepath.Join(pgrun.Cluster(cfg.StateDir()), "pg_wal", "0*"))
+	for _, p := range append(files, cfg.DBPath(), cfg.DBPath()+"-wal") {
+		if fi, err := os.Stat(p); err == nil && fi.ModTime().After(last) {
+			last = fi.ModTime()
+		}
+	}
+	return last
+}
+
+// keepRunningMark notes that the server is running, and takes the note away on a clean stop. It is written on
+// only when the database was, looked at every so often: a stat is answered from memory, and a server with nothing
+// to do writes nothing, so that its disk can spin down. A note found at start means the server went without stopping: killed, out of memory, or the
 // machine went off. That goes into the crash file, with about when, for the administrator (K1102).
-func keepRunningMark(cfg config.Config, log *slog.Logger) func() {
+func keepRunningMark(cfg config.Config, log *slog.Logger, every time.Duration) func() {
 	mark := filepath.Join(cfg.StateDir(), "running")
 	if fi, err := os.Stat(mark); err == nil {
-		note := fmt.Sprintf("%s: the server stopped without closing, at about %s (killed, out of memory, or the machine went off)\n",
+		note := fmt.Sprintf("%s: the server stopped without closing, some time after %s, when it last saved something (killed, out of memory, or the machine went off)\n",
 			time.Now().Format(time.RFC3339), fi.ModTime().Format(time.RFC3339))
 		if f, err := os.OpenFile(api.CrashFile(cfg), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
 			f.WriteString(note)
@@ -635,17 +658,21 @@ func keepRunningMark(cfg config.Config, log *slog.Logger) func() {
 		log.Warn("the server had stopped without closing", "about", fi.ModTime())
 	}
 	touch := func() { os.WriteFile(mark, []byte(time.Now().Format(time.RFC3339)), 0o600) }
+	saved := lastSaved(cfg)
 	touch()
 	done := make(chan struct{})
 	go func() {
-		t := time.NewTicker(time.Minute)
+		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {
 			case <-done:
 				return
 			case <-t.C:
-				touch()
+				if now := lastSaved(cfg); now.After(saved) {
+					saved = now
+					touch()
+				}
 			}
 		}
 	}()

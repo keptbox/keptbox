@@ -86,3 +86,18 @@ export function arranged(groups: SongGroup[], sort: SongSort): SongGroup[] {
 	}
 	return sorted(groups, (g) => `${g.key ? '' : last}${sort === 'artist' ? `${plain(g.line)}\0` : ''}${plain(g.name)}`);
 }
+
+const colours = ['#e0607a', '#4a86e8', '#3aa889', '#e59a3f', '#8a6be0', '#c464bd', '#3f9fc4', '#93a63c'];
+/** The colour of a song, an album or an artist with no picture: from its name, so always the same one. */
+export function songColour(name: string): string {
+	let h = 7;
+	for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) & 0x3fffffff;
+	return colours[h % colours.length];
+}
+
+/** The list with the one at from put where to is. */
+export function moved<T>(list: T[], from: number, to: number): T[] {
+	const out = [...list];
+	out.splice(to, 0, ...out.splice(from, 1));
+	return out;
+}

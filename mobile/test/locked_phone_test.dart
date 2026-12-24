@@ -75,7 +75,7 @@ void main() {
     File('${c.dir}/${c.key}.new').writeAsStringSync('half');
     expect((await again().of('ada')).single.id, c.id);
     expect(files(), containsAll(['${c.key}.json', '${c.key}.mp4', '${c.key}.thumb']));
-    expect(files().where((f) => f.startsWith('aa') || f.startsWith('bb')), isEmpty);
+    expect(files().where((f) => f.startsWith('aa.') || f.startsWith('bb.')), isEmpty);
   });
 
   test('a note that is broken or gone does not take the file with it', () async {

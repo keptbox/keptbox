@@ -50,6 +50,15 @@ Was du am Computer änderst, ist etwa zwei Sekunden später auf dem Server – u
 
 **Files on demand** (Linux) zeigt jede Datei an und lädt sie herunter, wenn du sie öffnest. Es braucht `fuse3`. Schalte es ein, wenn du einen Ordner hinzufügst, oder später unter **Folders**.
 
+## Schreibtisch, Dokumente und Bilder {#own-folders}
+
+**Diesen Computer sichern**, auf der ersten Seite und unter **Ordner**, hält diese drei sofort auf deinem Server. Sie bleiben, wo sie sind. Auf dem Server liegen sie
+in einem Ordner, der nach dem Computer benannt ist. Ordner, die OneDrive verwaltet, bleiben außen vor, ebenso die Mediatheken von Fotos, Musik und TV auf einem Mac.
+
+## Im Akkubetrieb {#on-battery}
+
+**Einstellungen → Im Akkubetrieb pausieren**: Nichts wird gesendet oder geholt, bis der Computer wieder am Strom hängt. **Fortsetzen** macht sofort weiter.
+
 ## Im Dateimanager {#in-your-file-manager}
 
 **Unter Windows und auf einem Mac** gibt es zwei Schalter in den Einstellungen:
@@ -59,6 +68,17 @@ Was du am Computer änderst, ist etwa zwei Sekunden später auf dem Server – u
 - **Wie eine Festplatte anzeigen**: Deine KeptBox-Ordner links im Datei-Explorer und in „Dieser PC“, oder in der Seitenleiste des Finders.
 
 **In Dolphin**, dem Dateimanager von KDE, zeigt jede Datei an, ob sie auf dem Server ist, und beim Rechtsklick gibt es ein KeptBox-Menü. Schalte es unter **Settings → Show in Dolphin** ein. Es braucht KDE Plasma 6.
+
+## Im Teilen-Menü {#in-the-share-menu}
+
+Dateien, die in keinem deiner KeptBox-Ordner liegen, lassen sich direkt von dort hochladen, wo sie sind. Wähle sie aus, öffne das Teilen-Menü und wähle KeptBox. Ein kleines Fenster
+zeigt die Dateien und fragt, in welchen Ordner auf deinem Server sie sollen; es merkt sich den letzten. Auf dem Server wird nichts ersetzt: Eine Datei, deren Name schon
+vergeben ist, bekommt eine Nummer.
+
+- **Linux, KDE**: Rechtsklick, **Teilen → In KeptBox hochladen**. Schalte vorher **Einstellungen → In Dolphin anzeigen** ein und melde dich einmal ab und wieder an. In Thunar steht es unter
+  **Senden an**, in Nemo im Rechtsklick-Menü, in GNOME-Dateien unter **Skripte**.
+- **Mac**: Rechtsklick, **Teilen → KeptBox**. Schalte vorher **Einstellungen → KeptBox im Teilen-Menü** ein.
+- **Windows**: Rechtsklick, **Senden an → KeptBox**. Unter Windows 11 steht es unter **Weitere Optionen anzeigen**.
 
 ## Neue Versionen {#new-versions}
 

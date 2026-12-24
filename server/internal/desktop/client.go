@@ -58,6 +58,8 @@ type Settings struct {
 	// UpLimit and DownLimit hold what is sent and brought, in kB a second; 0: no limit.
 	UpLimit   int `json:"up_limit,omitempty"`
 	DownLimit int `json:"down_limit,omitempty"`
+	// SendTo is the folder on the server the Share menu sent to last (ADR 0098).
+	SendTo SendTo `json:"send_to,omitzero"`
 	// InFileManager: the file manager shows what is kept (K1818): Dolphin's plugins, places and icons.
 	InFileManager bool `json:"in_file_manager,omitempty"`
 	// InSidebar: the kept folders are among the file manager's places (ADR 0091), and Sidebar are those this program put there.
@@ -67,6 +69,8 @@ type Settings struct {
 	StartSet bool `json:"start_set,omitempty"`
 	// NoUpdates: new versions are not looked for (ADR 0083). Of this computer, whoever is signed in.
 	NoUpdates bool `json:"no_updates,omitempty"`
+	// RestOnBattery: nothing goes while the computer runs on its battery. Of this computer, too.
+	RestOnBattery bool `json:"rest_on_battery,omitempty"`
 
 	// The one folder of the first alphas, read once into Folders.
 	OldLocal      string `json:"local,omitempty"`
@@ -101,6 +105,7 @@ type Status struct {
 	Failures []Failure
 	Storage  *Storage
 	State    State
+	Resting  bool      // Paused because the computer runs on its battery, not by the person
 	Last     time.Time // the last pass that ended
 	Report   Report
 	Err      string
@@ -158,6 +163,7 @@ type Client struct {
 	stored        string        // the session as the keyring has it
 	Interval      time.Duration // between passes when nothing is heard; 30 s at first
 	Show          func()        // brings the window up: a second KeptBox started asks for it, on the socket
+	power         power         // rests on battery (power.go)
 	Quit          func()        // ends the program: the installer of a new version asks for it (Windows)
 	OpenURL       func(string)  // opens the web app in the browser: the file manager's menu asks for it
 	ActionError   func(error)   // A menu action failed after Dolphin closed the menu.
@@ -174,7 +180,7 @@ func SettingsPath() (string, error) {
 
 // Open reads the settings at path (none yet is a first start).
 func Open(path string) (*Client, error) {
-	c := &Client{path: path, kick: make(chan struct{}, 1), look: make(chan struct{}, 1), heard: make(chan struct{}, 1), Interval: 30 * time.Second, engines: map[string]*Engine{}, touched: map[string]time.Time{}, hearers: map[int]hearer{}}
+	c := &Client{path: path, kick: make(chan struct{}, 1), look: make(chan struct{}, 1), heard: make(chan struct{}, 1), Interval: 30 * time.Second, power: power{onBattery: func() bool { _, on := battery(); return on }, every: 30 * time.Second}, engines: map[string]*Engine{}, touched: map[string]time.Time{}, hearers: map[int]hearer{}}
 	c.workCtx, c.cancelWork = context.WithCancel(context.Background())
 	c.mountView = c.mountFolder
 	c.recoverView = recoverMount
@@ -219,7 +225,7 @@ func (c *Client) stateNow() State {
 		return SignedOut
 	case len(c.s.Folders) == 0:
 		return Choosing
-	case c.s.Paused:
+	case c.held():
 		return Paused
 	case len(c.status.Failures) > 0:
 		return Trouble
@@ -271,6 +277,7 @@ func (c *Client) OnChange(f func(Status)) {
 func (c *Client) set(f func(*Status)) {
 	c.mu.Lock()
 	f(&c.status)
+	c.status.Resting = c.power.resting
 	st, ls := c.status, append([]func(Status){}, c.listen...)
 	for _, h := range c.hearers {
 		ls = append(ls, h.status)
@@ -346,7 +353,7 @@ func (c *Client) SignOut() error {
 	c.s.Token = ""
 	err := c.save() // out of the keyring, under the name it was kept by
 	server := c.s.Server
-	c.s = Settings{Server: server, Device: c.s.Device, UpLimit: c.s.UpLimit, DownLimit: c.s.DownLimit, NoUpdates: c.s.NoUpdates,
+	c.s = Settings{Server: server, Device: c.s.Device, UpLimit: c.s.UpLimit, DownLimit: c.s.DownLimit, NoUpdates: c.s.NoUpdates, RestOnBattery: c.s.RestOnBattery,
 		InFileManager: c.s.InFileManager && marksWhenAsked.Load(), InSidebar: c.s.InSidebar, Sidebar: c.s.Sidebar, StartSet: c.s.StartSet}
 	os.Remove(c.activityPath())
 	if e := c.save(); err == nil {
@@ -505,7 +512,14 @@ func within(p, root string) bool {
 
 // Pause stops the passes, the one going on too (a big file goes on later from where it was), or lets them
 // go on.
-func (c *Client) Pause(on bool) error { return c.pause(on, 0) }
+func (c *Client) Pause(on bool) error {
+	if !on {
+		c.mu.Lock()
+		c.power.goOn()
+		c.mu.Unlock()
+	}
+	return c.pause(on, 0)
+}
 
 // PauseFor pauses for a while, and goes on by itself after it.
 func (c *Client) PauseFor(d time.Duration) error {
@@ -592,7 +606,7 @@ func (c *Client) pass(ctx context.Context) {
 		c.cancelPass = nil
 		c.mu.Unlock()
 	}()
-	pairs, remote, paused := append([]Pair{}, c.s.Folders...), c.remote, c.s.Paused
+	pairs, remote, paused := append([]Pair{}, c.s.Folders...), c.remote, c.held()
 	c.mu.Unlock()
 	if !paused {
 		c.set(func(s *Status) { s.State = Syncing })
@@ -791,6 +805,8 @@ func (c *Client) Run(ctx context.Context) {
 	}()
 	go c.hearServer(ctx)
 	go c.tellGoing(ctx)
+	c.lookAtPower() // before the first pass
+	go c.watchPower(ctx)
 	c.SyncNow()
 	w := newWatch()
 	defer w.Close()
@@ -821,7 +837,7 @@ func (c *Client) Run(ctx context.Context) {
 		over, until := c.pauseOver(), c.s.PausedUntil
 		c.mu.Unlock()
 		if over {
-			c.Pause(false)
+			c.pause(false, 0)
 		} else if until != 0 {
 			goOn = time.After(time.Until(time.UnixMilli(until)))
 		}

@@ -27,7 +27,7 @@ final _pixel = Uint8List.fromList(base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAA
 class _Going extends LockedMoves {
   Set<String> ids = {'p1'};
   @override
-  bool get isEmpty => ids.isEmpty;
+  bool get hidesSome => ids.isNotEmpty;
   @override
   bool hides(Node n) => ids.contains(n.id);
   void stay() {

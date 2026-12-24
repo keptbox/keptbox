@@ -735,7 +735,7 @@ func (s *server) rollback(w http.ResponseWriter, r *http.Request) {
 
 // rewindRange is what Rewind may go back to, and the hours that had changes (K1201).
 func (s *server) rewindRange(w http.ResponseWriter, r *http.Request) {
-	out, err := s.Drive.RewindRange(r.Context(), userFrom(r.Context()).ID, time.Duration(s.Config.VersionDays)*24*time.Hour)
+	out, err := s.Drive.RewindRange(r.Context(), userFrom(r.Context()).ID, r.URL.Query().Get("folder"), time.Duration(s.Config.VersionDays)*24*time.Hour)
 	if err != nil {
 		s.fail(w, r, err)
 		return

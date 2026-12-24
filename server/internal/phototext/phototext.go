@@ -26,7 +26,7 @@ var Models = []faces.Model{
 	{File: "ppocrv5_latin_rec.yml", URL: from + "latin_PP-OCRv5_mobile_rec_onnx/resolve/89d3a50e2c27e2e7cceeab0e944c25c807d5db4f/inference.yml", SHA256: "0bbe984570f597af3638e50bdf2e8276f3ab26a61966096538b3b0d1849f5c84", Size: 6817},
 }
 
-// Reader reads pictures one at a time.
+// Reader reads pictures, several side by side.
 type Reader struct{ helper *faces.Finder }
 
 // New makes a Reader keeping its models and script in dir, run with python.
@@ -43,15 +43,31 @@ func (r *Reader) Prepare(ctx context.Context) error { return r.helper.Prepare(ct
 // Close ends the helper.
 func (r *Reader) Close() { r.helper.Close() }
 
-// Read answers the text in the picture at path, a line of the picture a line; "" when there is none. The error is
-// faces.ErrHelper when the helper stopped, and another one when this picture cannot be read.
-func (r *Reader) Read(ctx context.Context, path string) (string, error) {
-	var a struct{ Text, Error string }
-	if err := r.helper.Ask(ctx, path, &a); err != nil {
-		return "", err
+// Read is what one picture answered: its text, a line of the picture a line, "" when there is none; or why it cannot be
+// read.
+type Read struct {
+	Text string
+	Err  error
+}
+
+// Read answers the text in each of the pictures at paths, in their order. The error is faces.ErrHelper, when the helper
+// stopped: then nothing is known of any of them.
+func (r *Reader) Read(ctx context.Context, paths []string) ([]Read, error) {
+	var a struct {
+		Texts []struct{ Text, Error string }
 	}
-	if a.Error != "" {
-		return "", fmt.Errorf("photo text: %s", a.Error)
+	if err := r.helper.AskOf(ctx, paths, &a); err != nil {
+		return nil, err
 	}
-	return a.Text, nil
+	if len(a.Texts) != len(paths) {
+		return nil, fmt.Errorf("%w: %d answers for %d pictures", faces.ErrHelper, len(a.Texts), len(paths))
+	}
+	out := make([]Read, len(paths))
+	for i, x := range a.Texts {
+		out[i].Text = x.Text
+		if x.Error != "" {
+			out[i] = Read{Err: fmt.Errorf("photo text: %s", x.Error)}
+		}
+	}
+	return out, nil
 }

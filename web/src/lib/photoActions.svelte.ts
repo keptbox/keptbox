@@ -2,7 +2,7 @@
 // owner: "everything Photos has"): download, into an album, a heart, moved to a folder, to the trash; each
 // done says so, and a move or a delete with Undo (K1736). The pickers they open live in PhotoActionsHost,
 // once in the app's layout.
-import { Download, FolderInput, FolderOpen, Heart, HeartOff, ImagePlus, Link2, FolderLock, Trash2, Users } from '@lucide/svelte';
+import { Download, FolderInput, FolderOpen, Heart, HeartOff, ImagePlus, Link2, ListPlus, FolderLock, Trash2, Users } from '@lucide/svelte';
 import { goto } from '$app/navigation';
 import { SvelteSet } from 'svelte/reactivity';
 import { api, type Node, type Refused } from '#lib/api.ts';
@@ -14,7 +14,7 @@ import { confirm } from '#lib/components/Dialog.svelte';
 import type { MenuItem } from '#lib/components/Menu.svelte';
 
 class PhotoDialogs {
-	albumFor = $state<{ ids: string[]; after?: () => void } | null>(null);
+	albumFor = $state<{ ids: string[]; kind?: 'photos' | 'music'; after?: () => void } | null>(null);
 	moveFor = $state<{ items: Node[]; after?: () => void } | null>(null);
 	// Shared as several files in My files are (K7202): with people on this server, or one link.
 	peopleFor = $state<Node[] | null>(null);
@@ -145,7 +145,8 @@ export function photoMenu(list: Node[], after?: () => void, extra: MenuItem[] = 
 	const hearted = list.every((n) => n.favorite);
 	const items: MenuItem[] = [];
 	if (one?.parent_id) items.push({ label: t('Show in folder'), icon: FolderOpen, action: () => goto(`/folder/${one.parent_id}?show=${one.id}`) });
-	if (!list.every(isAudio)) items.push({ label: t('Add to album'), icon: ImagePlus, action: () => (photoDialogs.albumFor = { ids: list.map((n) => n.id), after }) });
+	const songs = list.every(isAudio); // they have albums of their own (ADR 0094)
+	items.push({ label: t('Add to album'), icon: songs ? ListPlus : ImagePlus, action: () => (photoDialogs.albumFor = { ids: list.map((n) => n.id), kind: songs ? 'music' : 'photos', after }) });
 	items.push(...shareItems(list));
 	items.push(hearted ? { label: t('Remove from favorites'), icon: HeartOff, action: () => favoriteNodes(list, false, after) } : { label: t('Add to favorites'), icon: Heart, action: () => favoriteNodes(list, true, after) });
 	items.push({ label: t('Download'), icon: Download, action: () => downloadNodes(list) });

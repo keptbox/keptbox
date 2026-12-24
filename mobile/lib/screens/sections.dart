@@ -15,6 +15,7 @@ import '../favorites.dart';
 import '../i18n.dart';
 import '../offline.dart';
 import '../phone_match.dart';
+import '../phone_space.dart';
 import '../share_in.dart' show platform;
 import '../transfers.dart';
 import '../ui/theme.dart';
@@ -26,7 +27,6 @@ import 'actions.dart' show pickFolder;
 import 'people_filter.dart';
 import 'phone_files.dart' show SavedScreen;
 import 'clean_photos.dart';
-import 'phone_largest.dart';
 import 'photos.dart' show dayOf, PhotoSource, PhotosScreen;
 import 'viewer.dart' show openFile;
 import 'shell.dart' show App, guard, navRoom, notBack, say, Notice, noticeBar;
@@ -619,8 +619,9 @@ class _ExcludedFoldersScreenState extends State<ExcludedFoldersScreen> {
       });
 
   /// All but some, or only some. Back to all forgets the folders kept to on the server at once (the list
-  /// shows everything again); chosen again while here, they come back. Chosen the first time, Photos is
-  /// kept to what this phone backs up, when it backs up anything: what the owner meant by it.
+  /// shows everything again); chosen again while here, they come back. Chosen the first time it begins with the
+  /// folders that show now, on every list (the owner, 2026-12-24): empty, or with the phone's backup alone, the
+  /// others were gone at once.
   Future<void> _way(bool toOnly) async {
     setState(() => only = toOnly);
     if (!toOnly && (kept ?? []).isNotEmpty) {
@@ -629,17 +630,17 @@ class _ExcludedFoldersScreenState extends State<ExcludedFoldersScreen> {
     } else if (toOnly && (kept ?? []).isEmpty && _keptBefore.isNotEmpty) {
       await _saveKept(_keptBefore);
     } else if (toOnly && (kept ?? []).isEmpty) {
-      await _suggesting;
-      final phone = [for (final s in suggested) if (s.phone) s.folder.node.id];
-      if (phone.isNotEmpty && mounted && only) await _saveKept(phone);
+      final now = await widget.app.api.shownFolders(widget.type).catchError((_) => <Node>[]); // an older server: empty
+      if (now.isNotEmpty && mounted && only && (kept ?? []).isEmpty) await _saveKept([for (final f in now) f.id]);
     }
   }
 
-  Future<void>? _suggesting;
+  /// The top folder kept to is the files directly in it.
+  String _keptName(Node f) => f.id == widget.app.me.rootId ? t('Files in no folder') : f.name;
 
   /// Reads what to suggest: the folders this phone backs up to that are still there, then the server's,
   /// each once. An older server, or none: only the phone's, or nothing.
-  Future<void> _suggest() => _suggesting ??= () async {
+  Future<void> _suggest() async {
         final api = widget.app.api;
         final ids = await ExcludedFoldersScreen.backedUp().catchError((_) => <String>{});
         final mine = <FolderSuggestion>[];
@@ -660,7 +661,7 @@ class _ExcludedFoldersScreenState extends State<ExcludedFoldersScreen> {
               for (final f in server)
                 if (!ids.contains(f.node.id)) (folder: f, phone: false),
             ]);
-      }();
+      }
 
   /// The suggestions not yet in: neither kept to, nor inside a folder kept to.
   List<({FolderSuggestion folder, bool phone})> get _toSuggest {
@@ -801,11 +802,11 @@ class _ExcludedFoldersScreenState extends State<ExcludedFoldersScreen> {
                       Row2(
                         key: ValueKey('kept-${f.id}'),
                         icon: LucideIcons.folderCheck,
-                        title: f.name,
+                        title: _keptName(f),
                         subtitle: _diskOf(f),
                         chevron: false,
-                        onTap: () => _open(f.id, f.name),
-                        trailing: IconButton(tooltip: t('Remove {name}', {'name': f.name}), icon: Icon(LucideIcons.x, size: 18, color: context.kb.muted), onPressed: () => _saveKept([for (final x in kept!) if (x.id != f.id) x.id])),
+                        onTap: () => _open(f.id, f.id == widget.app.me.rootId ? t('My files') : f.name),
+                        trailing: IconButton(tooltip: t('Remove {name}', {'name': _keptName(f)}), icon: Icon(LucideIcons.x, size: 18, color: context.kb.muted), onPressed: () => _saveKept([for (final x in kept!) if (x.id != f.id) x.id])),
                       ),
                     Row2(icon: LucideIcons.folderPlus, title: t('Add a folder'), color: context.kb.accent, chevron: false, onTap: _addKept),
                   ]),
@@ -923,7 +924,19 @@ class _RecentScreenState extends State<RecentScreen> {
   @override
   void initState() {
     super.initState();
+    Transfers.instance.arrived.addListener(_again);
     _more();
+  }
+
+  @override
+  void dispose() {
+    Transfers.instance.arrived.removeListener(_again);
+    super.dispose();
+  }
+
+  // The server is there again, and this page had nothing to show without it.
+  void _again() {
+    if (items.isEmpty && error != null) _more(fresh: true);
   }
 
   void _only(String? kind) {
@@ -1022,7 +1035,7 @@ class _RecentScreenState extends State<RecentScreen> {
               child: RefreshIndicator(
               onRefresh: () => _more(fresh: true),
               child: items.isEmpty && error != null
-                  ? ListView(children: [SizedBox(height: 380, child: Empty(icon: LucideIcons.cloudOff, title: t('Working offline'), body: t('This shows when the connection is back.')))])
+                  ? ListView(children: [SizedBox(height: 380, child: notHere(LucideIcons.clock))])
                   : items.isEmpty && !loading
                       ? emptyList(only == null ? t('What happens to your files shows up here.') : t('Nothing of this kind yet.'), LucideIcons.clock)
                       : ListView.builder(
@@ -1288,6 +1301,7 @@ class _CleanupScreenState extends State<CleanupScreen> {
     super.initState();
     _load();
     _checkCleanJob();
+    unawaited(lookAtPhone()); // so that the page has it when it is opened
   }
 
   @override
@@ -1770,7 +1784,10 @@ class _CleanupScreenState extends State<CleanupScreen> {
     );
   }
 
-  Widget _title(String text) => Padding(padding: const EdgeInsets.fromLTRB(Gap.screen, 20, Gap.screen, 8), child: Text(text, style: context.type.titleMedium));
+  Widget _title(String text, [IconData icon = LucideIcons.copy]) => Padding(
+        padding: const EdgeInsets.fromLTRB(Gap.screen, 22, Gap.screen, 8),
+        child: Row(children: [Icon(icon, size: 18, color: context.kb.accent), const SizedBox(width: 8), Expanded(child: Text(text, style: context.type.titleMedium))]),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -1781,57 +1798,42 @@ class _CleanupScreenState extends State<CleanupScreen> {
         onRefresh: _load,
         child: ListView(padding: _listPadding(context), children: [
           if (r != null) _SpaceRing(report: r),
-          _title(t('On this phone')),
+          _title(t('On this phone'), LucideIcons.smartphone),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Gap.screen),
             child: RowGroup([
-              Row2(icon: LucideIcons.smartphone, title: t('Free up space'), subtitle: t('Photos, videos, downloads and backed-up folders that are safe on your server'), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FreeUpScreen(api: widget.api)))),
               ListenableBuilder(
-                listenable: PhoneMatch.instance,
+                listenable: PhoneSpace.instance,
                 builder: (_, _) {
-                  final m = PhoneMatch.instance;
+                  final space = PhoneSpace.instance;
                   return Row2(
-                    key: const ValueKey('match-row'),
-                    icon: LucideIcons.imagePlus,
-                    title: t('Find photos that are in both places'),
-                    subtitle: m.going
-                        ? (m.total == 0 ? t('Looking through the phone…') : t('Comparing with your server: {done} of {total}', {'done': m.done, 'total': m.total}))
-                        : m.failed
-                            ? t('Could not compare now. Try again later.')
-                            : m.ran
-                                ? [t('{n} found', {'n': m.found}), if (m.other > 0) t('{n} are as large as a file on the server but not the same', {'n': m.other})].join(' · ')
-                                : t('Each is then shown once, as backed up. Nothing is uploaded.'),
-                    trailing: m.going ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)) : null,
-                    onTap: m.going ? null : () => unawaited(m.run(widget.api, byHand: true)),
+                    key: const ValueKey('free-up-row'),
+                    icon: LucideIcons.sparkles,
+                    title: t('Free up space'),
+                    subtitle: space.safeCount > 0 ? t('{size} can go: {n} are on your server too', {'size': formatSize(space.safeBytes), 'n': formatCount(space.safeCount)}) : t('Photos, videos, downloads and backed-up folders that are safe on your server'),
+                    onTap: () => _phone(PhoneShow.safe),
                   );
                 },
               ),
-              Row2(key: const ValueKey('phone-largest-row'), icon: LucideIcons.arrowDownWideNarrow, title: t('Largest on this phone'), subtitle: t('Photos and videos, to delete from the phone alone'), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PhoneLargestScreen(api: widget.api)))),
-              Row2(key: const ValueKey('cache-row'), icon: LucideIcons.layers, title: t('Cache'), subtitle: formatSize(cache), onTap: _cachePanel),
-              Row2(icon: LucideIcons.download, title: savedIn.said, subtitle: formatSize(saved), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SavedScreen(api: widget.api)))),
-              Row2(icon: LucideIcons.cloudDownload, title: t('Kept offline'), subtitle: formatSize(Offline.instance.bytes), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SavedScreen(api: widget.api)))),
+              Row2(key: const ValueKey('phone-largest-row'), icon: LucideIcons.arrowDownWideNarrow, title: t('Largest on this phone'), onTap: () => _phone(PhoneShow.largest)),
+              Row2(key: const ValueKey('phone-oldest-row'), icon: LucideIcons.history, title: t('Oldest on this phone'), onTap: () => _phone(PhoneShow.oldest)),
             ]),
           ),
-          if (widget.app case final app?) CleanPhotosRows(app: app),
-          _title(t('On the server')),
+          _title(t('On the server'), LucideIcons.server),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Gap.screen),
             child: RowGroup([
-              Row2(icon: LucideIcons.arrowDownWideNarrow, title: t('Largest files'), onTap: () => _files(t('Largest files'), 'size', 'size', true)),
-              Row2(icon: LucideIcons.history, title: t('Oldest files'), onTap: () => _files(t('Oldest files'), 'oldest', 'date', false)),
-            ]),
-          ),
-          Padding(padding: const EdgeInsets.only(top: 10), child: DeletingLine(api: widget.api)),
-          if (trashed > 0)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(Gap.screen, 10, Gap.screen, 0),
-              child: RowGroup([
+              Row2(icon: LucideIcons.arrowDownWideNarrow, title: t('Largest on the server'), onTap: () => _files(t('Largest on the server'), 'size', 'size', true)),
+              Row2(icon: LucideIcons.history, title: t('Oldest on the server'), onTap: () => _files(t('Oldest on the server'), 'oldest', 'date', false)),
+              if (trashed > 0)
                 Row2(icon: LucideIcons.trash2, title: t('Trash'), subtitle: trashed == 1 ? t('1 item') : t('{n} items', {'n': trashed}), chevron: false, trailing: EmptyTrashButton(api: widget.api, count: trashed, onDone: _loadTrash), onTap: () async {
                   await Navigator.push(context, MaterialPageRoute(builder: (_) => TrashScreen(api: widget.api)));
                   await _loadTrash();
                 }),
-              ]),
-            ),
+            ]),
+          ),
+          Padding(padding: const EdgeInsets.only(top: 10), child: DeletingLine(api: widget.api)),
+          if (widget.app case final app?) CleanPhotosRows(app: app),
           _title(t('Identical files')),
           if (_cleaning && cleanJob != null)
             Container(
@@ -1920,11 +1922,21 @@ class _CleanupScreenState extends State<CleanupScreen> {
                 ),
               ),
           ],
+          _title(t('What the app keeps on this phone'), LucideIcons.layers),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Gap.screen),
+            child: RowGroup([
+              Row2(key: const ValueKey('cache-row'), icon: LucideIcons.layers, title: t('Cache'), subtitle: formatSize(cache), onTap: _cachePanel),
+              Row2(icon: LucideIcons.download, title: savedIn.said, subtitle: formatSize(saved), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SavedScreen(api: widget.api)))),
+              Row2(icon: LucideIcons.cloudDownload, title: t('Kept offline'), subtitle: formatSize(Offline.instance.bytes), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SavedScreen(api: widget.api)))),
+            ]),
+          ),
         ]),
       ),
     );
   }
 
+  Future<void> _phone(PhoneShow show) => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => FreeUpScreen(api: widget.api, show: show)));
 }
 
 /// What takes the room on the server, at a glance.

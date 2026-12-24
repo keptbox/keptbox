@@ -1,0 +1,433 @@
+package drive_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/keptbox/keptbox/server/internal/config"
+	"github.com/keptbox/keptbox/server/internal/disks"
+	"github.com/keptbox/keptbox/server/internal/drive"
+)
+
+var ownDisk = disks.Mounts{{Point: "/", Type: "ext4", Source: "/dev/sda1"}}
+
+type following struct {
+	e      *env
+	s      *drive.Scanner
+	looks  *drive.Looks
+	mounts atomic.Pointer[disks.Mounts]
+}
+
+// follow runs a scanner that answers fast, with the timers long unless set says otherwise, and waits for its first scan.
+func (e *env) follow(set func(s *drive.Scanner)) *following {
+	e.t.Helper()
+	f := &following{e: e, s: e.d.NewScanner(drive.ScanAuto, true)}
+	f.mounts.Store(&ownDisk)
+	f.s.Debounce, f.s.Look = 60*time.Millisecond, 40*time.Millisecond
+	if set != nil {
+		set(f.s)
+	}
+	f.looks = f.s.Record(func() disks.Mounts { return *f.mounts.Load() })
+	ctx, cancel := context.WithCancel(e.ctx)
+	done := make(chan struct{})
+	go func() { f.s.Run(ctx); close(done) }()
+	e.t.Cleanup(func() { cancel(); <-done })
+	e.write("begun.txt", "seen by the first scan or right after it")
+	f.sees("begun.txt")
+	f.rest()
+	return f
+}
+
+// rest waits until nothing is on its way any more, and gives the scans made meanwhile.
+func (f *following) rest() []drive.Look {
+	var all []drive.Look
+	for {
+		time.Sleep(300 * time.Millisecond)
+		got := f.looks.Take()
+		if len(got) == 0 {
+			return all
+		}
+		all = append(all, got...)
+	}
+}
+
+func (f *following) until(what string, is func() bool) {
+	f.e.t.Helper()
+	for start := time.Now(); !is(); time.Sleep(20 * time.Millisecond) {
+		if time.Since(start) > 5*time.Second {
+			f.e.t.Fatal("not within 5 seconds: " + what)
+		}
+	}
+}
+
+func (f *following) sees(path string) {
+	f.e.t.Helper()
+	f.until(path, func() bool { _, ok := f.e.find(path); return ok })
+}
+
+func put(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o640); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// twoDisks: alice has Big, which she writes to, and Old, which she reads.
+func twoDisks(t *testing.T) (*env, string, string) {
+	t.Helper()
+	e, big, _ := writableDisk(t)
+	old := filepath.Join(filepath.Dir(big), "old")
+	put(t, filepath.Join(old, "Papers", "p.txt"), "a paper")
+	e.attach(drive.DiskSpec{Name: "Old", Path: old, Layout: drive.LayoutShared, People: []drive.DiskPerson{{UserID: e.user.ID}}})
+	return e, big, old
+}
+
+func TestWhatIsPutOnADiskIsSeenAtOnce(t *testing.T) {
+	e, big, old := twoDisks(t)
+	f := e.follow(nil)
+	put(t, filepath.Join(big, "Films", "new.mkv"), "a film")
+	f.sees("Big/Films/new.mkv")
+	put(t, filepath.Join(old, "Papers", "deep", "er", "q.txt"), "another")
+	f.sees("Old/Papers/deep/er/q.txt")
+	os.Remove(filepath.Join(big, "Films", "new.mkv"))
+	f.until("the film is gone", func() bool { _, ok := e.find("Big/Films/new.mkv"); return !ok })
+}
+
+// A disk of the server's settings (KEPT_DISKS) is watched like one attached in the web app.
+func TestADiskOfTheSettingsIsWatched(t *testing.T) {
+	disk := t.TempDir()
+	put(t, filepath.Join(disk, "a.txt"), "a")
+	e := setupWith(t, []config.Disk{{User: "alice", Name: "Photos", Path: disk}})
+	f := e.follow(nil)
+	put(t, filepath.Join(disk, "b.txt"), "b")
+	f.sees("Photos/b.txt")
+}
+
+// The settings can name someone whose account is made later, as on every new server: their disk was then there only after
+// the daily scan, as nothing had changed on it since the start.
+func TestADiskOfSomeoneWhoComesLaterShowsAtOnce(t *testing.T) {
+	disk := t.TempDir()
+	put(t, filepath.Join(disk, "a.txt"), "a")
+	e := setupWith(t, []config.Disk{{User: "bob", Name: "Photos", Path: disk}})
+	f := e.follow(nil)
+	bob := addUser(t, e, "bob").ID
+	f.until("bob's disk", func() bool { all, err := e.d.Disks(e.ctx, bob); return err == nil && len(all) == 1 && all[0].Online })
+	f.rest()
+	// From then on it is left in peace like any other.
+	put(t, filepath.Join(e.cfg.FilesDir(), "bob", "note.txt"), "in the own folder")
+	f.until("a scan for the note", func() bool {
+		for _, l := range f.looks.Take() {
+			if l.User == "bob" {
+				if l.Left != "Photos" {
+					t.Fatalf("left only %q", l.Left)
+				}
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// A disk where nothing changed is not looked at, so it can go on sleeping.
+func TestADiskWhereNothingChangedIsLeftInPeace(t *testing.T) {
+	e, big, _ := twoDisks(t)
+	f := e.follow(nil)
+	e.write("note.txt", "in the own folder")
+	f.sees("note.txt")
+	for _, l := range f.rest() {
+		if l.Left != "Big,Old" {
+			t.Fatalf("looked at a disk for a change elsewhere: left only %q", l.Left)
+		}
+	}
+	put(t, filepath.Join(big, "x.txt"), "x")
+	f.sees("Big/x.txt")
+	for _, l := range f.rest() {
+		if l.Left != "Old" {
+			t.Fatalf("left %q", l.Left)
+		}
+	}
+	// What was left alone is all still there.
+	e.mustFind("Old/Papers/p.txt")
+	e.mustFind("Big/Films/old.mkv")
+}
+
+// KeptBox's own work on a disk (uploads on their way, the trash) is no change to look for.
+func TestKeptBoxsOwnFolderOnADiskCausesNoScan(t *testing.T) {
+	e, big, _ := writableDisk(t)
+	f := e.follow(nil)
+	put(t, filepath.Join(big, ".keptbox", "uploads", "u"), "half a film")
+	os.Remove(filepath.Join(big, ".keptbox", "uploads", "u"))
+	if got := f.rest(); len(got) != 0 {
+		t.Fatalf("scanned: %v", got)
+	}
+}
+
+// With the data folder on the disk itself, everything KeptBox writes for itself would look like a change there.
+func TestTheDataFolderOnADiskCausesNoScan(t *testing.T) {
+	e, disk := setupRootsData(t, "kept")
+	e.attach(drive.DiskSpec{Name: "Big", Path: disk, Layout: drive.LayoutShared, People: []drive.DiskPerson{{UserID: e.user.ID, Write: true}}})
+	f := e.follow(nil)
+	put(t, filepath.Join(disk, "kept", "scratch"), "x")
+	if got := f.rest(); len(got) != 0 {
+		t.Fatalf("scanned: %v", got)
+	}
+	put(t, filepath.Join(disk, "Films", "n.mkv"), "n")
+	f.sees("Big/Films/n.mkv")
+}
+
+// Moved between the own folder and a disk on the same file system, a file stays the same one, with its shares.
+func TestMovedBetweenADiskAndTheOwnFolderItStaysTheSame(t *testing.T) {
+	e, big, _ := twoDisks(t)
+	f := e.follow(nil)
+	film := e.mustFind("Big/Films/old.mkv")
+	if err := os.Rename(filepath.Join(big, "Films", "old.mkv"), e.disk("old.mkv")); err != nil {
+		t.Skip(err)
+	}
+	f.sees("old.mkv")
+	if n := e.mustFind("old.mkv"); n.ID != film.ID {
+		t.Fatal("another file now")
+	}
+	f.rest()
+	if err := os.Rename(e.disk("old.mkv"), filepath.Join(big, "Films", "back.mkv")); err != nil {
+		t.Fatal(err)
+	}
+	f.sees("Big/Films/back.mkv")
+	if n := e.mustFind("Big/Films/back.mkv"); n.ID != film.ID {
+		t.Fatal("another file after going back")
+	}
+}
+
+// Also when the disk was scanned a moment ago and rests: what is missing is looked for there before it counts as deleted.
+func TestWhatIsMissingIsLookedForOnADiskThatRests(t *testing.T) {
+	e, big, _ := writableDisk(t)
+	e.d.SetBeforeApply(func() { time.Sleep(100 * time.Millisecond) }) // a slow disk: it rests for two seconds after a scan
+	f := e.follow(nil)
+	e.write("a.txt", "mine")
+	f.sees("a.txt")
+	f.rest()
+	id := e.mustFind("a.txt").ID
+	put(t, filepath.Join(big, "busy.txt"), "b")
+	f.sees("Big/busy.txt")
+	time.Sleep(200 * time.Millisecond)
+	if err := os.Rename(e.disk("a.txt"), filepath.Join(big, "a.txt")); err != nil {
+		t.Skip(err)
+	}
+	f.sees("Big/a.txt")
+	if n := e.mustFind("Big/a.txt"); n.ID != id {
+		t.Fatal("another file now")
+	}
+}
+
+func TestADiskWrittenAllTheTimeIsNotScannedAllTheTime(t *testing.T) {
+	e, big, _ := writableDisk(t)
+	e.d.SetBeforeApply(func() { time.Sleep(50 * time.Millisecond) })
+	f := e.follow(nil)
+	for start := time.Now(); time.Since(start) < 3*time.Second; time.Sleep(150 * time.Millisecond) {
+		put(t, filepath.Join(big, "log.txt"), time.Now().String())
+	}
+	if n := len(f.looks.Take()); n == 0 || n > 4 {
+		t.Fatalf("%d scans in three seconds", n)
+	}
+	// The last of it is seen all the same.
+	put(t, filepath.Join(big, "end.txt"), "end")
+	f.sees("Big/end.txt")
+}
+
+// With everything watched, the frequent look finds nothing to do; a share, which says nothing, is looked at, and only it.
+func TestOnlyWhatIsNotSurelyWatchedIsLookedAtOften(t *testing.T) {
+	e, _, old := twoDisks(t)
+	f := e.follow(func(s *drive.Scanner) { s.Often = 100 * time.Millisecond })
+	if got := f.rest(); len(got) != 0 {
+		t.Fatalf("scanned for nothing: %v", got)
+	}
+	share := append(disks.Mounts{{Point: old, Type: "nfs4", Source: "nas:/x"}}, ownDisk...)
+	f.mounts.Store(&share)
+	time.Sleep(700 * time.Millisecond)
+	got := f.looks.Take()
+	if len(got) < 3 {
+		t.Fatalf("%d scans of a share", len(got))
+	}
+	for _, l := range got {
+		if l.Left != "Big" {
+			t.Fatalf("left %q", l.Left)
+		}
+	}
+}
+
+func TestEverythingIsStillScannedNowAndThen(t *testing.T) {
+	e, _, _ := twoDisks(t)
+	var scans atomic.Int64
+	e.d.SetBeforeApply(func() { scans.Add(1) })
+	f := e.follow(func(s *drive.Scanner) { s.Rarely = 700 * time.Millisecond })
+	was := scans.Load()
+	f.until("three full scans", func() bool { return scans.Load() >= was+3 })
+}
+
+// A disk that goes takes nothing out of KeptBox, and what was changed on it elsewhere shows once it is back.
+func TestADiskThatGoesAndComesBack(t *testing.T) {
+	e, big, _ := writableDisk(t)
+	f := e.follow(nil)
+	film := e.mustFind("Big/Films/old.mkv")
+	if err := os.Rename(big, big+"-elsewhere"); err != nil {
+		t.Fatal(err)
+	}
+	gone := append(disks.Mounts{{Point: "/nowhere", Type: "ext4", Source: "x"}}, ownDisk...)
+	f.mounts.Store(&gone)
+	time.Sleep(200 * time.Millisecond)
+	e.write("meanwhile.txt", "m")
+	f.sees("meanwhile.txt")
+	f.rest()
+	if n := e.mustFind("Big/Films/old.mkv"); n.ID != film.ID {
+		t.Fatal("not the same any more")
+	}
+	put(t, filepath.Join(big+"-elsewhere", "Films", "added.mkv"), "added")
+	if err := os.Rename(big+"-elsewhere", big); err != nil {
+		t.Fatal(err)
+	}
+	back := append(disks.Mounts{{Point: big, Type: "ext4", Source: "x"}}, ownDisk...)
+	f.mounts.Store(&back)
+	f.sees("Big/Films/added.mkv")
+	if n := e.mustFind("Big/Films/old.mkv"); n.ID != film.ID {
+		t.Fatal("not the same after coming back")
+	}
+	put(t, filepath.Join(big, "Films", "live.mkv"), "live")
+	f.sees("Big/Films/live.mkv")
+}
+
+// A place that is mounted when somebody goes there is not gone to: that would keep the disk in use for ever.
+func TestADiskMountedOnDemandIsNotWokenUp(t *testing.T) {
+	e, big, _ := writableDisk(t)
+	f := e.follow(nil)
+	waits := append(disks.Mounts{{Point: big, Type: "autofs", Source: "systemd-1"}}, ownDisk...)
+	f.mounts.Store(&waits)
+	time.Sleep(200 * time.Millisecond)
+	put(t, filepath.Join(big, "unseen.txt"), "u")
+	e.write("own.txt", "o")
+	f.sees("own.txt")
+	for _, l := range f.rest() {
+		if l.Left != "Big" {
+			t.Fatal("the disk was looked at")
+		}
+	}
+	e.mustFind("Big/Films/old.mkv")
+	there := append(waits, disks.Mount{Point: big, Type: "ext4", Source: "/dev/sdb1"})
+	f.mounts.Store(&there)
+	f.sees("Big/unseen.txt")
+}
+
+func TestADiskAttachedLaterIsWatched(t *testing.T) {
+	e, big := setupRoots(t)
+	f := e.follow(nil)
+	m := e.attach(drive.DiskSpec{Name: "Big", Path: big, Layout: drive.LayoutShared, People: []drive.DiskPerson{{UserID: e.user.ID, Write: true}}})
+	f.rest()
+	put(t, filepath.Join(big, "Films", "new.mkv"), "n")
+	f.sees("Big/Films/new.mkv")
+	if err := e.d.RemoveDisk(e.ctx, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.d.WaitDisks()
+	f.rest()
+	put(t, filepath.Join(big, "Films", "after.mkv"), "n")
+	if got := f.rest(); len(got) != 0 {
+		t.Fatalf("still watched: %v", got)
+	}
+}
+
+// Renamed on the disk, a folder was no longer watched: what was put in it next waited for the periodic scan.
+func TestAFolderRenamedOutsideStaysWatched(t *testing.T) {
+	e := setup(t)
+	f := e.follow(nil)
+	e.write("old/sub/a.txt", "a")
+	f.sees("old/sub/a.txt")
+	f.rest()
+	os.Rename(e.disk("old"), e.disk("new"))
+	f.sees("new/sub/a.txt")
+	f.rest()
+	e.write("new/b.txt", "b")
+	f.sees("new/b.txt")
+	e.write("new/sub/c.txt", "c")
+	f.sees("new/sub/c.txt")
+}
+
+// A disk that is left out of a scan is not touched, not even to ask whether it is there, and keeps all that is known of it.
+func TestAScanThatLeavesADiskOut(t *testing.T) {
+	e, big, _ := writableDisk(t)
+	put(t, filepath.Join(big, "new.txt"), "n")
+	os.Remove(filepath.Join(big, "Films", "old.mkv"))
+	e.write("own.txt", "o")
+	leaving := func() {
+		t.Helper()
+		res, err := e.d.ScanLeaving(e.ctx, e.user.ID, "Big")
+		if err != nil || res.Removed != 0 || res.Withheld != 0 || len(res.Skipped) != 0 {
+			t.Fatalf("%+v %v", res, err)
+		}
+		e.mustFind("Big/Films/old.mkv")
+		if _, ok := e.find("Big/new.txt"); ok {
+			t.Fatal("looked at the disk")
+		}
+	}
+	leaving()
+	e.mustFind("own.txt")
+	if err := os.Rename(big, big+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	leaving()
+	if err := os.Rename(big+"-away", big); err != nil {
+		t.Fatal(err)
+	}
+	if res := e.scan(); res.Removed != 1 || res.Added != 1 {
+		t.Fatalf("%+v", res)
+	}
+}
+
+// The kernel tells of a change once: when the scan for it fails, another has to follow by itself.
+func TestAScanThatFailsIsMadeUpFor(t *testing.T) {
+	for name, interval := range map[string]time.Duration{"by itself": drive.ScanAuto, "no scans asked for": 0, "twice a day": 12 * time.Hour} {
+		t.Run(name, func(t *testing.T) { failedScan(t, interval) })
+	}
+}
+
+func failedScan(t *testing.T, interval time.Duration) {
+	e := setup(t)
+	f := e.follow(func(s *drive.Scanner) { s.Often, s.Interval = 700*time.Millisecond, interval })
+	exec := func(q string) {
+		t.Helper()
+		if _, err := e.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`ALTER TABLE nodes RENAME TO nodes_away`)
+	e.write("during.txt", "d")
+	f.until("a scan", func() bool { return len(f.looks.Take()) > 0 })
+	time.Sleep(100 * time.Millisecond)
+	exec(`ALTER TABLE nodes_away RENAME TO nodes`)
+	f.sees("during.txt")
+}
+
+// The other way round: moved off a disk that rests, a file is not taken for a new one.
+func TestWhatIsNewIsLookedForOnADiskThatRests(t *testing.T) {
+	e, big, _ := writableDisk(t)
+	e.d.SetBeforeApply(func() { time.Sleep(100 * time.Millisecond) })
+	f := e.follow(nil)
+	id := e.mustFind("Big/Films/old.mkv").ID
+	put(t, filepath.Join(big, "busy.txt"), "b")
+	f.sees("Big/busy.txt")
+	time.Sleep(200 * time.Millisecond)
+	if err := os.Mkdir(e.disk("Here"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(big, "Films", "old.mkv"), e.disk("Here", "old.mkv")); err != nil {
+		t.Skip(err)
+	}
+	f.sees("Here/old.mkv")
+	if n := e.mustFind("Here/old.mkv"); n.ID != id {
+		t.Fatal("another file now")
+	}
+}

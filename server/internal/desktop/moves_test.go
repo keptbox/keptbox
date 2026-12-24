@@ -82,7 +82,8 @@ func TestARenameThereMovesTheFileHere(t *testing.T) {
 		t.Fatal(err)
 	}
 	rep := w.sync()
-	if rep.Moved != 2 || rep.Downloaded != 0 || rep.TrashedHere != 0 || !hasEvent(rep, desktop.Event{What: desktop.Renamed, Path: "photo.jpg", To: "beach.jpg"}) {
+	if rep.Moved != 2 || rep.Downloaded != 0 || rep.TrashedHere != 0 || !hasEvent(rep, desktop.Event{What: desktop.Renamed, Path: "photo.jpg", To: "beach.jpg"}) ||
+		!hasEvent(rep, desktop.Event{What: desktop.Renamed, Path: "Trip", To: "Albums/Trip", Dir: true}) {
 		t.Fatalf("%+v", rep)
 	}
 	w.same()

@@ -200,7 +200,7 @@ func (u *ui) chooseFolders(id string, out []desktop.Out, chosen func([]desktop.O
 			})
 		}()
 	}
-	content, begin, _ := foldersToChoose(t, ask, wrong)
+	content, begin, _ := foldersToChoose(t, ask, wrong.box)
 	d := dialog.NewCustomConfirm(T("Folders on this computer"), T("Save"), T("Cancel"), content, func(ok bool) {
 		if !ok {
 			return
@@ -235,6 +235,14 @@ func foldersToChoose(t *tree, ask func(*branch, func([]named)), wrong fyne.Canva
 	}
 	about := words(T("Folders you untick stay on the server. Their files go from this computer once the server is sure to have them."), cMuted, 13)
 	return container.NewBorder(pad(0, 10, 0, 0, about), wrong, nil, nil, container.NewStack(list, none)), begin, again
+}
+
+// comeHere is leftOutSays before the folder is kept: what will happen, not what is.
+func comeHere(out []desktop.Out) string {
+	if len(out) == 0 {
+		return T("All of them come to this computer")
+	}
+	return leftOutSays(out)
 }
 
 // leftOutSays is what a kept folder's card says of the folders chosen in it.

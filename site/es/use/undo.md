@@ -14,7 +14,8 @@ Tu administrador puede cambiar [cuánto tiempo](/run/settings) se conservan amba
 
 ## Rebobinar {#rewind}
 
-**Rebobinar** muestra tus archivos tal como estaban en el momento que elijas.
+**Rebobinar** muestra tus archivos tal como estaban en el momento que elijas. Está en el menú de la izquierda; en la aplicación está en **Ajustes**.
+Para una sola carpeta, abre su menú ⋮ y elige **Volver a una fecha…**: el calendario marca entonces los días en que algo cambió en esa carpeta.
 
 <Shot name="rewind" alt="Mis archivos tal como estaban una tarde anterior" />
 
@@ -29,6 +30,7 @@ No puede hacerlo todo:
 - Los archivos modificados directamente en el disco del servidor no tienen versiones. Se listan y no se tocan.
 - Los archivos movidos y renombrados se quedan donde están ahora.
 - Solo llega tan atrás como las versiones y la papelera.
+- Devolver todo *Mis archivos* atrás deja intactos la caja fuerte y los discos añadidos. Devuelve atrás un disco, o una carpeta de ese disco, por su cuenta.
 
 ::: warning No es una copia de seguridad
 Todo esto está en el mismo disco que tus archivos. Si el disco se estropea o te roban el servidor, necesitas una [copia de seguridad](/run/backups).

@@ -153,6 +153,15 @@ class LockedKeys {
     }
   }
 
+  /// The phone's own lock with nothing behind it: for what lies on this phone, with no key to open and no server to ask.
+  Future<bool> ask() async {
+    try {
+      return await platform.invokeMethod<bool>('askIdentity', _texts) ?? false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   /// [passed]: they have just answered the phone's question for the whole app.
   Future<(String?, KeyAnswer?)> read({bool passed = false}) async {
     final saved = (await SharedPreferences.getInstance()).getString(_name);
@@ -268,60 +277,95 @@ class LockedFolder extends ChangeNotifier {
     }
   }
 
-  /// What is asked for: the fingerprint at once when this phone has a key.
+  /// How long the door waits for the server before it opens with what is on this phone. Tests make it short.
+  static Duration patience = const Duration(seconds: 2);
+
+  /// What is asked for: the fingerprint at once when this phone has a key. What lies on this phone needs no server, only
+  /// the phone's own lock (ADR 0099).
   Future<void> look() async {
     door = LockedDoor.looking;
     await _work(() async {
       if (!await keys.screenLock()) return _to(LockedDoor.noScreenLock);
-      final ({bool open, bool hasKey})? state;
-      try {
-        state = await api.lockedState();
-      } on ApiError catch (e) {
-        if (!unreachable(e) || !await keys.has() || (await LockedPhone.instance.of(account)).isEmpty) rethrow;
-        _to(LockedDoor.shut);
-        return _open(away: true);
-      }
-      if (state == null) return _to(LockedDoor.old);
-      if (!state.hasKey || !await keys.has()) return _to(LockedDoor.password);
+      if (!await keys.has()) return _noKey();
       _to(LockedDoor.shut);
       await _open();
     });
   }
 
-  // [away]: the server has just not answered, and is not asked again.
-  Future<void> _open({bool passed = false, bool away = false}) async {
+  // The password opens the server's part; with the server away the phone's lock opens the phone's.
+  Future<void> _noKey([String? why]) async {
+    try {
+      if (await api.lockedState().timeout(patience * 2) == null) return _to(LockedDoor.old);
+      return _to(LockedDoor.password, why);
+    } on Exception catch (e) {
+      if (!unreachable(e)) rethrow;
+    }
+    _to(LockedDoor.shut);
+    if (!await keys.ask()) return;
+    offline = true;
+    _to(LockedDoor.open);
+  }
+
+  Future<void> _open({bool passed = false}) async {
+    if (!await keys.has()) return _noKey();
     final (key, why) = await keys.read(passed: passed);
     if (key == null) {
       return switch (why!) {
         KeyAnswer.back => _to(LockedDoor.shut),
         KeyAnswer.noScreenLock => _to(LockedDoor.noScreenLock),
-        KeyAnswer.gone => _to(LockedDoor.password),
-        KeyAnswer.failed => _to(LockedDoor.password, t('This phone could not open it. Use the account password.')),
+        KeyAnswer.gone => _noKey(),
+        KeyAnswer.failed => _noKey(t('This phone could not open it. Use the account password.')),
       };
     }
     if (left) return;
-    try {
-      if (!away) await api.openLocked(key);
-    } on ApiError catch (e) {
-      if (e.code == 'bad_key') {
-        await keys.forget(); // signed in anew, or the key was taken back
-        return _to(LockedDoor.password);
-      }
-      if (!unreachable(e) || (await LockedPhone.instance.of(account)).isEmpty) rethrow;
-      away = true;
-    }
     _key = key;
-    offline = away;
+    final there = api.openLocked(key);
+    try {
+      await there.timeout(patience);
+      offline = false;
+    } on Exception catch (e) {
+      if (e is ApiError && e.code == 'bad_key') return _refused();
+      if (!unreachable(e)) rethrow;
+      offline = true;
+      if (e is TimeoutException) unawaited(_late(there, key));
+    }
     if (left) return _close(); // gone meanwhile: not left open on the server
     _to(LockedDoor.open);
+  }
+
+  // Signed in anew, or the key was taken back.
+  Future<void> _refused() async {
+    await keys.forget();
+    _key = null;
+    _to(LockedDoor.password);
+  }
+
+  // The server answered after the door was open: its part joins what is on the page.
+  Future<void> _late(Future<void> there, String key) async {
+    try {
+      await there;
+    } on ApiError catch (e) {
+      if (e.code == 'bad_key' && _key == key) await _refused();
+      return;
+    } on Exception {
+      return; // asked again with the next look at the page
+    }
+    if (left || door != LockedDoor.open || _key != key) return _close();
+    if (!offline) return;
+    offline = false;
+    stale = true;
+    notifyListeners();
   }
 
   /// Open without the server: whether it answers by now, and has opened its part too.
   Future<bool> reach() async {
     if (!offline || door != LockedDoor.open) return !offline;
+    final key = _key;
+    if (key == null) return false; // the password comes first, the next time it is opened
     try {
-      await api.openLocked(_key!);
-    } on ApiError {
+      await api.openLocked(key);
+    } on ApiError catch (e) {
+      if (e.code == 'bad_key') await _refused();
       return false;
     }
     if (left || door != LockedDoor.open) {
@@ -432,6 +476,7 @@ class LockedMove {
   int failed = 0, unsure = 0, kept = 0;
   String? why;
   bool away = false; // the server is out of reach, and has refused nothing
+  final off = <String>{}; // the phone's files that went from its gallery
   int get went => moved.length + sent.length;
 
   void add(LockedMove o) {
@@ -550,7 +595,10 @@ class LockedMover {
       // All of them.
     }
     out.kept += stay;
-    if (stay == 0) await LockedAssets.drop(go); // nothing left to keep out of a backup
+    if (stay == 0) {
+      out.off.addAll(go);
+      await LockedAssets.drop(go); // nothing left to keep out of a backup
+    }
   }
 
   Future<void> _lockThere(List<Node> server, Map<String, String> pairs, LockedMove out, LockedOff off) async {
@@ -751,7 +799,21 @@ class LockedMoves extends ChangeNotifier {
   int get left => _jobs.length;
 
   /// Not to be shown: it is on its way in.
-  bool hides(Node n) => _hidden.contains(n.id) || (n is PhonePhoto && _hidden.contains(n.asset));
+  bool hides(Node n) => _hidden.contains(n.id) || (!n.locked && _went(n.id)) || (n is PhonePhoto && (_hidden.contains(n.asset) || _went(n.asset)));
+  bool get hidesSome => _hidden.isNotEmpty || _gone.isNotEmpty;
+
+  // In there, and since when: hidden everywhere but in the locked folder itself. The other pages still have the lists from before: with many photos it was back on the page for ten
+  // seconds, and opened as a broken picture (the owner, 2026-12-24). By [_long] every list was read again, and says
+  // itself what is there: one taken out elsewhere is not hidden for good.
+  final _gone = <String, DateTime>{};
+  static const _long = Duration(minutes: 10);
+  bool _went(String id) => _gone[id] != null && LockedFolder.now().difference(_gone[id]!) < _long;
+
+  /// Taken out of the locked folder: these show again.
+  void back(Set<String> ids) {
+    _gone.removeWhere((id, _) => ids.contains(id));
+    notifyListeners();
+  }
 
   /// How it went, said at the end wherever the person is by then (screens/locked.dart).
   static void Function(LockedMove result)? said;
@@ -820,6 +882,7 @@ class LockedMoves extends ChangeNotifier {
     if (_item case final item?) Transfers.instance.cancel(item);
     _jobs.clear();
     _put.clear();
+    _gone.clear();
     _read = false;
     await _changed();
   }
@@ -911,6 +974,10 @@ class LockedMoves extends ChangeNotifier {
   }
 
   Future<void> _finish(List<_Job> jobs, LockedMove out) async {
+    final now = LockedFolder.now();
+    _gone
+      ..removeWhere((id, _) => !_went(id))
+      ..addAll({for (final id in [...out.moved, ...out.off]) id: now, for (final j in jobs) for (final p in j.alone) if (out.off.contains(p.asset)) p.id: now});
     _jobs.removeWhere(jobs.contains);
     await _changed();
     Transfers.instance.arrived.value++;

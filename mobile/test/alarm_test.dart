@@ -130,7 +130,11 @@ void main() {
     alarm = {...?alarm, 'to': 1766400990000, 'deleted': 50}; // the same one, going on
     await AlarmWatch().look(api, tell: true);
     expect(said, ['61 files changed or gone in a short time']);
-    alarm = {...?alarm, 'from': 1766500000000};
+    // A week on, its first files are no longer spoken of: what is left is no news (the owner, 2026-12-24: "it comes twice").
+    alarm = {...?alarm, 'from': 1766400600000, 'deleted': 30};
+    await AlarmWatch().look(api, tell: true);
+    expect(said, hasLength(1));
+    alarm = {...?alarm, 'from': 1766500000000, 'to': 1766500100000};
     await AlarmWatch().look(api, tell: true);
     expect(said, hasLength(2));
     status = 500;

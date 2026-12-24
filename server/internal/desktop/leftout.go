@@ -208,7 +208,7 @@ func (e *Engine) leave(ctx context.Context, rem map[string]Node) error {
 		if err == nil || errors.Is(err, fs.ErrNotExist) {
 			delete(e.base, p)
 			if e.leaving[p] {
-				e.note(LeftHere, p, "")
+				e.noteOf(LeftHere, p, "", true)
 			}
 		} else if e.leaving[p] {
 			e.problem(p, errOutStays)

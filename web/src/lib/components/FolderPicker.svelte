@@ -2,7 +2,7 @@
 	import { ChevronRight, Folder, FolderPlus, HardDrive, Search, X } from '@lucide/svelte';
 	import { onDestroy, onMount } from 'svelte';
 	import { api, type Disk, type Node } from '#lib/api.ts';
-	import { disks, loadDisks } from '#lib/disks.svelte.ts';
+	import { askRoom, disks, loadDisks } from '#lib/disks.svelte.ts';
 	import FileIcon from './FileIcon.svelte';
 	import { formatSize } from './FileList.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
@@ -118,6 +118,7 @@
 	onMount(() => {
 		dialog?.showModal();
 		if (!disks.loaded) loadDisks();
+		askRoom();
 		go([start ?? mine()]);
 	});
 	onDestroy(() => clearTimeout(soon));
@@ -176,7 +177,7 @@
 		<div class="flex min-h-0 gap-4 max-sm:flex-col max-sm:gap-3">
 			{#if places.length}
 				<div role="group" aria-label={t('Disks')} class="flex shrink-0 gap-1 max-sm:gap-2 max-sm:overflow-x-auto sm:max-h-[min(33rem,58vh)] sm:w-52 sm:flex-col sm:overflow-y-auto">
-					{@render place(session.me!.root_id, t('My files'), null, false, false)}
+					{@render place(session.me!.root_id, t('My files'), disks.room === undefined ? null : t('{size} free', { size: formatSize(disks.room) }), false, false)}
 					{#each places as d (d.node_id)}
 						{@render place(d.node_id, d.name, !d.online ? t('Not connected') : !d.write ? t('Only looking') : t('{size} free', { size: formatSize(d.free) }), closed(d), true)}
 					{/each}

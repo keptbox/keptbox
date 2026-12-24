@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -83,6 +84,20 @@ func (d *Drive) TrashMany(ctx context.Context, userID string, items []TrashItem)
 						return nil, err
 					}
 				}
+				// The disk first: what it does not allow (another user's folder, made by another program) is said of
+				// this one alone, with nothing changed. It took all of the part with it, up to 250.
+				to, there := filepath.Join(trash, n.ID), !d.goneFromDisk(from)
+				if there {
+					if err := d.renameMaybeSync(from, to, false); errors.Is(err, fs.ErrPermission) {
+						said = append(said, TrashRefusal{ID: it.ID, Err: err})
+						continue
+					} else if err != nil {
+						rollback()
+						return nil, err
+					}
+					undo = append(undo, func() { d.rename(to, from) })
+					flush[trash] = true
+				}
 				n.Rev++
 				if _, err := tx.ExecContext(ctx, `UPDATE nodes SET trashed_at = ?, rev = ? WHERE id = ?`, d.now().UnixMilli(), n.Rev, n.ID); err != nil {
 					rollback()
@@ -92,21 +107,14 @@ func (d *Drive) TrashMany(ctx context.Context, userID string, items []TrashItem)
 					rollback()
 					return nil, err
 				}
-				if d.goneFromDisk(from) { // nothing on the disk to move: its rows alone (K1792)
+				if !there { // nothing on the disk to move: its rows alone (K1792)
 					went = append(went, n.ID)
 					continue
 				}
-				to := filepath.Join(trash, n.ID)
-				if err := d.renameMaybeSync(from, to, false); err != nil {
-					rollback()
-					return nil, err
-				}
-				undo = append(undo, func() { d.rename(to, from) })
 				if err := d.recordStat(ctx, tx, n.ID, to); err != nil {
 					rollback()
 					return nil, err
 				}
-				flush[trash] = true
 				went = append(went, n.ID)
 			}
 			// Once for each trash folder they went to, not once each.

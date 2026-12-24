@@ -1597,6 +1597,27 @@ paths:
         "204": { description: Stop requested }
         default: { $ref: "#/components/responses/Error" }
 
+  /albums/{album}/order:
+    put:
+      operationId: arrangeAlbum
+      summary: Put the songs of an album in this order
+      description: Albums of music only, by their owner (ADR 0094). Songs not named come after those named, as they were.
+      tags: [albums]
+      parameters:
+        - { name: album, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items: { type: array, maxItems: 10000, items: { type: string } }
+      responses:
+        "204": { description: Done }
+        default: { $ref: "#/components/responses/Error" }
+
   /albums/{album}/items/remove:
     post:
       operationId: removeManyFromAlbum
@@ -2058,8 +2079,11 @@ paths:
       summary: What Rewind may go back to (K1201)
       description: "`from`: the first item's time, or as far as old versions are kept, whichever is later. `changes`: the hours with changes since (start in Unix milliseconds, count), for the calendar."
       tags: [nodes]
+      parameters:
+        - { name: folder, in: query, schema: { type: string }, description: "Only what is or was in this folder; without it, all files" }
       responses:
         "200": { description: "from, changes" }
+        "404": { $ref: "#/components/responses/Error" }
   /nodes/{id}/at:
     get:
       operationId: folderAt
@@ -2085,6 +2109,8 @@ paths:
         Files go back to the content they had, deleted items come back, newer items go to the trash.
         Nothing is overwritten: what is replaced stays as a version. `apply: false` changes nothing.
         `unknown` lists files changed outside KeptBox with no earlier version; they stay as they are.
+        All files at once leaves the vault and the attached disks alone; a folder on a disk KeptBox writes to
+        goes back on its own, from the disk's trash. Once begun it is finished, also when the client leaves.
       tags: [nodes]
       parameters: [{ $ref: "#/components/parameters/NodeId" }]
       requestBody:
@@ -2754,6 +2780,28 @@ paths:
             application/json:
               schema: { type: object, required: [items, disks], properties: { items: { type: array, items: { $ref: "#/components/schemas/Node" } }, disks: { type: object, description: "folder ID → the folder ID of the disk it is on (as /me/disks lists it), for those on a disk", additionalProperties: { type: string } } } }
 
+  /me/included/{category}/shown:
+    parameters:
+      - name: category
+        in: path
+        required: true
+        schema: { type: string, enum: [media, images, videos, audio, documents, archives, other] }
+    get:
+      operationId: shownFolders
+      summary: The folders a kind's list has something from now
+      description: >-
+        The highest of your own folders with files of this kind that the list shows, just below My files; My
+        files itself comes first when some lie in no folder. An app begins with these when a person chooses to
+        keep the list to some folders, so that nothing goes from it. Not folders shared with you.
+      tags: [nodes]
+      responses:
+        "400": { $ref: "#/components/responses/Error" }
+        "200":
+          description: The folders
+          content:
+            application/json:
+              schema: { type: object, required: [items, disks], properties: { items: { type: array, items: { $ref: "#/components/schemas/Node" } }, disks: { type: object, description: "folder ID → the folder ID of the disk it is on (as /me/disks lists it), for those on a disk", additionalProperties: { type: string } } } }
+
   /me/included/{category}/suggested:
     parameters:
       - name: category
@@ -3383,6 +3431,8 @@ paths:
       operationId: albums
       summary: Your albums and those shared with you, the most recently changed first
       tags: [albums]
+      parameters:
+        - { name: kind, in: query, required: false, description: "`music` for the albums of songs (ADR 0094); without it, those of photos", schema: { type: string, enum: [photos, music], default: photos } }
       responses:
         "200":
           description: The list
@@ -3398,7 +3448,8 @@ paths:
       summary: Make an album, with some of your photos and videos in it
       description: |
         An album shows photos and videos where they are (ADR 0034): it holds references, never files.
-        Of `items`, only your own photos and videos go in; the rest is left out without a word.
+        Of `items`, only your own photos and videos go in; the rest is left out without a word. An album of
+        `kind` music (ADR 0094) takes only your own songs, and keeps them in the order they were put in.
       tags: [albums]
       requestBody:
         required: true
@@ -3409,6 +3460,7 @@ paths:
               required: [name]
               properties:
                 name: { type: string, maxLength: 200 }
+                kind: { type: string, enum: [photos, music], default: photos }
                 items: { type: array, maxItems: 1000, items: { type: string } }
       responses:
         "201":
@@ -4813,10 +4865,11 @@ components:
 
     Album:
       type: object
-      required: [id, name, owner, mine, can_add, count, cover_id, covers, members, created_at, updated_at]
+      required: [id, name, kind, owner, mine, can_add, count, cover_id, covers, members, created_at, updated_at]
       properties:
         id: { type: string }
         name: { type: string }
+        kind: { type: string, enum: [photos, music] }
         owner:
           type: object
           required: [id, username, display_name]
@@ -4832,7 +4885,7 @@ components:
           type: array
           maxItems: 4
           items: { type: string }
-          description: Up to four items to show for it, the chosen cover first, then the newest; empty when it is empty
+          description: Up to four items to show for it, the chosen cover first, then the newest; empty when it is empty. Of an album of music only songs with a picture in them
         members: { type: integer }
         created_at: { type: integer }
         updated_at: { type: integer }

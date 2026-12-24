@@ -59,7 +59,7 @@ func (u *ui) trayItems(st desktop.Status, s desktop.Settings, now time.Time) []t
 	}
 	if len(s.Folders) > 0 {
 		items = append(items, trayItem{}, trayItem{text: T("Sync now"), do: func() { u.c.SyncNow() }})
-		if s.Paused {
+		if s.Paused || st.Resting {
 			items = append(items, trayItem{text: T("Resume"), do: func() { u.c.Pause(false) }})
 		} else {
 			pause := trayItem{text: T("Pause")}

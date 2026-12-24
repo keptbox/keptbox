@@ -340,7 +340,7 @@ func TestTheFileManagersSocket(t *testing.T) {
 	}
 	// A line too long ends that connection, not the socket.
 	long, _ := net.Dial("unix", sock)
-	long.Write([]byte(`{"op":"mark","path":"` + strings.Repeat("a", 64<<10)))
+	long.Write([]byte(`{"op":"mark","path":"` + strings.Repeat("a", 2<<20)))
 	long.SetReadDeadline(time.Now().Add(10 * time.Second))
 	r := bufio.NewReader(long)
 	for {

@@ -88,6 +88,19 @@ class LockedPhone extends ChangeNotifier {
     }
   }
 
+  /// How many are on this phone and nowhere else, of all accounts but this one. Throws when it cannot say.
+  Future<int> aloneElsewhere(String account) async {
+    final all = await _all, own = (await _dirOf(account)).path;
+    if (!await all.exists()) return 0;
+    var n = 0;
+    await for (final d in all.list()) {
+      if (d is! Directory || d.path == own) continue;
+      final whose = utf8.decode(base64Url.decode(base64Url.normalize(d.uri.pathSegments.lastWhere((s) => s.isNotEmpty))));
+      n += (await of(whose)).where((c) => c.node == null).length;
+    }
+    return n;
+  }
+
   Future<List<LockedCopy>> _read(String account) async {
     final dir = await _dirOf(account), out = <LockedCopy>[];
     if (!await dir.exists()) return out;

@@ -4,7 +4,7 @@
 	import Loading from '#lib/components/Loading.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Archive, EllipsisVertical, EyeOff, ChevronDown, ChevronRight, HardDrive, Copy, FilePlus, Download, ExternalLink, Eye, FolderInput, FolderMinus, FolderOpen, FolderPlus, FolderUp, Heart, History, Images, Link2, Lock, FolderLock, LogOut, PackageOpen, FolderOutput, Pencil, Plus, Trash2, Upload, Users, X, Image, ImageOff, ImagePlus } from '@lucide/svelte';
+	import { Archive, ListPlus, EllipsisVertical, EyeOff, ChevronDown, ChevronRight, HardDrive, Copy, FilePlus, Download, ExternalLink, Eye, FolderInput, FolderMinus, FolderOpen, FolderPlus, FolderUp, Heart, History, Images, Link2, Lock, FolderLock, LogOut, PackageOpen, FolderOutput, Pencil, Plus, Trash2, Upload, Users, X, Image, ImageOff, ImagePlus } from '@lucide/svelte';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { api, ApiError, opensInBrowser, type Node, type SharedFolder } from '#lib/api.ts';
 	import { currentFolder } from '#lib/actions.svelte.ts';
@@ -30,7 +30,6 @@
 	import AddToAlbum from './AddToAlbum.svelte';
 	import FileList, { formatSize, type RowAction } from './FileList.svelte';
 	import Viewer from './Viewer.svelte';
-	import RollbackDialog from './RollbackDialog.svelte';
 	import ShareDialog from './ShareDialog.svelte';
 	import ItemsPeopleDialog from './ItemsPeopleDialog.svelte';
 	import NewTextDialog from './NewTextDialog.svelte';
@@ -38,7 +37,7 @@
 	import VersionHistory from './VersionHistory.svelte';
 	import Menu, { type MenuItem } from './Menu.svelte';
 	import { mediaExclusions } from '#lib/mediaExclusions.svelte.ts';
-	import { disks, loadDisks } from '#lib/disks.svelte.ts';
+	import { askRoom, disks, loadDisks } from '#lib/disks.svelte.ts';
 
 	let { folderId }: { folderId: string } = $props();
 
@@ -65,7 +64,6 @@
 	let linking = $state<Node[] | null>(null); // several chosen, as one link (K813)
 	let giving = $state<Node[] | null>(null); // several chosen, to people on this server (K907)
 	let writing = $state(false); // a new text document (K1037)
-	let rollback = $state<Node | null>(null);
 	let compressing = $state<Node[] | null>(null);
 	let history = $state<Node | null>(null);
 	let versionTarget = $state<Node | null>(null);
@@ -93,7 +91,7 @@
 	// Someone else's folder is never among what is moved, trashed or shared from here: it is theirs.
 	const chosen = $derived(shown.filter((e) => selected.has(e.id) && !e.shared_by));
 	let menu = $state<{ x: number; y: number; above?: boolean; items: MenuItem[]; anchor?: DOMRect } | null>(null);
-	let albumFor = $state<string[] | null>(null);
+	let albumFor = $state<{ ids: string[]; kind: 'photos' | 'music' } | null>(null);
 	let picking = $state<{ items: Node[]; copy: boolean } | null>(null);
 	let unpacking = $state<Node | null>(null); // a zip, to unpack where chosen
 	let dragging = $state(0);
@@ -111,6 +109,9 @@
 	// Disks (ADR 0044): with any, My files has a disk button, and the disks' folders leave its top, which is
 	// KeptBox's own disk then. Where one is, the path starts at it.
 	if (!disks.loaded) loadDisks();
+	$effect(() => {
+		if (isRoot && disks.list.length) askRoom(); // said in the disk menu
+	});
 	const diskIds = $derived(new Set(disks.list.map((d) => d.node_id)));
 	const onDisk = $derived(disks.list.find((d) => path.some((n) => n.id === d.node_id)) ?? null);
 	const crumbs = $derived.by(() => {
@@ -127,7 +128,10 @@
 	const hiddenHere = $derived(fileView.hiddenShown ? 0 : entries.filter(isHidden).length);
 	function moreMenu(e: MouseEvent) {
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		menu = { x: r.right, y: r.bottom + 4, items: [{ label: t('Show hidden files'), checked: fileView.hiddenShown, action: () => fileView.setHiddenShown(!fileView.hiddenShown) }] };
+		const items: MenuItem[] = [{ label: t('Show hidden files'), checked: fileView.hiddenShown, action: () => fileView.setHiddenShown(!fileView.hiddenShown) }];
+		// This folder as it was on a day, and back to it (the owner, 2026-12-24); not on a disk nothing is written to.
+		if (!sharedRoot && folderId && onDisk?.write !== false) items.unshift({ label: t('Go back to a date…'), icon: History, action: () => goto(`/rewind?folder=${folderId}`) });
+		menu = { x: r.right, y: r.bottom + 4, items };
 	}
 	// Opened by resting the pointer on it too, where there is a mouse (the owner, 2026-12-12): one move less.
 	function chooseDisk(e: MouseEvent, hover = false) {
@@ -135,7 +139,7 @@
 		if (hover && (menu || !matchMedia('(hover: hover) and (pointer: fine)').matches)) return;
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		const items: MenuItem[] = [
-			{ label: t('KeptBox'), icon: HardDrive, action: () => goto('/') },
+			{ label: disks.room === undefined ? t('KeptBox') : `${t('KeptBox')} · ${t('{size} free', { size: formatSize(disks.room) })}`, icon: HardDrive, action: () => goto('/') },
 			...disks.list.map((d) => ({
 				label: d.online ? `${d.name} · ${t('{size} free', { size: formatSize(d.free) })}` : `${d.name} · ${t('Not connected')}`,
 				icon: HardDrive,
@@ -542,11 +546,12 @@
 			}
 			if (!sharedRoot) items.push({ label: t('Share link…'), icon: Link2, action: () => (sharing = n) });
 			items.push({ label: n.favorite ? t('Remove from favorites') : t('Add to favorites'), icon: Heart, action: () => toggleFavorite(n) });
-			if (!sharedRoot && n.kind === 'dir') items.push({ label: t('Go back to a date…'), icon: History, action: () => (rollback = n) });
+			if (!sharedRoot && n.kind === 'dir' && (disks.list.find((d) => d.node_id === n.id) ?? onDisk)?.write !== false) items.push({ label: t('Go back to a date…'), icon: History, action: () => goto(`/rewind?folder=${n.id}`) });
 			// Its photos and videos on Photos, or not, from the folder itself (K1704), as the app's.
 			// Kept to some folders (2026-12-05): whether it is inside one of them, from the folders above it.
 			if (!sharedRoot && n.kind === 'dir' && mediaExclusions.ids) {
-				const above = path.map((p) => p.id);
+				// (My files kept to is the files directly in it alone.)
+				const above = path.filter((p) => p.parent_id).map((p) => p.id);
 				const out = !mediaExclusions.shows(n.id, above);
 				items.push({ label: out ? t('Show in Photos') : t('Leave out of Photos'), icon: out ? Image : ImageOff, action: () => showInPhotos(n, out, above) });
 			}
@@ -563,7 +568,8 @@
 		if (path.length > 1) items.push({ label: t('Move to parent folder'), icon: FolderUp, action: () => moveUp(many ? sel : [n]) });
 		const forVault = many ? sel : [n];
 		// Photos and videos of one's own, into an album (K1714), as from Photos.
-		if (!sharedRoot && forVault.every((x) => x.kind === 'file' && ['image', 'video'].includes(kindOf(x.name)))) items.push({ label: t('Add to album'), icon: ImagePlus, action: () => (albumFor = forVault.map((x) => x.id)) });
+		if (!sharedRoot && forVault.every((x) => x.kind === 'file' && ['image', 'video'].includes(kindOf(x.name)))) items.push({ label: t('Add to album'), icon: ImagePlus, action: () => (albumFor = { ids: forVault.map((x) => x.id), kind: 'photos' }) });
+		else if (!sharedRoot && forVault.every(isAudio)) items.push({ label: t('Add to album'), icon: ListPlus, action: () => (albumFor = { ids: forVault.map((x) => x.id), kind: 'music' }) });
 		if (!sharedRoot) {
 			items.push({ label: t('Move to…'), icon: FolderInput, action: () => (picking = { items: forVault, copy: false }) });
 			items.push({ label: t('Copy to…'), icon: Copy, action: () => (picking = { items: forVault, copy: true }) });
@@ -928,7 +934,7 @@
 </section>
 
 {#if albumFor}
-	<AddToAlbum items={albumFor} onclose={() => (albumFor = null)} />
+	<AddToAlbum items={albumFor.ids} kind={albumFor.kind} onclose={() => (albumFor = null)} />
 {/if}
 {#if picking}
 	{@const job = picking}
@@ -963,10 +969,6 @@
 
 {#if history}
 	<VersionHistory node={history} onclose={() => (history = null)} onchanged={() => load()} />
-{/if}
-
-{#if rollback}
-	<RollbackDialog id={rollback.id} name={rollback.name} onclose={() => ((rollback = null), load())} />
 {/if}
 
 {#if sharing}

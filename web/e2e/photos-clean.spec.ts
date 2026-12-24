@@ -65,6 +65,21 @@ test('Storage says how many there are, and leads to them', async () => {
 	await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(0); // nothing is chosen beforehand
 });
 
+test('a picture opens while others are chosen, and choosing leaves its size', async () => {
+	const picture = page.locator('[data-similar] img').first();
+	const before = await picture.boundingBox();
+	await box('c1.png').click();
+	await expect(box('c1.png')).toBeChecked();
+	expect(await picture.boundingBox()).toEqual(before);
+	await page.getByRole('button', { name: 'c1.png', exact: true }).click();
+	await expect(page.getByRole('dialog')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(box('c1.png')).toBeChecked();
+	await box('c1.png').click();
+	await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(0);
+});
+
 test('all but the best go to the trash, and Undo brings them back', async () => {
 	await page.locator('[data-similar]').first().getByRole('button', { name: 'All but the best' }).click();
 	await expect(box('c1.png')).toBeChecked();

@@ -15,7 +15,7 @@ needs=$(objdump -T /out/keptbox-desktop | grep -o 'GLIBC_[0-9.]*' | sort -Vu | t
 [ "$(printf '%s\n' GLIBC_2.34 "$needs" | sort -V | tail -1)" = GLIBC_2.34 ] || { echo "the program needs $needs: too new for the systems it is for" >&2; exit 1; }
 
 install -D -m 755 /out/keptbox-desktop "$stage/usr/lib/keptbox-desktop/keptbox-desktop"
-install -m 755 /plugins/keptboxoverlay.so /plugins/keptboxactions.so "$stage/usr/lib/keptbox-desktop/"
+install -m 755 /plugins/keptboxoverlay.so /plugins/keptboxactions.so /plugins/keptboxshare.so "$stage/usr/lib/keptbox-desktop/"
 mkdir -p "$stage/usr/bin" && ln -s ../lib/keptbox-desktop/keptbox-desktop "$stage/usr/bin/keptbox-desktop"
 install -D -m 644 $here/app.keptbox.desktop.desktop -t "$stage/usr/share/applications"
 install -D -m 644 cmd/keptbox-desktop/icon.svg "$stage/usr/share/icons/hicolor/scalable/apps/app.keptbox.desktop.svg"

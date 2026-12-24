@@ -130,7 +130,7 @@ class _LockedScreenState extends State<LockedScreen> with WidgetsBindingObserver
       return await all(await widget.app.api.lockedItems(onPage: onPart == null ? null : (some) async => onPart(await all(some))));
     } on ApiError catch (e) {
       if (e.code == 'locked') return own; // closed on the server meanwhile: behind the lock here too, and read again after it
-      if (!unreachable(e) || own.isEmpty) rethrow;
+      if (!unreachable(e)) rethrow;
       folder.wentOffline();
       return own;
     }
@@ -194,9 +194,9 @@ class _LockedScreenState extends State<LockedScreen> with WidgetsBindingObserver
             changes: changed,
             leaving: lockedLeaving,
             emptyIcon: LucideIcons.folderLock,
-            emptyTitle: t('Nothing in the locked folder'),
-            empty: t('Add photos and videos with +, or select them elsewhere, open ⋮ and choose “Move to locked folder”.'),
-            subtitle: folder.offline ? t('Offline: only what is on this phone') : _under > 0 ? t('Moving to the locked folder…') : (alone == 0 ? null : (alone == 1 ? t('One is only on this phone') : t('{n} are only on this phone', {'n': alone}))),
+            emptyTitle: folder.offline ? t('Nothing of it is on this phone') : t('Nothing in the locked folder'),
+            empty: folder.offline ? t('What is on your server shows once it is reached. Photos of this phone can go in now.') : t('Add photos and videos with +, or select them elsewhere, open ⋮ and choose “Move to locked folder”.'),
+            subtitle: folder.offline ? t('What is on this phone') : _under > 0 ? t('Moving to the locked folder…') : (alone == 0 ? null : (alone == 1 ? t('One is only on this phone') : t('{n} are only on this phone', {'n': alone}))),
             badge: (n) => n is! LockedCopy ? PhotoBadge.server : (n.node != null ? PhotoBadge.backedUp : (n.wanted ? PhotoBadge.uploading : PhotoBadge.notBackedUp)),
             badges: LockedPhone.instance,
             load: _load,
@@ -303,7 +303,7 @@ class _LockedGateState extends State<LockedGate> {
           final body = switch (f.door) {
             LockedDoor.looking || LockedDoor.open => const [SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 2))],
             LockedDoor.away => [
-                text(f.error ?? t('Offline. This needs the server.')),
+                text(f.error ?? t('This needs a connection to your server.')),
                 const SizedBox(height: 20),
                 FilledButton(onPressed: f.working ? null : f.look, child: busy ?? Text(t('Try again'))),
               ],
@@ -505,10 +505,11 @@ Future<String?> _toGallery(LockedCopy c) async {
 Future<bool> takeOut(BuildContext context, Api api, List<Node> nodes, Future<void> Function() done) async {
   final r = await _both(context, nodes, api.unlockMany, _toGallery);
   if (r == null) return false;
+  LockedMoves.instance.back({...r.done, for (final n in nodes.whereType<LockedCopy>()) if (r.done.contains(n.node)) n.node!});
   if (context.mounted) {
     final not = refusedLine(r.refused, (n) => t('{n} stayed in the locked folder', {'n': n}));
     final phone = nodes.every((n) => n is LockedCopy && r.done.contains(n.id));
-    say(context, not ?? (r.done.length == 1 ? (phone ? t('Taken out; it is back in this phone\'s gallery') : t('Taken out; it is back in its folder')) : t('{n} items taken out; they are back in their folders', {'n': r.done.length})), kind: not == null ? Notice.success : Notice.error);
+    say(context, not ?? (r.done.length == 1 ? (phone ? t('Taken out; it is back in this phone\'s gallery') : t('Taken out; it is back in its folder')) : (phone ? t('{n} items are back in this phone\'s gallery', {'n': r.done.length}) : t('{n} items taken out; they are back in their folders', {'n': r.done.length}))), kind: not == null ? Notice.success : Notice.error);
   }
   await done();
   return r.done.isNotEmpty;

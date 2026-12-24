@@ -61,18 +61,24 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
+	shared := false
+	if len(os.Args) > 1 && os.Args[1] == "send" { // the system's Share menu, with the files chosen (ADR 0098); none: as if opened
+		if shared, err = handIn(path, os.Args[2:]); err != nil {
+			fatal(err)
+		}
+	}
 	c, err := desktop.Open(path)
 	if err != nil {
 		fatal(err)
 	}
-	hidden := len(os.Args) > 1 && os.Args[1] == "--hidden"
+	hidden := len(os.Args) > 1 && os.Args[1] == "--hidden" || shared // started for it, only the window for the files opens
 	// The file manager's socket (K1815) is also how a second KeptBox knows the first: two would sync the
 	// same folders at once. The second asks the first to show its window, and ends.
 	var marks net.Listener
 	if sock, err := desktop.SocketPath(); err == nil {
 		marks, err = desktop.Listen(sock)
 		if errors.Is(err, desktop.ErrRunning) {
-			if hidden || desktop.Ask(sock, "show") == nil {
+			if hidden && !shared || desktop.Ask(sock, "show") == nil {
 				return
 			}
 			fatal(errors.New(T("KeptBox is already running")))
@@ -86,7 +92,7 @@ func main() {
 		if marks != nil {
 			marks.Close()
 		}
-		if hidden {
+		if hidden && !shared {
 			return
 		}
 		fatal(errors.New(T("KeptBox is already running")))
@@ -102,6 +108,9 @@ func main() {
 		}
 		if err := desktop.PutMenuEntry(program, iconSVG); err != nil {
 			log.Printf("not among the applications: %v", err)
+		}
+		if err := desktop.PutShareEntries(program); err != nil {
+			log.Printf("not in the file manager's menu: %v", err)
 		}
 		if !hidden {
 			if err := desktop.KeepStartOn(program); err != nil {
@@ -120,7 +129,7 @@ func main() {
 	u := newUI(a, c)
 	u.program = program
 	u.settle(true)
-	c.Show = func() { fyne.Do(u.show) }
+	c.Show = func() { fyne.Do(u.handedOver) }
 	c.Quit = func() { fyne.Do(a.Quit) }
 	c.OpenURL = func(addr string) { // the file manager's menu (K1817): the web app, where the file is
 		if to, err := url.Parse(addr); err == nil {
@@ -167,10 +176,32 @@ func main() {
 	}()
 	if hidden {
 		u.hidden = true
+		if shared {
+			u.started = u.handedOver
+		}
 		a.Run() // started with the computer: in the tray only
 		return
 	}
 	u.w.ShowAndRun()
+}
+
+// handIn leaves the files named for the KeptBox that runs, or for this one when none does.
+func handIn(settings string, names []string) (bool, error) {
+	var paths []string
+	for _, n := range names {
+		if to, err := url.Parse(n); err == nil && to.Scheme == "file" { // some file managers give addresses
+			n = filepath.FromSlash(to.Path)
+		}
+		p, err := filepath.Abs(n)
+		if err != nil {
+			return false, err
+		}
+		paths = append(paths, p)
+	}
+	if len(paths) == 0 {
+		return false, nil
+	}
+	return true, desktop.HandIn(settings, paths)
 }
 
 // newUI makes the window and the tray for a client.
@@ -185,7 +216,7 @@ func newUI(a fyne.App, c *desktop.Client) *ui {
 		w.CenterOnScreen()
 	}
 	u := &ui{a: a, w: w, c: c}
-	u.places = u.askPlaces
+	u.places, u.own = u.askPlaces, c.OwnFolders
 	w.SetCloseIntercept(func() { u.hidden = true; w.Hide(); inDock(false) }) // it goes on in the tray
 	if desk, ok := a.(fdesktop.App); ok {
 		desk.SetSystemTrayIcon(icon)
@@ -214,6 +245,7 @@ type ui struct {
 	w        fyne.Window
 	c        *desktop.Client
 	page     desktop.State
+	pageErr  string // what the page to sign in says
 	desk     fdesktop.App
 	news     news   // a newer version, and how far it is with it
 	program  string // this program's own file; "": what is set up for this computer stays as it is, as in the tests
@@ -223,6 +255,7 @@ type ui struct {
 	over     atomic.Bool // the program is ending: the window and the tray are gone, and what is told goes nowhere
 	hidden   bool        // the window is closed: nothing is drawn until it is opened
 
+	own       func() []desktop.OwnFolder     // the person's Desktop, Documents and Pictures
 	places    func(got func([]place, error)) // asks the server where a folder can be: My files, and its disks
 	built     bool                           // the status pages are on the window, their parts made
 	builtFor  string                         // for these pairs
@@ -238,8 +271,10 @@ type ui struct {
 	busySince time.Time
 	before    desktop.State
 	// What the person was last told of, by a notification.
-	toldPass  time.Time
-	toldState desktop.State
+	toldPass   time.Time
+	lastShared time.Time       // when the Share menu's files were taken last
+	started    func()          // what to do once the program runs
+	toldGone   map[string]bool // the folders whose question "many files are gone" was told, until it is answered
 }
 
 // show brings the window up, as things are now.
@@ -271,10 +306,22 @@ func (u *ui) calm(st desktop.Status) desktop.Status {
 // notify tells the person, outside the window, what needs them: both versions of a file kept (a
 // conflict), and many files gone at once. Once each.
 func (u *ui) notify(st desktop.Status) {
-	if st.State == desktop.NeedsYou && u.toldState != desktop.NeedsYou {
+	// By the question itself, not by the state: every pass says "Syncing" and then asks again, and each time was told.
+	news := false
+	for _, f := range st.Folders {
+		switch id := f.Pair.RemoteID; {
+		case f.ManyGone && !u.toldGone[id]:
+			if u.toldGone == nil {
+				u.toldGone = map[string]bool{}
+			}
+			u.toldGone[id], news = true, true
+		case !f.ManyGone && f.Err == "": // answered; a pass that failed says nothing of it
+			delete(u.toldGone, id)
+		}
+	}
+	if news {
 		u.a.SendNotification(fyne.NewNotification(T("KeptBox needs you"), T("Many files are gone from one side at once. Open KeptBox to say whether you deleted them.")))
 	}
-	u.toldState = st.State
 	if st.Last.IsZero() || !st.Last.After(u.toldPass) {
 		return
 	}
@@ -319,6 +366,9 @@ func (u *ui) tray(desk fdesktop.App) {
 	u.a.Lifecycle().SetOnStarted(func() {
 		if u.hidden {
 			inDock(false)
+		}
+		if u.started != nil {
+			fyne.Do(u.started)
 		}
 		systemAsked(func() { fyne.Do(u.show) }, func() { fyne.Do(u.a.Quit) })
 		time.AfterFunc(time.Second, func() {
@@ -389,6 +439,9 @@ func trayLine(st desktop.Status) string {
 	case desktop.Syncing:
 		return T("Syncing…")
 	case desktop.Paused:
+		if st.Resting {
+			return T("Paused on battery")
+		}
 		return T("Paused")
 	case desktop.NeedsYou:
 		return T("Needs you: many files are gone")
@@ -419,7 +472,10 @@ func (u *ui) refresh() {
 		u.statusPage(st) // only its parts change
 		return
 	}
-	u.page = page
+	if page == u.page && (page == desktop.Choosing || page == desktop.SignedOut && st.Err == u.pageErr) {
+		return // what was typed or chosen there stays
+	}
+	u.page, u.pageErr = page, st.Err
 	u.built, u.adding = false, false
 	switch page {
 	case desktop.SignedOut:

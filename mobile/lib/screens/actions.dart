@@ -442,7 +442,7 @@ Future<void> selectionActions(BuildContext context, App app, List<Node> nodes, S
         }
 
         final one = nodes.length == 1 ? nodes.single : null;
-        final media = nodes.every((n) => n.isImage || kindOf(n) == Kind.video);
+        final media = nodes.every((n) => n.isImage || kindOf(n) == Kind.video) || nodes.every((n) => kindOf(n) == Kind.audio);
         void addToAlbumNow() {
           Navigator.pop(c);
           addToAlbum(context, app, nodes);

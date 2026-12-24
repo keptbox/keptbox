@@ -156,8 +156,8 @@ para a pasta de dados.
    celular. Isso exige HTTPS com um nome de domínio: veja [Acessando de fora](#3-reaching-it-from-outside).
 
 Arquivos copiados para `data/files/<username>/` por outros meios (gerenciador de arquivos, rsync, SMB)
-aparecem em poucos segundos. Alterações feitas por SMB/NFS a partir de outras máquinas são detectadas pela
-varredura periódica (a cada 15 minutos por padrão).
+aparecem em poucos segundos, e o mesmo vale para o que é colocado em um disco adicionado. Quando a própria pasta
+é um compartilhamento de rede (NFS, SMB), o KeptBox procura alterações a cada 15 minutos.
 
 <!-- #endregion first-steps -->
 
@@ -391,8 +391,8 @@ para os parâmetros de linha de comando).
 | `KEPT_LISTEN` | `:8080` | Endereço e porta |
 | `KEPT_TRUST_PROXY` | `false` | Confiar nos cabeçalhos `X-Forwarded-*` de um proxy reverso |
 | `KEPT_PUBLIC_URL` | — | Endereço externo, ex.: `https://kept.example.com`: tratado como HTTPS para cookies e chaves de acesso |
-| `KEPT_SCAN_INTERVAL` | `15m` | Varredura completa para alterações feitas fora do KeptBox (`0` = desativada) |
-| `KEPT_WATCH` | `true` | Detecta alterações locais na pasta de dados em poucos segundos |
+| `KEPT_SCAN_INTERVAL` | `auto` | Verifica tudo em busca de alterações feitas fora do KeptBox. `auto`: uma vez por dia, e a cada 15 minutos apenas o que não pode ser monitorado, como compartilhamentos de rede. Ou um tempo, como `12h` (`0` = nunca) |
+| `KEPT_WATCH` | `true` | Detecta alterações na pasta de dados e em discos adicionados em poucos segundos |
 | `KEPT_PREVIEW_WORKERS` | até 4, conforme o número de CPUs; com menos de 4 GB de memória, metade das CPUs, de 2 a 4 | Miniaturas e listagens de arquivos compactados ao mesmo tempo |
 | `KEPT_VERSION_DAYS` | `90` | Por quanto tempo manter versões antigas de arquivos (as 3 mais novas de cada arquivo ficam sempre; `0` = para sempre) |
 | `KEPT_TRASH_DAYS` | `30` | Excluir itens na lixeira após esse prazo (`0` = nunca) |
@@ -525,7 +525,7 @@ sudo mkdir /mnt/remote && sudo chown "$USER" /mnt/remote
 rclone mount myremote: /mnt/remote --vfs-cache-mode writes --daemon
 ```
 
-Depois anexe `/mnt/remote` em *Administração → Armazenamento e backup*. Enquanto a montagem não está ativa, a pasta fica vazia: o disco aparece como desconectado e nada nele conta como excluído. Mudanças feitas do outro lado aparecem na próxima varredura, não em segundos, e pastas grandes listam mais devagar do que num disco do servidor. Para montá-lo a cada início, rode o mesmo `rclone mount` sem `--daemon` a partir de um serviço systemd que inicie antes do KeptBox.
+Depois anexe `/mnt/remote` em *Administração → Armazenamento e backup*. Enquanto a montagem não está ativa, a pasta fica vazia: o disco aparece como desconectado e nada nele conta como excluído. Mudanças feitas do outro lado aparecem em até 15 minutos, não em segundos, e pastas grandes listam mais devagar do que num disco do servidor. Para montá-lo a cada início, rode o mesmo `rclone mount` sem `--daemon` a partir de um serviço systemd que inicie antes do KeptBox.
 
 #### Discos e o serviço systemd {#disks-and-the-systemd-service}
 
@@ -545,8 +545,8 @@ ReadWritePaths=/mnt/hdd
 `KEPT_DISKS` mostra uma pasta que fica em outro lugar, como `/mnt/hdd/Photos`, como uma
 pasta principal de uma conta. Você pode navegar, ver prévias, baixar e compartilhar, e ela
 não conta na cota. **Um disco configurado assim é somente leitura:** o KeptBox nunca altera nada
-ali, então enviar, renomear, mover ou excluir é recusado. Alterações são detectadas pela
-varredura periódica (`KEPT_SCAN_INTERVAL`), não em segundos. A primeira varredura lê todos os arquivos
+ali, então enviar, renomear, mover ou excluir é recusado. Alterações feitas ali por outros programas
+aparecem em poucos segundos. A primeira varredura lê todos os arquivos
 para calcular seus hashes, o que pode levar horas em um disco grande; enquanto isso, o disco já pode ser usado.
 Se o disco não estiver montado, a pasta continua listada e os arquivos simplesmente não abrem
 até ele voltar. Veja [ADR 0014](adr/0014-attached-disks.md).
@@ -611,12 +611,22 @@ quando o disco enche. Exclua arquivos e esvazie a lixeira, e a reserva volta a s
 - **Envios param em 1 MB atrás do nginx**: está faltando `client_max_body_size 0`.
 - **Atualizações em tempo real não chegam atrás do nginx**: está faltando `proxy_buffering off`.
 - **"cannot watch every folder" no log**: árvores de pastas muito grandes atingem o limite do Linux para
-  pastas monitoradas. Aumente-o (`sudo sysctl fs.inotify.max_user_watches=1048576`) ou confie
-  na varredura periódica.
+  pastas monitoradas. Aumente-o (`sudo sysctl fs.inotify.max_user_watches=1048576`); até lá,
+  o KeptBox procura alterações ali a cada 15 minutos.
 - **"withholding removals" no log**: muitos arquivos sumiram de uma vez e o KeptBox
   recusou esquecê-los, caso o disco não estivesse montado. Se você realmente os excluiu,
   a próxima varredura depois que o armazenamento voltar confirma a remoção. Veja
   [ADR 0004](adr/0004-changes-outside-keptbox.md).
+- **"O KeptBox não tem permissão para isso no disco do servidor"**: o arquivo ou a pasta pertence a outro usuário no
+  servidor. Isso acontece quando outro programa coloca arquivos lá, geralmente um contêiner que roda como root (um
+  programa para baixar música, por exemplo). Passe-os para o usuário com que o KeptBox roda, uid 1000 no Docker, a
+  menos que `KEPT_UID` indique outro: `sudo chown -R 1000:1000 /path/to/the/folder`. Para que isso não volte a
+  acontecer, faça esse contêiner rodar como o mesmo usuário (`user: "1000:1000"` no arquivo compose dele, ou com `PUID` e `PGID`).
+- **Um disco rígido que nunca para de girar**: sem ninguém usando, o KeptBox deixa os discos em paz, exceto por uma
+  verificação completa por dia. Se `KEPT_SCAN_INTERVAL` estiver definido com um tempo curto, remova essa configuração.
+  Um compartilhamento de rede ou um pool de discos como mergerfs é verificado a cada 15 minutos, pois não avisa o que
+  muda. Quando o disco entra em espera é definido no sistema, com `hdparm -S`, por exemplo, e um backup ou outro programa
+  pode mantê-lo acordado.
 - **"O servidor está ficando sem espaço em disco"**: envios são recusados quando sobram menos de
   512 MB livres, para garantir que o banco de dados sempre possa ser gravado.
 - Veja o log com `docker compose logs -f` ou `journalctl -u keptbox -f`.

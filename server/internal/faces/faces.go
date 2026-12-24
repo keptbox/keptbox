@@ -387,7 +387,7 @@ func (f *Finder) start(ctx context.Context) error {
 	}
 	f.cmd, f.in, f.out = cmd, in, bufio.NewReaderSize(out, 1<<16)
 	var a answer
-	if line, err := f.read(ctx); err != nil || json.Unmarshal(line, &a) != nil || a.Ready == "" {
+	if line, err := f.read(ctx, f.timeout); err != nil || json.Unmarshal(line, &a) != nil || a.Ready == "" {
 		f.stop()
 		if a.Error != "" {
 			return fmt.Errorf("%w: %s", ErrHelper, a.Error)
@@ -399,7 +399,7 @@ func (f *Finder) start(ctx context.Context) error {
 }
 
 // read waits for one line of the helper's, as long as the timeout. The caller holds mu.
-func (f *Finder) read(ctx context.Context) ([]byte, error) {
+func (f *Finder) read(ctx context.Context, timeout time.Duration) ([]byte, error) {
 	type line struct {
 		text []byte
 		err  error
@@ -413,7 +413,7 @@ func (f *Finder) read(ctx context.Context) ([]byte, error) {
 	select {
 	case l := <-got:
 		return l.text, l.err
-	case <-time.After(f.timeout):
+	case <-time.After(timeout):
 		return nil, ErrHelper
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -435,6 +435,15 @@ func (f *Finder) stop() {
 
 // Ask has the helper read the picture at path and puts its answer into into.
 func (f *Finder) Ask(ctx context.Context, path string, into any) error {
+	return f.ask(ctx, map[string]string{"path": path}, f.timeout, into)
+}
+
+// AskOf is Ask of several pictures at once, which have as much more time.
+func (f *Finder) AskOf(ctx context.Context, paths []string, into any) error {
+	return f.ask(ctx, map[string][]string{"paths": paths}, time.Duration(len(paths))*f.timeout, into)
+}
+
+func (f *Finder) ask(ctx context.Context, question any, timeout time.Duration, into any) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	defer f.rested()
@@ -443,12 +452,12 @@ func (f *Finder) Ask(ctx context.Context, path string, into any) error {
 			return err
 		}
 	}
-	ask, _ := json.Marshal(map[string]string{"path": path})
+	ask, _ := json.Marshal(question)
 	if _, err := f.in.Write(append(ask, '\n')); err != nil {
 		f.stop()
 		return fmt.Errorf("%w: %v", ErrHelper, err)
 	}
-	line, err := f.read(ctx)
+	line, err := f.read(ctx, timeout)
 	if err == nil {
 		err = json.Unmarshal(line, into)
 	}

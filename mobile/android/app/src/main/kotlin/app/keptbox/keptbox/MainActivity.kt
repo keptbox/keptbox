@@ -353,6 +353,7 @@ class MainActivity : AudioServiceFragmentActivity() {
                     "backgroundFree" -> result.success(BackgroundSettings.free(this@MainActivity))
                     "askBackgroundFree" -> { BackgroundSettings.ask(this@MainActivity); result.success(null) }
                     "hasMakerPage" -> result.success(BackgroundSettings.hasMakerPage())
+                    "openAppPage" -> { BackgroundSettings.openAppPage(this@MainActivity); result.success(null) }
                     "openMakerPage" -> { BackgroundSettings.openMakerPage(this@MainActivity); result.success(null) }
                     "askIdentity" -> guarded(result) { lock.confirm(texts(call)) { result.success(it) } }
                     "lockAvailable" -> result.success(lock.available())

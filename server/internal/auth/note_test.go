@@ -30,7 +30,7 @@ func TestBeingSeenWaitsForNoOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	long := time.Now().Add(-time.Hour).UnixMilli()
+	long := time.Now().Add(-25 * time.Hour).UnixMilli()
 	if _, err := d.Exec(`UPDATE sessions SET last_seen_at = ?`, long); err != nil {
 		t.Fatal(err)
 	}

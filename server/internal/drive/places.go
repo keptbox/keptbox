@@ -373,6 +373,10 @@ func (d *Drive) LoadDisks(ctx context.Context) error {
 	d.disksMu.Lock()
 	d.disks = all
 	d.disksMu.Unlock()
+	select {
+	case d.disksChanged <- struct{}{}: // the scanner watches them (ADR 0096)
+	default:
+	}
 	return nil
 }
 

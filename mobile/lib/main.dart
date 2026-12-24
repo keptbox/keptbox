@@ -20,6 +20,7 @@ import 'app_login.dart';
 import 'audio.dart';
 import 'offline.dart';
 import 'cache_limit.dart';
+import 'song_plays.dart';
 import 'transfers.dart';
 import 'backup_monitor.dart';
 import 'connection.dart';
@@ -135,6 +136,7 @@ Future<void> main() async {
     ..maximumSize = 2000
     ..maximumSizeBytes = 200 << 20;
   await SavedFiles.load();
+  SongPlays.instance.follow(Music.instance);
   await AudioService.init(
     builder: () => MusicControls(Music.instance),
     config: AudioServiceConfig(androidNotificationChannelId: 'app.keptbox.keptbox.player', androidNotificationChannelName: t('Music'), androidNotificationIcon: 'drawable/ic_stat_keptbox', androidNotificationOngoing: true),

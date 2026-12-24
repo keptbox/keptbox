@@ -48,9 +48,10 @@ type Config struct {
 	// (secure cookies, passkeys) whatever headers a proxy sends. Requests for
 	// other hosts (a LAN address) are unaffected.
 	PublicURL string
-	// ScanInterval is how often the files folder is fully re-scanned for
-	// changes made outside KeptBox (0 disables). Watch picks up local
-	// changes within seconds; network file systems need the periodic scan.
+	// ScanInterval is how often the files folder and the attached disks are fully
+	// re-scanned for changes made outside KeptBox: 0 never, ScanAuto as the scanner
+	// sees fit (ADR 0096). Watch picks up local changes within seconds; network
+	// file systems need the periodic scan.
 	ScanInterval time.Duration
 	Watch        bool
 	// PreviewWorkers bounds concurrent thumbnail generation and archive
@@ -188,7 +189,9 @@ func Load(args []string, getenv func(string) string, output io.Writer) (Config, 
 	newData := fs.Bool("new-data", false, "start a new server even where it looks like a disk is not mounted")
 	logLevel := fs.String("log-level", env("KEPT_LOG_LEVEL", "info"), "debug, info, warn or error (env KEPT_LOG_LEVEL)")
 	logFormat := fs.String("log-format", env("KEPT_LOG_FORMAT", "text"), "text or json (env KEPT_LOG_FORMAT)")
-	scanInterval := fs.Duration("scan-interval", envDuration(getenv, "KEPT_SCAN_INTERVAL", 15*time.Minute), "full re-scan of the files folder; 0 disables (env KEPT_SCAN_INTERVAL)")
+	scanInterval := scanEvery(envDuration(getenv, "KEPT_SCAN_INTERVAL", ScanAuto))
+	fs.Var(&scanInterval, "scan-interval", "full re-scan of the files folder and the attached disks, like 15m or 12h; 0 disables; auto: once a day, "+
+		"and every 15 minutes only what cannot be watched (env KEPT_SCAN_INTERVAL)")
 	watch := fs.Bool("watch", env("KEPT_WATCH", "true") != "false", "watch the files folder for changes made outside KeptBox (env KEPT_WATCH)")
 	previewWorkers := fs.Int("preview-workers", envInt(getenv, "KEPT_PREVIEW_WORKERS", defaultPreviewWorkers(runtime.NumCPU(), machineMemory())), "concurrent thumbnail/archive jobs (env KEPT_PREVIEW_WORKERS)")
 	publicURL := fs.String("public-url", env("KEPT_PUBLIC_URL", ""), "address used from outside, e.g. https://kept.example.com (env KEPT_PUBLIC_URL)")
@@ -270,7 +273,7 @@ func Load(args []string, getenv func(string) string, output io.Writer) (Config, 
 		PublicURL:      *publicURL,
 		VersionDays:    max(0, *versionDays),
 		TrashDays:      max(0, *trashDays),
-		ScanInterval:   *scanInterval,
+		ScanInterval:   time.Duration(scanInterval),
 		Watch:          *watch,
 		PreviewWorkers: max(1, *previewWorkers),
 	}, nil
@@ -283,6 +286,32 @@ func envInt(getenv func(string) string, key string, def int) int {
 		}
 	}
 	return def
+}
+
+// ScanAuto is ScanInterval when nobody chose one.
+const ScanAuto time.Duration = -1
+
+// scanEvery is the -scan-interval flag: a duration, or auto.
+type scanEvery time.Duration
+
+func (e *scanEvery) String() string {
+	if *e < 0 {
+		return "auto"
+	}
+	return time.Duration(*e).String()
+}
+
+func (e *scanEvery) Set(v string) error {
+	if v == "auto" {
+		*e = scanEvery(ScanAuto)
+		return nil
+	}
+	d, err := time.ParseDuration(v)
+	if err == nil && d < 0 {
+		err = errors.New("it cannot be less than 0")
+	}
+	*e = scanEvery(d)
+	return err
 }
 
 func envDuration(getenv func(string) string, key string, def time.Duration) time.Duration {

@@ -45,9 +45,13 @@ en son nelerin gönderildiğini listeler.
 
 ## Yer aç {#free-up-space}
 
-**Yer aç**, hem telefonda hem de sunucunuzda bulunan dosyaları listeler ve onaylarsanız bunları telefondan siler.
-Yalnızca dosya adlarına bakmaz: sunucu kendi kopyasını okuyup telefondakiyle bayt bayt karşılaştırır; önce listelerken,
-sonra da silmeden hemen önce. Sunucuya ulaşılamıyorsa hiçbir şey silinmez.
+**Yer aç**, hem telefonda hem de sunucunuzda bulunan dosyaları en büyükten küçüğe gösterir. Gidecek olanları seçip çöp kutusuna dokunun:
+yerin açılması için telefondan hemen ve kalıcı olarak silinir, sunucunuzda ise kalır.
+Liste, uygulamanın her dosyayı gönderdiğinde not aldıklarına göre hazırlanır; bu yüzden beklemeden açılır. Silme işlemi bu nota güvenmez:
+sunucu her dosya silinmeden hemen önce kendi kopyasını okuyup telefondakiyle bayt bayt karşılaştırır. Aynı olmayanlar telefonda kalır ve
+sunucuya ulaşılamıyorsa hiçbir şey silinmez.
+
+Sunucuya başka bir yoldan ulaşan fotoğraflar, örneğin bilgisayardan kopyalananlar, henüz listede değildir. Altındaki **Onları ara** düğmesi bunları bulur.
 
 ::: warning
 Bundan sonra tek kopya sunucunuzda kalır. Önce bir [sunucu yedeğiniz](/run/backups) olduğundan emin olun.

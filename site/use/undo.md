@@ -14,7 +14,8 @@ Your administrator can change [how long](/run/settings) both are kept.
 
 ## Rewind
 
-**Rewind** shows your files as they were at a moment you choose.
+**Rewind** shows your files as they were at a moment you choose. It is in the menu on the left; in the app it is in **Settings**.
+For one folder, open the folder's ⋮ menu and choose **Go back to a date…**: the calendar then marks the days something changed in that folder.
 
 <Shot name="rewind" alt="My files as they were on an earlier evening" />
 
@@ -29,6 +30,7 @@ It cannot do everything:
 - Files changed directly on the server's disk have no versions. They are listed and left alone.
 - Moved and renamed files stay where they are now.
 - It goes back only as far as the versions and the trash do.
+- Taking all of *My files* back leaves the vault and any added disks alone. Take a disk, or a folder on it, back on its own.
 
 ::: warning Not a backup
 All of this is on the same disk as your files. For a broken disk or a stolen server you need a [backup](/run/backups).

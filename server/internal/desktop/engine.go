@@ -100,13 +100,16 @@ const (
 // Event is one file a pass did something to, its path in the folder ("/" between names).
 type Event struct {
 	What, Path, To string
+	Dir            bool `json:",omitempty"` // a folder's
 }
 
 // recentKept bounds the events one report keeps: the last ones.
 const recentKept = 50
 
-func (e *Engine) note(what, p, to string) {
-	e.report.Recent = append(e.report.Recent, Event{What: what, Path: p, To: to})
+func (e *Engine) note(what, p, to string) { e.noteOf(what, p, to, false) }
+
+func (e *Engine) noteOf(what, p, to string, dir bool) {
+	e.report.Recent = append(e.report.Recent, Event{What: what, Path: p, To: to, Dir: dir})
 	if len(e.report.Recent) > recentKept {
 		e.report.Recent = e.report.Recent[len(e.report.Recent)-recentKept:]
 	}
@@ -531,6 +534,8 @@ func ignored(name string) bool {
 	case strings.HasPrefix(name, "~$"), strings.HasPrefix(name, ".~lock."):
 		return true
 	case strings.HasSuffix(low, ".tmp"), strings.HasSuffix(low, ".part"), strings.HasSuffix(low, ".crdownload"), strings.HasSuffix(low, ".kept-partial"):
+		return true
+	case libraries && (strings.HasSuffix(low, ".photoslibrary") || strings.HasSuffix(low, ".musiclibrary") || strings.HasSuffix(low, ".tvlibrary")):
 		return true
 	}
 	return false
@@ -1196,7 +1201,7 @@ func (e *Engine) moves(ctx context.Context, loc map[string]*local, rem map[strin
 		e.base[p] = nb
 		delete(byIno, l.ino)
 		e.report.Moved++
-		e.note(Renamed, q, p)
+		e.noteOf(Renamed, q, p, e.base[p].Dir)
 		moved = true
 	}
 	// There → here.
@@ -1215,7 +1220,7 @@ func (e *Engine) moves(ctx context.Context, loc map[string]*local, rem map[strin
 			e.rekey(q, p)
 			delete(byID, r.ID)
 			e.report.Moved++
-			e.note(Renamed, q, p)
+			e.noteOf(Renamed, q, p, e.base[p].Dir)
 			moved = true
 			continue
 		}
@@ -1242,7 +1247,7 @@ func (e *Engine) moves(ctx context.Context, loc map[string]*local, rem map[strin
 		e.rekey(q, p) // its revision stays the one seen: a change made there with the move still comes here
 		delete(byID, r.ID)
 		e.report.Moved++
-		e.note(Renamed, q, p)
+		e.noteOf(Renamed, q, p, e.base[p].Dir)
 		moved = true
 	}
 	return moved
@@ -1806,9 +1811,10 @@ func (e *Engine) goneHere(ctx context.Context, p string, r Node, b Entry) error 
 			}
 			return err
 		}
+		dir := e.base[p].Dir
 		delete(e.base, p)
 		e.report.TrashedThere++
-		e.note(WentThere, p, "")
+		e.noteOf(WentThere, p, "", dir)
 		return nil
 	}
 	return e.bring(ctx, p, r, nil) // changed there: it comes back rather than be lost
@@ -1841,9 +1847,10 @@ func (e *Engine) goneThere(ctx context.Context, p string, l *local, b Entry, rem
 	if err := e.trash(p); err != nil {
 		return err
 	}
+	dir := e.base[p].Dir
 	delete(e.base, p)
 	e.report.TrashedHere++
-	e.note(WentHere, p, "")
+	e.noteOf(WentHere, p, "", dir)
 	return nil
 }
 

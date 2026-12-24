@@ -156,8 +156,8 @@ for the data folder.
    phone. This needs HTTPS with a domain name: see [Reaching it from outside](#3-reaching-it-from-outside).
 
 Files you copy into `data/files/<username>/` by other means (a file manager, rsync, SMB)
-show up within seconds. Changes over SMB/NFS from other machines are picked up by the
-periodic scan (every 15 minutes by default).
+show up within seconds, and so does what is put on an added disk. Where the folder itself is a
+network share (NFS, SMB), KeptBox looks for changes every 15 minutes.
 
 <!-- #endregion first-steps -->
 
@@ -391,8 +391,8 @@ for flags).
 | `KEPT_LISTEN` | `:8080` | Address and port |
 | `KEPT_TRUST_PROXY` | `false` | Trust `X-Forwarded-*` from a reverse proxy |
 | `KEPT_PUBLIC_URL` | — | Outside address, e.g. `https://kept.example.com`: treated as HTTPS for cookies and passkeys |
-| `KEPT_SCAN_INTERVAL` | `15m` | Full re-scan for changes made outside KeptBox (`0` = off) |
-| `KEPT_WATCH` | `true` | See local changes in the data folder within seconds |
+| `KEPT_SCAN_INTERVAL` | `auto` | Look through everything for changes made outside KeptBox. `auto`: once a day, and every 15 minutes only what cannot be watched, like network shares. Or a time, like `12h` (`0` = never) |
+| `KEPT_WATCH` | `true` | See changes in the data folder and on added disks within seconds |
 | `KEPT_PREVIEW_WORKERS` | up to 4, as many as there are CPUs; with under 4 GB of memory half the CPUs, 2 to 4 | Thumbnails and archive listings at once |
 | `KEPT_VERSION_DAYS` | `90` | Keep old file versions this long (the 3 newest per file are always kept; `0` = for ever) |
 | `KEPT_TRASH_DAYS` | `30` | Delete items in the trash after this long (`0` = never) |
@@ -534,8 +534,8 @@ rclone mount myremote: /mnt/remote --vfs-cache-mode writes --daemon
 ```
 
 Then attach `/mnt/remote` in *Administration → Storage and backup*. While the mount is down the folder is empty, so the disk
-shows as not connected and nothing on it counts as deleted. Changes made on the other side are seen at the
-next scan, not within seconds, and big folders list more slowly than on a disk of the server. To mount it at
+shows as not connected and nothing on it counts as deleted. Changes made on the other side are seen
+within 15 minutes, not within seconds, and big folders list more slowly than on a disk of the server. To mount it at
 every start, run the same `rclone mount` without `--daemon` from a systemd service that starts before KeptBox.
 
 #### Disks and the systemd service
@@ -556,8 +556,8 @@ ReadWritePaths=/mnt/hdd
 `KEPT_DISKS` shows a folder that lives elsewhere, such as `/mnt/hdd/Photos`, as a
 top-level folder of one account. You can browse, preview, download and share it, and it
 does not count towards the quota. **A disk set there is read-only:** KeptBox never changes anything
-there, so uploading, renaming, moving or deleting in it is refused. Changes are picked up by
-the periodic scan (`KEPT_SCAN_INTERVAL`), not within seconds. The first scan reads every file
+there, so uploading, renaming, moving or deleting in it is refused. Changes made there
+by other programs show within seconds. The first scan reads every file
 to compute its hash, which can take hours on a large disk; the disk can be used meanwhile.
 If the disk is not mounted, its folder stays listed and its files simply cannot be opened
 until it is back. See [ADR 0014](adr/0014-attached-disks.md).
@@ -623,12 +623,21 @@ it up when the disk fills. Delete files and empty the trash, and the room is set
 - **Uploads stop at 1 MB behind nginx**: `client_max_body_size 0` is missing.
 - **Live updates do not arrive behind nginx**: `proxy_buffering off` is missing.
 - **"cannot watch every folder" in the log**: very large trees reach the Linux limit on
-  watched folders. Raise it (`sudo sysctl fs.inotify.max_user_watches=1048576`), or rely
-  on the periodic scan.
+  watched folders. Raise it (`sudo sysctl fs.inotify.max_user_watches=1048576`); until then
+  KeptBox looks for changes there every 15 minutes.
 - **"withholding removals" in the log**: many files disappeared at once, and KeptBox
   refused to forget them in case the disk was not mounted. If you really deleted them,
   the next scan after the storage is back confirms it. See
   [ADR 0004](adr/0004-changes-outside-keptbox.md).
+- **"KeptBox has no permission for this on the server's disk"**: the file or folder belongs to another user on the
+  server. That happens when another program puts files there, often a container that runs as root (a music
+  downloader, for example). Give them to the user KeptBox runs as, uid 1000 with Docker unless `KEPT_UID` says
+  otherwise: `sudo chown -R 1000:1000 /path/to/the/folder`. So that it does not come back, let that container run
+  as the same user (`user: "1000:1000"` in its compose file, or its `PUID` and `PGID`).
+- **A hard disk that never spins down**: with nobody using it, KeptBox leaves the disks in peace but for one look through everything
+  a day. If `KEPT_SCAN_INTERVAL` is set to a short time, take it out. A network share, or a pool of disks like mergerfs, is
+  looked at every 15 minutes, as it does not say what changes. When a disk sleeps is set in the system, with `hdparm -S`
+  for example, and a backup or another program may keep it awake.
 - **"the server is running out of disk space"**: uploads are refused while less than
   512 MB would remain free, so the database can always be written.
 - See the log with `docker compose logs -f`, or `journalctl -u keptbox -f`.

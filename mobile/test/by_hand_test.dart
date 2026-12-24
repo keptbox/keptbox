@@ -266,7 +266,9 @@ void main() {
   });
 
   group('shared from another app', () {
-    Future<void> share(String text, {int? mtime = 5}) => app.uploadData(server.api, BytesData(utf8.encode(text)), 'folder', name: 'v.mp4', mtime: mtime);
+    var ended = 0;
+    setUp(() => ended = 0);
+    Future<void> share(String text, {int? mtime = 5}) => app.uploadData(server.api, BytesData(utf8.encode(text)), 'folder', name: 'v.mp4', mtime: mtime, after: () async => ended++);
 
     test('the line went: it goes on from there, not from the beginning', () async {
       final back = Completer<void>();
@@ -276,11 +278,13 @@ void main() {
         ..away = 1;
       final going = share('abcdefghij');
       await _until(() => app.items.any((x) => x.waiting));
+      expect(ended, 0);
       server
         ..down = false
         ..away = null;
       back.complete();
       await going;
+      expect(ended, 1);
       expect(server.arrived, ['abcdefghij']);
       expect(server.begun, hasLength(1));
     });

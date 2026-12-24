@@ -957,6 +957,47 @@ class Preview extends StatelessWidget {
   }
 }
 
+/// Over a chosen picture where one cleans up: an edge and a breath of the accent. The picture itself stays as it is, at
+/// its size: made smaller it is read anew at every size on the way, and is black meanwhile.
+class ChosenFrame extends StatelessWidget {
+  const ChosenFrame({super.key, this.radius = 0});
+  final double radius;
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: context.kb.accent.withValues(alpha: .16),
+            borderRadius: BorderRadius.circular(radius),
+            border: Border.all(color: context.kb.accent, width: 3),
+          ),
+        ),
+      );
+}
+
+/// The circle in a picture's corner that chooses it; the picture itself opens. A finger's width to touch.
+class ChooseCircle extends StatelessWidget {
+  const ChooseCircle({super.key, required this.name, required this.on, required this.onTap});
+  final String name;
+  final bool on;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => IconButton(
+        tooltip: t('Select {name}', {'name': name}),
+        onPressed: onTap,
+        icon: Container(
+          width: 24,
+          height: 24,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: on ? context.kb.accent : const Color(0x40000000),
+            border: Border.all(color: Colors.white, width: 2),
+            boxShadow: const [BoxShadow(color: Color(0x40000000), blurRadius: 3)],
+          ),
+          child: on ? Icon(LucideIcons.check, size: 15, color: context.kb.onAccent) : null,
+        ),
+      );
+}
+
 /// A count with its thousands apart as the language writes them: 3.120, 3,120, 3 120 (K1702).
 String formatCount(int n) {
   final sep = switch (I18n.language) { 'tr' || 'de' || 'es' || 'pt' => '.', 'fr' || 'ru' => '\u202f', _ => ',' };

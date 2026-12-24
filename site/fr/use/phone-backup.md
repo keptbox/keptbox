@@ -38,7 +38,10 @@ Ces réglages se trouvent sur la page Sauvegarde, sous les dossiers, et valent p
 
 ## Libérer de l'espace {#free-up-space}
 
-**Libérer de l'espace** liste les fichiers présents à la fois sur votre téléphone et sur votre serveur, puis les supprime du téléphone si vous le demandez. La vérification ne se base pas sur les noms : le serveur relit sa propre copie et la compare octet par octet à celle du téléphone, une première fois pour établir la liste, puis de nouveau juste avant la suppression. Si le serveur est injoignable, rien n'est supprimé.
+**Libérer de l'espace** affiche ce qui est sur le téléphone et aussi sur votre serveur, les plus volumineux d'abord. Choisissez ce qui peut partir et touchez la corbeille : cela quitte le téléphone aussitôt et définitivement, afin de libérer de la place, et reste sur votre serveur.
+La liste se base sur ce que l'application a noté lorsqu'elle a envoyé chaque fichier, elle est donc là sans attente. La suppression ne se fie pas à cette note : le serveur relit sa propre copie et la compare octet par octet à celle du téléphone, juste avant que chaque fichier parte. Ce qui n'est pas identique reste sur le téléphone, et si le serveur est injoignable, rien n'est supprimé.
+
+Les photos arrivées sur le serveur autrement, copiées depuis un ordinateur par exemple, ne sont pas encore dans la liste. **Les rechercher**, en dessous, les trouve.
 
 ::: warning
 Après cela, votre serveur détient l'unique copie. Mettez d'abord en place une [sauvegarde du serveur](/run/backups).

@@ -72,6 +72,7 @@ class _FolderPickerState extends State<_FolderPicker> {
   void initState() {
     super.initState();
     Disks.instance.addListener(_changed);
+    unawaited(Disks.instance.askRoom(widget.app.api));
     _load();
     if (widget.shared case final may?) {
       widget.app.api.sharedWithMe().then((got) {
@@ -243,6 +244,7 @@ class _FolderPickerState extends State<_FolderPicker> {
             key: const ValueKey('place-mine'),
             icon: LucideIcons.folder,
             name: mine.$2,
+            note: Disks.instance.room == null ? null : t('{size} free', {'size': formatSize(Disks.instance.room!)}),
             on: trail.first.$1 == mine.$1,
             onTap: () => _go([mine]),
           ),

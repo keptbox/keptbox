@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/keptbox/keptbox/server/internal/drive"
 	"github.com/keptbox/keptbox/server/internal/faces"
+	"github.com/keptbox/keptbox/server/internal/phototext"
 	"github.com/keptbox/keptbox/server/internal/preview"
 )
 
@@ -19,13 +19,16 @@ var helperTurns sync.Mutex
 // photoReader is what reads the text; phototext.Reader, or a test's.
 type photoReader interface {
 	Prepare(ctx context.Context) error
-	Read(ctx context.Context, path string) (string, error)
+	Read(ctx context.Context, paths []string) ([]phototext.Read, error)
 	Close()
 }
 
-// textsLoop reads the text in photos in the background (ADR 0071), from their prepared previews, a photo at a time. The
-// helper lets everything else on the machine go first, so it rests only on a small machine or during an import. Only when
-// the administrator turned it on: until then nothing is fetched or started.
+// textsAtOnce is how many photos the helper is given together, to work on side by side.
+const textsAtOnce = 8
+
+// textsLoop reads the text in photos in the background (ADR 0071), from their prepared previews, several at a time. The
+// helper lets everything else on the machine go first, so it rests, and takes them one by one, only on a small machine
+// or during an import. Only when the administrator turned it on: until then nothing is fetched or started.
 func textsLoop(ctx context.Context, log *slog.Logger, d *drive.Drive, p *preview.Service, r photoReader, status *faces.Status) {
 	defer r.Close()
 	ready := false
@@ -44,7 +47,13 @@ func textsLoop(ctx context.Context, log *slog.Logger, d *drive.Drive, p *preview
 			if ready {
 				small := p.PreparesAtOnce() < 2
 				rest := func(took time.Duration) time.Duration { return restAfter(took, small, d.BringingIn()) }
-				if err := readTexts(ctx, log, d, p, r, rest); err != nil && ctx.Err() == nil {
+				many := func() int {
+					if small || d.BringingIn() {
+						return 1
+					}
+					return textsAtOnce
+				}
+				if err := readTexts(ctx, log, d, p, r, many, rest); err != nil && ctx.Err() == nil {
 					log.Warn("photo text", "err", err)
 					status.Failed(err.Error())
 				} else {
@@ -61,41 +70,58 @@ func textsLoop(ctx context.Context, log *slog.Logger, d *drive.Drive, p *preview
 	}
 }
 
-// readTexts goes through what is waiting. It ends when reading is turned off meanwhile, or the helper stops: that one is
-// started again at the next round. rest says how long to pause after a photo that took so long.
-func readTexts(ctx context.Context, log *slog.Logger, d *drive.Drive, p *preview.Service, r photoReader, rest func(time.Duration) time.Duration) error {
+// readTexts goes through what is waiting, as many together as many says. It ends when reading is turned off meanwhile,
+// or the helper stops: those are started again at the next round. rest says how long to pause after some that took so
+// long.
+func readTexts(ctx context.Context, log *slog.Logger, d *drive.Drive, p *preview.Service, r photoReader, many func() int, rest func(time.Duration) time.Duration) error {
 	for {
-		batch, err := d.PhotosToRead(ctx, 100)
-		if err != nil || len(batch) == 0 {
+		waiting, err := d.PhotosToRead(ctx, 100)
+		if err != nil || len(waiting) == 0 {
 			return err
 		}
-		for _, n := range batch {
+		for len(waiting) > 0 {
 			if on, err := d.PhotoTextOn(ctx); err != nil || !on {
 				return err
 			}
-			key := fmt.Sprintf("%s-%d", n.ID, n.Rev)
-			path, ok := p.PreparedPath(key)
-			if !ok {
-				prepareOne(ctx, log, d, p, n)
-				path, ok = p.PreparedPath(key)
+			part := waiting[:min(len(waiting), max(1, many()))]
+			waiting = waiting[len(part):]
+			var paths []string
+			of := make([]int, len(part)) // which of paths each is, from 1; none: there is nothing to read it from
+			for i, n := range part {
+				key := fmt.Sprintf("%s-%d", n.ID, n.Rev)
+				path, ok := p.PreparedPath(key)
+				if !ok {
+					prepareOne(ctx, log, d, p, n)
+					path, ok = p.PreparedPath(key)
+				}
+				if ok {
+					paths = append(paths, path)
+					of[i] = len(paths)
+				}
 			}
-			var text string
+			var got []phototext.Read
 			var took time.Duration
-			if ok {
+			if len(paths) > 0 {
 				helperTurns.Lock()
 				started := time.Now()
-				text, err = r.Read(ctx, path)
+				got, err = r.Read(ctx, paths)
 				took = time.Since(started)
 				helperTurns.Unlock()
-				if errors.Is(err, faces.ErrHelper) {
+				if err != nil {
 					return err
 				}
-				if err != nil {
-					log.Debug("photo text: a picture", "node", n.ID, "err", err)
-				}
 			}
-			if err := d.SavePhotoText(ctx, n, text); err != nil {
-				return err
+			for i, n := range part {
+				var text string
+				if of[i] > 0 {
+					it := got[of[i]-1]
+					if text = it.Text; it.Err != nil {
+						log.Debug("photo text: a picture", "node", n.ID, "err", it.Err)
+					}
+				}
+				if err := d.SavePhotoText(ctx, n, text); err != nil {
+					return err
+				}
 			}
 			select {
 			case <-ctx.Done():

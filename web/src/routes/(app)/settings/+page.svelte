@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { languages, locale, t, type Language } from '#lib/i18n/index.svelte.ts';
-	import { Check, FolderInput, ChevronRight, CloudUpload, Fingerprint, HardDriveDownload, History, KeyRound, MonitorSmartphone, PackageOpen, ShieldCheck, Smartphone } from '@lucide/svelte';
+	import { Check, FolderInput, ChevronRight, CloudUpload, Fingerprint, HardDriveDownload, KeyRound, MonitorSmartphone, PackageOpen, ShieldCheck, Smartphone } from '@lucide/svelte';
 	import type { Component } from 'svelte';
 	import { api } from '#lib/api.ts';
 	import { chooseMapTiles, mapTilesChosen } from '#lib/maptiles.ts';
@@ -18,14 +18,13 @@
 	import ExcludedFolders from '#lib/components/ExcludedFolders.svelte';
 	import Passkeys from '#lib/components/Passkeys.svelte';
 	import PhotoReading from '#lib/components/PhotoReading.svelte';
-	import RollbackDialog from '#lib/components/RollbackDialog.svelte';
 	import TwoFactor from '#lib/components/TwoFactor.svelte';
 	import { providePane } from '#lib/settingsPane.ts';
 	import { onMount } from 'svelte';
 	import { replaceState } from '$app/navigation';
 
 	let excludingPhotos = $state(false);
-	type Section = 'import' | 'password' | 'passkeys' | 'twoFactor' | 'devices' | 'backup' | 'appPasswords' | 'rollback';
+	type Section = 'import' | 'password' | 'passkeys' | 'twoFactor' | 'devices' | 'backup' | 'appPasswords';
 	let open = $state<Section | null>(null);
 	// Tabs on top, as pCloud has them (K1135): one group at a time, each row a short line and its control on
 	// the right. #appearance and #import open theirs.
@@ -177,7 +176,6 @@
 		<ul class="divide-y divide-line overflow-hidden rounded-lg border border-line">
 			{@render action(CloudUpload, t('Backup'), t('A copy of your files in a second place, such as another disk.'), () => (open = 'backup'), 'backup', t('Set up'))}
 			{@render action(HardDriveDownload, t('App passwords (WebDAV)'), t('Your files as a network drive on a computer or phone.'), () => (open = 'appPasswords'), 'appPasswords', t('Manage'))}
-			{@render action(History, t('Go back to a date…'), t('Put your files back as they were on an earlier day.'), () => (open = 'rollback'), 'rollback', t('Open'))}
 			{@render action(FolderInput, t('Bring in files'), t('From Nextcloud, ownCloud, a NAS or Google Takeout.'), () => (open = 'import'), 'import', t('Open'))}
 			{@render action(PackageOpen, t('Export all my files'), t('Everything as one zip, to keep somewhere else or to move away.'), exportAll, undefined, t('Download'))}
 		</ul>
@@ -276,8 +274,6 @@
 	<ImportFiles onclose={() => (open = null)} />
 {:else if open === 'password'}
 	<ChangePassword onclose={() => (open = null)} />
-{:else if open === 'rollback' && session.me}
-	<RollbackDialog id={session.me.root_id} name={t('My files')} onclose={() => (open = null)} />
 {:else if open === 'twoFactor'}
 	<TwoFactor onclose={() => (open = null)} />
 {:else if open === 'backup'}

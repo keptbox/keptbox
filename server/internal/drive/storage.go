@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,8 +14,11 @@ import (
 
 // What people are told when the disk under the server is the problem (ADR 0025).
 var (
-	ErrStorageOffline    = errors.New("the disk with your files is not available right now; nothing was lost, check that it is connected and mounted")
-	ErrStorageReadOnly   = errors.New("the disk with your files has become read-only, so nothing can be saved; your files can still be there, check the disk")
+	ErrStorageOffline  = errors.New("the disk with your files is not available right now; nothing was lost, check that it is connected and mounted")
+	ErrStorageReadOnly = errors.New("the disk with your files has become read-only, so nothing can be saved; your files can still be there, check the disk")
+	// Files on a disk may belong to another user there: a container running as root made them (Spotizerr),
+	// and KeptBox, never root, may not move or delete them.
+	ErrDiskPermission    = errors.New("KeptBox has no permission for this on the server's disk, often because another program or container made it; whoever runs the server can give it to the user KeptBox runs as")
 	ErrFileTooBigForDisk = errors.New("this file is too big for the file system of the server's disk")
 )
 
@@ -55,6 +59,8 @@ func StorageError(err error) error {
 	case errors.Is(err, syscall.EIO), errors.Is(err, syscall.ENOTCONN), errors.Is(err, syscall.ENODEV),
 		errors.Is(err, syscall.ENXIO), errors.Is(err, syscall.ESTALE), strings.Contains(text, "disk I/O error"):
 		return ErrStorageOffline
+	case errors.Is(err, fs.ErrPermission): // EACCES and EPERM
+		return ErrDiskPermission
 	case errors.Is(err, syscall.EFBIG):
 		return ErrFileTooBigForDisk
 	}

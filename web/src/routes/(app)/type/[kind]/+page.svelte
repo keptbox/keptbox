@@ -313,7 +313,7 @@
 {#if type.kind === 'audio'}<MusicTabs part={music ?? 'files'} />{/if}
 
 {#if albumFor}
-	<AddToAlbum items={albumFor} onclose={() => { albumFor = null; selected = new Set(); }} />
+	<AddToAlbum items={albumFor} kind={type.kind === 'audio' ? 'music' : 'photos'} onclose={() => { albumFor = null; selected = new Set(); }} />
 {/if}
 
 {#if excluding}

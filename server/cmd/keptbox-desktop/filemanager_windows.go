@@ -104,3 +104,8 @@ func explorerWords(word string) (err error, known bool) {
 	}
 	return nil, false
 }
+
+const canShare = false // the menu is there without asking
+
+func inShareMenu() bool       { return false }
+func setShareMenu(bool) error { return nil }

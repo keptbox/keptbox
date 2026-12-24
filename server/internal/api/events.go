@@ -70,6 +70,8 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-s.Stopping: // whoever listens comes back in three seconds, to the one started after it
+			return
 		case <-ch:
 			msg = "event: change\ndata: {}\n\n"
 		case <-merged:

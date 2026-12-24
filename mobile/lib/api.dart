@@ -114,12 +114,14 @@ class FacePerson {
 
 /// An album as the server says it (ADR 0034).
 class ServerAlbum {
-  ServerAlbum(this.id, this.name, this.owner, {this.mine = false, this.canAdd = false, this.count = 0, this.coverId, this.covers, this.members = 0, this.updatedAt = 0});
+  ServerAlbum(this.id, this.name, this.owner, {this.music = false, this.mine = false, this.canAdd = false, this.count = 0, this.coverId, this.covers, this.members = 0, this.updatedAt = 0});
   factory ServerAlbum.fromJson(Map<String, dynamic> j) => ServerAlbum(j['id'], j['name'], AlbumMember.fromJson(j['owner']),
-      mine: j['mine'] == true, canAdd: j['can_add'] == true, count: j['count'] ?? 0, coverId: j['cover_id'], covers: (j['covers'] as List?)?.cast<String>(), members: j['members'] ?? 0, updatedAt: j['updated_at'] ?? 0);
+      music: j['kind'] == 'music', mine: j['mine'] == true, canAdd: j['can_add'] == true, count: j['count'] ?? 0, coverId: j['cover_id'], covers: (j['covers'] as List?)?.cast<String>(), members: j['members'] ?? 0, updatedAt: j['updated_at'] ?? 0);
   final String id, name;
   final AlbumMember owner;
   final bool mine, canAdd;
+  final bool music; // an album of songs (ADR 0094)
+
   final int count, members, updatedAt;
   final String? coverId;
   final List<String>? covers;
@@ -238,6 +240,8 @@ class SongInfo {
       };
 }
 
+/// An item as it was at a date (Rewind).
+typedef RewindItem = ({Node node, String? version, bool trashed});
 typedef FileVersion = ({String id, int rev, int size, int at});
 
 /// One of several files with the same content, and the folder it is in.
@@ -523,9 +527,9 @@ class Api {
       // Typed without http:// it is taken for https, which a plain server answers with nonsense.
       throw ApiError(0, 'tls', t('No secure connection to this address. If your server has no https, write http:// in front of it.'));
     } on SocketException {
-      throw ApiError(0, 'network', t('Offline. This needs the server.'));
+      throw ApiError(0, 'network', t('This needs a connection to your server.'));
     } on http.ClientException {
-      throw ApiError(0, 'network', t('Offline. This needs the server.'));
+      throw ApiError(0, 'network', t('This needs a connection to your server.'));
     }
     if (res.statusCode >= 400) {
       Map<String, dynamic>? err;
@@ -654,6 +658,33 @@ class Api {
   }
 
   Future<void> restore(Node n) => _json('POST', '/trash/${n.id}/restore');
+
+  /// What a folder may go back to (Rewind): from when, and the hours something changed in it. A server from before
+  /// answers for all files.
+  Future<({DateTime from, List<DateTime> changes})> rewindRange(String folder) async {
+    final j = await _json('GET', '/me/rewind?folder=${Uri.encodeQueryComponent(folder)}');
+    DateTime at(Object? ms) => DateTime.fromMillisecondsSinceEpoch(ms as int);
+    return (from: at(j['from']), changes: [for (final c in j['changes'] as List) at(c['at'])]);
+  }
+
+  /// A folder as it was at a moment: each item with its size then, and the version it had when it changed since.
+  Future<({List<RewindItem> items, List<Node> path})> folderAt(String id, DateTime at) async {
+    final j = await _json('GET', '/nodes/${Uri.encodeComponent(id)}/at?time=${at.millisecondsSinceEpoch}');
+    return (
+      items: [
+        for (final i in j['items'] as List)
+          (node: Node.fromJson({...i['node'] as Map<String, dynamic>, 'size': i['size']}), version: i['version_id'] as String?, trashed: i['trashed'] == true),
+      ],
+      path: [for (final n in j['path'] as List) Node.fromJson(n)],
+    );
+  }
+
+  /// Makes a folder as it was at a moment; without [apply] it only says what that would do.
+  Future<({int restored, int versions, int trashed, int unknown, int failed})> rollback(String id, DateTime at, {required bool apply}) async {
+    final j = await _json('POST', '/nodes/${Uri.encodeComponent(id)}/rollback', body: {'at': at.millisecondsSinceEpoch, 'apply': apply});
+    int of(String action) => (j['items'] as List).where((i) => i['action'] == action).length;
+    return (restored: of('restore'), versions: of('version'), trashed: of('trash'), unknown: (j['unknown'] as List).length, failed: j['failed'] as int);
+  }
 
   /// What a folder in the trash holds (K815).
   Future<List<Node>> trashChildren(String id) async => [for (final j in (await _json('GET', '/trash/$id/children'))['items']) Node.fromJson(j)];
@@ -907,7 +938,22 @@ class Api {
   Future<List<ServerAlbum>> albums() async => albumsFrom(await albumsAnswer());
   Future<Map<String, dynamic>> albumsAnswer() async => Map<String, dynamic>.from(await _json('GET', '/albums'));
   static List<ServerAlbum> albumsFrom(Map<String, dynamic> j) => [for (final a in (j['items'] as List? ?? const [])) ServerAlbum.fromJson(a)];
-  Future<ServerAlbum> createAlbum(String name, {List<String> items = const []}) async => ServerAlbum.fromJson(await _json('POST', '/albums', body: {'name': name, 'items': items}));
+
+  /// The albums of songs. A server from before them answers with those of photos, which are not wanted here.
+  Future<Map<String, dynamic>> musicAlbumsAnswer() async => Map<String, dynamic>.from(await _json('GET', '/albums?kind=music'));
+  static List<ServerAlbum> musicAlbumsFrom(Map<String, dynamic> j) => [for (final a in albumsFrom(j)) if (a.music) a];
+
+  Future<ServerAlbum> createAlbum(String name, {List<String> items = const [], bool music = false}) async {
+    final made = ServerAlbum.fromJson(await _json('POST', '/albums', body: {'name': name, 'items': items, if (music) 'kind': 'music'}));
+    if (music && !made.music) {
+      await deleteAlbum(made.id); // a server from before made one of photos
+      throw ApiError(400, 'older_server', t('This server is older than the app. Update it to use this.'));
+    }
+    return made;
+  }
+
+  /// The songs of an album in this order.
+  Future<void> arrangeAlbum(String id, List<String> items) => _json('PUT', '/albums/$id/order', body: {'items': items});
   Future<(ServerAlbum, List<AlbumMember>)> album(String id) async {
     final j = await _json('GET', '/albums/$id');
     return (ServerAlbum.fromJson(j['album']), [for (final m in (j['members'] as List?) ?? const []) AlbumMember.fromJson(m)]);
@@ -943,6 +989,9 @@ class Api {
   /// The folders a kind's list is kept to (2026-12-05): with any, it shows only what is inside them.
   Future<Exclusions> inclusions(String type) async => _exclusions(await _json('GET', '/me/included/$type'));
   Future<Exclusions> setInclusions(String type, List<String> folders) async => _exclusions(await _json('PUT', '/me/included/$type', body: {'folders': folders}));
+  /// The folders [type]'s list has something from now, where "Only these" begins.
+  Future<List<Node>> shownFolders(String type) async => _nodes(await _json('GET', '/me/included/$type/shown'));
+
   /// The folders the server suggests keeping [type]'s list to; only Photos' (media) has any.
   Future<List<FolderSuggestion>> suggestedFolders(String type) async => [
         for (final e in ((await _json('GET', '/me/included/$type/suggested'))['items'] as List? ?? const []).cast<Map<String, dynamic>>())

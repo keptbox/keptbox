@@ -103,3 +103,6 @@ waiting on the disk, the unhashed mark, Photos, and for moves the comparison, th
 its room, taking a half copy back, and sending a move across disks that way at all. Not tried on a real NTFS disk, nor on WSL.
 
 *No link is followed on an attached disk, and room there is held, since 2026-12-13: [ADR 0062](0062-what-the-review-before-the-release-changed.md).*
+
+*A new disk is shown before the account is looked through, since 2026-12-24: its folder is there as soon as it is attached, and fills while it is
+listed. A folder on a disk goes back to a date from what is in the disk's trash: [ADR 0022](0022-going-back-to-a-date.md).*

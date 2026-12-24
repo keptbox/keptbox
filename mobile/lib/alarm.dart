@@ -66,8 +66,10 @@ class AlarmWatch extends ChangeNotifier {
     notifyListeners();
     if (!tell || found == null) return;
     final prefs = await SharedPreferences.getInstance();
-    if (found.from <= (prefs.getInt(_toldKey) ?? 0)) return;
-    await prefs.setInt(_toldKey, found.from);
+    // Up to when it was told of: one that starts inside that is the same, going on, or its later part a week after.
+    final told = prefs.getInt(_toldKey) ?? 0;
+    if (found.to > told) await prefs.setInt(_toldKey, found.to);
+    if (found.from <= told) return;
     await Notify.alarm(found.title, t('Open KeptBox to look, and to bring them back.'));
   }
 

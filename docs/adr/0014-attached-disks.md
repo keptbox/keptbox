@@ -45,7 +45,7 @@ unmounted disk leaves an empty folder that looks as if all its files had been de
 - **Writing to attached disks.** It needs a trash and upload area on each disk, moving folders
   across disks, free space per disk, and copies outside the write lock. To be decided
   with the owner, who may prefer it.
-- Instant updates: the watcher covers `files/` only, so disks change on the periodic scan.
+- Instant updates: the watcher covers `files/` only, so disks change on the periodic scan. (Watched since [ADR 0096](0096-watching-instead-of-looking.md).)
 - A disk's first scan hashes every file in the background, which is slow on a large disk.
 - An inode on one disk can equal a lost inode on another, which the scanner would take for
   a move. It changes only the database, and needs a file to vanish in the same scan.

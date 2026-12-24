@@ -42,6 +42,8 @@ program() {
   is "the program is in the person's own folder" cmp "$at/KeptBox.exe" /out/KeptBox.exe
   [ $bad = 0 ] || return
   is "it is in the start menu" test -f "$home/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/KeptBox.lnk"
+  local sendto="$home/AppData/Roaming/Microsoft/Windows/SendTo/KeptBox.lnk"
+  is "and in Explorer's Send to" test -f "$sendto"
   is "Windows lists it" bash -c "wine reg query '$key' /v DisplayVersion >/dev/null 2>&1"
   wine "$at/KeptBox.exe" >/tmp/first.log 2>&1 &
   is "it starts and shows its window" until_ 60 window
@@ -54,11 +56,16 @@ program() {
   wine "$at/KeptBox.exe" --hidden >/tmp/hidden.log 2>&1 &
   is "it starts without its window" until_ 60 runs
   sleep 3; is "which stays away" bash -c "! xdotool search --onlyvisible --name '^KeptBox\$' >/dev/null 2>&1"
+  echo hello > "$home/a file.txt"
+  is "it takes files from there" timeout 20 wine "$at/KeptBox.exe" send "$(winepath -w "$home/a file.txt" 2>/dev/null)"
+  is "and shows what it does with them" until_ 10 xdotool search --onlyvisible --name '^KeptBox$'
+  is "each once" bash -c "! ls '$home/AppData/Roaming/KeptBox/send/'* 2>/dev/null | grep -q ."
   mkdir -p "$home/KeptBox"; echo mine > "$home/KeptBox/mine.txt"; echo theirs > "$at/not-ours.txt"
   timeout 120 wine "$at/Uninstall.exe" /S
   is "it uninstalls" until_ 60 test ! -e "$at/KeptBox.exe"
   is "and was ended for that" until_ 10 gone
   is "what is not its own stays" cat "$home/KeptBox/mine.txt" "$at/not-ours.txt"
+  is "Send to no longer has it" test ! -e "$sendto"
   is "Windows no longer lists it" bash -c "! wine reg query '$key' >/dev/null 2>&1"
   [ $bad = 0 ] || tail -n 5 /tmp/first.log /tmp/hidden.log
 }

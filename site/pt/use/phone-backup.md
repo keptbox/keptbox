@@ -38,7 +38,13 @@ Estas opções ficam na página de Backup, abaixo das pastas, e valem para fotos
 
 ## Liberar espaço {#free-up-space}
 
-**Liberar espaço** lista o que está no celular e também já está no seu servidor, e apaga do celular se você confirmar. A verificação não é feita só pelo nome: o servidor lê a própria cópia e compara byte a byte com a do celular, uma vez ao montar a lista e outra logo antes de apagar. Se o servidor não puder ser alcançado, nada é apagado.
+**Liberar espaço** mostra o que está no celular e também no seu servidor, os maiores primeiro. Escolha o que pode sair e toque na lixeira: o arquivo sai
+do celular na hora e de vez, para liberar o espaço, e continua no seu servidor.
+A lista usa o que o aplicativo anotou quando enviou cada arquivo, então abre sem espera. Na hora de excluir, ele não confia só nessa anotação: o servidor
+lê a própria cópia e compara byte a byte com a do celular, logo antes de cada arquivo sair. O que não for igual fica no celular e,
+se o servidor não puder ser alcançado, nada é apagado.
+
+Fotos que chegaram ao servidor de outro jeito, copiadas de um computador, por exemplo, ainda não estão na lista. **Procurar**, abaixo dela, encontra essas fotos.
 
 ::: warning
 Depois disso, o servidor passa a ter a única cópia. Tenha um [backup do servidor](/run/backups) antes.

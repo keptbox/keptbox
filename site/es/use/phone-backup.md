@@ -47,9 +47,13 @@ muestra lo último que se envió.
 
 ## Liberar espacio {#free-up-space}
 
-**Liberar espacio** muestra lo que está en el teléfono y también en tu servidor, y lo elimina del teléfono si tú lo decides.
-No se fía de los nombres: el servidor lee su propia copia y la compara con la del teléfono byte a byte, primero para hacer la lista
-y de nuevo justo antes de borrar. Si no se puede conectar con el servidor, no se borra nada.
+**Liberar espacio** muestra lo que está en el teléfono y también en tu servidor, lo más grande primero. Elige lo que puede irse y toca la papelera: sale
+del teléfono al instante y para siempre, para que quede espacio libre, y se queda en tu servidor.
+La lista se basa en lo que la aplicación anotó al enviar cada archivo, así que aparece sin esperar. Al eliminar no se fía de esa nota: el servidor
+lee su propia copia y la compara con la del teléfono byte a byte, justo antes de borrar cada archivo. Lo que no es igual se queda en el teléfono, y
+si no se puede conectar con el servidor, no se borra nada.
+
+Las fotos que llegaron al servidor de otro modo, por ejemplo copiadas desde un ordenador, aún no están en la lista. **Buscarlos**, debajo, las encuentra.
 
 ::: warning
 Después de eso, tu servidor tendrá la única copia. Haz antes una [copia de seguridad del servidor](/run/backups).

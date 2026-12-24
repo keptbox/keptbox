@@ -38,6 +38,17 @@ void main() {
     expect(missing, isEmpty, reason: 'run tools/i18n/texts.py');
   });
 
+  // Clean up said "3 groups" in Turkish too: a text handed on in a variable is seen by no list. These are, by other means.
+  test('a text is written in its t(), or known to be in the lists', () {
+    const known = {'search_filters.dart: t(name)', 'files.dart: t(e.value)', 'photos.dart: t(f.value)', 'sections.dart: t(label)'};
+    final found = {
+      for (final f in Directory('lib').listSync(recursive: true))
+        if (f is File && f.path.endsWith('.dart') && !f.path.endsWith('i18n.dart'))
+          for (final m in RegExp(r'(?<![\w.$])t\([a-z_][\w.]*[,)]').allMatches(f.readAsStringSync())) '${f.uri.pathSegments.last}: ${m[0]}',
+    };
+    expect(found.difference(known), isEmpty);
+  });
+
   test('both lists are loaded, and what is missing is English', () async {
     addTearDown(() => I18n.use({}));
     await I18n.load('tr');

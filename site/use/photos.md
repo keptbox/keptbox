@@ -43,8 +43,9 @@ The copy on your phone, if there is one, stays as it was taken.
 screenshots. In each group the sharpest is marked. You choose what goes, it goes to the trash, and nothing is deleted by itself. **Keep** leaves
 a photo out from then on.
 
-**Clean up → Largest on this phone**, in the app, lists what takes the most room on the phone and marks what KeptBox already has. What you
-choose there leaves the phone only; KeptBox keeps its copy.
+**Clean up → Largest on this phone** and **Oldest on this phone**, in the app, list what is on the phone and mark what KeptBox already has. What
+you choose there leaves the phone only; KeptBox keeps its copy. If something is only on the phone, the app says so first, and it goes to the
+phone's trash. The largest and the oldest files of your server have lists of their own beside them.
 
 When you delete a photo that is both on the phone and in KeptBox, the app asks from where: from this phone, from KeptBox, or from both. Before
 anything leaves the phone, KeptBox compares its copy with it. If they are not the same, the app says so and you decide. If the server does not

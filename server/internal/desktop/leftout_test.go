@@ -71,7 +71,7 @@ func TestAFolderLeftOutGoesFromHereAndStaysThere(t *testing.T) {
 	rep := w.sync()
 	w.expect(w.here(), "a.txt")
 	w.expect(w.there(), allThere)
-	if rep.TrashedThere != 0 || rep.TrashedHere != 0 || !hasEvent(rep, desktop.Event{What: desktop.LeftHere, Path: "Videos"}) {
+	if rep.TrashedThere != 0 || rep.TrashedHere != 0 || !hasEvent(rep, desktop.Event{What: desktop.LeftHere, Path: "Videos", Dir: true}) {
 		t.Fatalf("%+v", rep)
 	}
 	if left, _ := filepath.Glob(filepath.Join(w.local, desktop.Kept, "*-*")); len(left) != 0 {

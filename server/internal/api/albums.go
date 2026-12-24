@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
 	"os"
@@ -13,7 +14,8 @@ import (
 // Albums (ADR 0034). Who may do what is decided in the drive; these only read and answer.
 
 func (s *server) albums(w http.ResponseWriter, r *http.Request) {
-	items, err := s.Drive.Albums(r.Context(), userFrom(r.Context()).ID)
+	// Without a kind those of photos: apps from before albums of songs know no others (ADR 0094).
+	items, err := s.Drive.AlbumsOf(r.Context(), userFrom(r.Context()).ID, cmp.Or(r.URL.Query().Get("kind"), drive.AlbumPhotos))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -24,6 +26,7 @@ func (s *server) albums(w http.ResponseWriter, r *http.Request) {
 func (s *server) createAlbum(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name  string   `json:"name"`
+		Kind  string   `json:"kind"`
 		Items []string `json:"items"`
 	}
 	if !readJSON(w, r, &in) {
@@ -33,7 +36,7 @@ func (s *server) createAlbum(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "at most 1000 items at a time")
 		return
 	}
-	a, err := s.Drive.CreateAlbum(r.Context(), userFrom(r.Context()).ID, in.Name, in.Items)
+	a, err := s.Drive.CreateAlbumOf(r.Context(), userFrom(r.Context()).ID, cmp.Or(in.Kind, drive.AlbumPhotos), in.Name, in.Items)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -111,6 +114,25 @@ func (s *server) addToAlbum(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"added": added, "skipped": skipped})
+}
+
+// arrangeAlbum puts the songs of an album in this order.
+func (s *server) arrangeAlbum(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Items []string `json:"items"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if len(in.Items) > 10000 {
+		writeError(w, http.StatusBadRequest, "bad_request", "at most 10000 items")
+		return
+	}
+	if err := s.Drive.ArrangeAlbum(r.Context(), userFrom(r.Context()).ID, r.PathValue("album"), in.Items); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *server) removeFromAlbum(w http.ResponseWriter, r *http.Request) {

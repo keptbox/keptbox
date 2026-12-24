@@ -48,6 +48,15 @@ O que você altera no computador fica no servidor cerca de dois segundos depois,
 
 **Files on demand** (Linux) mostra todos os arquivos e baixa um quando você o abre. Precisa do `fuse3`. Ative-o ao adicionar uma pasta ou mais tarde em **Folders**.
 
+## Área de trabalho, Documentos e Imagens {#own-folders}
+
+**Fazer backup deste computador**, na página inicial e em **Pastas**, mantém essas três pastas no seu servidor na hora. Elas continuam onde estão. No servidor, elas ficam
+em uma pasta com o nome do computador. Pastas mantidas pelo OneDrive ficam de fora, assim como as bibliotecas de Fotos, Música e TV no Mac.
+
+## Na bateria {#on-battery}
+
+**Configurações → Pausar na bateria**: nada é enviado nem baixado até o computador voltar para a tomada. **Retomar** continua na hora.
+
 ## No seu gerenciador de arquivos {#in-your-file-manager}
 
 **No Windows e no Mac** há duas opções nas configurações:
@@ -56,6 +65,14 @@ O que você altera no computador fica no servidor cerca de dois segundos depois,
 - **Mostrar como um disco**: suas pastas do KeptBox à esquerda do Explorador de Arquivos e em Este PC, ou na barra lateral do Finder.
 
 **No Dolphin**, o gerenciador de arquivos do KDE, cada arquivo mostra se está no servidor, e com o botão direito há um menu do KeptBox. Ative em **Settings → Show in Dolphin**. Precisa do KDE Plasma 6.
+
+## No menu Compartilhar {#in-the-share-menu}
+
+Arquivos que não estão em nenhuma das suas pastas do KeptBox podem ser enviados de onde estão. Selecione-os, abra o menu Compartilhar e escolha KeptBox. Uma pequena janela mostra os arquivos e pergunta para qual pasta no seu servidor eles vão; ela lembra da última. Nada no servidor é substituído: um arquivo cujo nome já está em uso recebe um número.
+
+- **Linux, KDE**: clique com o botão direito, **Compartilhar → Enviar para o KeptBox**. Ative **Configurações → Mostrar no Dolphin** primeiro, e saia e entre na sessão uma vez. No Thunar fica em **Enviar para**, no Nemo no menu do botão direito, no Arquivos do GNOME em **Scripts**.
+- **Mac**: clique com o botão direito, **Compartilhar → KeptBox**. Ative **Configurações → KeptBox no menu Compartilhar** primeiro.
+- **Windows**: clique com o botão direito, **Enviar para → KeptBox**. No Windows 11 fica em **Mostrar mais opções**.
 
 ## Novas versões {#new-versions}
 

@@ -49,9 +49,15 @@ verlierst.** Um es auch auf deinem Server zu haben, wähle es aus und wähle **S
 alles auf einmal zu sichern. Es geht direkt in den gesperrten Ordner deines Servers, wo es auch niemand sieht. Die Kopie auf dem
 Telefon geht, sobald der Server genau dieselbe Datei hat und du den Ordner verlassen hast.
 
-Ohne Verbindung öffnet sich der gesperrte Ordner auf einem Telefon, auf dem du ihn schon einmal geöffnet hast, weiterhin und
-zeigt, was auf diesem Telefon ist. Wenn du dich abmeldest, bleiben diese Fotos auf dem Telefon und sind wieder da, wenn du dich mit
-demselben Konto anmeldest.
+Ohne Verbindung öffnet sich der gesperrte Ordner weiterhin mit der eigenen Sperre des Telefons und zeigt, was auf diesem Telefon ist. Was auf deinem
+Server liegt, kommt von selbst dazu, sobald er erreichbar ist. Wenn du dich abmeldest, bleiben die Fotos auf dem Telefon und sind wieder da, wenn du
+dich mit demselben Konto anmeldest.
+
+## Bevor du die App entfernst {#before-you-remove-the-app}
+
+Öffne **Einstellungen** und wähle ganz unten **Bevor du die App entfernst**. Dort steht, was nur auf diesem Telefon ist und mit der App gelöscht
+würde. Du kannst es auf deinem Server sichern oder zurück in die Galerie des Telefons legen – dafür brauchst du keine Verbindung. Wenn nichts mehr
+übrig ist, steht dort, dass du die App entfernen kannst. Eine neue Version, die über die alte installiert wird, löscht nichts.
 
 ## Herausnehmen oder löschen {#take-it-out-or-delete-it}
 

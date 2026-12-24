@@ -84,7 +84,7 @@ class _ServerPageState extends State<ServerPage> {
     if (on &&
         !await askSure(context,
             title: t('Text in photos'),
-            body: '${t('Reads what is written in photos, such as receipts, signs and screenshots, so that search finds them. Everything is read on this server.')}\n\n${t('For languages written with Latin letters. It downloads 13 MB once, uses about 0.7 GB of memory while it reads, and takes hours for a big library.')}',
+            body: '${t('Reads what is written in photos, such as receipts, signs and screenshots, so that search finds them. Everything is read on this server.')}\n\n${t('For languages written with Latin letters. It downloads 13 MB once, uses about 1.5 GB of memory while it reads, and takes hours for a big library.')}',
             confirm: t('Turn on'))) {
       return;
     }

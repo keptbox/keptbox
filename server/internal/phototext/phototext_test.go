@@ -28,10 +28,13 @@ func TestTheRealReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	here, _ := os.Getwd()
-	text, err := r.Read(ctx, filepath.Join(here, "testdata", "receipt.jpg"))
+	receipt, nothing := filepath.Join(here, "testdata", "receipt.jpg"), filepath.Join(here, "testdata", "nothing.jpg")
+	// Together, among them one with nothing to read in it and one that is no picture: each has its own answer.
+	got, err := r.Read(ctx, []string{nothing, receipt, filepath.Join(here, "phototext.go"), receipt})
 	if err != nil {
 		t.Fatal(err)
 	}
+	text := got[1].Text
 	for _, want := range []string{"SÜT YARIM YAĞLI 1L", "ÇİKOLATA FINDIKLI", "TOPLAM *297,65", "Bizi tercih ettiğiniz için teşekkürler", "İade süresi: 14 gün"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("%q was not read", want)
@@ -40,15 +43,11 @@ func TestTheRealReader(t *testing.T) {
 	if t.Failed() {
 		t.Log(text)
 	}
-	// Nothing to read in it, and one that is no picture: the helper goes on.
-	if text, err := r.Read(ctx, filepath.Join(here, "testdata", "nothing.jpg")); err != nil || text != "" {
-		t.Errorf("%q %v", text, err)
+	if got[0] != (Read{}) || got[1].Err != nil || got[2].Err == nil || got[3] != got[1] {
+		t.Errorf("%+v", got)
 	}
-	if _, err := r.Read(ctx, filepath.Join(here, "phototext.go")); err == nil {
-		t.Error("a program was read as a picture")
-	}
-	if text, err := r.Read(ctx, filepath.Join(here, "testdata", "receipt.jpg")); err != nil || text == "" {
-		t.Errorf("after a broken one: %q %v", text, err)
+	if got, err := r.Read(ctx, []string{receipt}); err != nil || got[0].Text != text {
+		t.Errorf("after a broken one, alone: %+v %v", got, err)
 	}
 }
 

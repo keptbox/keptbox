@@ -3,6 +3,7 @@
 package winfs
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,9 +21,14 @@ type Watcher struct {
 	Changed <-chan string
 
 	folder, changed, stop windows.Handle
-	once                  sync.Once
-	stopped               chan struct{}
-	ended                 chan struct{}
+	// Windows writes into these while nothing here runs, until it says it is done. Here and not in listen: Go keeps what
+	// a function alone uses on its stack, also 64 KiB, and moves that when the stack grows, with Windows writing on into
+	// what was there.
+	buf     [16 << 10]uint32 // 64 KiB: the most a network drive takes
+	over    windows.Overlapped
+	once    sync.Once
+	stopped chan struct{}
+	ended   chan struct{}
 }
 
 // Watch begins to watch root.
@@ -59,15 +65,12 @@ const watched = windows.FILE_NOTIFY_CHANGE_FILE_NAME | windows.FILE_NOTIFY_CHANG
 func (w *Watcher) listen(root string, out chan<- string, began chan<- error) {
 	defer close(w.ended)
 	defer close(out)
-	// Windows writes into these while nothing here runs: they stay where they are until it says it is done.
-	buf := make([]uint32, 16<<10) // 64 KiB: the most a network drive takes
-	var over windows.Overlapped
+	buf, over := w.buf[:], &w.over
 	over.HEvent = w.changed
-	defer runtime.KeepAlive(&over)
-	defer runtime.KeepAlive(buf)
+	defer runtime.KeepAlive(w)
 	for first := true; ; first = false {
 		windows.ResetEvent(w.changed)
-		err := windows.ReadDirectoryChanges(w.folder, (*byte)(unsafe.Pointer(&buf[0])), uint32(len(buf)*4), true, watched, nil, &over, 0)
+		err := windows.ReadDirectoryChanges(w.folder, (*byte)(unsafe.Pointer(&buf[0])), uint32(len(buf)*4), true, watched, nil, over, 0)
 		if first {
 			began <- err
 		}
@@ -77,11 +80,11 @@ func (w *Watcher) listen(root string, out chan<- string, began chan<- error) {
 		got, err := windows.WaitForMultipleObjects([]windows.Handle{w.stop, w.changed}, false, windows.INFINITE)
 		var n uint32
 		if err != nil || got == windows.WAIT_OBJECT_0 {
-			windows.CancelIoEx(w.folder, &over)
-			windows.GetOverlappedResult(w.folder, &over, &n, true)
+			windows.CancelIoEx(w.folder, over)
+			windows.GetOverlappedResult(w.folder, over, &n, true)
 			return
 		}
-		if err := windows.GetOverlappedResult(w.folder, &over, &n, false); err != nil && err != windows.ERROR_NOTIFY_ENUM_DIR {
+		if err := windows.GetOverlappedResult(w.folder, over, &n, false); err != nil && err != windows.ERROR_NOTIFY_ENUM_DIR {
 			return
 		}
 		if n == 0 { // more than fits: which, nobody knows
@@ -90,17 +93,43 @@ func (w *Watcher) listen(root string, out chan<- string, began chan<- error) {
 			}
 			continue
 		}
-		for at := uint32(0); ; {
-			info := (*windows.FileNotifyInformation)(unsafe.Pointer(&buf[at/4]))
-			name := windows.UTF16ToString(unsafe.Slice(&info.FileName, info.FileNameLength/2))
+		names, whole := changedNames(unsafe.Slice((*byte)(unsafe.Pointer(&buf[0])), len(buf)*4)[:min(int(n), len(buf)*4)])
+		for _, name := range names {
 			if !w.tell(out, filepath.Join(root, name)) {
 				return
 			}
-			if info.NextEntryOffset == 0 {
-				break
-			}
-			at += info.NextEntryOffset
 		}
+		if !whole && !w.tell(out, root) {
+			return
+		}
+	}
+}
+
+// changedNames reads what Windows wrote: one entry after another, each with how far the next is, what happened, how
+// long the name is, and the name. Windows begins each at a multiple of four bytes; Wine does not, so nothing is made of
+// that. whole is false when an entry does not fit in what came: then what is in the folder is to be looked at anew.
+func changedNames(b []byte) (names []string, whole bool) {
+	const head = 12
+	for {
+		if len(b) < head {
+			return names, false
+		}
+		next, size := binary.LittleEndian.Uint32(b), binary.LittleEndian.Uint32(b[8:])
+		if uint64(size) > uint64(len(b)-head) {
+			return names, false
+		}
+		name := make([]uint16, size/2)
+		for i := range name {
+			name[i] = binary.LittleEndian.Uint16(b[head+2*i:])
+		}
+		names = append(names, windows.UTF16ToString(name))
+		if next == 0 {
+			return names, true
+		}
+		if next < head || uint64(next) >= uint64(len(b)) {
+			return names, false
+		}
+		b = b[next:]
 	}
 }
 

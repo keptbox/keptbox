@@ -12,7 +12,8 @@ Votre administrateur peut modifier [la durée de conservation](/run/settings) de
 
 ## Remonter le temps {#rewind}
 
-**Remonter le temps** affiche vos fichiers tels qu'ils étaient à un moment de votre choix.
+**Retour dans le temps** affiche vos fichiers tels qu'ils étaient à un moment de votre choix. Il se trouve dans le menu à gauche ; dans l'application, il est dans **Paramètres**.
+Pour un seul dossier, ouvrez le menu ⋮ du dossier et choisissez **Revenir à une date…** : le calendrier marque alors les jours où quelque chose a changé dans ce dossier.
 
 <Shot name="rewind" alt="Mes fichiers tels qu'ils étaient un soir précédent" />
 
@@ -25,6 +26,7 @@ Ses limites :
 - Les fichiers modifiés directement sur le disque du serveur n'ont pas de versions. Ils sont listés et laissés tels quels.
 - Les fichiers déplacés ou renommés restent là où ils se trouvent actuellement.
 - On ne peut pas remonter plus loin que ne le permettent les versions et la corbeille.
+- Ramener tout *Mes fichiers* en arrière laisse le coffre et les disques ajoutés tels quels. Ramenez un disque, ou un dossier dessus, séparément.
 
 ::: warning Ce n'est pas une sauvegarde
 Tout cela se trouve sur le même disque que vos fichiers. Contre un disque en panne ou un serveur volé, il vous faut une [sauvegarde](/run/backups).

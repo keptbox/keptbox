@@ -3,68 +3,159 @@ package drive
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"log/slog"
-	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
+	"github.com/keptbox/keptbox/server/internal/config"
+	"github.com/keptbox/keptbox/server/internal/disks"
+	"github.com/keptbox/keptbox/server/internal/watch"
 )
 
-// Scanner keeps the database in step with the files folder: it scans at
-// startup, on a timer, and shortly after the file system reports a change.
-// Network file systems (SMB/NFS mounted from elsewhere) do not report
-// changes, which is what the timer is for.
+// ScanAuto as the interval lets the scanner choose: everything is looked through once a day, and only what cannot
+// be watched every 15 minutes (ADR 0096).
+const ScanAuto = config.ScanAuto
+
+// Scanner keeps the database in step with the files folder and the attached disks: it scans at startup, shortly
+// after the kernel reports a change, and on a timer. What does not report its changes (a network share, a pool,
+// more folders than the kernel watches) is looked through often; the rest is left in peace, so that a disk with
+// nothing to do can sleep.
 type Scanner struct {
 	d        *Drive
 	log      *slog.Logger
-	Interval time.Duration // full scan period; 0 disables
+	Interval time.Duration // everything is scanned this often; 0 never, ScanAuto as Rarely and Often say
+	Rarely   time.Duration // with ScanAuto: how often everything is scanned
+	Often    time.Duration // with ScanAuto: how often what is not surely watched is
+	Look     time.Duration // how often to see whether a disk came or went; it reads no disk
 	Debounce time.Duration // quiet time after a change before scanning
 	MostWait time.Duration // how long a scan waits for that quiet, at most
 	Watch    bool
 
 	mu    sync.Mutex
-	dirty map[string]bool // usernames with pending changes
+	dirty map[part]bool // with pending changes
 	kick  chan struct{}
 	idle  chan struct{} // closed and replaced after each round; for tests
 
-	warnedLimit bool
+	// Only Run's goroutine uses these.
+	roots map[string]*root    // by folder
+	away  map[string]away     // disks that were not there
+	rest  map[part]time.Time  // a disk is not looked through again before this
+	said  map[string]bool     // logged once
+	tells func() disks.Mounts // what is mounted; tests describe it
 }
 
-func (d *Drive) NewScanner(interval time.Duration, watch bool) *Scanner {
-	return &Scanner{d: d, log: d.log, Interval: interval, Debounce: 2 * time.Second, MostWait: 5 * time.Minute, Watch: watch,
-		dirty: map[string]bool{}, kick: make(chan struct{}, 1), idle: make(chan struct{})}
+// part is what is scanned or left: a user's own folder, or one of their disks.
+type part struct{ user, disk string }
+
+// away is a disk that was not there when it was looked for.
+type away struct {
+	key  string // what was mounted then
+	when time.Time
+}
+
+// root is a folder that is watched: files/, or a disk.
+type root struct {
+	real   string // with links followed
+	files  bool   // it is files/, not a disk
+	key    string // what was mounted there
+	tells  bool   // the file system reports its changes
+	tree   *watch.Tree
+	since  time.Time
+	first  bool          // the scan at the start follows
+	walked chan struct{} // closed when every folder was gone through
+
+	// Guarded by Scanner.mu.
+	parts  []part // whose it is; nil for files/, where the path says it
+	broken bool   // it went away, or changes were lost: watch it anew
+	took   time.Duration
+}
+
+// restFactor: a disk where something is written all the time is scanned again after this many times what its last scan
+// took, so that scanning never takes more than a twentieth of the time.
+const restFactor = 20
+
+func (d *Drive) NewScanner(interval time.Duration, watching bool) *Scanner {
+	return &Scanner{d: d, log: d.log, Interval: interval, Rarely: 24 * time.Hour, Often: 15 * time.Minute, Look: 30 * time.Second,
+		Debounce: 2 * time.Second, MostWait: 5 * time.Minute, Watch: watching,
+		dirty: map[part]bool{}, kick: make(chan struct{}, 1), idle: make(chan struct{}),
+		roots: map[string]*root{}, away: map[string]away{}, rest: map[part]time.Time{}, said: map[string]bool{}, tells: disks.Now}
+}
+
+// every is a ticker's channel, or one that never ticks.
+func every(d time.Duration) (<-chan time.Time, func()) {
+	if d <= 0 {
+		return nil, func() {}
+	}
+	t := time.NewTicker(d)
+	return t.C, t.Stop
 }
 
 // Run scans until ctx is cancelled.
 func (s *Scanner) Run(ctx context.Context) {
-	s.ScanAll(ctx)
-
-	if s.Watch {
-		if w, err := fsnotify.NewWatcher(); err != nil {
-			s.log.Warn("scan: cannot watch for changes; relying on periodic scans", "err", err)
-		} else {
-			defer w.Close()
-			s.addWatches(w, s.d.filesDir)
-			go s.watch(ctx, w)
+	defer func() {
+		for path := range s.roots {
+			s.letGo(path)
+		}
+	}()
+	// Watched first and scanned then: what changes in between is told.
+	s.follow(ctx, true)
+	for _, r := range s.roots {
+		select {
+		case <-r.walked:
+		case <-ctx.Done():
+			return
 		}
 	}
-
-	var tick <-chan time.Time
-	if s.Interval > 0 {
-		t := time.NewTicker(s.Interval)
-		defer t.Stop()
-		tick = t.C
+	all, often := s.Interval, time.Duration(0)
+	if s.Interval < 0 {
+		if all, often = s.Rarely, s.Often; !s.Watch {
+			all, often = s.Often, 0
+		}
 	}
+	allTick, stop := every(all)
+	defer stop()
+	oftenTick, stop := every(often)
+	defer stop()
+	look := s.Look
+	if !s.Watch {
+		look = 0
+	}
+	lookTick, stop := every(look)
+	defer stop()
+	later := time.NewTimer(time.Hour) // when a disk that rests may be scanned again
+	later.Stop()
+	defer later.Stop()
+	again := time.NewTimer(time.Hour) // after a scan that failed: what changed is not told twice
+	again.Stop()
+	defer again.Stop()
+	made := func(ok bool) {
+		if !ok {
+			again.Reset(s.Often)
+		}
+	}
+	made(s.ScanAll(ctx))
+	s.sayHow()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick:
-			s.ScanAll(ctx)
+		case <-allTick:
+			made(s.ScanAll(ctx))
+		case <-again.C:
+			made(s.ScanAll(ctx))
+		case <-oftenTick:
+			if !s.markUnsure(ctx) {
+				continue // everything is watched: nothing to look for
+			}
+			made(s.round(ctx, later))
+		case <-lookTick:
+			s.follow(ctx, false)
+			continue
+		case <-s.d.disksChanged:
+			s.follow(ctx, false)
+			continue
+		case <-later.C:
+			made(s.round(ctx, later))
 		case <-s.kick:
 			// Wait until changes settle, so a large copy is scanned once; but not for ever, as a long backup never settles.
 			timer := time.NewTimer(s.Debounce)
@@ -86,16 +177,7 @@ func (s *Scanner) Run(ctx context.Context) {
 			}
 			timer.Stop()
 			enough.Stop()
-			s.mu.Lock()
-			users := s.dirty
-			s.dirty = map[string]bool{}
-			s.mu.Unlock()
-			for username := range users {
-				if id, err := s.d.UserByFolder(ctx, username); err == nil {
-					s.scanUser(ctx, id)
-				}
-			}
-			s.hash(ctx)
+			made(s.round(ctx, later))
 		}
 		s.mu.Lock()
 		close(s.idle)
@@ -104,33 +186,105 @@ func (s *Scanner) Run(ctx context.Context) {
 	}
 }
 
-// ScanAll scans every user's folder, then hashes new files.
-func (s *Scanner) ScanAll(ctx context.Context) {
+// round scans what has pending changes, and only that. It reports whether nothing failed.
+func (s *Scanner) round(ctx context.Context, later *time.Timer) (ok bool) {
+	ok = true
+	s.mu.Lock()
+	dirty := s.dirty
+	s.dirty = map[part]bool{}
+	s.mu.Unlock()
+	users := map[string]bool{}
+	for p := range dirty {
+		users[p.user] = true
+	}
+	var next time.Time
+	wait := func(p part, until time.Time) {
+		s.mu.Lock()
+		s.dirty[p] = true
+		s.mu.Unlock()
+		if next.IsZero() || until.Before(next) {
+			next = until
+		}
+	}
+	scanned := false
+	for username := range users {
+		id, err := s.d.UserByFolder(ctx, username)
+		if err != nil {
+			ok = ok && errors.Is(err, ErrNotFound) // a folder of nobody's
+			continue
+		}
+		now := time.Now()
+		leave, unsure, look := map[string]bool{}, map[string]bool{}, []part{}
+		for name, m := range s.d.disksOf(username) {
+			p := part{username, name}
+			_, gone := s.away[m.Path]
+			// One in the settings whose person came after the start has not changed, but was never looked at either.
+			due := dirty[p] || !gone && !s.d.listed(ctx, id, name)
+			switch {
+			case due && s.d.beingListed(id, name): // it was just attached
+				wait(p, now.Add(s.Look))
+				leave[name] = true
+			case due && now.Before(s.rest[p]):
+				wait(p, s.rest[p])
+				leave[name], unsure[name] = true, true
+			case due:
+				look = append(look, p)
+			case gone || s.surely(m.Path):
+				leave[name] = true
+			default:
+				leave[name], unsure[name] = true, true
+			}
+		}
+		if len(look) == 0 && !dirty[part{user: username}] {
+			continue
+		}
+		ok = s.scanUser(ctx, id, leave, unsure) && ok
+		scanned = true
+		for _, p := range look {
+			s.rest[p] = time.Now().Add(min(time.Since(now)*restFactor, s.Often))
+		}
+	}
+	if scanned {
+		s.hash(ctx)
+	}
+	if !next.IsZero() {
+		later.Reset(max(time.Until(next), time.Millisecond))
+	}
+	return ok
+}
+
+// ScanAll scans every user's folder, then hashes new files. It reports whether nothing failed.
+func (s *Scanner) ScanAll(ctx context.Context) (ok bool) {
 	users, err := s.d.Users(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
 			s.log.Error("scan: list users", "err", err)
 		}
-		return
+		return false
 	}
+	ok = true
+	s.mu.Lock()
+	clear(s.dirty) // seen by this
+	s.mu.Unlock()
 	for _, id := range users {
-		s.scanUser(ctx, id)
+		ok = s.scanUser(ctx, id, nil, nil) && ok
 	}
 	s.hash(ctx)
+	return ok
 }
 
-func (s *Scanner) scanUser(ctx context.Context, userID string) {
+func (s *Scanner) scanUser(ctx context.Context, userID string, leave, unsure map[string]bool) (ok bool) {
 	start := time.Now()
-	res, err := s.d.ScanUser(ctx, userID)
+	res, err := s.d.scanUser(ctx, userID, leave, unsure)
 	switch {
 	case ctx.Err() != nil:
-		return
+		return false
 	case errors.Is(err, ErrStorageUnavailable):
 		s.log.Error("scan: skipped", "user", userID, "err", err)
-		return
+		return false
 	case err != nil:
 		s.log.Error("scan failed", "user", userID, "err", err)
-		return
+		return false
 	}
 	if res.Changed() || res.Withheld > 0 {
 		s.log.Info("scan: picked up changes made outside KeptBox", "user", userID,
@@ -144,6 +298,7 @@ func (s *Scanner) scanUser(ctx context.Context, userID string) {
 		}
 		s.log.Warn("scan: not indexed", "item", sk)
 	}
+	return true
 }
 
 func (s *Scanner) hash(ctx context.Context) {
@@ -169,76 +324,4 @@ func (s *Scanner) Idle() <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.idle
-}
-
-func (s *Scanner) markDirty(path string) {
-	rel, err := filepath.Rel(s.d.filesDir, path)
-	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
-		return
-	}
-	user, _, _ := strings.Cut(rel, string(filepath.Separator))
-	s.mu.Lock()
-	s.dirty[user] = true
-	s.mu.Unlock()
-	select {
-	case s.kick <- struct{}{}:
-	default:
-	}
-}
-
-func (s *Scanner) watch(ctx context.Context, w *fsnotify.Watcher) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case ev, ok := <-w.Events:
-			if !ok {
-				return
-			}
-			if ignored(filepath.Base(ev.Name)) {
-				continue
-			}
-			if ev.Has(fsnotify.Create) {
-				if fi, err := os.Lstat(ev.Name); err == nil && fi.IsDir() {
-					s.addWatches(w, ev.Name)
-				}
-			}
-			s.markDirty(ev.Name)
-		case err, ok := <-w.Errors:
-			if !ok {
-				return
-			}
-			s.log.Warn("scan: watcher error; a full scan will catch up", "err", err)
-			s.mu.Lock()
-			users, _ := s.d.Users(ctx)
-			for _, id := range users {
-				var name string
-				s.d.db.QueryRowContext(ctx, `SELECT username FROM users WHERE id = ?`, id).Scan(&name)
-				s.dirty[name] = true
-			}
-			s.mu.Unlock()
-			select {
-			case s.kick <- struct{}{}:
-			default:
-			}
-		}
-	}
-}
-
-// addWatches watches root and every directory below it.
-func (s *Scanner) addWatches(w *fsnotify.Watcher, root string) {
-	filepath.WalkDir(root, func(p string, de fs.DirEntry, err error) error {
-		if err != nil || !de.IsDir() {
-			return nil
-		}
-		if err := w.Add(p); err != nil {
-			if !s.warnedLimit {
-				s.warnedLimit = true
-				s.log.Warn("scan: cannot watch every folder (raise fs.inotify.max_user_watches); "+
-					"changes in some folders are picked up by the periodic scan instead", "err", err)
-			}
-			return filepath.SkipDir
-		}
-		return nil
-	})
 }

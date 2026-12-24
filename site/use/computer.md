@@ -54,6 +54,15 @@ they stay on the server and take no space here.
 
 **Files on demand** (Linux) shows every file and downloads one when you open it. It needs `fuse3`. Turn it on when you add a folder, or later under **Folders**.
 
+## Desktop, Documents and Pictures {#own-folders}
+
+**Back up this computer**, on the first page and under **Folders**, keeps these three on your server at once. They stay where they are. On the server they are
+in a folder named after the computer. Folders that OneDrive keeps are left out, and so are the libraries of Photos, Music and TV on a Mac.
+
+## On battery
+
+**Settings → Pause on battery**: nothing is sent or brought until the computer is plugged in again. **Resume** goes on at once.
+
 ## In your file manager
 
 **On Windows and on a Mac** there are two switches in the settings:
@@ -64,6 +73,17 @@ they stay on the server and take no space here.
 
 **In Dolphin**, KDE's file manager, each file shows whether it is on the server, and right-click has a KeptBox menu. Turn it on under **Settings → Show in
 Dolphin**. It needs KDE Plasma 6.
+
+## In the Share menu {#in-the-share-menu}
+
+Files that are in none of your KeptBox folders can go up from where they are. Choose them, open the Share menu and pick KeptBox. A small window
+shows the files and asks which folder on your server they go to; it remembers the last one. Nothing on the server is replaced: a file whose name is
+taken gets a number.
+
+- **Linux, KDE**: right-click, **Share → Upload to KeptBox**. Turn on **Settings → Show in Dolphin** first, and log out and in once. In Thunar it is under
+  **Send To**, in Nemo in the right-click menu, in GNOME's Files under **Scripts**.
+- **Mac**: right-click, **Share → KeptBox**. Turn on **Settings → KeptBox in the Share menu** first.
+- **Windows**: right-click, **Send to → KeptBox**. On Windows 11 it is under **Show more options**.
 
 ## New versions
 

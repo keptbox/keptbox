@@ -12,7 +12,8 @@ Seu administrador pode alterar [por quanto tempo](/run/settings) ambos ficam gua
 
 ## Voltar no tempo {#rewind}
 
-**Voltar no tempo** mostra seus arquivos como estavam no momento que você escolher.
+**Voltar no tempo** mostra seus arquivos como estavam no momento que você escolher. Ele fica no menu à esquerda; no aplicativo, fica em **Configurações**.
+Para uma só pasta, abra o menu ⋮ dela e escolha **Voltar a uma data…**: o calendário então marca os dias em que algo mudou nessa pasta.
 
 <Shot name="rewind" alt="Meus arquivos como estavam em uma noite anterior" />
 
@@ -25,6 +26,7 @@ Ele não consegue fazer tudo:
 - Arquivos alterados diretamente no disco do servidor não têm versões. Eles aparecem na lista e permanecem intactos.
 - Arquivos movidos ou renomeados continuam onde estão agora.
 - Só é possível voltar até onde alcançam as versões e a lixeira.
+- Voltar todo o *Meus arquivos* deixa o cofre e quaisquer discos adicionados intactos. Volte um disco, ou uma pasta nele, separadamente.
 
 ::: warning Não é um backup
 Tudo isso fica no mesmo disco que os seus arquivos. Para um disco com defeito ou um servidor roubado, você precisa de um [backup](/run/backups).

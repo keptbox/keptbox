@@ -53,6 +53,7 @@ class Server {
   bool old = false, away = false, open = false;
   String? key;
   int keys = 0;
+  Completer<void>? slow; // it takes its time to open
   void Function()? opening; // while the server opens it
   final log = <String>[];
   final outside = <String, List<int>>{}, inside = <String, List<int>>{}; // files by their id
@@ -135,6 +136,7 @@ class Server {
       return _say({'key': key = 'key-${++keys}'});
     }
     if (path == '/locked/open') {
+      await slow?.future;
       if (key == null || body()['key'] != key) return _no(403, 'bad_key');
       opening?.call();
       open = true;
@@ -200,6 +202,9 @@ class Lock {
         return screenLock;
       case 'secureScreen':
         secure.add(c.arguments);
+      case 'askIdentity':
+        asked++;
+        return passes;
       case 'lockedSeal':
         asked++;
         if (passes == null) throw PlatformException(code: 'lock', message: 'failed');
@@ -213,6 +218,12 @@ class Lock {
     }
     return null;
   }
+}
+
+class _Told extends LockedMoves {
+  final told = <String>{};
+  @override
+  void back(Set<String> ids) => told.addAll(ids);
 }
 
 final _picture = base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
@@ -438,8 +449,73 @@ void main() {
       server
         ..old = false
         ..away = true;
+      lock.screenLock = false;
       await folder.look();
-      expect(folder.door, LockedDoor.away);
+      expect(folder.door, LockedDoor.noScreenLock);
+    });
+
+    test('a server slow to answer does not keep the door shut: this phone\'s own show first', () async {
+      await folder.usePassword('right');
+      folder.leave();
+      await pumpEventQueue();
+      server.slow = Completer();
+      final again = LockedFolder(server.api, 'ada');
+      LockedFolder.patience = const Duration(milliseconds: 30);
+      addTearDown(() => LockedFolder.patience = const Duration(seconds: 2));
+      await again.look();
+      expect((again.door, again.offline, again.stale), (LockedDoor.open, true, false));
+      server.slow!.complete();
+      server.slow = null;
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect((again.offline, again.stale, server.open), (false, true, true), reason: 'read again, with the server\'s');
+    });
+
+    for (final gone in [true, false]) {
+      test('slow, and ${gone ? 'left' : 'locked'} before the server answers: it is not left open there', () async {
+        await folder.usePassword('right');
+        folder.leave();
+        await pumpEventQueue();
+        server.slow = Completer();
+        final again = LockedFolder(server.api, 'ada');
+        LockedFolder.patience = const Duration(milliseconds: 30);
+        addTearDown(() => LockedFolder.patience = const Duration(seconds: 2));
+        await again.look();
+        gone ? again.leave() : again.lock();
+        await pumpEventQueue();
+        server.slow!.complete();
+        server.slow = null;
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        expect((server.open, again.stale), (false, false));
+      });
+    }
+
+    test('slow, and then the server no longer takes the key: the password', () async {
+      await folder.usePassword('right');
+      folder.leave();
+      await pumpEventQueue();
+      server
+        ..key = 'another'
+        ..slow = Completer();
+      final again = LockedFolder(server.api, 'ada');
+      LockedFolder.patience = const Duration(milliseconds: 30);
+      addTearDown(() => LockedFolder.patience = const Duration(seconds: 2));
+      await again.look();
+      expect(again.door, LockedDoor.open);
+      server.slow!.complete();
+      server.slow = null;
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect((again.door, await again.keys.has()), (LockedDoor.password, false));
+    });
+
+    test('the key no longer good and the server away: the phone\'s lock still opens what is on the phone', () async {
+      await folder.usePassword('right');
+      folder.leave();
+      await pumpEventQueue();
+      lock.gone = true;
+      server.away = true;
+      final again = LockedFolder(server.api, 'ada');
+      await again.look();
+      expect((again.door, again.offline), (LockedDoor.open, true));
     });
 
     test('without the server it opens for what is on this phone, behind the same lock, and joins the server later', () async {
@@ -449,7 +525,9 @@ void main() {
       server.away = true;
       folder = LockedFolder(server.api, 'ada');
       await folder.look();
-      expect((folder.door, lock.asked), (LockedDoor.away, 1));
+      expect((folder.door, folder.offline, lock.asked), (LockedDoor.open, true, 2), reason: 'also with nothing of it here: photos of this phone go in all the same');
+      folder.lock();
+      lock.asked = 1;
       await LockedPhone.instance.put('ada', File('${dir.path}/f')..writeAsBytesSync([1]), name: 'f.jpg', mime: 'image/jpeg', mtime: 1, asset: '1', dest: 'Camera', video: false);
       lock.passes = false;
       await folder.look();
@@ -462,11 +540,18 @@ void main() {
       expect((await folder.reach(), folder.offline, server.open), (true, false, true));
       expect(lock.asked, 3);
 
-      // Somebody else's are no reason to open.
+      // Never opened on this phone before: the phone's own lock asks, and only this account's are shown.
       server.away = true;
       final other = LockedFolder(server.api, 'bob');
+      lock.passes = false;
       await other.look();
-      expect(other.door, LockedDoor.away);
+      expect(other.door, LockedDoor.shut);
+      lock.passes = true;
+      await other.unlock();
+      expect((other.door, other.offline), (LockedDoor.open, true));
+      // With the server back it wants the password, once, before it opens its own part.
+      server.away = false;
+      expect((await other.reach(), other.offline, server.open), (false, true, true), reason: 'its password comes first');
     });
 
     test('closes after a minute away, not before, and after a while of nothing', () async {
@@ -842,8 +927,38 @@ void main() {
         hold.complete();
         final r = await said.future;
         expect((r.went, r.kept, gallery.length), (1, 0, 0));
-        expect((moves.hides(phonePhoto('x')), moves.isEmpty, await RealPhone().isLocked('x')), (false, true, false));
+        expect((moves.isEmpty, await RealPhone().isLocked('x')), (true, false));
+        expect(moves.hides(phonePhoto('x')), isTrue, reason: 'the page still has its old list: it was back for ten seconds, and broken (the owner, 2026-12-24)');
         expect(Transfers.instance.items, isEmpty);
+      });
+
+      test('gone in, it stays off the page until the lists were read again, or it is taken out', () async {
+        gallery['a-p1'] = [5];
+        server.outside.addAll({'p1': [5], 'p2': [6]});
+        var now = DateTime(2026, 12, 24, 22);
+        LockedFolder.now = () => now;
+        await moves.add(server.api, 'root', 'ada', [server.node('p1')], [], pairs: {'p1': 'a-p1'});
+        await said.future;
+        expect((moves.isEmpty, moves.hides(server.node('p1')), moves.hides(phonePhoto('a-p1')), moves.hides(server.node('p2'))), (true, true, true, false));
+        expect(moves.hides(server.node('p1')..locked = true), isFalse, reason: 'in the locked folder it shows');
+        moves.back({'p1'});
+        expect(moves.hides(server.node('p1')), isFalse, reason: 'taken out again');
+        gallery['y'] = [7];
+        said = Completer();
+        await moves.add(server.api, 'root', 'ada', [], [phonePhoto('y')]);
+        await said.future;
+        expect(moves.hides(phonePhoto('y')), isTrue);
+        now = now.add(const Duration(minutes: 11));
+        expect(moves.hides(phonePhoto('y')), isFalse, reason: 'by then the list says what is there');
+      });
+
+      test('refused by Android, the phone\'s copy of one that went in shows', () async {
+        gallery['a-p1'] = [5];
+        server.outside['p1'] = [5];
+        allows = false;
+        await moves.add(server.api, 'root', 'ada', [server.node('p1')], [], pairs: {'p1': 'a-p1'});
+        await said.future;
+        expect((moves.hides(server.node('p1')), moves.hides(phonePhoto('a-p1')), gallery.length), (true, false, 1));
       });
 
       test('with the server out of reach the phone\'s own go in at once, and the server\'s wait and go on by themselves', () async {
@@ -868,8 +983,11 @@ void main() {
         server.outside['p1'] = [5];
         LockedMoves.onScreen = () => Completer<void>().future; // never seen again
         await moves.add(server.api, 'root', 'ada', [server.node('p1')], [phonePhoto('x')], pairs: {'p1': 'a-p1'});
-        await pumpEventQueue(times: 200);
-        await Future<void>.delayed(const Duration(milliseconds: 200));
+        // Real files are copied: on a busy computer that takes a while, and the test after this one then met its rest.
+        for (var i = 0; i < 1000 && (server.inside.length, (await here()).length) != (1, 1); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 200)); // and nothing more after that
         expect((server.inside.length, (await here()).length, gallery.length, said.isCompleted), (1, 1, 2, false));
         server.log.clear();
         LockedMoves.onScreen = () async {};
@@ -1461,6 +1579,8 @@ void main() {
     });
 
     testWidgets('taken out from the viewer, the next one is there', (tester) async {
+      final moves = LockedMoves.instance = _Told();
+      addTearDown(() => LockedMoves.instance = LockedMoves());
       server.inside.addAll({'p1': [1], 'p2': [2]});
       await enter(tester);
       await tester.tap(find.byType(Preview).first, warnIfMissed: false);
@@ -1474,6 +1594,7 @@ void main() {
       expect(server.outside, hasLength(2));
       expect(find.byType(ImageScreen), findsNothing);
       expect(find.text('Nothing in the locked folder'), findsOneWidget);
+      expect(moves.told, {'p1', 'p2'}, reason: 'they show again where they are now');
     });
 
     testWidgets('closed on the server meanwhile, it is behind the lock and read again after it', (tester) async {
@@ -1569,7 +1690,7 @@ void main() {
       await tester.tap(find.text('go'));
       await settle(tester);
       expect(find.byType(Preview), findsOneWidget);
-      expect(find.text('Offline: only what is on this phone'), findsOneWidget);
+      expect(find.text('What is on this phone'), findsOneWidget);
       // One of them open: it is on the phone, and is not asked for anywhere.
       await tester.tap(find.byType(Preview), warnIfMissed: false);
       await settle(tester);
@@ -1585,7 +1706,7 @@ void main() {
       await settle(tester);
       await until(tester, () => find.byType(Preview).evaluate().length == 2);
       expect(find.byType(Preview), findsNWidgets(2));
-      expect(find.text('Offline: only what is on this phone'), findsNothing);
+      expect(find.text('What is on this phone'), findsNothing);
     });
 
     testWidgets('taken out, one of this phone is back in its gallery before it goes from here', (tester) async {

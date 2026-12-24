@@ -12,3 +12,8 @@ const canMark = false
 func explorerWords(string) (error, bool) { return nil, false }
 
 func (u *ui) allowMarks(_, _ bool, _ func(string)) error { return nil }
+
+const canShare = false // the menu is there without asking
+
+func inShareMenu() bool       { return false }
+func setShareMenu(bool) error { return nil }

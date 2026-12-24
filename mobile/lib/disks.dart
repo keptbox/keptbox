@@ -65,6 +65,28 @@ class Disks extends ChangeNotifier {
     }
   }
 
+  /// What is free where KeptBox keeps its own files: beside the disks', where one is chosen to put something on (the
+  /// owner, 2026-12-24). Null until it is known.
+  int? room;
+
+  Future<void> askRoom(Api api) async {
+    final mine = _account;
+    try {
+      final said = await api.storage(summary: true);
+      if (mine == _account) knowRoom(said);
+    } on Exception {
+      // Not said, then: the places are there all the same.
+    }
+  }
+
+  /// Out of a storage report, whoever asked for it.
+  void knowRoom(Map<String, dynamic> report) {
+    final free = report['free_bytes'] as int?;
+    if (free == room) return;
+    room = free;
+    notifyListeners();
+  }
+
   /// The disk to be in front: a disk's folder, or null for KeptBox's own.
   Future<void> choose(String? nodeId) async {
     if (nodeId == current) return;
@@ -92,6 +114,7 @@ class Disks extends ChangeNotifier {
     _account++;
     _again?.cancel();
     _again = null;
+    room = null;
     list = const [];
     current = null;
     known = false;

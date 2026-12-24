@@ -176,6 +176,7 @@ void main() {
     expect(find.textContaining('free'), findsWidgets);
     expect(find.textContaining('Reads only'), findsOneWidget);
     expect(find.textContaining('ayse'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('disk-row-keptbox')), matching: find.text('${formatSize(100 << 30)} free')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('disk-row-keptbox')));
     await tester.pumpAndSettle();
     expect(Disks.instance.current, isNull);
@@ -427,6 +428,7 @@ void main() {
       await open(tester);
       expect(on(tester, 'place-mine'), isTrue);
       expect(on(tester, 'disk-big'), isFalse);
+      expect(find.descendant(of: find.byKey(const ValueKey('place-mine')), matching: find.text('${formatSize(100 << 30)} free')), findsOneWidget, reason: 'how much goes in there too (the owner, 2026-12-24)');
       expect(tester.getTopLeft(find.byKey(const ValueKey('place-mine'))).dy, tester.getTopLeft(find.byKey(const ValueKey('disk-big'))).dy);
       expect(find.text('Mine'), findsOneWidget);
       await tap(tester, find.byKey(const ValueKey('disk-big')));

@@ -618,7 +618,7 @@ void main() {
     for (final n in ['ada', 'can', 'deniz', 'efe']) {
       expect(find.text(n), findsOneWidget);
     }
-    expect((find.text('Can add photos').evaluate().length, find.text('Only looks').evaluate().length, find.byType(Switch).evaluate().length), (2, 2, 4), reason: 'the owner changes it here');
+    expect((find.text('Can add').evaluate().length, find.text('Only looks').evaluate().length, find.byType(Switch).evaluate().length), (2, 2, 4), reason: 'the owner changes it here');
     await tester.pumpWidget(const SizedBox());
     // In somebody else's album: the same, to see and not to change.
     await open(1);
@@ -988,7 +988,7 @@ void main() {
     expect(server.seen.where((r) => r.method == 'DELETE'), isEmpty);
     expect(_tile('m3'), findsOneWidget, reason: 'the one that may not go is back');
     expect(_tile('m1'), findsNothing);
-    expect(find.textContaining('2 items moved to the trash'), findsOneWidget);
+    expect(find.textContaining('2 items deleted from the server'), findsOneWidget);
     expect(find.textContaining('1 not moved: you may not delete in this folder'), findsOneWidget);
   });
 
@@ -1037,7 +1037,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(server.seen.where((r) => r.method == 'POST' && r.url.path == '/api/v1/nodes/trash'), hasLength(1));
     expect(_tile('m1'), findsNothing);
-    expect(find.textContaining('2 items moved to the trash'), findsOneWidget);
+    expect(find.textContaining('2 items deleted from the server'), findsOneWidget);
   });
 
   testWidgets('People is a card among the albums, four faces in it; a person opens their photos, and gets a name (K1711)', (tester) async {
@@ -1208,6 +1208,23 @@ void main() {
     expect(find.byKey(const ValueKey('albums-loading')), findsOneWidget);
     await tester.pump(const Duration(seconds: 3));
     expect(find.text('Summer K1751'), findsOneWidget);
+  });
+
+  testWidgets('opened with no connection, the albums come by themselves once the server is there', (tester) async {
+    var away = true;
+    final api = Api('https://k', token: 't', client: MockClient((r) async {
+      if (away) throw http.ClientException('down');
+      return http.Response(jsonEncode({'items': [if (r.url.path.endsWith('/albums')) _album('a1', 'Summer back')]}), 200, headers: {'content-type': 'application/json'});
+    }))..wait = (_) async {};
+    final app = App(api: api, me: Me('robin', 'root', 1 << 30), connection: Connection(api, remote: api.base), signOut: () async {});
+    await tester.pumpWidget(wrap(Scaffold(body: AlbumsView(app: app))));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Summer back'), findsNothing);
+    away = false;
+    Transfers.instance.arrived.value++;
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Summer back'), findsOneWidget);
   });
 
   // Last: it gives the phone's store a folder, which the tests before do not have.

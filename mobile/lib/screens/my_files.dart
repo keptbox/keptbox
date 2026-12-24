@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../api.dart';
 import '../disks.dart';
 import '../i18n.dart';
 import '../ui/theme.dart';
@@ -57,7 +60,7 @@ class _MyFilesTabState extends State<MyFilesTab> {
               app: app,
               hideDisks: on == null,
               diskName: on?.name,
-              below: DiskTabs(onChoose: _go),
+              below: DiskTabs(api: app.api, onChoose: _go),
               onSwipe: (step) => _go(disks.beside(step)),
             ),
           );
@@ -68,7 +71,8 @@ class _MyFilesTabState extends State<MyFilesTab> {
 /// The disks as tabs: KeptBox's own first, a disk that is away dimmed with a hollow dot, and at the end
 /// a down arrow that lists them all with their free room.
 class DiskTabs extends StatelessWidget implements PreferredSizeWidget {
-  const DiskTabs({super.key, required this.onChoose});
+  const DiskTabs({super.key, required this.api, required this.onChoose});
+  final Api api;
   final Future<void> Function(String? nodeId) onChoose;
 
   @override
@@ -116,7 +120,10 @@ class DiskTabs extends StatelessWidget implements PreferredSizeWidget {
           key: const ValueKey('disk-list'),
           tooltip: t('All disks'),
           icon: const Icon(LucideIcons.chevronDown, size: 22),
-          onPressed: () => _list(context),
+          onPressed: () {
+            unawaited(Disks.instance.askRoom(api));
+            _list(context);
+          },
         ),
       ]),
     );
@@ -144,7 +151,7 @@ class DiskTabs extends StatelessWidget implements PreferredSizeWidget {
       (c) => SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Padding(padding: const EdgeInsets.fromLTRB(Gap.screen, 4, Gap.screen, 8), child: Text(t('Disks'), style: c.type.titleMedium)),
-          row(c, null, t('KeptBox'), t('Where KeptBox keeps your files')),
+          ListenableBuilder(listenable: disks, builder: (_, _) => row(c, null, t('KeptBox'), disks.room == null ? t('Where KeptBox keeps your files') : t('{size} free', {'size': formatSize(disks.room!)}))),
           for (final d in disks.list)
             row(
               c,

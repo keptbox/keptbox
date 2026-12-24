@@ -47,9 +47,13 @@ listet auf, was zuletzt übertragen wurde.
 
 ## Speicherplatz freigeben {#free-up-space}
 
-**Speicherplatz freigeben** listet auf, was sowohl auf dem Telefon als auch auf deinem Server liegt, und löscht es auf Wunsch vom Telefon.
-Dabei verlässt sich die App nicht auf Dateinamen: Der Server liest seine eigene Kopie und vergleicht sie Byte für Byte mit der auf dem Telefon – einmal für die Liste
-und noch einmal kurz vor dem Löschen. Ist der Server nicht erreichbar, wird nichts gelöscht.
+**Speicher freigeben** zeigt, was auf dem Telefon und auch auf deinem Server liegt, die größten zuerst. Wähle aus, was weg darf, und tippe auf den Papierkorb: Es verlässt
+das Telefon sofort und endgültig, damit der Platz frei wird, und bleibt auf deinem Server.
+Die Liste richtet sich nach dem, was die App beim Senden jeder Datei notiert hat, deshalb ist sie ohne Wartezeit da. Beim Löschen verlässt sie sich nicht auf diese Notiz: Der Server
+liest seine eigene Kopie und vergleicht sie Byte für Byte mit der auf dem Telefon, kurz bevor jede Datei geht. Was nicht gleich ist, bleibt auf dem Telefon, und
+wenn der Server nicht erreichbar ist, wird nichts gelöscht.
+
+Fotos, die auf einem anderen Weg auf den Server gekommen sind – etwa von einem Computer kopiert –, stehen noch nicht in der Liste. **Danach suchen**, darunter, findet sie.
 
 ::: warning
 Danach liegt die einzige Kopie auf deinem Server. Richte zuerst eine [Sicherung des Servers](/run/backups) ein.

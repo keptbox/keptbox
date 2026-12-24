@@ -13,6 +13,7 @@ import 'package:keptbox/offline.dart';
 import 'package:keptbox/photo_list.dart';
 import 'package:keptbox/screens/photos.dart';
 import 'package:keptbox/screens/shell.dart';
+import 'package:keptbox/transfers.dart';
 import 'package:keptbox/ui/theme.dart';
 import 'package:keptbox/ui/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -118,6 +119,20 @@ void main() {
     await open(tester, app());
     await toTheEnd(tester);
     expect(tile('s899'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('with no connection and nothing seen yet it does not say that there are no photos', (tester) async {
+    away = true;
+    final a = app();
+    await open(tester, a);
+    expect(find.text('No photos yet'), findsNothing, reason: 'the server may have thousands');
+    expect(find.text('Not on this phone yet'), findsOneWidget);
+    away = false;
+    Transfers.instance.arrived.value++;
+    await settle(tester);
+    expect(tile('s0'), findsOneWidget, reason: 'by itself');
+    count = 0;
     await tester.pumpWidget(const SizedBox());
   });
 

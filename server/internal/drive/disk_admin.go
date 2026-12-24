@@ -290,6 +290,23 @@ func (d *Drive) inTx(ctx context.Context, f func(tx *sql.Tx) error) error {
 // members. Everyone's next listing shows it. A new disk whose photos are not to show is put in its
 // people's list of folders left out of Photos, where each can take it out.
 func (d *Drive) rescanDisk(people []DiskPerson, ownerID, layout string, hidePhotos bool, name string) {
+	var scan []string
+	if layout == LayoutShared {
+		scan = []string{ownerID}
+	}
+	for _, p := range people {
+		if layout == LayoutEach && !slices.Contains(scan, p.UserID) {
+			scan = append(scan, p.UserID)
+		}
+	}
+	for _, u := range scan {
+		if err := d.showDisk(context.Background(), u, name); err != nil {
+			d.log.Warn("a disk is not shown before its scan", "disk", name, "err", err)
+		}
+	}
+	if hidePhotos {
+		d.hideDiskPhotos(context.Background(), ownerID, layout, name, people)
+	}
 	d.diskWork.Add(1)
 	// Stopped when the disk is taken away meanwhile (K1776): an 8 TB disk can take hours to list.
 	ctx, cancel := context.WithCancel(context.Background())
@@ -327,15 +344,6 @@ func (d *Drive) rescanDisk(people []DiskPerson, ownerID, layout string, hidePhot
 				d.indexing.Delete(p)
 			}
 		}()
-		var scan []string
-		if layout == LayoutShared {
-			scan = []string{ownerID}
-		}
-		for _, p := range people {
-			if layout == LayoutEach && !slices.Contains(scan, p.UserID) {
-				scan = append(scan, p.UserID)
-			}
-		}
 		for _, u := range scan {
 			if _, err := d.ScanUser(ctx, u); err != nil && ctx.Err() == nil {
 				d.log.Warn("scan after a disk change failed", "err", err)
@@ -413,6 +421,79 @@ func (d *Drive) forgetTree(ctx context.Context, top Node) error {
 		}
 		return nil
 	}, nil)
+}
+
+// showDisk puts the disk's own folder, still without what is in it, among the person's files at once: the scan that lists it
+// looks through the whole account first, minutes on a big one. What the scan would not list, it does not either.
+func (d *Drive) showDisk(ctx context.Context, userID, name string) error {
+	ctx = Through(ctx, "disk")
+	var username string
+	if err := d.db.QueryRowContext(ctx, `SELECT username FROM users WHERE id = ?`, userID).Scan(&username); err != nil {
+		return err
+	}
+	if _, attached := d.mountOf(username, name); !attached {
+		return nil // taken away
+	}
+	root, err := d.Root(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if _, err := d.sibling(ctx, d.db, root.ID, name); err == nil {
+		return nil // there already
+	} else if !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	rootPath := filepath.Join(d.filesDir, username)
+	onDisk := map[string]diskEntry{}
+	d.addDisks(username, onDisk, &plan{})
+	e, there := onDisk[names.Key(name)]
+	if !there {
+		return nil // away, or empty: it may not be mounted
+	}
+	// One of the person's folders, moved out to become this disk, is the same folder still. Only the whole scan can tell.
+	was, err := d.lostFolder(ctx, root, e.ino)
+	if err != nil || was {
+		return err
+	}
+	if _, _, err := d.insertEntries(ctx, userID, root.ID, rootPath, []diskEntry{e}, &plan{}); err != nil {
+		return err
+	}
+	return d.syncDiskMembers(ctx, userID)
+}
+
+// lostFolder says whether a folder of root's owner with this inode is no longer where it was.
+func (d *Drive) lostFolder(ctx context.Context, root Node, ino uint64) (bool, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT id FROM nodes WHERE owner_id = ? AND kind = 'dir' AND disk_ino = ? AND trashed_at IS NULL`, root.OwnerID, int64(ino))
+	if err != nil {
+		return false, err
+	}
+	var same []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return false, err
+		}
+		same = append(same, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	for _, id := range same {
+		_, anc, err := d.live(ctx, d.db, root.OwnerID, id)
+		if err != nil {
+			continue // in the trash with its folder, or gone meanwhile
+		}
+		path, err := d.diskPath(ctx, d.db, anc)
+		if err != nil {
+			return false, err
+		}
+		if fi, err := d.lstat(path); err != nil || inode(fi) != ino {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // syncDiskMembers makes the memberships of the shared-layout disks in ownerID's files what their

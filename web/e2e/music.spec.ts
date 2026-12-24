@@ -82,5 +82,91 @@ test('the page of music: songs, an album with its picture, search, the queue and
 	await page.getByRole('navigation', { name: 'Music' }).getByRole('link', { name: 'Songs' }).click();
 	await bar.getByRole('button', { name: 'Close player' }).click();
 	await expect(bar).toHaveCount(0);
+});
+
+// ADR 0094: an album of songs is made with New album, filled, put in order and played in that order.
+test('albums of one\'s own: filled, arranged, renamed and deleted', async () => {
+	const nav = page.getByRole('navigation', { name: 'Music' }), songs = page.getByRole('main').getByRole('list', { name: 'Songs' });
+	await nav.getByRole('link', { name: 'Albums' }).click();
+	await page.getByRole('button', { name: 'New album' }).click();
+	await page.getByRole('dialog').getByRole('textbox').fill('Road trip');
+	await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
+	await expect(page.getByRole('heading', { name: 'Road trip' })).toBeVisible();
+	await expect(page.getByText('No songs in it yet.')).toBeVisible();
+	await page.getByRole('button', { name: 'Add songs' }).click();
+	const adding = page.getByRole('dialog', { name: 'Add songs' });
+	const boxes = adding.getByRole('checkbox');
+	const names: string[] = [];
+	for (const i of [1, 0]) {
+		names.push((await adding.getByRole('listitem').nth(i).locator('.font-medium').innerText()).trim());
+		await boxes.nth(i).check();
+	}
+	await adding.getByRole('button', { name: 'Add 2 songs' }).click();
+	const rows = songs.getByRole('listitem');
+	await expect(rows).toHaveCount(2);
+	await expect(rows.first()).toContainText(names[0]); // in the order they were chosen
+	if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+
+	// By the menu, and by drawing the handle.
+	await rows.first().getByRole('button', { name: /^More actions for/ }).click();
+	await page.getByRole('menuitem', { name: 'Move down' }).click();
+	await expect(rows.first()).toContainText(names[1]);
+	await rows.nth(1).hover();
+	await rows.nth(1).getByTitle('Change the order').dragTo(rows.first());
+	await expect(rows.first()).toContainText(names[0]);
+	await page.reload();
+	await expect(rows.first()).toContainText(names[0]);
+	await page.getByRole('main').getByRole('button', { name: 'Play', exact: true }).click();
+	const bar = page.getByRole('region', { name: 'Music player' });
+	await expect(bar).toContainText(names[0]);
+	// Through the album's own way, as it may be someone else's song.
+	expect(await page.locator('audio').getAttribute('src')).toMatch(/\/albums\/[^/]+\/items\//);
+	await bar.getByRole('button', { name: 'Close player' }).click();
+
+	await rows.first().getByRole('button', { name: /^More actions for/ }).click();
+	await page.getByRole('menuitem', { name: 'Remove from album' }).click();
+	await expect(rows).toHaveCount(1);
+	await page.getByRole('button', { name: 'Undo' }).first().click();
+	await expect(rows).toHaveCount(2);
+
+	await page.getByRole('button', { name: 'More actions', exact: true }).click();
+	await page.getByRole('menuitem', { name: 'Rename album' }).click();
+	await page.getByRole('dialog').getByRole('textbox').fill('Sea trip');
+	await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
+	await expect(page.getByRole('heading', { name: 'Sea trip' })).toBeVisible();
+	await page.getByRole('main').getByRole('link', { name: 'Albums' }).last().click();
+	const mine = page.locator('[data-own-album]');
+	await expect(mine).toHaveCount(1);
+	await expect(mine).toContainText('2 songs');
+});
+
+test('several songs chosen go into an album, and one more from My files', async () => {
+	const songs = page.getByRole('main').getByRole('list', { name: 'Songs' });
+	await page.getByRole('navigation', { name: 'Music' }).getByRole('link', { name: 'Songs' }).click();
+	const rows = songs.getByRole('listitem');
+	await rows.first().hover();
+	await rows.first().getByRole('checkbox').click();
+	await rows.nth(1).getByRole('button').first().click(); // once choosing, a click on the row chooses it
+	const chosen = page.getByRole('toolbar', { name: 'Selection' });
+	await expect(chosen).toContainText('2 selected');
+	await chosen.getByRole('button', { name: 'Add to album' }).click();
+	const into = page.getByRole('dialog', { name: 'Add to album' });
+	await expect(into.getByRole('button', { name: /Sea trip/ })).toBeVisible();
+	await into.getByRole('button', { name: 'New album' }).click();
+	await page.getByRole('dialog').getByRole('textbox').last().fill('Two of them');
+	await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
+	await expect(chosen).toHaveCount(0);
+	await page.getByRole('navigation', { name: 'Music' }).getByRole('link', { name: 'Albums' }).click();
+	await expect(page.locator('[data-own-album]')).toHaveCount(2);
+	// Not among the albums of photos.
+	expect((await (await page.request.get('/api/v1/albums')).json()).items).toHaveLength(0);
+
+	// Deleted, with a way back; the songs stay.
+	await page.getByRole('link', { name: /Two of them/ }).click();
+	await page.getByRole('button', { name: 'More actions', exact: true }).click();
+	await page.getByRole('menuitem', { name: 'Delete album' }).click();
+	await expect(page.locator('[data-own-album]')).toHaveCount(1);
+	await page.getByRole('button', { name: 'Undo' }).last().click();
+	await expect(page.locator('[data-own-album]')).toHaveCount(2);
 	await page.close();
 });

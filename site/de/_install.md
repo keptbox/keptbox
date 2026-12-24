@@ -155,8 +155,8 @@ den Datenordner nicht empfohlen.
    Telefon anzumelden. Dafür brauchst du HTTPS mit einem Domainnamen: siehe [Von außen erreichbar machen](#3-reaching-it-from-outside).
 
 Dateien, die du auf anderem Weg in `data/files/<username>/` kopierst (Dateimanager, rsync, SMB),
-erscheinen innerhalb weniger Sekunden. Änderungen über SMB oder NFS von anderen Rechnern erkennt der
-regelmäßige Scan (standardmäßig alle 15 Minuten).
+erscheinen innerhalb weniger Sekunden – ebenso alles, was auf einer eingebundenen Festplatte abgelegt wird.
+Ist der Ordner selbst eine Netzwerkfreigabe (NFS, SMB), schaut KeptBox alle 15 Minuten nach Änderungen.
 
 <!-- #endregion first-steps -->
 
@@ -391,8 +391,8 @@ für Kommandozeilen-Optionen).
 | `KEPT_LISTEN` | `:8080` | Adresse und Port |
 | `KEPT_TRUST_PROXY` | `false` | `X-Forwarded-*`-Headern eines Reverse-Proxys vertrauen |
 | `KEPT_PUBLIC_URL` | — | Adresse von außen, z. B. `https://kept.example.com`: gilt für Cookies und Passkeys als HTTPS |
-| `KEPT_SCAN_INTERVAL` | `15m` | Vollständiger Scan für Änderungen außerhalb von KeptBox (`0` = aus) |
-| `KEPT_WATCH` | `true` | Lokale Änderungen im Datenordner innerhalb weniger Sekunden erkennen |
+| `KEPT_SCAN_INTERVAL` | `auto` | Alles nach Änderungen außerhalb von KeptBox durchsuchen. `auto`: einmal am Tag, und alle 15 Minuten nur, was sich nicht überwachen lässt, wie Netzwerkfreigaben. Oder eine Zeit, z. B. `12h` (`0` = nie) |
+| `KEPT_WATCH` | `true` | Änderungen im Datenordner und auf eingebundenen Festplatten innerhalb weniger Sekunden erkennen |
 | `KEPT_PREVIEW_WORKERS` | bis zu 4, so viele wie CPU-Kerne; bei unter 4 GB RAM die Hälfte der Kerne, 2 bis 4 | Gleichzeitige Erstellung von Vorschaubildern und Archivinhalten |
 | `KEPT_VERSION_DAYS` | `90` | So lange werden ältere Dateiversionen aufbewahrt (die 3 neuesten pro Datei bleiben immer erhalten; `0` = für immer) |
 | `KEPT_TRASH_DAYS` | `30` | Elemente im Papierkorb nach dieser Zeit löschen (`0` = nie) |
@@ -529,7 +529,7 @@ sudo mkdir /mnt/remote && sudo chown "$USER" /mnt/remote
 rclone mount myremote: /mnt/remote --vfs-cache-mode writes --daemon
 ```
 
-Dann binde `/mnt/remote` unter *Verwaltung → Speicher und Sicherung* ein. Solange die Einhängung fehlt, ist der Ordner leer: Die Festplatte gilt dann als nicht verbunden, und nichts darauf zählt als gelöscht. Änderungen auf der anderen Seite werden beim nächsten Scan gesehen, nicht binnen Sekunden, und große Ordner listen sich langsamer als auf einer Festplatte des Servers. Damit sie bei jedem Start eingehängt wird, starte dasselbe `rclone mount` ohne `--daemon` aus einem systemd-Dienst, der vor KeptBox startet.
+Dann binde `/mnt/remote` unter *Verwaltung → Speicher und Sicherung* ein. Solange die Einhängung fehlt, ist der Ordner leer: Die Festplatte gilt dann als nicht verbunden, und nichts darauf zählt als gelöscht. Änderungen auf der anderen Seite werden innerhalb von 15 Minuten gesehen, nicht binnen Sekunden, und große Ordner listen sich langsamer als auf einer Festplatte des Servers. Damit sie bei jedem Start eingehängt wird, starte dasselbe `rclone mount` ohne `--daemon` aus einem systemd-Dienst, der vor KeptBox startet.
 
 #### Festplatten und der systemd-Dienst {#disks-and-the-systemd-service}
 
@@ -550,7 +550,7 @@ ReadWritePaths=/mnt/hdd
 `KEPT_DISKS` blendet einen Ordner von einem anderen Ort – etwa `/mnt/hdd/Photos` – als obersten Ordner in einem Konto ein.
 Du kannst ihn durchsuchen, Vorschauen ansehen, Dateien herunterladen und teilen, und er zählt nicht auf dein Speicherkontingent.
 **Eine dort eingerichtete Festplatte ist schreibgeschützt:** KeptBox verändert dort niemals etwas, sodass Hochladen, Umbenennen,
-Verschieben oder Löschen abgelehnt werden. Änderungen erkennt der regelmäßige Scan (`KEPT_SCAN_INTERVAL`), nicht in wenigen
+Verschieben oder Löschen abgelehnt werden. Änderungen durch andere Programme erscheinen innerhalb weniger
 Sekunden. Der erste Scan liest jede Datei ein, um ihre Prüfsumme zu berechnen – bei einer großen Festplatte kann das Stunden
 dauern, die Festplatte lässt sich aber währenddessen schon nutzen. Ist die Festplatte nicht eingehängt, bleibt ihr Ordner
 sichtbar, die Dateien lassen sich aber erst wieder öffnen, wenn sie zurück ist. Siehe [ADR 0014](adr/0014-attached-disks.md).
@@ -616,12 +616,22 @@ frei, sobald die Festplatte vollläuft. Lösche Dateien und leere den Papierkorb
 - **Uploads brechen hinter nginx bei 1 MB ab**: `client_max_body_size 0` fehlt.
 - **Live-Updates kommen hinter nginx nicht an**: `proxy_buffering off` fehlt.
 - **„cannot watch every folder“ im Protokoll**: Sehr große Ordnerstrukturen erreichen das Linux-Limit für
-  überwachte Ordner. Erhöhe es (`sudo sysctl fs.inotify.max_user_watches=1048576`) oder verlasse dich
-  auf den regelmäßigen Scan.
+  überwachte Ordner. Erhöhe es (`sudo sysctl fs.inotify.max_user_watches=1048576`); bis dahin schaut
+  KeptBox dort alle 15 Minuten nach Änderungen.
 - **„withholding removals“ im Protokoll**: Viele Dateien sind auf einmal verschwunden, und KeptBox hat
   sich geweigert, sie zu vergessen – falls die Festplatte gerade nicht eingehängt war. Hast du sie wirklich
   gelöscht, bestätigt der nächste Scan das, sobald der Speicher wieder da ist. Siehe
   [ADR 0004](adr/0004-changes-outside-keptbox.md).
+- **„KeptBox hat dafür auf der Festplatte des Servers keine Berechtigung“**: Die Datei oder der Ordner gehört einem anderen
+  Benutzer auf dem Server. Das passiert, wenn ein anderes Programm Dateien dort ablegt – oft ein Container, der als root
+  läuft (etwa ein Musik-Downloader). Übergib sie an den Benutzer, unter dem KeptBox läuft (bei Docker ist das UID 1000, sofern
+  `KEPT_UID` nichts anderes vorgibt): `sudo chown -R 1000:1000 /path/to/the/folder`. Damit das nicht wieder passiert, lass
+  diesen Container unter demselben Benutzer laufen (`user: "1000:1000"` in seiner Compose-Datei oder über `PUID` und `PGID`).
+- **Eine Festplatte, die nie in den Ruhezustand geht**: Wenn niemand KeptBox nutzt, lässt es die Festplatten in Ruhe –
+  bis auf einen Durchgang durch alles am Tag. Wenn `KEPT_SCAN_INTERVAL` auf eine kurze Zeit steht, nimm es heraus.
+  Eine Netzwerkfreigabe oder ein Verbund aus Festplatten wie mergerfs wird alle 15 Minuten geprüft, da er Änderungen
+  nicht selbst meldet. Wann eine Festplatte in den Ruhezustand geht, stellst du im System ein, etwa mit `hdparm -S`,
+  und eine Sicherung oder ein anderes Programm kann sie wachhalten.
 - **„Dem Server geht der Speicherplatz aus“**: Uploads werden abgelehnt, wenn weniger als
   512 MB frei blieben, damit die Datenbank jederzeit schreiben kann.
 - Das Protokoll siehst du mit `docker compose logs -f` oder `journalctl -u keptbox -f`.

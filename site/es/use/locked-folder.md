@@ -49,8 +49,15 @@ tenerlo también en tu servidor, selecciónalo y elige **Respaldar**, o toca la 
 vez. Va directamente a la carpeta bloqueada de tu servidor, donde nadie lo ve tampoco. La copia del teléfono se va cuando el
 servidor tiene exactamente el mismo archivo y has salido de la carpeta.
 
-Sin conexión, la carpeta bloqueada se abre igualmente en un teléfono donde ya la hayas abierto antes, y muestra lo que hay en ese
-teléfono. Si cierras la sesión, esas fotos se quedan en el teléfono y vuelven a estar ahí cuando inicies sesión con la misma cuenta.
+Sin conexión, la carpeta bloqueada se abre igualmente con el bloqueo del propio teléfono y muestra lo que hay en ese
+teléfono. Lo que está en tu servidor se añade solo cuando vuelve a estar disponible. Si cierras la sesión, las fotos del teléfono se
+quedan ahí y vuelven a estar cuando inicies sesión con la misma cuenta.
+
+## Antes de eliminar la app {#before-you-remove-the-app}
+
+Abre **Ajustes** y elige **Antes de eliminar la app**, abajo del todo. Muestra lo que solo está en este teléfono y se eliminaría con la
+app. Puedes respaldarlo en tu servidor o devolverlo a la galería del teléfono, sin necesidad de conexión. Cuando no queda nada, dice que
+puedes eliminar la app. Instalar una versión nueva sobre la anterior no borra nada.
 
 ## Sacar o eliminar {#take-it-out-or-delete-it}
 

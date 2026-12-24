@@ -3,7 +3,7 @@ import { t } from '#lib/i18n/index.svelte.ts';
 import { session } from '#lib/session.svelte.ts';
 
 // The disks this person reaches (ADR 0044), for the side menu and My files' disk button: one list for both.
-export const disks = $state<{ list: Disk[]; loaded: boolean }>({ list: [], loaded: false });
+export const disks = $state<{ list: Disk[]; loaded: boolean; room?: number }>({ list: [], loaded: false });
 
 let again: ReturnType<typeof setTimeout> | undefined;
 
@@ -20,10 +20,20 @@ export function loadDisks(): Promise<void> {
 	);
 }
 
+/** What is free where KeptBox keeps its own files, as `disks.room`: beside the disks', where one is chosen to put
+ * something on (the owner, 2026-12-24). */
+export function askRoom(): Promise<void> {
+	return api.storageSummary().then(
+		(r) => void (disks.room = r.free_bytes),
+		() => {}
+	);
+}
+
 session.onLeave(() => {
 	clearTimeout(again);
 	disks.list = [];
 	disks.loaded = false;
+	disks.room = undefined;
 });
 
 /** A disk being listed, said: how many found so far (K1777). */

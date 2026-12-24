@@ -352,3 +352,94 @@ func TestAlbumsSharedByMeSayWithWhomAndHow(t *testing.T) {
 		t.Fatalf("%v", rights)
 	}
 }
+
+// The owner, 2026-12-24: "Only these" was empty at first, and the first folder added to it made all the others go. It
+// begins with the folders the list shows now, so that choosing it changes nothing; files in no folder stand under the
+// top folder, which then means those alone.
+func TestOnlyTheseBeginsWithWhatShows(t *testing.T) {
+	e := setup(t)
+	music, phone, docs := e.mkdir(e.root, "Music"), e.mkdir(e.root, "Phone"), e.mkdir(e.root, "Docs")
+	album, calls, empty := e.mkdir(music, "Album"), e.mkdir(phone, "Calls"), e.mkdir(e.root, "Empty")
+	e.upload(album, "one.mp3", "ID3 1", "")
+	e.upload(phone, "ring.mp3", "ID3 2", "")
+	e.upload(calls, "call.mp3", "ID3 3", "")
+	e.upload(e.root, "loose.mp3", "ID3 4", "")
+	e.upload(docs, "notes.pdf", "%PDF-1.4 notes", "")
+	gone := e.upload(empty, "gone.mp3", "ID3 5", "")
+	if err := e.d.Trash(e.ctx, e.user.ID, gone.ID, gone.Rev); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.d.SetTypeExclusions(e.ctx, e.user.ID, drive.CategoryAudio, []string{calls.ID}); err != nil {
+		t.Fatal(err)
+	}
+	before := e.shownIn(e.user.ID, drive.CategoryAudio)
+	if want := []string{"loose.mp3", "one.mp3", "ring.mp3"}; !slices.Equal(before, want) {
+		t.Fatalf("before: %v", before)
+	}
+	got, err := e.d.ShownFolders(e.ctx, e.user.ID, drive.CategoryAudio)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{}
+	for _, n := range got {
+		ids = append(ids, n.ID)
+	}
+	if want := []string{e.root.ID, music.ID, phone.ID}; !slices.Equal(ids, want) {
+		t.Fatalf("the folders that show: %+v", got)
+	}
+	keep := func(folders ...string) []string {
+		t.Helper()
+		if _, err := e.d.SetTypeInclusions(e.ctx, e.user.ID, drive.CategoryAudio, folders); err != nil {
+			t.Fatal(err)
+		}
+		return e.shownIn(e.user.ID, drive.CategoryAudio)
+	}
+	if now := keep(ids...); !slices.Equal(now, before) {
+		t.Fatalf("kept to what showed: %v", now)
+	}
+	if now := keep(e.root.ID, music.ID); !slices.Equal(now, []string{"loose.mp3", "one.mp3"}) {
+		t.Fatalf("without Phone: %v", now)
+	}
+	if now := keep(music.ID); !slices.Equal(now, []string{"one.mp3"}) {
+		t.Fatalf("without those in no folder: %v", now)
+	}
+	if got, err := e.d.ShownFolders(e.ctx, e.user.ID, "nonsense"); !errors.Is(err, drive.ErrUnknownCategory) {
+		t.Fatalf("an unknown kind: %v %v", got, err)
+	}
+}
+
+// The top folder kept to is the files directly in it on every page of Photos and in the albums, not only in the lists.
+func TestLooseFilesAloneOnPhotos(t *testing.T) {
+	e := setup(t)
+	camera, icons := e.mkdir(e.root, "Camera"), e.mkdir(e.root, "Icons")
+	loose := e.upload(e.root, "loose.jpg", drive.PhotoTaken("2020:11:07 10:00:00"), "")
+	cam := e.upload(camera, "cam.jpg", drive.PhotoTaken("2021:11:07 10:00:00"), "")
+	icon := e.upload(icons, "icon.jpg", drive.PhotoTaken("2022:11:07 10:00:00"), "")
+	e.readPhotos()
+	al, err := e.d.CreateAlbum(e.ctx, e.user.ID, "All", []string{loose.ID, cam.ID, icon.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.d.SetTypeInclusions(e.ctx, e.user.ID, drive.CategoryMedia, []string{e.root.ID, camera.ID}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"cam.jpg", "loose.jpg"}
+	if got := e.shownIn(e.user.ID, drive.CategoryImages); !slices.Equal(got, want) {
+		t.Errorf("Photos: %v", got)
+	}
+	if got := e.memories(11, 7, 2026); len(got) != 2 || slices.Contains(got, "icon.jpg") {
+		t.Errorf("On this day: %v", got)
+	}
+	items, err := e.d.AlbumItems(e.ctx, e.user.ID, al.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, it := range items {
+		names = append(names, it.Name)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, want) {
+		t.Errorf("the album: %v", names)
+	}
+}

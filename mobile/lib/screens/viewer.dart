@@ -53,14 +53,18 @@ Alignment _originOf(BuildContext context) {
 class _GrowRoute extends PageRouteBuilder<void> {
   // Opaque: once it is open the page below stops being painted. Left see-through, a grid of thousands
   // of pictures went on being drawn under the viewer for as long as it was open.
+  static const closing = Duration(milliseconds: 90);
+
   _GrowRoute(Alignment origin, Widget screen)
       : super(
           opaque: true,
           transitionDuration: const Duration(milliseconds: 200),
-          reverseTransitionDuration: const Duration(milliseconds: 160),
+          reverseTransitionDuration: closing,
           pageBuilder: (_, _, _) => screen,
           transitionsBuilder: (_, animation, _, child) {
-            final t = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+            // Closing, the same curve run backwards hardly moves at first, which was felt as a wait: this one
+            // goes at once.
+            final t = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
             return FadeTransition(opacity: t, child: ScaleTransition(scale: Tween(begin: .82, end: 1.0).animate(t), alignment: origin, child: child));
           },
         );
@@ -113,7 +117,17 @@ Future<void> openFile(BuildContext context, Api api, List<Node> around, Node n, 
 }
 
 /// Plays [songs] from [first] on. Without the server only those the phone has, from where they are.
-Future<void> playSongs(BuildContext context, Api api, List<Node> songs, Node? first, {bool? shuffle}) => guard(context, () async {
+Future<void> playSongs(BuildContext context, Api api, List<Node> songs, Node? first, {bool? shuffle}) =>
+    _withSongs(context, songs, (songs, local) => Music.instance.play(api, songs, first, local: local, shuffle: shuffle));
+
+/// After the one that plays, or at the end of the queue.
+Future<void> queueSongs(BuildContext context, Api api, List<Node> songs, {bool next = false}) => _withSongs(context, songs, (songs, local) async {
+      final n = songs.length;
+      if (context.mounted && Music.instance.queue.isNotEmpty) say(context, next ? t('Plays next') : n == 1 ? t('Added to the queue') : t('{n} songs added to the queue', {'n': n}), kind: Notice.success);
+      await Music.instance.add(api, songs, next: next, local: local);
+    });
+
+Future<void> _withSongs(BuildContext context, List<Node> songs, Future<void> Function(List<Node> songs, Map<String, Uri> local) then) => guard(context, () async {
       final local = <String, Uri>{};
       if (App.current?.connection.unreachable ?? false) {
         for (final x in await onThePhone(songs)) {
@@ -122,7 +136,7 @@ Future<void> playSongs(BuildContext context, Api api, List<Node> songs, Node? fi
         songs = [for (final x in songs) if (local.containsKey(x.id)) x];
         if (songs.isEmpty && context.mounted) return say(context, t('None of these songs is on this phone. Keep them offline to play them without a connection.'), kind: Notice.warning);
       }
-      unawaited(Music.instance.play(api, songs, first, local: local, shuffle: shuffle));
+      unawaited(then(songs, local));
     });
 
 /// Hands a file to another app on the phone: a PDF reader with search, VLC, a printer's app.
@@ -229,8 +243,8 @@ class ViewerBar extends StatelessWidget {
         Navigator.pop(context);
       }
       if (await guard(root, () => api.trash(node))) {
-        if (root.mounted) await afterDelete(root, how, {node.id});
-        if (root.mounted) saidTrashed(root, api, [node]);
+        final phone = root.mounted ? await afterDelete(root, how, {node.id}) : null;
+        if (root.mounted) saidTrashed(root, api, [node], phone: phone);
         changed?.call();
       } else {
         back?.call();
@@ -251,8 +265,9 @@ class ViewerBar extends StatelessWidget {
   static Timer? _again;
 
   /// Everything that can be done with the file, but for what [onBar] has already.
-  Future<void> menu(BuildContext context, {Set<String>? onBar}) => showFileSheet(
+  Future<void> menu(BuildContext context, {Set<String>? onBar, List<Widget> extra = const []}) => showFileSheet(
         context, api, node,
+        extra: extra,
         app: App.current,
         changed: () async => changed?.call(),
         trash: () => _trash(context),
@@ -1788,7 +1803,10 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver, Sing
   @override
   Widget build(BuildContext context) {
     final v = video;
-    if (failed) return Empty(icon: LucideIcons.videoOff, title: t('This video cannot be played here'), body: t('Open it in another app.'));
+    if (failed) {
+      // On black, whatever the app's own look.
+      return Theme(data: themeOf(KB.dark, Brightness.dark), child: Empty(icon: LucideIcons.videoOff, title: t('This video cannot be played here'), body: t('Open it in another app.')));
+    }
     if (leaving) return const ColoredBox(color: Colors.black);
     if (v == null || !v.value.isInitialized) return const Center(child: CircularProgressIndicator(color: Colors.white70));
     final value = v.value;

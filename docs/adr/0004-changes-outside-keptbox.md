@@ -1,6 +1,6 @@
 # ADR 0004: Changes made outside KeptBox
 
-Status: accepted · 2026-11-05
+Status: accepted · 2026-11-05. When scans happen has changed: [ADR 0096](0096-watching-instead-of-looking.md).
 
 ## Context
 

@@ -66,3 +66,7 @@ func (e *Engine) FillDisk(state bool) {
 func (c *Client) SimulateMount(info string, probe func(string) (os.FileInfo, error), detach func(string) error) {
 	c.recoverView = func(p string) error { return checkMount(p, info, probe, detach) }
 }
+
+var BatteryIn = batteryIn
+
+var SystemFolders = systemFolders

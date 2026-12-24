@@ -539,6 +539,15 @@ void main() {
       expect((metadata['parent_id'], metadata['mtime']), ('folder', '1234'));
     });
 
+    test('two of one name sent together: the first replaces what was there, the other never the first', () async {
+      final how = <String?>[];
+      for (final both in [1, 2]) {
+        await sendShared(api(), 'folder', [for (var i = 0; i < both; i++) SharedFile('content://$i', 'IMG_1.jpg')], open: bytes('x'), replace: {'IMG_1.jpg'});
+        how.add(metadata['on_conflict']);
+      }
+      expect(how, ['replace', 'rename']);
+    });
+
     test('one of a name to replace goes as a new version, and only that one', () async {
       await sendShared(api(), 'folder', [SharedFile('content://x', 'doc.pdf')], open: bytes('pdf'), replace: {'doc.pdf'});
       expect(metadata['on_conflict'], 'replace');

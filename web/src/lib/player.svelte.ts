@@ -1,4 +1,4 @@
-import { api, type Node } from '#lib/api.ts';
+import { songSource, type Node } from '#lib/api.ts';
 import { session } from '#lib/session.svelte.ts';
 
 const audioExt = /\.(mp3|flac|wav|ogg|oga|m4a|aac|opus|wma)$/i;
@@ -43,7 +43,7 @@ class Player {
 	}
 
 	get url(): string {
-		return this.current ? api.contentUrl(this.current.id) : '';
+		return this.current ? songSource(this.current).contentUrl(this.current.id) : '';
 	}
 
 	get hasNext() {

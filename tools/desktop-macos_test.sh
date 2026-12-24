@@ -45,10 +45,14 @@ program() {
   app=$W/Applications/KeptBox.app/Contents/MacOS/KeptBox
   is "its signature holds" codesign --verify --strict "$W/Applications/KeptBox.app"
   for a in arm64 x86_64; do is "it has a part for $a" lipo "$app" -verify_arch $a; done
-  local ext="$W/Applications/KeptBox.app/Contents/PlugIns/KeptBoxFinder.appex"
-  is "the Finder's part is signed" codesign --verify --strict "$ext"
-  for a in arm64 x86_64; do is "and has a part for $a" lipo "$ext/Contents/MacOS/KeptBoxFinder" -verify_arch $a; done
-  is "it is in a box, with the program's socket as its one way out" bash -c "codesign -d --entitlements - --xml '$ext' 2>/dev/null | grep -q 'app-sandbox.*run/desktop' && ! codesign -d --entitlements - --xml '$ext' 2>/dev/null | grep -q 'network.client\|files\.'"
+  local ext name box
+  for name in KeptBoxFinder KeptBoxShare; do
+    ext="$W/Applications/KeptBox.app/Contents/PlugIns/$name.appex"
+    is "$name is signed" codesign --verify --strict "$ext"
+    for a in arm64 x86_64; do is "and has a part for $a" lipo "$ext/Contents/MacOS/$name" -verify_arch $a; done
+    box=$(codesign -d --entitlements - --xml "$ext" 2>/dev/null)
+    is "it is in a box, with the program's socket as its one way out" bash -c 'grep -q "app-sandbox.*run/desktop" <<< "$1" && ! grep -q "network.client\|read-write" <<< "$1"' - "$box"
+  done
   is "it says its version" bash -c "'$app' version | grep -q '^keptbox-desktop '"
   if arch -x86_64 /usr/bin/true 2>/dev/null; then is "the Intel part runs" arch -x86_64 "$app" version; else echo "      no Rosetta here: the Intel part is not tried"; fi
   export HOME=$W/home
@@ -65,6 +69,10 @@ program() {
   is "a second start ends by itself" until_ 10 bash -c "! kill -0 $two"
   alive "and leaves the first" $P "$W/one.log"
   is "settings are the person's alone" bash -c "[ \"\$(stat -f %Lp '$HOME/Library/Application Support/KeptBox/run')\" = 700 ]"
+  # What the Share menu's part says to it.
+  echo hello > "$W/shared.txt"
+  is "it takes files to send" bash -c '(printf "{\"op\":\"send\",\"paths\":[\"%s\"]}\n" "$1"; sleep 1) | nc -U "$2" | grep -q "\"op\":\"ok\""' - "$W/shared.txt" "$sock"
+  alive "and goes on" $P "$W/one.log"
   # As macOS does when it shuts down or somebody signs out: it asks, and waits for the program to end.
   cat > "$W/quit.swift" <<'S'
 import AppKit

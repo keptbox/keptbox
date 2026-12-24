@@ -41,8 +41,9 @@ Die Kopie auf deinem Telefon bleibt, wenn es eine gibt, so, wie sie aufgenommen 
 Screenshots. In jeder Gruppe ist das Schärfste markiert. Du wählst aus, was weggeht, es landet im Papierkorb, und von selbst wird nichts gelöscht. **Behalten** lässt
 ein Foto ab dann außen vor.
 
-**Aufräumen → Die größten auf diesem Telefon**, in der App, listet auf, was auf dem Telefon am meisten Platz braucht, und markiert, was KeptBox schon hat. Was du
-dort auswählst, verlässt nur das Telefon; KeptBox behält seine Kopie.
+**Aufräumen → Die größten auf diesem Telefon** und **Die ältesten auf diesem Telefon**, in der App, listen auf, was auf dem Telefon ist, und markieren, was KeptBox schon hat. Was du
+dort auswählst, verlässt nur das Telefon; KeptBox behält seine Kopie. Ist etwas nur auf dem Telefon, sagt die App es zuerst, und es wandert in den
+Papierkorb des Telefons. Die größten und die ältesten Dateien deines Servers haben daneben eigene Listen.
 
 Wenn du ein Foto löschst, das sowohl auf dem Telefon als auch in KeptBox ist, fragt die App, von wo: von diesem Telefon, von KeptBox oder von beiden. Bevor
 etwas das Telefon verlässt, vergleicht KeptBox seine Kopie damit. Wenn sie nicht gleich sind, sagt die App es dir, und du entscheidest. Wenn der Server nicht

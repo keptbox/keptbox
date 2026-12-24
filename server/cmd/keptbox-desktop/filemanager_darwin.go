@@ -11,7 +11,10 @@ void keptFinderAsk(void);
 import "C"
 
 import (
+	"errors"
 	"fmt"
+	"os/exec"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -66,6 +69,30 @@ func (u *ui) allowMarks(on, ask bool, say func(string)) error {
 			}
 		}
 	}()
+	return nil
+}
+
+// KeptBox in the Share menu (ADR 0098): macOS keeps a new part there turned off until the person wants it.
+const sharePart = "app.keptbox.desktop.share"
+
+const canShare = true
+
+func inShareMenu() bool {
+	out, err := exec.Command("/usr/bin/pluginkit", "-m", "-i", sharePart).Output()
+	return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "+")
+}
+
+func setShareMenu(on bool) error {
+	how := "ignore"
+	if on {
+		how = "use"
+	}
+	if err := exec.Command("/usr/bin/pluginkit", "-e", how, "-i", sharePart).Run(); err != nil {
+		return err
+	}
+	if inShareMenu() != on {
+		return errors.New(T("macOS did not change it. Turn KeptBox on in System Settings, under Login Items & Extensions."))
+	}
 	return nil
 }
 

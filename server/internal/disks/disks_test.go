@@ -222,3 +222,40 @@ func mustStat(t *testing.T, p string) os.FileInfo {
 	}
 	return st
 }
+
+func TestWhetherAFolderTellsOfItsChanges(t *testing.T) {
+	at := func(lines ...string) Mounts {
+		return parseMountinfo(strings.NewReader("1 0 8:1 / / rw - ext4 /dev/sda1 rw\n" + strings.Join(lines, "\n")))
+	}
+	big := "2 1 8:17 / /mnt/big rw - ext4 /dev/sdb1 rw"
+	for name, c := range map[string]struct {
+		all          Mounts
+		tells, waits bool
+	}{
+		"a disk":                     {at(big), true, false},
+		"a Windows disk":             {at("2 1 8:17 / /mnt/big rw - fuseblk /dev/sdb1 rw"), true, false},
+		"nothing mounted there":      {at(), true, false},
+		"a share":                    {at("2 1 0:9 / /mnt/big rw - cifs //nas/x rw"), false, false},
+		"a pool":                     {at("2 1 0:9 / /mnt/big rw - fuse.mergerfs a:b rw"), false, false},
+		"a share inside a disk":      {at(big, "3 2 0:9 / /mnt/big/films/nas rw - nfs4 nas:/x rw"), false, false},
+		"a share beside the folder":  {at(big, "3 2 0:9 / /mnt/big/filmsnas rw - nfs4 nas:/x rw"), true, false},
+		"another mounted over it":    {at(big, "3 2 0:9 / /mnt/big rw - nfs4 nas:/x rw"), false, false},
+		"mounted when gone to":       {at("2 1 0:9 / /mnt/big rw - autofs systemd-1 rw"), false, true},
+		"mounted since it was asked": {at("2 1 0:9 / /mnt/big rw - autofs systemd-1 rw", big), true, false},
+		"nothing known":              {nil, false, false},
+	} {
+		if _, tells, waits := c.all.Under("/mnt/big/films"); tells != c.tells || waits != c.waits {
+			t.Errorf("%s: tells %v, waits %v", name, tells, waits)
+		}
+	}
+	key := func(m Mounts) string { k, _, _ := m.Under("/mnt/big/films"); return k }
+	if key(at()) == key(at(big)) || key(at(big)) == key(at(big, "3 2 0:9 / /mnt/big/films/x rw - ext4 /dev/sdc1 rw")) {
+		t.Error("a mount that matters does not show")
+	}
+	if key(at(big)) == key(at("2 1 8:17 /other /mnt/big rw - ext4 /dev/sdb1 rw")) {
+		t.Error("another folder of the same disk mounted there does not show")
+	}
+	if key(at(big)) != key(at("9 1 0:40 / /run/x rw - tmpfs t rw", big)) {
+		t.Error("a mount elsewhere shows")
+	}
+}

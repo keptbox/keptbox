@@ -134,6 +134,7 @@ export type Node = {
 	favorite?: boolean; // the person asking marked it with a heart, likewise
 	thumbhash?: string; // a picture's colours in about 25 bytes, drawn while the picture comes
 	song?: SongInfo; // what a music file says about itself, in /files?type=audio (ADR 0077)
+	album?: string; // only on this side: the album of songs it was opened in, its way to it (ADR 0094)
 	shared_by?: string; // only on this side: a folder someone shared that I keep among my files (K908)
 };
 
@@ -312,7 +313,8 @@ export type Rights = { can_add: boolean; can_change: boolean; can_delete: boolea
 export type Member = { id: string; username: string; display_name: string } & Rights;
 // Albums (K301, ADR 0034): references to photos and videos, shared with accounts that may add or only look.
 export type AlbumOwner = { id: string; username: string; display_name: string };
-export type Album = { id: string; name: string; owner: AlbumOwner; mine: boolean; can_add: boolean; count: number; cover_id: string | null; covers?: string[]; members: number; created_at: number; updated_at: number };
+export type Album = { id: string; name: string; kind?: 'photos' | 'music'; // of songs: ADR 0094
+	 owner: AlbumOwner; mine: boolean; can_add: boolean; count: number; cover_id: string | null; covers?: string[]; members: number; created_at: number; updated_at: number };
 export type AlbumMember = AlbumOwner & { can_add: boolean };
 export type AlbumItem = Node & { added_by: string; added_at: number; mine: boolean };
 export type Person = { id: string; name: string; hidden: boolean; faces: number; photos: number; cover_face_id: string };
@@ -555,6 +557,7 @@ export const api = {
 		return request<{ items: Node[]; more?: boolean }>('GET', `/files?${q}`);
 	},
 	storage: () => request<StorageReport>('GET', '/me/storage'),
+	storageSummary: () => request<StorageReport>('GET', '/me/storage?summary=1'), // the kinds and the room alone: quick
 	duplicates: (offset = 0, limit = 200) =>
 		request<Duplicates>('GET', offset === 0 && limit === 200 ? '/me/duplicates' : `/me/duplicates?offset=${offset}&limit=${limit}`),
 	/** How many photos there are to look through for cleaning up (ADR 0068); null from a server without it. */
@@ -584,6 +587,8 @@ export const api = {
 	// The folders a kind's list is kept to (2026-12-05): with any, it shows only what is inside them.
 	inclusions: (kind: string) => request<{ items: Node[]; disks?: Record<string, string> }>('GET', `/me/included/${kind}`),
 	// Folders Photos could be kept to: their photos and videos say when they were taken (2026-12-05).
+	/** The folders a kind's list has something from now, where "Only these" begins. */
+	shownFolders: (kind: string) => request<{ items: Node[] }>('GET', `/me/included/${kind}/shown`),
 	suggestedFolders: (kind: string) => request<{ items: FolderSuggestion[] }>('GET', `/me/included/${kind}/suggested`),
 	setInclusions: (kind: string, folders: string[]) => request<{ items: Node[]; disks?: Record<string, string> }>('PUT', `/me/included/${kind}`, { body: { folders } }),
 	onThisDay: async (d: Date) =>
@@ -604,7 +609,7 @@ export const api = {
 	alarm: async () => (await request<{ alarm: Alarm | null }>('GET', '/me/alarm')).alarm,
 	undoAlarm: (to: number, apply: boolean) => request<Rollback>('POST', '/me/alarm/undo', { body: { to, apply } }),
 	alarmSeen: (to: number) => request<void>('POST', '/me/alarm/seen', { body: { to } }),
-	rewindRange: () => request<{ from: number; changes: { at: number; count: number }[] }>('GET', '/me/rewind'),
+	rewindRange: (folder: string) => request<{ from: number; changes: { at: number; count: number }[] }>('GET', `/me/rewind?folder=${folder}`),
 	/** A folder as it was at a date (K1137): what was there, a changed file with the version it had then. */
 	folderAt: (id: string, time: number) => request<{ items: RewindItem[]; path: Node[] }>('GET', `/nodes/${id}/at?time=${time}`),
 	purge: (id: string) => request<void>('DELETE', `/trash/${id}`),
@@ -620,8 +625,9 @@ export const api = {
 	shareWith: (nodeId: string, username: string) => request<ShareLink>('POST', `/nodes/${nodeId}/shares`, { body: { username } }),
 	/** What I share with people on this server (K715): my folders with members, and links for one account. */
 	sharedByMe: () => request<{ folders: { node: Node; members: Member[] }[]; items: (ShareLink & { node: Node | null })[]; albums?: { album: Album; members: AlbumMember[] }[] }>('GET', '/shared-by-me'),
-	albums: async () => (await request<{ items: Album[] }>('GET', '/albums')).items,
-	createAlbum: (name: string, items: string[] = []) => request<Album>('POST', '/albums', { body: { name, items } }),
+	albums: async (kind: 'photos' | 'music' = 'photos') => (await request<{ items: Album[] }>('GET', kind === 'music' ? '/albums?kind=music' : '/albums')).items,
+	createAlbum: (name: string, items: string[] = [], kind: 'photos' | 'music' = 'photos') => request<Album>('POST', '/albums', { body: { name, items, ...(kind === 'music' && { kind }) } }),
+	arrangeAlbum: (id: string, items: string[]) => request<void>('PUT', `/albums/${id}/order`, { body: { items } }), // its songs in this order
 	album: (id: string) => request<{ album: Album; members: AlbumMember[] }>('GET', `/albums/${id}`),
 	updateAlbum: (id: string, patch: { name?: string; cover_id?: string }) => request<Album>('PATCH', `/albums/${id}`, { body: patch }),
 	deleteAlbum: (id: string) => request<void>('DELETE', `/albums/${id}`),
@@ -822,6 +828,9 @@ export const lockedSource: FileSource = {
 	archive: () => Promise.reject(new ApiError(415, 'not_archive', 'not shown here')),
 	archiveEntryUrl: () => ''
 };
+
+/** Where a song's file and picture come from: the album it was opened in, as it may be someone else's (ADR 0094). */
+export const songSource = (n: Node): Pick<FileSource, 'contentUrl' | 'thumbnailUrl'> => (n.album ? albumSource(n.album) : api);
 
 /** An album's photos, through its own routes (ADR 0034): someone else's is never reached as a node. */
 export function albumSource(album: string): FileSource {

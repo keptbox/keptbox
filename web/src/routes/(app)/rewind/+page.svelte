@@ -5,7 +5,7 @@
 	// opens as it was and its version can be brought back; what is in the trash now can be restored.
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { CalendarDays, ChevronRight, ExternalLink, History, RotateCcw, Undo2 } from '@lucide/svelte';
+	import { CalendarDays, ChevronRight, ExternalLink, Folder, History, RotateCcw, Undo2 } from '@lucide/svelte';
 	import { api, type Node, type RewindItem } from '#lib/api.ts';
 	import { locale, t } from '#lib/i18n/index.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
@@ -13,6 +13,7 @@
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { fileView } from '#lib/view.svelte.ts';
 	import EmptyState from '#lib/components/EmptyState.svelte';
+	import FolderPicker from '#lib/components/FolderPicker.svelte';
 	import FileList, { dates, formatDate, formatSize } from '#lib/components/FileList.svelte';
 	import ListSearch, { matches } from '#lib/components/ListSearch.svelte';
 	import Menu, { type MenuItem } from '#lib/components/Menu.svelte';
@@ -21,25 +22,39 @@
 	import RollbackDialog from '#lib/components/RollbackDialog.svelte';
 
 	const time = $derived(Number(page.url.searchParams.get('time')) || null);
-	const folder = $derived(page.url.searchParams.get('folder') || session.me?.root_id || '');
+	const root = $derived(session.me?.root_id ?? '');
+	const folder = $derived(page.url.searchParams.get('folder') || root);
 
-	// What may be gone back to: from when, and the days that had changes.
+	// What may be gone back to in this folder: from when, and the days something changed in it (the owner, 2026-12-24).
 	let from = $state(Date.now());
-	let changed = $state(new Set<string>());
+	let changed = $state.raw(new Set<string>());
 	let days = $state(0);
-	api.rewindRange().then(
-		(r) => {
-			from = r.from;
-			changed = new Set(
-				r.changes.map((h) => {
-					const d = new Date(h.at);
-					return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-				})
-			);
-			days = Math.max(1, Math.ceil((Date.now() - r.from) / 86_400_000));
-		},
-		() => {}
-	);
+	$effect(() => {
+		const of = folder;
+		if (!of) return;
+		api.rewindRange(of).then(
+			(r) => {
+				if (of !== folder) return;
+				from = r.from;
+				changed = new Set(
+					r.changes.map((h) => {
+						const d = new Date(h.at);
+						return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+					})
+				);
+				days = Math.max(1, Math.ceil((Date.now() - r.from) / 86_400_000));
+			},
+			() => {}
+		);
+	});
+	// Its name, before a date is chosen; after that the path says it.
+	let name = $state('');
+	let choosing = $state(false);
+	$effect(() => {
+		const of = folder;
+		name = '';
+		if (!time && of && of !== root) api.node(of).then((n) => of === folder && (name = n.name), (e) => toasts.error(e));
+	});
 
 	let items = $state<RewindItem[]>([]);
 	let path = $state<Node[]>([]);
@@ -161,7 +176,13 @@
 		<h1 class="mt-5 text-xl font-semibold tracking-tight">{t('Your files as they were')}</h1>
 		<p class="mt-2 max-w-md text-muted">{t('Choose a date: see what was there, open old versions, bring back what changed or went to the trash.')}</p>
 		{#if days}<p class="mt-1 text-sm text-faint">{t('Up to {n} days back.', { n: days })}</p>{/if}
-		<div class="relative mt-8 w-full max-w-md" use:outside>
+		<!-- Of which folder: all of them, or the one it was opened from. -->
+		<button type="button" class="mt-8 flex h-12 w-full max-w-md items-center gap-3 rounded-full border border-line-strong bg-bg px-5 text-start shadow-sm hover:border-accent" aria-haspopup="dialog" aria-label={t('Choose a folder')} onclick={() => (choosing = true)} data-folder>
+			<Folder size={18} class="shrink-0 text-accent" />
+			<span class="min-w-0 flex-1 truncate font-medium">{folder === root ? t('My files') : name}</span>
+			<ChevronRight size={18} class="shrink-0 text-faint rtl:rotate-180" />
+		</button>
+		<div class="relative mt-3 w-full max-w-md" use:outside>
 			<button type="button" class="flex h-12 w-full items-center gap-3 rounded-full border border-line-strong bg-bg px-5 text-start text-muted shadow-sm hover:border-accent" aria-haspopup="dialog" aria-expanded={picking} onclick={() => (picking = !picking)}>
 				<span class="flex-1">{t('Choose a date to go back to')}</span>
 				<CalendarDays size={18} />
@@ -233,6 +254,19 @@
 	<Menu {...menu} onclose={() => (menu = null)} />
 {/if}
 
+{#if choosing}
+	<FolderPicker
+		title={t('Choose a folder')}
+		action={t('Choose')}
+		onclose={() => (choosing = false)}
+		onpick={(id) => {
+			choosing = false;
+			goto(`/rewind?folder=${id}`);
+		}}
+	/>
+{/if}
+
 {#if restoring && time}
-	<RollbackDialog id={folder} name={path.length > 1 ? path[path.length - 1].name : t('My files')} at={time} onclose={() => { restoring = false; if (time) load(folder, time); }} />
+	<!-- Once it is done, the folder itself, as it is now: here it would look the same as before. -->
+	<RollbackDialog id={folder} name={path.length > 1 ? path[path.length - 1].name : t('My files')} at={time} onclose={() => (restoring = false)} ondone={() => goto(folder === root ? '/' : `/folder/${folder}`)} />
 {/if}

@@ -1,5 +1,5 @@
 <script lang="ts">
-	// Photos chosen on Photos into an album I may add to, or a new one (K301). What cannot go in (not one's
+	// Photos chosen on Photos into an album I may add to, or a new one (K301); songs into an album of songs (ADR 0094). What cannot go in (not one's
 	// own, not a photo or a video) is counted, not named (ADR 0034).
 	import { BookImage, Plus, Users, X } from '@lucide/svelte';
 	import { onMount } from 'svelte';
@@ -8,7 +8,7 @@
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { prompt } from './Dialog.svelte';
 
-	let { items, onclose }: { items: string[]; onclose: () => void } = $props();
+	let { items, kind = 'photos', onclose }: { items: string[]; kind?: 'photos' | 'music'; onclose: () => void } = $props();
 
 	let dialog = $state<HTMLDialogElement>();
 	let albums = $state<Album[] | null>(null);
@@ -16,7 +16,7 @@
 	onMount(async () => {
 		dialog?.showModal();
 		try {
-			albums = (await api.albums()).filter((a) => a.can_add);
+			albums = (await api.albums(kind)).filter((a) => a.can_add);
 		} catch (e) {
 			toasts.error(e);
 			albums = [];
@@ -41,7 +41,7 @@
 		const name = (await prompt({ title: t('New album'), label: t('Name'), confirm: t('Create') }))?.trim();
 		if (!name) return;
 		try {
-			const made = await api.createAlbum(name, items);
+			const made = await api.createAlbum(name, items, kind);
 			said(made.name, made.count, Math.max(0, items.length - made.count));
 			onclose();
 		} catch (e) {

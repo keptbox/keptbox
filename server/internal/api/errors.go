@@ -21,6 +21,7 @@ var errorMap = []struct {
 }{
 	{drive.ErrNotFound, http.StatusNotFound, "not_found"},
 	{drive.ErrAlbumName, http.StatusBadRequest, "invalid_name"},
+	{drive.ErrAlbumKind, http.StatusBadRequest, "bad_request"},
 	{drive.ErrPersonName, http.StatusBadRequest, "invalid_name"},
 	{drive.ErrFacesModel, http.StatusBadRequest, "invalid_model"},
 	{drive.ErrFacesDiffer, http.StatusConflict, "faces_differ"},
@@ -150,6 +151,8 @@ var errorMap = []struct {
 	{drive.ErrDiskFull, http.StatusInsufficientStorage, "disk_full"},
 	{drive.ErrStorageOffline, http.StatusServiceUnavailable, "storage_offline"},
 	{drive.ErrStorageReadOnly, http.StatusServiceUnavailable, "storage_read_only"},
+	// Not 403, which the apps take for a right the person lost in a shared folder.
+	{drive.ErrDiskPermission, http.StatusInternalServerError, "disk_permission"},
 	{drive.ErrFileTooBigForDisk, http.StatusRequestEntityTooLarge, "file_too_big_for_disk"},
 }
 
@@ -162,6 +165,9 @@ func (s *server) errorCode(r *http.Request, err error) (code, message string) {
 		}
 	}
 	s.Log.Error("request failed", "method", r.Method, "path", logPath(r), "err", err)
+	if known := drive.StorageError(err); known != nil {
+		return s.errorCode(r, known)
+	}
 	return "internal", "something went wrong on the server"
 }
 

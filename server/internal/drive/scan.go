@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"mime"
 	"os"
 	"path/filepath"
@@ -113,6 +114,9 @@ type plan struct {
 	blocked []planItem // new, but a tracked item still holds the name; retried after removals
 	asides  []string   // what waits under another name while its file is replaced (interrupted.go)
 	skipped []string
+
+	// leave names attached disks that are not looked at: nothing changed there, so what is known of them stays as it is.
+	leave map[string]bool
 }
 
 type planItem struct {
@@ -125,8 +129,15 @@ type planItem struct {
 
 func (p *plan) skip(path, reason string) { p.skipped = append(p.skipped, path+": "+reason) }
 
-// ScanUser reconciles one user's folder.
+// ScanUser reconciles one user's folder and every disk attached for them.
 func (d *Drive) ScanUser(ctx context.Context, userID string) (ScanResult, error) {
+	return d.scanUser(ctx, userID, nil, nil)
+}
+
+// scanUser reconciles one user's folder but for the disks in leave, which keep what is known of them. Those also in
+// unsure may have changed: when something is missing or new they are looked at after all, as it may have been moved there or
+// come from there.
+func (d *Drive) scanUser(ctx context.Context, userID string, leave, unsure map[string]bool) (ScanResult, error) {
 	ctx = Through(ctx, "disk") // whatever is found was done outside KeptBox (ADR 0070)
 	var res ScanResult
 	var username string
@@ -136,6 +147,9 @@ func (d *Drive) ScanUser(ctx context.Context, userID string) (ScanResult, error)
 	}
 	if disabled {
 		return res, nil // nobody sees these files now, and the account may be on its way out (DeleteAccount)
+	}
+	if d.beforeScan != nil {
+		d.beforeScan(username, leave)
 	}
 	root, err := d.Root(ctx, userID)
 	if err != nil {
@@ -149,9 +163,20 @@ func (d *Drive) ScanUser(ctx context.Context, userID string) (ScanResult, error)
 	// A moved folder is applied in one pass; changes inside it are found in
 	// the next, now that its path lines up again.
 	for pass := 0; pass < 4; pass++ {
-		var p plan
+		p := plan{leave: leave}
 		if err := d.collect(ctx, root, rootPath, &p); err != nil {
 			return res, err
+		}
+		if len(p.missing)+len(p.added) > 0 && len(unsure) > 0 {
+			leave = maps.Clone(leave)
+			for name := range unsure {
+				delete(leave, name)
+			}
+			unsure = nil
+			p = plan{leave: leave}
+			if err := d.collect(ctx, root, rootPath, &p); err != nil {
+				return res, err
+			}
 		}
 		if d.beforeApply != nil {
 			d.beforeApply()
@@ -281,6 +306,9 @@ func (d *Drive) listDisk(dirPath string, preferred map[string]string, p *plan) (
 // addDisks lists the user's attached disks among the top-level folders.
 func (d *Drive) addDisks(user string, out map[string]diskEntry, p *plan) {
 	for name := range d.disksOf(user) {
+		if p.leave[name] {
+			continue
+		}
 		m, ok := d.mountOf(user, name)
 		if !ok {
 			p.skip(filepath.Join(d.filesDir, user, name), "a folder with the name of an attached disk exists; the disk is not attached")
@@ -316,9 +344,14 @@ func (d *Drive) collect(ctx context.Context, dir Node, dirPath string, p *plan) 
 	for _, c := range children {
 		k := names.Key(c.Name)
 		path := filepath.Join(dirPath, c.Name)
-		if disk, attached := d.mountOf(filepath.Base(dirPath), c.Name); attached && filepath.Dir(dirPath) == d.filesDir && !disk.ready() {
-			p.skip(path, "the attached disk is empty or missing, so it may not be mounted; nothing is changed")
-			continue
+		if disk, attached := d.mountOf(filepath.Base(dirPath), c.Name); attached && filepath.Dir(dirPath) == d.filesDir {
+			if p.leave[c.Name] {
+				continue // not even asked whether it is there: that would wake it up
+			}
+			if !disk.ready() {
+				p.skip(path, "the attached disk is empty or missing, so it may not be mounted; nothing is changed")
+				continue
+			}
 		}
 		e, ok := onDisk[k]
 		if !ok {
@@ -388,8 +421,14 @@ func (d *Drive) apply(ctx context.Context, userID string, p *plan, res *ScanResu
 	}
 
 	moved := 0
-	for _, a := range p.added {
-		m, added, err := d.addEntries(ctx, userID, a.parentID, a.parentPath, []diskEntry{a.e}, lost, used, p)
+	for start := 0; start < len(p.added); {
+		// What is new in one folder goes in together: a new disk is all new at its top (showDisk), and a transaction for
+		// each entry there keeps a hard disk busy for long.
+		a, entries := p.added[start], []diskEntry(nil)
+		for ; start < len(p.added) && len(entries) < applyBatch && p.added[start].parentID == a.parentID; start++ {
+			entries = append(entries, p.added[start].e)
+		}
+		m, added, err := d.addEntries(ctx, userID, a.parentID, a.parentPath, entries, lost, used, p)
 		if err != nil {
 			return moved, err
 		}

@@ -52,9 +52,16 @@ Pour l'avoir aussi sur votre serveur, sélectionnez-le et choisissez **Sauvegard
 tout à la fois. Cela va directement dans le dossier verrouillé de votre serveur, où personne ne le voit non plus. La copie sur le
 téléphone part une fois que le serveur détient exactement le même fichier et que vous avez quitté le dossier.
 
-Sans connexion, le dossier verrouillé s'ouvre encore sur un téléphone où vous l'avez déjà ouvert, et montre ce qui est sur ce
-téléphone. Si vous vous déconnectez, ces photos restent sur le téléphone et réapparaissent quand vous vous connectez avec le même
-compte.
+Sans connexion, le dossier verrouillé s'ouvre encore avec le verrou du téléphone, et montre ce qui est sur ce téléphone. Ce qui est
+sur votre serveur s'y ajoute tout seul dès qu'il est joignable. Si vous vous déconnectez, les photos sur le téléphone y restent et
+réapparaissent quand vous vous connectez avec le même compte.
+
+## Avant de supprimer l'application {#before-you-remove-the-app}
+
+Ouvrez **Paramètres** et choisissez **Avant de supprimer l'application**, en bas. Cela montre ce qui n'est que sur ce téléphone et
+serait supprimé avec l'application. Vous pouvez le sauvegarder sur votre serveur, ou le remettre dans la galerie du téléphone, sans
+connexion. Quand il ne reste rien, il vous est indiqué que vous pouvez supprimer l'application. Une nouvelle version installée
+par-dessus l'ancienne ne supprime rien.
 
 ## En sortir ou supprimer {#take-it-out-or-delete-it}
 

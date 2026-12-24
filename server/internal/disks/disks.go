@@ -15,6 +15,7 @@ import (
 // Mount is one line of the kernel's list of mounted file systems.
 type Mount struct {
 	Point, Type, Source string
+	Which               string // its number, device and the folder of it that is shown: another when something else is mounted there
 }
 
 // parseMountinfo reads the format of /proc/self/mountinfo:
@@ -33,7 +34,7 @@ func parseMountinfo(r io.Reader) []Mount {
 		if len(a) < 5 || len(b) < 2 {
 			continue
 		}
-		out = append(out, Mount{Point: unescape(a[4]), Type: b[0], Source: unescape(b[1])})
+		out = append(out, Mount{Point: unescape(a[4]), Type: b[0], Source: unescape(b[1]), Which: a[0] + " " + a[2] + " " + a[3]})
 	}
 	return out
 }
@@ -117,6 +118,37 @@ func Check(dir string) Report {
 }
 
 var network = []string{"nfs", "nfs4", "cifs", "smb3", "smbfs", "9p", "drvfs", "ceph", "glusterfs", "afs", "lustre", "fuse.sshfs", "fuse.rclone", "fuse.s3fs", "fuse.gcsfuse"}
+
+// reports are the file systems of this machine's own disks: whoever changes something on them does it through
+// this kernel, which then says so. On a network share, a pool that shows other folders (mergerfs) or a container's
+// own layers something can change without a word.
+var reports = []string{"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "bcachefs", "jfs", "reiserfs", "tmpfs",
+	"ntfs", "ntfs3", "fuseblk", "vfat", "msdos", "exfat", "hfs", "hfsplus"}
+
+// Mounts is what is mounted at one moment.
+type Mounts []Mount
+
+// Now reads it, without touching any disk. Off Linux it is empty.
+func Now() Mounts { return mounted() }
+
+// Under says what holds dir and what is mounted below it, as a text that changes when that does, and whether all
+// of it tells of its changes. It is "" when nothing is known, and waits is true for a place that is mounted only when
+// somebody goes there.
+func (all Mounts) Under(dir string) (key string, tells, waits bool) {
+	here, ok := mountOf(all, dir)
+	if !ok {
+		return "", false, false
+	}
+	tells = slices.Contains(reports, here.Type)
+	key = here.Point + " " + here.Type + " " + here.Source + " " + here.Which
+	for _, m := range all {
+		if dir == "/" || strings.HasPrefix(m.Point, dir+"/") {
+			key += "\n" + m.Point + " " + m.Type + " " + m.Source + " " + m.Which
+			tells = tells && slices.Contains(reports, m.Type)
+		}
+	}
+	return key, tells, here.Type == "autofs"
+}
 
 // Place is a disk that can hold the data.
 type Place struct {

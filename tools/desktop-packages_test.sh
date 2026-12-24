@@ -15,8 +15,8 @@ bad=0
 check='set -e
 [ "$(keptbox-desktop version)" = "$WANT" ]
 if LD_TRACE_LOADED_OBJECTS=1 /usr/bin/keptbox-desktop | grep "not found"; then exit 1; fi
-grep -qx "Exec=keptbox-desktop" /usr/share/applications/app.keptbox.desktop.desktop
-for f in /usr/share/icons/hicolor/scalable/apps/app.keptbox.desktop.svg /usr/share/metainfo/app.keptbox.desktop.metainfo.xml /usr/lib/keptbox-desktop/keptboxoverlay.so; do [ -s $f ]; done
+grep -qx "Exec=keptbox-desktop send %F" /usr/share/applications/app.keptbox.desktop.desktop
+for f in /usr/share/icons/hicolor/scalable/apps/app.keptbox.desktop.svg /usr/share/metainfo/app.keptbox.desktop.metainfo.xml /usr/lib/keptbox-desktop/keptboxoverlay.so /usr/lib/keptbox-desktop/keptboxshare.so; do [ -s $f ]; done
 [ "$(stat -c "%U %a" /usr/lib/keptbox-desktop/keptbox-desktop)" = "root 755" ]'
 gone='! [ -e /usr/lib/keptbox-desktop ] && ! [ -e /usr/bin/keptbox-desktop ] && ! [ -e /usr/share/applications/app.keptbox.desktop.desktop ]'
 try() { # name, image, commands

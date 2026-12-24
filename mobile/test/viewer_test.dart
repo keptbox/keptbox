@@ -724,6 +724,25 @@ void main() {
       expect(find.text('Backed up'), findsNothing);
     });
 
+    // The owner, 2026-12-24: going back from a picture felt slow.
+    testWidgets('going back goes at once: mostly gone after three frames, wholly in a tenth of a second', (tester) async {
+      screen(tester);
+      final api = server([]);
+      await tester.pumpWidget(_app(Builder(builder: (c) => Scaffold(body: TextButton(onPressed: () => openFile(c, api, [_file('d1')], _file('d1')), child: const Text('open'))))));
+      await tester.tap(find.text('open'));
+      await _settle(tester);
+      expect(find.byType(ImageScreen), findsOneWidget);
+      double seen() => tester.widget<FadeTransition>(find.ancestor(of: find.byType(ImageScreen), matching: find.byType(FadeTransition)).first).opacity.value;
+      expect(seen(), 1);
+      Navigator.of(tester.element(find.byType(ImageScreen))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 48));
+      expect(seen(), lessThan(.25));
+      await tester.pump(const Duration(milliseconds: 52));
+      await tester.pump();
+      expect(find.byType(ImageScreen), findsNothing);
+    });
+
     testWidgets('a phone-only viewer stays open when Android denies deletion', (tester) async {
       screen(tester);
       var answered = 0;

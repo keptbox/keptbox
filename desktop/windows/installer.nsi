@@ -52,6 +52,7 @@ Section
   File "/oname=LICENSE.txt" "${LICENSE}"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\KeptBox.lnk" "$INSTDIR\KeptBox.exe"
+  CreateShortcut "$SENDTO\KeptBox.lnk" "$INSTDIR\KeptBox.exe" "send" ; Explorer's Send to, with all the files chosen (ADR 0098)
   WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "KeptBox"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\KeptBox.exe"
@@ -74,6 +75,7 @@ Section "Uninstall"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\KeptBox.lnk"
+  Delete "$SENDTO\KeptBox.lnk"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "KeptBox"
   DeleteRegKey HKCU "${UNINSTALL}"
 SectionEnd

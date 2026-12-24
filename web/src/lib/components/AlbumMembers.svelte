@@ -31,7 +31,7 @@
 
 	async function canAdd(m: AlbumMember, on: boolean) {
 		const name = m.display_name || m.username;
-		if (!on && !(await confirm({ title: t('Only looking, for {name}?', { name }), body: t('The photos {name} put in leave the album.', { name }), confirm: t('Only looking') }))) {
+		if (!on && !(await confirm({ title: t('Only looking, for {name}?', { name }), body: t('What {name} put in leaves the album.', { name }), confirm: t('Only looking') }))) {
 			onchanged(); // the box goes back
 			return;
 		}
@@ -45,7 +45,7 @@
 
 	async function out(m: AlbumMember) {
 		const name = m.display_name || m.username;
-		if (!(await confirm({ title: t('Remove {name} from the album?', { name }), body: t('The photos {name} put in leave the album.', { name }), confirm: t('Remove') }))) return;
+		if (!(await confirm({ title: t('Remove {name} from the album?', { name }), body: t('What {name} put in leaves the album.', { name }), confirm: t('Remove') }))) return;
 		try {
 			await api.leaveAlbum(album.id, m.id);
 			onchanged();
@@ -62,7 +62,7 @@
 			<button type="button" class="grid size-8 place-items-center rounded-md text-muted hover:bg-hover" aria-label={t('Close')} onclick={onclose}><X size={18} /></button>
 		</div>
 		{#if album.mine}
-		<p class="text-sm text-muted">{t('They see this album only, and add their own photos to it when allowed.')}</p>
+		<p class="text-sm text-muted">{t('They see this album only, and add to it when allowed.')}</p>
 		<div class="flex items-start gap-2">
 			<div class="min-w-0 flex-1"><PeopleField bind:people bind:typing /></div>
 			<button type="button" class="h-10 shrink-0 rounded-md bg-accent px-4 font-medium text-accent-fg" onclick={give}>{t('Share')}</button>
@@ -82,11 +82,11 @@
 						<span class="grid size-8 shrink-0 place-items-center rounded-full bg-subtle text-sm font-medium">{(m.display_name || m.username).slice(0, 1).toUpperCase()}</span>
 						<span class="min-w-0 flex-1 truncate">{m.display_name || m.username}</span>
 						{#if !album.mine}
-							<span class="text-sm text-muted">{m.can_add ? t('Can add photos') : t('Only looks')}</span>
+							<span class="text-sm text-muted">{m.can_add ? t('Can add') : t('Only looks')}</span>
 						{:else}
 						<label class="flex items-center gap-2 text-sm text-muted">
-							<input type="checkbox" class="size-4 accent-accent" checked={m.can_add} onchange={(e) => canAdd(m, e.currentTarget.checked)} aria-label={t('{name} can add photos', { name: m.display_name || m.username })} />
-							{t('Can add photos')}
+							<input type="checkbox" class="size-4 accent-accent" checked={m.can_add} onchange={(e) => canAdd(m, e.currentTarget.checked)} aria-label={t('{name} can add to it', { name: m.display_name || m.username })} />
+							{t('Can add')}
 						</label>
 						<button type="button" class="grid size-8 place-items-center rounded-md text-muted hover:bg-hover" aria-label={t('Remove {name}', { name: m.display_name || m.username })} onclick={() => out(m)}><X size={16} /></button>
 						{/if}

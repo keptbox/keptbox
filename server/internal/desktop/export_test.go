@@ -122,3 +122,18 @@ func MarksWhenAsked(t *testing.T, on bool) {
 	was := marksWhenAsked.Swap(on)
 	t.Cleanup(func() { marksWhenAsked.Store(was) })
 }
+
+// SetPower has the client ask f whether the computer runs on its battery, often, for tests; before Run.
+func (c *Client) SetPower(f func() bool) { c.power.onBattery, c.power.every = f, 20*time.Millisecond }
+
+// OwnAmong is what OwnFolders makes of the system's folders, for tests.
+func OwnAmong(all []OwnFolder, home string, env map[string]string, kept []Pair) []OwnFolder {
+	return ownAmong(all, home, func(k string) string { return env[k] }, kept)
+}
+
+// AsOnAMac leaves the libraries of macOS's programs alone, or not, for tests; it answers how to put it back.
+func AsOnAMac(on bool) func() {
+	was := libraries
+	libraries = on
+	return func() { libraries = was }
+}

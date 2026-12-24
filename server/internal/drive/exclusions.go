@@ -1,6 +1,7 @@
 package drive
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -171,11 +172,76 @@ func (d *Drive) setTypeFolders(ctx context.Context, table, userID, category stri
 	return d.typeFolders(ctx, table, userID, category)
 }
 
+// ShownFolders are the folders a kind's list has something from now: the highest ones, just below the user's own top
+// folder (a disk's is one of them), and the top folder first when files lie in no folder. "Only these" begins with them,
+// so that choosing it takes nothing away (the owner, 2026-12-24).
+func (d *Drive) ShownFolders(ctx context.Context, userID, category string) ([]Node, error) {
+	kinds, err := listKinds(category)
+	if err != nil {
+		return nil, err
+	}
+	found := map[string]bool{}
+	for _, kind := range kinds {
+		shown, err := d.shownFor(ctx, userID, kind, false)
+		if err != nil {
+			return nil, err
+		}
+		where, args := BrowseQuery{Category: kind}.where(userID, kind)
+		rows, err := d.db.QueryContext(ctx, `SELECT DISTINCT n.parent_id FROM nodes n`+where, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			f, ok := shown[id]
+			for up := 0; ok && f.parent != "" && up < 4096; up++ {
+				over, there := shown[f.parent]
+				if !there || over.parent == "" {
+					break
+				}
+				id, f = f.parent, over
+			}
+			if ok && f.owner == userID {
+				found[id] = true
+			}
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, err
+		}
+	}
+	out := []Node{}
+	for id := range found {
+		n, err := d.Get(ctx, userID, id)
+		if errors.Is(err, ErrNotFound) {
+			continue // gone meanwhile
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	below := func(n Node) int {
+		if n.ParentID == nil {
+			return 0
+		}
+		return 1
+	}
+	slices.SortFunc(out, func(a, b Node) int {
+		return cmp.Or(cmp.Compare(below(a), below(b)), cmp.Compare(names.Key(a.Name), names.Key(b.Name)), cmp.Compare(a.ID, b.ID))
+	})
+	return out, nil
+}
+
 // The trees below are of folders only (ADR 0052): a file shows when its parent is in t and it is not in the
 // trash itself. They walk with a flag, inn: whether the walk is inside a folder the person keeps the list to
 // (type_inclusions). With none such for the kind, everything is in from the top. A folder kept to that is
 // not on the walk (another's, no longer shared) adds nothing: the flag only ever narrows the walk, so that
-// keeping to a folder can never show more than the whole tree would.
+// keeping to a folder can never show more than the whole tree would. The user's own top folder kept to is 2: the
+// files directly in it, not every folder below it, which would be the whole tree again (2026-12-24).
 
 // treeWithShared is treeFor for Photos and Videos: also the folders shared with the user that they chose
 // to see there (K718), each node once. Only the user's own lists count, one member's choice is not the
@@ -183,8 +249,9 @@ func (d *Drive) setTypeFolders(ctx context.Context, table, userID, category stri
 // keep to). It takes the user's ID and the category: treeArgs.
 func treeWithShared() string {
 	return `WITH RECURSIVE w(id, inn) AS (
-	SELECT id, CASE WHEN EXISTS (SELECT 1 FROM type_inclusions WHERE user_id = ? AND category = ?) THEN 0 ELSE 1 END
-		FROM nodes WHERE owner_id = ? AND parent_id IS NULL
+	SELECT r.id, CASE WHEN r.id IN (SELECT folder_id FROM type_inclusions WHERE user_id = ? AND category = ?) THEN 2
+		WHEN EXISTS (SELECT 1 FROM type_inclusions WHERE user_id = ? AND category = ?) THEN 0 ELSE 1 END
+		FROM nodes r WHERE owner_id = ? AND parent_id IS NULL
 	UNION
 	SELECT s.node_id, 1 FROM shared_folders s JOIN nodes r ON r.id = s.node_id JOIN users o ON o.id = r.owner_id
 		WHERE s.user_id = ? AND s.in_photos = 1 AND r.trashed_at IS NULL AND o.disabled_at IS NULL
@@ -194,13 +261,13 @@ func treeWithShared() string {
 	SELECT n.id, CASE WHEN w.inn = 1 OR n.id IN (SELECT folder_id FROM type_inclusions WHERE user_id = ? AND category = ?) THEN 1 ELSE 0 END
 		FROM nodes n JOIN w ON n.parent_id = w.id WHERE n.kind = 'dir' AND n.trashed_at IS NULL
 		AND n.id NOT IN (SELECT folder_id FROM type_exclusions WHERE user_id = ? AND category = ?)
-), t(id) AS (SELECT DISTINCT id FROM w WHERE inn = 1)
+), t(id) AS (SELECT DISTINCT id FROM w WHERE inn > 0)
 `
 }
 
 // sharedTreeArgs are treeWithShared's.
 func sharedTreeArgs(userID, category string) []any {
-	return []any{userID, category, userID, userID, userID, category, userID, category}
+	return []any{userID, category, userID, category, userID, userID, userID, category, userID, category}
 }
 
 // treeFor walks the user's live tree, kept to the folders the kind's list is kept to and without those left
@@ -210,13 +277,14 @@ func treeFor(category string) string {
 		return liveTree
 	}
 	return `WITH RECURSIVE w(id, inn) AS (
-	SELECT id, CASE WHEN EXISTS (SELECT 1 FROM type_inclusions i WHERE i.user_id = ? AND i.category = ?) THEN 0 ELSE 1 END
-		FROM nodes WHERE owner_id = ? AND parent_id IS NULL
+	SELECT r.id, CASE WHEN r.id IN (SELECT folder_id FROM type_inclusions i WHERE i.user_id = ? AND i.category = ?) THEN 2
+		WHEN EXISTS (SELECT 1 FROM type_inclusions i WHERE i.user_id = ? AND i.category = ?) THEN 0 ELSE 1 END
+		FROM nodes r WHERE owner_id = ? AND parent_id IS NULL
 	UNION ALL
 	SELECT n.id, CASE WHEN w.inn = 1 OR n.id IN (SELECT folder_id FROM type_inclusions i WHERE i.category = ? AND i.user_id = n.owner_id) THEN 1 ELSE 0 END
 		FROM nodes n JOIN w ON n.parent_id = w.id WHERE n.kind = 'dir' AND n.trashed_at IS NULL
 		AND n.id NOT IN (SELECT folder_id FROM type_exclusions x WHERE x.category = ? AND x.user_id = n.owner_id)
-), t(id) AS (SELECT id FROM w WHERE inn = 1)
+), t(id) AS (SELECT id FROM w WHERE inn > 0)
 `
 }
 
@@ -225,20 +293,21 @@ func treeArgs(userID, category string) []any {
 	if category == "" {
 		return []any{userID}
 	}
-	return []any{userID, category, userID, category, category}
+	return []any{userID, category, userID, category, userID, category, category}
 }
 
 // mediaTree walks the user's live tree as Photos shows it: kept to the folders Photos is kept to, without
 // those left out of it nor the vault's folder; the map and On this day show the same (K1704). It takes the
 // user's ID.
 var mediaTree = `WITH RECURSIVE w(id, inn) AS (
-	SELECT r.id, CASE WHEN EXISTS (SELECT 1 FROM type_inclusions i WHERE i.user_id = r.owner_id AND i.category IN ('images', 'videos')) THEN 0 ELSE 1 END
+	SELECT r.id, CASE WHEN r.id IN (SELECT folder_id FROM type_inclusions i WHERE i.user_id = r.owner_id AND i.category IN ('images', 'videos')) THEN 2
+		WHEN EXISTS (SELECT 1 FROM type_inclusions i WHERE i.user_id = r.owner_id AND i.category IN ('images', 'videos')) THEN 0 ELSE 1 END
 		FROM nodes r WHERE r.owner_id = ? AND r.parent_id IS NULL
 	UNION ALL
 	SELECT n.id, CASE WHEN w.inn = 1 OR n.id IN (SELECT folder_id FROM type_inclusions i WHERE i.category IN ('images', 'videos') AND i.user_id = n.owner_id) THEN 1 ELSE 0 END
 		FROM nodes n JOIN w ON n.parent_id = w.id WHERE n.kind = 'dir' AND n.trashed_at IS NULL
 		AND n.id NOT IN (SELECT folder_id FROM type_exclusions x WHERE x.category IN ('images', 'videos') AND x.user_id = n.owner_id)` + notVault("n.") + `
-), t(id) AS (SELECT id FROM w WHERE inn = 1)
+), t(id) AS (SELECT id FROM w WHERE inn > 0)
 `
 
 // leftOut is the folders Photos does not show of a user's (K1726): those under the folders they left out of
@@ -256,7 +325,7 @@ var leftOut = `WITH RECURSIVE left_out(id) AS (
 ), kept_to(id) AS (
 	SELECT folder_id FROM type_inclusions WHERE user_id = ? AND category IN ('images', 'videos')
 	UNION
-	SELECT n.id FROM nodes n JOIN kept_to k ON n.parent_id = k.id WHERE n.kind = 'dir'
+	SELECT n.id FROM nodes n JOIN kept_to k ON n.parent_id = k.id JOIN nodes p ON p.id = k.id WHERE n.kind = 'dir' AND p.parent_id IS NOT NULL
 )
 `
 

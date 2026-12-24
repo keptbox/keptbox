@@ -49,8 +49,14 @@ too, select it and choose **Back up**, or tap the cloud at the top of the folder
 folder of your server, where nobody sees it either. The copy on the phone goes once the server holds exactly the same file and you have
 left the folder.
 
-Without a connection the locked folder still opens on a phone where you have opened it before, and shows what is on that phone. If you
-sign out, those photos stay on the phone and are there again when you sign in with the same account.
+Without a connection the locked folder still opens with the phone's own lock, and shows what is on that phone. What is on your server joins
+by itself when it is reached. If you sign out, the photos on the phone stay there and are back when you sign in with the same account.
+
+## Before you remove the app
+
+Open **Settings** and choose **Before you remove the app**, at the bottom. It shows what is only on this phone and would be deleted with the
+app. You can back it up to your server, or put it back in the phone's gallery, which needs no connection. When nothing is left it says that
+you can remove the app. A new version installed over the old one deletes nothing.
 
 ## Take it out, or delete it
 

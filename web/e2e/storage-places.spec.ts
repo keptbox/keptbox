@@ -61,7 +61,8 @@ test('a disk and a backup place are chosen in Administration, with no console', 
 	const holiday = moving.getByRole('button', { name: /^Holiday pictures/ });
 	await expect(holiday).toContainText('free');
 	await expect(holiday.locator('.lucide-hard-drive')).toHaveCount(1);
-	await expect(moving.getByRole('button', { name: 'My files' })).toHaveAttribute('aria-pressed', 'true');
+	await expect(moving.getByRole('button', { name: /^My files/ })).toHaveAttribute('aria-pressed', 'true');
+	await expect(moving.getByRole('button', { name: /^My files/ })).toContainText('free'); // its room too (the owner, 2026-12-24)
 	await expect(choices.filter({ hasText: 'Aardvark' })).toHaveCount(1);
 	await expect(choices.filter({ hasText: 'Holiday pictures' })).toHaveCount(0);
 	await expect(choices.filter({ hasText: 'To move' })).toHaveCount(0); // not into itself

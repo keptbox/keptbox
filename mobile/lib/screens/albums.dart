@@ -11,6 +11,7 @@ import '../offline.dart';
 import '../phone_media.dart';
 import '../put_where.dart';
 import '../i18n.dart';
+import '../transfers.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'albums_settings.dart';
@@ -290,6 +291,7 @@ class _AlbumsViewState extends State<AlbumsView> with WidgetsBindingObserver, Si
     albumsChanged.addListener(_load);
     peopleChanged.addListener(_load);
     albumsGoing.addListener(_going);
+    Transfers.instance.arrived.addListener(_again);
     AlbumsLayout.instance.addListener(_arranged);
     _showLast();
     _load();
@@ -329,6 +331,7 @@ class _AlbumsViewState extends State<AlbumsView> with WidgetsBindingObserver, Si
     albumsChanged.removeListener(_load);
     peopleChanged.removeListener(_load);
     albumsGoing.removeListener(_going);
+    Transfers.instance.arrived.removeListener(_again);
     AlbumsLayout.instance.removeListener(_arranged);
     _noticeTimer?.cancel();
     super.dispose();
@@ -337,6 +340,11 @@ class _AlbumsViewState extends State<AlbumsView> with WidgetsBindingObserver, Si
   void _arranged() {
     _aside.value = false; // the bar just chosen is seen
     _going();
+  }
+
+  // The server is there again, and this page had nothing to show without it.
+  void _again() {
+    if (error != null) _load();
   }
 
   void _going() {
@@ -471,7 +479,7 @@ class _AlbumsViewState extends State<AlbumsView> with WidgetsBindingObserver, Si
 
     // The first time ever: the cards' places, not a ring (K1751); after that, last time's albums at once.
     Widget waits(String key) => error != null
-        ? Padding(padding: EdgeInsets.only(top: _top), child: Empty(icon: LucideIcons.cloudOff, title: error!))
+        ? Padding(padding: EdgeInsets.only(top: _top), child: Empty(icon: LucideIcons.images, title: error!))
         : GridView.count(
             key: ValueKey(key),
             padding: EdgeInsets.fromLTRB(Gap.screen, _top + 8, Gap.screen, 0),
@@ -850,33 +858,35 @@ class AlbumCover extends StatelessWidget {
 }
 
 /// Asks for a name and makes the album, with [items] in it if given.
-Future<ServerAlbum?> newAlbum(BuildContext context, App app, {List<String> items = const []}) async {
+Future<ServerAlbum?> newAlbum(BuildContext context, App app, {List<String> items = const [], bool music = false}) async {
   final name = await askText(context, title: t('New album'), label: t('Name'), confirm: t('Create'));
   if (name == null || name.trim().isEmpty || !context.mounted) return null;
   ServerAlbum? made;
-  await guard(context, () async => made = await app.api.createAlbum(name.trim(), items: items));
+  await guard(context, () async => made = await app.api.createAlbum(name.trim(), items: items, music: music));
   if (made != null) albumsChanged.value++;
   return made;
 }
 
-/// Puts photos chosen elsewhere (Photos) into an album: one of those I may add to, or a new one.
+/// Puts photos chosen elsewhere (Photos) into an album: one of those I may add to, or a new one. Songs go into the albums
+/// of songs.
 Future<void> addToAlbum(BuildContext context, App app, List<Node> nodes) async {
+  final music = nodes.every((n) => kindOf(n) == Kind.audio);
   final ids = [for (final n in nodes) if (n.album == null) n.id];
   List<ServerAlbum> albums = [];
-  if (!await guard(context, () async => albums = [for (final a in await app.api.albums()) if (a.canAdd) a]) || !context.mounted) return;
+  if (!await guard(context, () async => albums = [for (final a in music ? Api.musicAlbumsFrom(await app.api.musicAlbumsAnswer()) : await app.api.albums()) if (a.canAdd) a]) || !context.mounted) return;
   final chosen = await showPanel<String>(
     context,
     (c) => SingleChildScrollView(
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(padding: const EdgeInsets.fromLTRB(22, 2, 22, 8), child: Text(t('Add to album'), style: c.type.titleMedium)),
         SheetItem(icon: LucideIcons.plus, label: t('New album'), onTap: () => Navigator.pop(c, '')),
-        for (final a in albums) SheetItem(icon: a.mine ? LucideIcons.images : LucideIcons.users, label: a.name, onTap: () => Navigator.pop(c, a.id)),
+        for (final a in albums) SheetItem(icon: !a.mine ? LucideIcons.users : music ? LucideIcons.disc3 : LucideIcons.images, label: a.name, onTap: () => Navigator.pop(c, a.id)),
       ]),
     ),
   );
   if (chosen == null || !context.mounted) return;
   if (chosen.isEmpty) {
-    final made = await newAlbum(context, app, items: ids);
+    final made = await newAlbum(context, app, items: ids, music: music);
     if (made != null && context.mounted) say(context, t('Added to {album}', {'album': made.name}), kind: Notice.success);
     return;
   }
@@ -931,6 +941,14 @@ Future<List<String>?> pickPhotos(BuildContext context, App app, String title, {b
         ),
       ),
     );
+
+/// Sharing an album of songs: the same as one of photos.
+Future<void> shareAlbum(BuildContext context, Api api, ServerAlbum album, List<AlbumMember> members) =>
+    _shareAlbums(context, api, [album], (c) => _MembersPanel(api: api, album: album, members: members, onChanged: () async => albumsChanged.value++));
+
+/// Everyone in it and what each may do.
+Future<void> showAlbumPeople(BuildContext context, Api api, ServerAlbum album, List<AlbumMember> members) =>
+    showPanel<void>(context, (c) => _MembersPanel(api: api, album: album, members: members, onChanged: () async => albumsChanged.value++, sharing: false));
 
 /// An album: its photos as Photos shows them, and what may be done there by whoever looks.
 class AlbumScreen extends StatefulWidget {
@@ -1104,9 +1122,9 @@ class _AlbumScreenState extends State<AlbumScreen> {
   }
 
   // Everyone in it and what each may do; the owner changes it there too.
-  void _people() => showPanel<void>(context, (c) => _MembersPanel(api: api, album: album, members: members, onChanged: () async => albumsChanged.value++, sharing: false));
+  void _people() => showAlbumPeople(context, api, album, members);
 
-  void _share() => _shareAlbums(context, api, [album], (c) => _MembersPanel(api: api, album: album, members: members, onChanged: () async => albumsChanged.value++));
+  void _share() => shareAlbum(context, api, album, members);
 
   @override
   Widget build(BuildContext context) {
@@ -1189,14 +1207,14 @@ class _MembersPanelState extends State<_MembersPanel> {
   Future<void> _canAdd(AlbumMember m, bool v) async {
     if (!v) {
       // Taking the right away takes out what they put in (ADR 0034): said first.
-      final sure = await askSure(context, title: t('Only looking, for {name}?', {'name': m.name}), body: t('The photos {name} put in leave the album.', {'name': m.name}), confirm: t('Only looking'));
+      final sure = await askSure(context, title: t('Only looking, for {name}?', {'name': m.name}), body: t('What {name} put in leaves the album.', {'name': m.name}), confirm: t('Only looking'));
       if (!sure || !mounted) return;
     }
     if (await guard(context, () => widget.api.shareAlbum(widget.album.id, m.username, canAdd: v))) await _reload();
   }
 
   Future<void> _out(AlbumMember m) async {
-    final sure = await askSure(context, title: t('Remove {name} from the album?', {'name': m.name}), body: t('The photos {name} put in leave the album.', {'name': m.name}), confirm: t('Remove'));
+    final sure = await askSure(context, title: t('Remove {name} from the album?', {'name': m.name}), body: t('What {name} put in leaves the album.', {'name': m.name}), confirm: t('Remove'));
     if (!sure || !mounted) return;
     if (await guard(context, () => widget.api.leaveAlbum(widget.album.id, m.id))) await _reload();
   }
@@ -1228,14 +1246,14 @@ class _MembersPanelState extends State<_MembersPanel> {
           Text(widget.sharing ? t('Share album') : t('Who is in this album'), style: context.type.titleMedium),
           const SizedBox(height: 4),
           if (mine) ...[
-            Text(t('They see this album only, and add their own photos to it when allowed.'), style: context.type.bodySmall),
+            Text(t('They see this album only, and add to it when allowed.'), style: context.type.bodySmall),
             const SizedBox(height: 12),
             PeoplePicker(api: widget.api, controller: typing, chosen: {for (final m in members) m.username}, onPick: _add),
             const SizedBox(height: 8),
           ] else
             _row(widget.album.owner.name, t('Owner')),
           for (final m in members)
-            _row(m.name, m.canAdd ? t('Can add photos') : t('Only looks'), [
+            _row(m.name, m.canAdd ? t('Can add') : t('Only looks'), [
               if (mine) ...[
                 Switch(key: ValueKey('can-add-${m.username}'), value: m.canAdd, onChanged: (v) => _canAdd(m, v)),
                 IconButton(tooltip: t('Remove {name}', {'name': m.name}), icon: Icon(LucideIcons.x, size: 18, color: context.kb.muted), onPressed: () => _out(m)),
@@ -1314,7 +1332,7 @@ class _ShareAlbumsPanelState extends State<_ShareAlbumsPanel> {
             ),
           const SizedBox(height: 8),
           Row(children: [
-            Expanded(child: Text(t('Can add photos'), style: context.type.bodyMedium)),
+            Expanded(child: Text(t('Can add'), style: context.type.bodyMedium)),
             Switch(key: const ValueKey('albums-can-add'), value: canAdd, onChanged: busy ? null : (v) => setState(() => canAdd = v)),
           ]),
           const SizedBox(height: 4),

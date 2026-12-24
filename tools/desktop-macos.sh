@@ -35,13 +35,19 @@ plutil -lint -s "$APP/Contents/Info.plist"
 plutil -lint -s "$HERE"/*.lproj/InfoPlist.strings
 cp -R "$HERE/KeptBox.icns" "$HERE"/*.lproj "$APP/Contents/Resources/"; cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE.txt"
 # What marks the files in the Finder (ADR 0091), a small program of its own inside: the Finder starts it, the person allows it.
-EXT=$APP/Contents/PlugIns/KeptBoxFinder.appex; mkdir -p "$EXT/Contents/MacOS"
-clang -arch arm64 -arch x86_64 -mmacosx-version-min=$OLDEST -Os -fobjc-arc -fapplication-extension -Wall -Werror -framework Cocoa -framework FinderSync \
-  -e _NSExtensionMain -o "$EXT/Contents/MacOS/KeptBoxFinder" "$HERE/finder/KeptBoxFinder.m"
-sed -e "s/@NUMBERS@/$N/" -e "s/@OLDEST@/$OLDEST/" "$HERE/finder/Info.plist.in" > "$EXT/Contents/Info.plist"
-plutil -lint -s "$EXT/Contents/Info.plist"
+extension() { # its name, its folder, the framework it needs
+  local ext=$APP/Contents/PlugIns/$1.appex; mkdir -p "$ext/Contents/MacOS" "$ext/Contents/Resources"
+  clang -arch arm64 -arch x86_64 -mmacosx-version-min=$OLDEST -Os -fobjc-arc -fapplication-extension -Wall -Werror -framework Cocoa ${3:+-framework $3} \
+    -e _NSExtensionMain -o "$ext/Contents/MacOS/$1" "$HERE/$2/$1.m"
+  sed -e "s/@NUMBERS@/$N/" -e "s/@OLDEST@/$OLDEST/" "$HERE/$2/Info.plist.in" > "$ext/Contents/Info.plist"
+  cp "$HERE/KeptBox.icns" "$ext/Contents/Resources/"
+  plutil -lint -s "$ext/Contents/Info.plist"
+}
+extension KeptBoxFinder finder FinderSync
+extension KeptBoxShare share # KeptBox in the Share menu (ADR 0098)
 xattr -cr "$APP"
-codesign --force --sign - --identifier app.keptbox.desktop.finder --entitlements "$HERE/finder/box.entitlements" "$EXT" 2>/dev/null # from the inside out
+codesign --force --sign - --identifier app.keptbox.desktop.finder --entitlements "$HERE/finder/box.entitlements" "$APP/Contents/PlugIns/KeptBoxFinder.appex" 2>/dev/null # from the inside out
+codesign --force --sign - --identifier app.keptbox.desktop.share --entitlements "$HERE/share/box.entitlements" "$APP/Contents/PlugIns/KeptBoxShare.appex" 2>/dev/null
 codesign --force --sign - --identifier app.keptbox.desktop "$APP" 2>/dev/null # by nobody, but Apple's processors start nothing without
 codesign --verify --strict "$APP"
 rm -rf "$OUT/KeptBox.app" "$OUT/KeptBox.dmg"; cp -R "$APP" "$OUT/"

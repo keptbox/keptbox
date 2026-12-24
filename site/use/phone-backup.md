@@ -50,9 +50,13 @@ lists what went last.
 
 ## Free up space
 
-**Free up space** lists what is on the phone and also on your server, and deletes it from the phone if you say so.
-It does not go by names: the server reads its own copy and compares it with the phone's byte for byte, once for the list
-and again just before deleting. If the server cannot be reached, nothing is deleted.
+**Free up space** shows what is on the phone and also on your server, the largest first. Choose what may go and tap the bin: it leaves
+the phone at once and for good, so that the room is free, and stays on your server.
+The list goes by what the app noted when it sent each file, so it is there without a wait. Deleting does not trust that note: the server
+reads its own copy and compares it with the phone's byte for byte, just before each file goes. What is not the same stays on the phone, and
+if the server cannot be reached, nothing is deleted.
+
+Photos that reached the server another way, copied from a computer say, are not in the list yet. **Look for them**, under it, finds them.
 
 ::: warning
 After that, your server holds the only copy. Have a [backup of the server](/run/backups) first.

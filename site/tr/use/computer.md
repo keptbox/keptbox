@@ -48,6 +48,15 @@ Bilgisayarda yaptığınız değişiklikler yaklaşık iki saniye sonra sunucuda
 
 **İsteğe bağlı dosyalar** (Linux) her dosyayı gösterir ve açtığınızda dosyayı indirir. `fuse3` gerektirir. Bir klasör eklerken veya daha sonra **Klasörler** altında açabilirsiniz.
 
+## Masaüstü, Belgeler ve Resimler {#own-folders}
+
+İlk sayfada ve **Klasörler** altında bulunan **Bu bilgisayarı yedekle**, bu üç klasörü bir anda sunucunuzda tutar. Oldukları yerde kalırlar. Sunucuda
+bilgisayarın adını taşıyan bir klasörün içinde dururlar. OneDrive'ın tuttuğu klasörler ve Mac'te Fotoğraflar, Müzik ve TV arşivleri dışarıda bırakılır.
+
+## Pildeyken {#on-battery}
+
+**Ayarlar → Pildeyken duraklat**: bilgisayar yeniden şarja takılana kadar hiçbir şey gönderilmez ve alınmaz. **Devam et** hemen sürdürür.
+
 ## Dosya yöneticinizde {#in-your-file-manager}
 
 **Windows'ta ve Mac'te** ayarlarda iki anahtar vardır:
@@ -56,6 +65,17 @@ Bilgisayarda yaptığınız değişiklikler yaklaşık iki saniye sonra sunucuda
 - **Disk gibi göster**: KeptBox klasörleriniz Dosya Gezgini'nin solunda ve Bu Bilgisayar'da, ya da Finder'ın kenar çubuğunda.
 
 **Dolphin'de**, KDE'nin dosya yöneticisi, her dosya sunucuda olup olmadığını gösterir ve sağ tıklamada bir KeptBox menüsü vardır. **Ayarlar → Dolphin'de göster** altından açın. KDE Plasma 6 gerektirir.
+
+## Paylaş menüsünde {#in-the-share-menu}
+
+KeptBox klasörlerinizin hiçbirinde olmayan dosyalar bulundukları yerden yüklenebilir. Dosyaları seçin, Paylaş menüsünü açıp KeptBox'ı seçin. Küçük bir pencere
+dosyaları gösterir ve sunucunuzda hangi klasöre gideceklerini sorar; son klasörü hatırlar. Sunucudaki hiçbir dosyanın üzerine yazılmaz: adı
+zaten kullanılan bir dosyaya numara eklenir.
+
+- **Linux, KDE**: sağ tıklayın, **Paylaş → KeptBox'a yükle**. Önce **Ayarlar → Dolphin'de göster** seçeneğini açın, ardından oturumu bir kez kapatıp yeniden açın. Thunar'da
+  **Gönder** altında, Nemo'da sağ tıklama menüsünde, GNOME'un Dosyalar uygulamasında **Betikler** altındadır.
+- **Mac**: sağ tıklayın, **Paylaş → KeptBox**. Önce **Ayarlar → Paylaş menüsünde KeptBox** seçeneğini açın.
+- **Windows**: sağ tıklayın, **Gönder → KeptBox**. Windows 11'de **Diğer seçenekleri göster** altındadır.
 
 ## Yeni sürümler {#new-versions}
 

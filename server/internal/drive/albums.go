@@ -26,6 +26,13 @@ var (
 	ErrAlbumOwnerOnly = errors.New("only the album's owner can do this")
 	ErrAlbumViewOnly  = errors.New("you can look at this album, not add to it")
 	ErrAlbumSelf      = errors.New("this is the album's owner")
+	ErrAlbumKind      = errors.New("an album is of photos or of music")
+)
+
+// The kinds of album: of photos and videos, and of songs (ADR 0094), in the order they were put in or arranged to.
+const (
+	AlbumPhotos = "photos"
+	AlbumMusic  = "music"
 )
 
 // MaxAlbumAdd is how many items one request may add.
@@ -35,6 +42,7 @@ const MaxAlbumAdd = 1000
 type Album struct {
 	ID        string   `json:"id"`
 	Name      string   `json:"name"`
+	Kind      string   `json:"kind"`
 	Owner     Member   `json:"owner"`
 	Mine      bool     `json:"mine"`    // the person asking owns it
 	CanAdd    bool     `json:"can_add"` // the person asking may add their own photos
@@ -70,9 +78,9 @@ const (
 )
 
 type albumRow struct {
-	id, owner, name string
-	cover           *string
-	created, update int64
+	id, owner, name, kind string
+	cover                 *string
+	created, update       int64
 }
 
 // albumFor returns the album and what userID may do in it. To anyone with no part in it, and to
@@ -85,12 +93,12 @@ func (d *Drive) albumFor(ctx context.Context, userID, albumID string) (albumRow,
 func albumOn(ctx context.Context, q querier, userID, albumID string) (albumRow, albumRole, error) {
 	var a albumRow
 	var member, canAdd sql.NullInt64
-	err := q.QueryRowContext(ctx, `SELECT a.id, a.owner_id, a.name, a.cover_id, a.created_at, a.updated_at,
+	err := q.QueryRowContext(ctx, `SELECT a.id, a.owner_id, a.name, a.kind, a.cover_id, a.created_at, a.updated_at,
 			m.user_id IS NOT NULL, m.can_add
 		FROM albums a JOIN users o ON o.id = a.owner_id
 		LEFT JOIN album_members m ON m.album_id = a.id AND m.user_id = ?
 		WHERE a.id = ? AND o.disabled_at IS NULL AND (a.owner_id = ? OR m.user_id IS NOT NULL)`,
-		userID, albumID, userID).Scan(&a.id, &a.owner, &a.name, &a.cover, &a.created, &a.update, &member, &canAdd)
+		userID, albumID, userID).Scan(&a.id, &a.owner, &a.name, &a.kind, &a.cover, &a.created, &a.update, &member, &canAdd)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, roleNone, ErrNotFound
 	}
@@ -115,16 +123,24 @@ func albumName(name string) (string, error) {
 	return name, nil
 }
 
-// CreateAlbum makes an album of ownerID's, and puts in what ids name that can go in.
+// CreateAlbum makes an album of photos of ownerID's, and puts in what ids name that can go in.
 func (d *Drive) CreateAlbum(ctx context.Context, ownerID, name string, ids_ []string) (Album, error) {
+	return d.CreateAlbumOf(ctx, ownerID, AlbumPhotos, name, ids_)
+}
+
+// CreateAlbumOf is CreateAlbum for either kind.
+func (d *Drive) CreateAlbumOf(ctx context.Context, ownerID, kind, name string, ids_ []string) (Album, error) {
+	if kind != AlbumPhotos && kind != AlbumMusic {
+		return Album{}, ErrAlbumKind
+	}
 	name, err := albumName(name)
 	if err != nil {
 		return Album{}, err
 	}
 	now := d.now().UnixMilli()
 	id := ids.New()
-	if _, err := d.db.ExecContext(ctx, `INSERT INTO albums (id, owner_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
-		id, ownerID, name, now, now); err != nil {
+	if _, err := d.db.ExecContext(ctx, `INSERT INTO albums (id, owner_id, name, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		id, ownerID, name, kind, now, now); err != nil {
 		return Album{}, err
 	}
 	if len(ids_) > 0 {
@@ -135,11 +151,19 @@ func (d *Drive) CreateAlbum(ctx context.Context, ownerID, name string, ids_ []st
 	return d.AlbumInfo(ctx, ownerID, id)
 }
 
-// Albums lists the albums userID owns and those shared with them, the most recently changed first.
+// Albums lists the albums of photos userID owns and those shared with them, the most recently changed first.
 func (d *Drive) Albums(ctx context.Context, userID string) ([]Album, error) {
+	return d.AlbumsOf(ctx, userID, AlbumPhotos)
+}
+
+// AlbumsOf is Albums for either kind.
+func (d *Drive) AlbumsOf(ctx context.Context, userID, kind string) ([]Album, error) {
+	if kind != AlbumPhotos && kind != AlbumMusic {
+		return nil, ErrAlbumKind
+	}
 	rows, err := d.db.QueryContext(ctx, `SELECT a.id FROM albums a JOIN users o ON o.id = a.owner_id
-		WHERE o.disabled_at IS NULL AND (a.owner_id = ? OR a.id IN (SELECT album_id FROM album_members WHERE user_id = ?))
-		ORDER BY a.updated_at DESC, a.id`, userID, userID)
+		WHERE o.disabled_at IS NULL AND a.kind = ? AND (a.owner_id = ? OR a.id IN (SELECT album_id FROM album_members WHERE user_id = ?))
+		ORDER BY a.updated_at DESC, a.id`, kind, userID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +204,7 @@ func (d *Drive) AlbumInfo(ctx context.Context, userID, albumID string) (Album, e
 	if err != nil {
 		return Album{}, err
 	}
-	out := Album{ID: a.id, Name: a.name, Mine: role == roleOwner, CanAdd: role >= roleAdder, Count: len(items),
+	out := Album{ID: a.id, Name: a.name, Kind: a.kind, Mine: role == roleOwner, CanAdd: role >= roleAdder, Count: len(items),
 		CreatedAt: a.created, UpdatedAt: a.update}
 	if err := d.db.QueryRowContext(ctx, `SELECT id, username, display_name FROM users WHERE id = ?`, a.owner).
 		Scan(&out.Owner.ID, &out.Owner.Username, &out.Owner.DisplayName); err != nil {
@@ -188,6 +212,11 @@ func (d *Drive) AlbumInfo(ctx context.Context, userID, albumID string) (Album, e
 	}
 	if err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM album_members WHERE album_id = ?`, albumID).Scan(&out.Members); err != nil {
 		return Album{}, err
+	}
+	if a.kind == AlbumMusic { // only a song with a picture stands for it, and one of each record
+		if items, err = d.pictured(ctx, items); err != nil {
+			return Album{}, err
+		}
 	}
 	for _, it := range items { // the cover chosen, while it can be seen; else the newest
 		if a.cover != nil && it.ID == *a.cover {
@@ -213,10 +242,63 @@ func (d *Drive) AlbumInfo(ctx context.Context, userID, albumID string) (Album, e
 	return out, nil
 }
 
+// pictured are the songs with a picture in them, the first of each record.
+func (d *Drive) pictured(ctx context.Context, items []AlbumItem) ([]AlbumItem, error) {
+	nodes := make([]Node, len(items))
+	for i, it := range items {
+		nodes[i] = it.Node
+	}
+	nodes, err := d.WithSongs(ctx, nodes)
+	if err != nil {
+		return nil, err
+	}
+	var out []AlbumItem
+	seen := map[string]bool{}
+	for i, n := range nodes {
+		if n.Song == nil || !n.Song.Cover {
+			continue
+		}
+		if record := n.Song.Album; record != "" && seen[record] {
+			continue
+		} else {
+			seen[record] = true
+		}
+		out = append(out, items[i])
+	}
+	return out, nil
+}
+
+// ArrangeAlbum gives the songs of an album of music the order of ids, by its owner. Those not named come after them, as
+// they were.
+func (d *Drive) ArrangeAlbum(ctx context.Context, userID, albumID string, ids_ []string) error {
+	a, role, err := d.albumFor(ctx, userID, albumID)
+	if err != nil {
+		return err
+	}
+	if role != roleOwner {
+		return ErrAlbumOwnerOnly
+	}
+	if a.kind != AlbumMusic {
+		return ErrAlbumKind
+	}
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE album_items SET place = place + ? WHERE album_id = ?`, len(ids_), albumID); err != nil {
+			return err
+		}
+		for i, id := range ids_ {
+			if _, err := tx.ExecContext(ctx, `UPDATE album_items SET place = ? WHERE album_id = ? AND node_id = ?`, i, albumID, id); err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE albums SET updated_at = ? WHERE id = ?`, d.now().UnixMilli(), albumID)
+		return err
+	})
+}
+
 // albumItems are what an album shows to viewerID, the newest taken first: of enabled owners, out of the
 // trash and out of the vault, with no folder above them in the trash; and of the viewer's own, none in a
 // folder they left out of Photos (K1726), nor, once they keep Photos to some folders, outside those.
-// Someone else's is theirs to leave out. With only, just that one, if it shows: each picture of an album is
+// Someone else's is theirs to leave out, and a song is there because it was chosen by name. With only, just that one, if it shows: each picture of an album is
 // asked for by itself, and must not read the whole album (ADR 0052).
 func (d *Drive) albumItems(ctx context.Context, viewerID, albumID, only string) ([]AlbumItem, error) {
 	one, args := ``, []any{albumID}
@@ -235,18 +317,18 @@ func (d *Drive) albumItems(ctx context.Context, viewerID, albumID, only string) 
 		), dead AS (SELECT DISTINCT up.item FROM up JOIN nodes n ON n.id = up.id WHERE n.trashed_at IS NOT NULL),
 		left_out AS (SELECT DISTINCT up.item FROM up JOIN type_exclusions x ON x.folder_id = up.id
 			WHERE x.user_id = ? AND x.category IN ('images', 'videos')),
-		kept_to AS (SELECT DISTINCT up.item FROM up JOIN type_inclusions k ON k.folder_id = up.id
-			WHERE k.user_id = ? AND k.category IN ('images', 'videos'))
+		kept_to AS (SELECT DISTINCT up.item FROM up JOIN type_inclusions k ON k.folder_id = up.id JOIN nodes f ON f.id = up.id
+			WHERE (f.parent_id IS NOT NULL OR up.item = up.id) AND k.user_id = ? AND k.category IN ('images', 'videos'))
 		SELECT `+prefixed("n.", nodeCols)+`, i.added_by, i.added_at FROM album_items i
-		CROSS JOIN nodes n JOIN users u ON u.id = n.owner_id
+		CROSS JOIN nodes n JOIN users u ON u.id = n.owner_id JOIN albums al ON al.id = i.album_id
 		LEFT JOIN photo_facts p ON p.node_id = n.id AND p.rev = n.rev
 		WHERE n.id = i.node_id AND i.album_id = ?`+one+` AND n.owner_id = i.added_by AND n.kind = 'file' AND u.disabled_at IS NULL
 			AND (EXISTS (SELECT 1 FROM albums a WHERE a.id = i.album_id AND a.owner_id = i.added_by)
 				OR EXISTS (SELECT 1 FROM album_members m WHERE m.album_id = i.album_id AND m.user_id = i.added_by AND m.can_add = 1))
 			AND n.trashed_at IS NULL AND n.parent_id NOT IN (SELECT item FROM dead)
-			AND NOT (n.owner_id = ? AND (n.parent_id IN (SELECT item FROM left_out)
-				OR EXISTS (SELECT 1 FROM type_inclusions WHERE user_id = n.owner_id AND category IN ('images', 'videos')) AND n.parent_id NOT IN (SELECT item FROM kept_to)))`+notVault("n.")+`
-		ORDER BY COALESCE(p.taken_at, n.mtime) DESC, n.id`, append(args, viewerID)...)
+			AND (al.kind = 'music' OR NOT (n.owner_id = ? AND (n.parent_id IN (SELECT item FROM left_out)
+				OR EXISTS (SELECT 1 FROM type_inclusions WHERE user_id = n.owner_id AND category IN ('images', 'videos')) AND n.parent_id NOT IN (SELECT item FROM kept_to))))`+notVault("n.")+`
+		ORDER BY CASE WHEN al.kind = 'music' THEN i.place ELSE 0 END, COALESCE(p.taken_at, n.mtime) DESC, n.id`, append(args, viewerID)...)
 	if err != nil {
 		return nil, err
 	}
@@ -281,18 +363,24 @@ func (d *Drive) AlbumItems(ctx context.Context, userID, albumID string) ([]Album
 	if nodes, err = d.WithDurations(ctx, nodes); err != nil {
 		return nil, err
 	}
+	if nodes, err = d.WithSongs(ctx, nodes); err != nil {
+		return nil, err
+	}
 	for i := range items {
 		items[i].Node = nodes[i]
 		items[i].Mine = items[i].AddedBy == userID
 		if !items[i].Mine {
 			items[i].ParentID, items[i].ContentHash = nil, nil
+			if items[i].Song != nil {
+				items[i].Song.Folder = ""
+			}
 		}
 	}
 	return items, nil
 }
 
-// albumMedia says whether a node can be in an album: a photo or video of userID's, not the vault's.
-func (d *Drive) albumMedia(ctx context.Context, userID, id string) (bool, error) {
+// albumMedia says whether a node can be in an album of that kind: a photo or video, or a song, of userID's, not the vault's.
+func (d *Drive) albumMedia(ctx context.Context, kind, userID, id string) (bool, error) {
 	n, _, err := d.live(ctx, d.db, userID, id)
 	if errors.Is(err, ErrNotFound) {
 		return false, nil
@@ -300,7 +388,8 @@ func (d *Drive) albumMedia(ctx context.Context, userID, id string) (bool, error)
 	if err != nil || n.IsDir() {
 		return false, err
 	}
-	if c := Category(nodeMime(n), n.Name); c != CategoryImages && c != CategoryVideos {
+	c := Category(nodeMime(n), n.Name)
+	if fits := c == CategoryImages || c == CategoryVideos; kind == AlbumMusic && c != CategoryAudio || kind != AlbumMusic && !fits {
 		return false, nil
 	}
 	var sealed int
@@ -314,7 +403,7 @@ func (d *Drive) albumMedia(ctx context.Context, userID, id string) (bool, error)
 // cannot go in (someone else's, a document, a folder, the vault's, what does not exist) is counted,
 // not added; an album never learns more about it than that it was refused.
 func (d *Drive) AddToAlbum(ctx context.Context, userID, albumID string, ids_ []string) (added, skipped int, err error) {
-	_, role, err := d.albumFor(ctx, userID, albumID)
+	a, role, err := d.albumFor(ctx, userID, albumID)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -329,7 +418,7 @@ func (d *Drive) AddToAlbum(ctx context.Context, userID, albumID string, ids_ []s
 			continue
 		}
 		seen[id] = true
-		ok, err := d.albumMedia(ctx, userID, id)
+		ok, err := d.albumMedia(ctx, a.kind, userID, id)
 		if err != nil {
 			return 0, skipped, err
 		}
@@ -351,9 +440,14 @@ func (d *Drive) AddToAlbum(ctx context.Context, userID, albumID string, ids_ []s
 			return ErrAlbumViewOnly
 		}
 		added = 0
+		var last int
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(place), 0) FROM album_items WHERE album_id = ?`, albumID).Scan(&last); err != nil {
+			return err
+		}
 		for _, id := range fit {
-			res, err := tx.ExecContext(ctx, `INSERT INTO album_items (album_id, node_id, added_by, added_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-				albumID, id, userID, now)
+			last++
+			res, err := tx.ExecContext(ctx, `INSERT INTO album_items (album_id, node_id, added_by, added_at, place) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+				albumID, id, userID, now, last)
 			if err != nil {
 				return err
 			}

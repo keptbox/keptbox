@@ -58,6 +58,8 @@ type Deps struct {
 	UpdateHow string
 	// Restart starts the server again, on the disk chosen at setup. Nil where it cannot.
 	Restart func()
+	// Stopping is closed when the server is told to stop: the streams of news end, which nothing else would end.
+	Stopping <-chan struct{}
 	// Places lists the disks; nil asks the system. Tests describe a machine here.
 	Places func(current string) []disks.Place
 	// FacesOn: the faces helper runs here (ADR 0039); without it People says it is not available.
@@ -181,6 +183,7 @@ func New(d Deps) http.Handler {
 	mux.Handle("GET /api/v1/me/included/{category}", s.authed(s.typeInclusions))
 	mux.Handle("PUT /api/v1/me/included/{category}", s.authed(s.setTypeInclusions))
 	mux.Handle("GET /api/v1/me/included/{category}/suggested", s.authed(s.suggestedFolders))
+	mux.Handle("GET /api/v1/me/included/{category}/shown", s.authed(s.shownFolders))
 	mux.Handle("GET /api/v1/me/vault", s.authed(s.getVault))
 	mux.Handle("PUT /api/v1/me/vault", s.authed(s.putVault))
 	mux.Handle("PUT /api/v1/me/vault/app-only", s.authed(s.vaultAppOnly))
@@ -373,6 +376,7 @@ func New(d Deps) http.Handler {
 	mux.Handle("DELETE /api/v1/albums/{album}", s.authed(s.deleteAlbum))
 	mux.Handle("GET /api/v1/albums/{album}/items", s.authed(s.albumItems))
 	mux.Handle("POST /api/v1/albums/{album}/items", s.authed(s.addToAlbum))
+	mux.Handle("PUT /api/v1/albums/{album}/order", s.authed(s.arrangeAlbum))
 	mux.Handle("DELETE /api/v1/albums/{album}/items/{id}", s.authed(s.removeFromAlbum))
 	mux.Handle("POST /api/v1/albums/{album}/items/remove", s.authed(s.removeManyFromAlbum)) // K1774
 	mux.Handle("GET /api/v1/albums/{album}/items/{id}/content", s.authed(s.content(s.albumOpen, noCount)))

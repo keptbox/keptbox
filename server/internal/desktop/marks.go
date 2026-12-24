@@ -173,7 +173,7 @@ func (c *Client) Mark(p string) string {
 			break
 		}
 	}
-	paused := c.s.Paused
+	paused := c.held()
 	touched := false
 	for t := range c.touched {
 		if t == p || strings.HasPrefix(t, p+string(filepath.Separator)) {

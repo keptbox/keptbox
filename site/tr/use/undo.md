@@ -14,7 +14,8 @@ Yöneticiniz her ikisinin de [ne kadar süreyle](/run/settings) saklanacağını
 
 ## Geri sar {#rewind}
 
-**Geri sar**, dosyalarınızı seçtiğiniz bir andaki haliyle gösterir.
+**Geri sar**, dosyalarınızı seçtiğiniz bir andaki haliyle gösterir. Soldaki menüdedir; uygulamada **Ayarlar** içindedir.
+Tek bir klasör için klasörün ⋮ menüsünü açıp **Bir tarihe geri dön…** seçeneğini seçin: takvim o zaman bu klasörde bir şeyin değiştiği günleri işaretler.
 
 <Shot name="rewind" alt="Dosyalarım'ın daha önceki bir akşamdaki hali" />
 
@@ -29,6 +30,7 @@ Her şeyi yapamaz:
 - Doğrudan sunucu diskinde değiştirilen dosyaların sürümü yoktur. Bunlar listelenir ve dokunulmaz.
 - Taşınan ve yeniden adlandırılan dosyalar şu an bulundukları yerde kalır.
 - Yalnızca sürümlerin ve çöp kutusunun uzandığı kadar geriye gidebilir.
+- *Dosyalarım*'ın tamamını geri almak kasaya ve sonradan eklenen disklere dokunmaz. Bir diski ya da üzerindeki bir klasörü tek başına geri alın.
 
 ::: warning Yedek değildir
 Bunların hepsi dosyalarınızla aynı disktedir. Bozulan bir disk veya çalınan bir sunucu için [yedek](/run/backups) gerekir.

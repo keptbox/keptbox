@@ -32,7 +32,7 @@ La copie sur votre téléphone, s'il y en a une, reste telle qu'elle a été pri
 
 **Nettoyage → Photos à nettoyer** rassemble les photos dont vous n'aurez peut-être pas besoin : celles prises l'une après l'autre et presque identiques, les floues et les captures d'écran. Dans chaque groupe, la plus nette est marquée. Vous choisissez ce qui part, cela va à la corbeille, et rien n'est supprimé tout seul. **Garder** écarte une photo pour la suite.
 
-**Nettoyage → Les plus volumineux de ce téléphone**, dans l'application, liste ce qui prend le plus de place sur le téléphone et marque ce que KeptBox a déjà. Ce que vous y choisissez ne quitte que le téléphone ; KeptBox garde sa copie.
+**Nettoyage → Les plus volumineux de ce téléphone** et **Les plus anciens de ce téléphone**, dans l'application, listent ce qui est sur le téléphone et marquent ce que KeptBox a déjà. Ce que vous y choisissez ne quitte que le téléphone ; KeptBox garde sa copie. Si quelque chose n'est que sur le téléphone, l'application le dit d'abord, et cela va à la corbeille du téléphone. Les fichiers les plus volumineux et les plus anciens de votre serveur ont leurs propres listes juste à côté.
 
 Quand vous supprimez une photo qui est à la fois sur le téléphone et dans KeptBox, l'application demande d'où : de ce téléphone, de KeptBox ou des deux. Avant que quoi que ce soit quitte le téléphone, KeptBox compare sa copie à celle du téléphone. Si elles ne sont pas identiques, l'application le dit et vous décidez. Si le serveur ne répond pas, rien n'est supprimé.
 

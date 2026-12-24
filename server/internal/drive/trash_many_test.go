@@ -93,3 +93,38 @@ func TestTrashManyNeverWritesAReadOnlyDisk(t *testing.T) {
 		t.Fatalf("changed:\n%s", after)
 	}
 }
+
+// What another program made on the disk as another user cannot be moved. That is said of it alone: the rest
+// chosen with it goes, and what stays is as it was, in the list and on the disk.
+func TestTrashManyGoesOnPastWhatTheDiskDoesNotAllow(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root may move everything")
+	}
+	e := setup(t)
+	before := e.upload(e.root, "before.txt", "b", "")
+	theirs := e.mkdir(e.root, "Theirs")
+	song := e.upload(theirs, "song.mp3", "s", "")
+	after := e.upload(e.root, "after.txt", "a", "")
+	theirs = e.child(e.root.ID, "Theirs")
+	// A folder moves to another only if it may be written itself: so does one of another user refuse.
+	if err := os.Chmod(e.disk("Theirs"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(e.disk("Theirs"), 0o755) })
+	trashed, refused, err := e.d.TrashMany(e.ctx, e.user.ID, []drive.TrashItem{{ID: before.ID, Rev: before.Rev}, {ID: theirs.ID, Rev: theirs.Rev}, {ID: after.ID, Rev: after.Rev}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(trashed) != 2 || trashed[0] != before.ID || trashed[1] != after.ID {
+		t.Fatalf("went: %v", trashed)
+	}
+	if len(refused) != 1 || refused[0].ID != theirs.ID || !errors.Is(drive.StorageError(refused[0].Err), drive.ErrDiskPermission) {
+		t.Fatalf("refused: %v", refused)
+	}
+	if now := e.child(e.root.ID, "Theirs"); now.Rev != theirs.Rev || now.TrashedAt != nil {
+		t.Fatalf("changed in the list: %+v", now)
+	}
+	if e.child(theirs.ID, "song.mp3").ID != song.ID || readFile(t, e.disk("Theirs", "song.mp3")) != "s" {
+		t.Fatal("changed on the disk")
+	}
+}

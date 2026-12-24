@@ -30,6 +30,7 @@ import 'package:keptbox/screens/links.dart';
 import 'package:keptbox/screens/login.dart';
 import 'package:keptbox/screens/map.dart';
 import 'package:keptbox/screens/people_picker.dart';
+import 'package:keptbox/screens/search.dart';
 import 'package:keptbox/screens/sections.dart';
 import 'package:keptbox/screens/shell.dart';
 import 'package:keptbox/screens/style.dart';
@@ -102,9 +103,13 @@ class _FakeMusic extends Music {
   @override
   Duration? get length => const Duration(seconds: 120);
   @override
-  Future<void> next() async => calls.add('next');
+  int? beside(int by) => 0;
   @override
-  Future<void> previous() async => calls.add('previous');
+  Future<bool> skip(int by) async {
+    calls.add(by > 0 ? 'next' : 'previous');
+    return true;
+  }
+
   @override
   Future<void> stop() async => calls.add('stop');
 }
@@ -202,7 +207,7 @@ void main() {
       expect(tester.widget<FileTile>(find.byType(FileTile).first).large, isTrue);
     });
 
-    testWidgets('a folder seen before shows, says so, and says why a file does not open', (tester) async {
+    testWidgets('a folder seen before shows as always, and says why a file does not open', (tester) async {
       await tester.runAsync(() => Offline.instance.saveListing('f', [file('a', 'a.txt')]));
       var fails = true;
       final client = MockClient((r) async {
@@ -215,7 +220,8 @@ void main() {
         await tester.pump();
       }
       expect(find.text('a.txt'), findsOneWidget);
-      expect(find.textContaining('Offline. The folder as it was'), findsOneWidget);
+      expect(find.textContaining('Offline'), findsNothing, reason: 'Home says it, and nothing else (the owner, 2026-12-24)');
+      expect(find.textContaining('connection'), findsNothing);
       await tester.tap(find.text('a.txt'));
       // It looks for a copy on the phone first (kept, saved, or the phone's own), which is disk work.
       for (var i = 0; i < 10 && find.textContaining('Not on this phone').evaluate().isEmpty; i++) {
@@ -223,15 +229,22 @@ void main() {
         await tester.pump();
       }
       expect(find.textContaining('Not on this phone'), findsOneWidget);
-      // Back again: the banner goes and what is new shows.
+      // Who pulls for the newest is told that it could not come.
+      ScaffoldMessenger.of(tester.element(find.byType(FilesScreen))).clearSnackBars();
+      unawaited(tester.state<RefreshIndicatorState>(find.byType(RefreshIndicator)).show());
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('Still no connection to your server.'), findsOneWidget);
+      // Back again: what is new shows by itself.
       fails = false;
-      await tester.tap(find.text('Try again'));
+      Transfers.instance.arrived.value++;
       for (var i = 0; i < 6; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
         await tester.pump();
       }
       expect(find.text('b.txt'), findsOneWidget);
-      expect(find.textContaining('Offline. The folder as it was'), findsNothing);
     });
 
     // 2026-12-23, the owner: at every visit My files fetched the folders' sizes again and put the list in order again
@@ -314,15 +327,15 @@ void main() {
       expect(shown(), 699, reason: 'what is gone leaves, what is new is there');
     });
 
-    testWidgets('a folder never seen says, calmly, that it works offline and shows when the line is back (K1401)', (tester) async {
+    testWidgets('a folder never seen says, calmly, that it is not here yet and shows when the line is back (K1401)', (tester) async {
       final client = MockClient((r) async => throw http.ClientException('down'));
       await tester.pumpWidget(app(FilesScreen(api: Api('https://k', token: 't', client: client), folderId: 'other', title: 'F')));
       for (var i = 0; i < 4; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
         await tester.pump();
       }
-      expect(find.text('Working offline'), findsOneWidget);
-      expect(find.textContaining('Not opened on this phone yet'), findsOneWidget);
+      expect(find.text('Not on this phone yet'), findsOneWidget);
+      expect(find.textContaining('ffline'), findsNothing);
       expect(find.textContaining('Check your connection'), findsNothing);
     });
   });
@@ -1957,7 +1970,7 @@ void main() {
     saidTrashed(place, api, [Node('n1', 'a.jpg', false, 1, null, 1, 0)]);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('1 item moved to the trash'), findsOneWidget, reason: 'one line, no name');
+    expect(find.text('1 item deleted from the server'), findsOneWidget, reason: 'one line, no name');
     expect(find.textContaining('a.jpg'), findsNothing);
     expect(find.byType(SnackBarAction), findsNothing, reason: 'Undo is inside the bar, not a box beside it');
     expect(find.descendant(of: find.byType(SnackBar), matching: find.text('Undo')), findsOneWidget);
@@ -2344,6 +2357,54 @@ void main() {
     expect(p.getString(filesSortKey), 'name', reason: 'kept for next time');
   });
 
+  // "Tak diye" (the owner, 2026-12-24): the page and its field are there with the first frame, letters typed quickly are
+  // one question, and what was found stays until the next answer.
+  testWidgets('search opens at once, asks once for a word and keeps what it found until the next', (tester) async {
+    final asked = <String>[];
+    var wait = Completer<void>()..complete();
+    final client = MockClient((r) async {
+      final q = r.url.queryParameters['q']!;
+      asked.add(q);
+      await wait.future;
+      return http.Response(jsonEncode({'items': [{'id': 'n-$q', 'parent_id': 'docs', 'name': '$q.txt', 'kind': 'file', 'size': 1, 'rev': 1, 'mtime': 0, 'mime': 'text/plain'}]}), 200);
+    });
+    await tester.pumpWidget(app(Builder(builder: (c) => TextButton(onPressed: () => Navigator.push(c, SearchRoute(SearchPage(Api('https://k', token: 't', client: client), (n) async {}, (n) async {}))), child: const Text('start')))));
+    await tester.tap(find.text('start'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('start'), findsNothing, reason: 'no slow change of pages');
+    expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, true, reason: 'the keyboard comes at once');
+    for (final typed in ['no', 'not', 'note']) {
+      await tester.enterText(find.byType(TextField), typed);
+      await tester.pump(const Duration(milliseconds: 40));
+    }
+    await tester.pumpAndSettle();
+    expect(asked, ['note']);
+    expect(find.text('note.txt'), findsOneWidget);
+
+    wait = Completer<void>();
+    await tester.enterText(find.byType(TextField), 'notes');
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(asked.last, 'notes');
+    expect(find.text('note.txt'), findsOneWidget, reason: 'not an empty page with a circle');
+    // An answer that comes late does not take the place of a newer one.
+    final late = wait;
+    wait = Completer<void>()..complete();
+    await tester.enterText(find.byType(TextField), 'letter');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.text('letter.txt'), findsOneWidget);
+    late.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('letter.txt'), findsOneWidget);
+    // Emptied: nothing is asked, nothing stays.
+    final before = asked.length;
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pumpAndSettle();
+    expect(find.text('letter.txt'), findsNothing);
+    expect(asked.length, before);
+  });
+
   testWidgets('a song found by search plays on with the songs of its own folder', (tester) async {
     final asked = <String>[];
     final client = MockClient((r) async {
@@ -2356,7 +2417,7 @@ void main() {
     });
     final api = Api('https://k', token: 't', client: client);
     final opened = <String>[];
-    await tester.pumpWidget(app(Builder(builder: (c) => TextButton(onPressed: () => showSearch(context: c, delegate: FileSearch(api, (n) async => opened.add(n.id), (n) async {})), child: const Text('start')))));
+    await tester.pumpWidget(app(Builder(builder: (c) => TextButton(onPressed: () => Navigator.push(c, SearchRoute(SearchPage(api, (n) async => opened.add(n.id), (n) async {}))), child: const Text('start')))));
     await tester.tap(find.text('start'));
     await tester.pumpAndSettle();
     // A field of its own size, inside the bar, not up to the status bar (K1013).
@@ -2383,7 +2444,7 @@ void main() {
       return http.Response(jsonEncode({'items': []}), 200);
     });
     final opened = <String>[];
-    await tester.pumpWidget(app(Builder(builder: (c) => TextButton(onPressed: () => showSearch(context: c, delegate: FileSearch(Api('https://k', token: 't', client: client), (n) async => opened.add(n.id), (n) async {})), child: const Text('start')))));
+    await tester.pumpWidget(app(Builder(builder: (c) => TextButton(onPressed: () => Navigator.push(c, SearchRoute(SearchPage(Api('https://k', token: 't', client: client), (n) async => opened.add(n.id), (n) async {}))), child: const Text('start')))));
     await tester.tap(find.text('start'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'jam');
@@ -2418,7 +2479,7 @@ void main() {
     await tester.pumpWidget(app(Builder(builder: (c) {
       outer = c;
       return TextButton(
-        onPressed: () => showSearch(context: c, delegate: FileSearch(api, (n) async {}, (n) => Navigator.push(outer, MaterialPageRoute(builder: (_) => const Scaffold(body: Text('the folder')))))),
+        onPressed: () => Navigator.push(c, SearchRoute(SearchPage(api, (n) async {}, (n) => Navigator.push(outer, MaterialPageRoute(builder: (_) => const Scaffold(body: Text('the folder'))))))),
         child: const Text('start'),
       );
     })));
@@ -2448,7 +2509,7 @@ void main() {
       return http.Response(jsonEncode({'items': []}), 200);
     });
     final api = Api('https://k', token: 't', client: client);
-    await tester.pumpWidget(app(Builder(builder: (c) => TextButton(onPressed: () => showSearch(context: c, delegate: FileSearch(api, (n) async {}, (n) async {})), child: const Text('start')))));
+    await tester.pumpWidget(app(Builder(builder: (c) => TextButton(onPressed: () => Navigator.push(c, SearchRoute(SearchPage(api, (n) async {}, (n) async {}))), child: const Text('start')))));
     await tester.tap(find.text('start'));
     await tester.pumpAndSettle();
     expect(asked, isEmpty, reason: 'nothing typed, nothing chosen: nothing asked');
@@ -2634,8 +2695,9 @@ void main() {
     final sent = <String, List<List<dynamic>>>{'included': [], 'excluded': []};
     final now = <String, List<Map<String, dynamic>>>{'included': [], 'excluded': []};
     Map<String, dynamic> dir(String id, String name) => {'id': id, 'parent_id': 'root', 'name': name, 'kind': 'dir', 'size': 0, 'rev': 1, 'mtime': 0};
-    final names = {'docs': 'Docs', 'work': 'Work'};
+    final names = {'root': 'robin', 'docs': 'Docs', 'work': 'Work', 'old': 'Old', 'new': 'New'};
     final client = MockClient((r) async {
+      if (r.url.path.endsWith('/me/included/documents/shown')) return http.Response(jsonEncode({'items': [dir('root', 'robin'), dir('old', 'Old'), dir('work', 'Work')]}), 200);
       final list = RegExp(r'/me/(included|excluded)/documents$').firstMatch(r.url.path)?.group(1);
       if (list != null) {
         if (r.method == 'PUT') {
@@ -2656,7 +2718,10 @@ void main() {
     await tester.tap(find.text('Only these'));
     await tester.pumpAndSettle();
     expect(find.text('Documents shows only what is in these folders. The files stay where they are.'), findsOneWidget);
-    expect(sent['included'], isEmpty, reason: 'nothing changes before a folder is chosen');
+    // It begins with the folders that show now, and one added is beside them (the owner, 2026-12-24).
+    expect(sent['included'], [['root', 'old', 'work']]);
+    expect(find.text('Files in no folder'), findsOneWidget);
+    expect(find.text('robin'), findsNothing);
     await tester.tap(find.text('Add a folder'));
     await tester.pumpAndSettle();
     expect(find.text('Choose a folder'), findsOneWidget);
@@ -2664,6 +2729,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Show this folder'));
     await tester.pumpAndSettle();
+    expect(sent['included']!.last, ['root', 'old', 'work', 'docs'], reason: 'the earlier ones stay');
+    for (final gone in ['Files in no folder', 'Old', 'Work']) {
+      await tester.tap(find.byTooltip('Remove $gone'));
+      await tester.pumpAndSettle();
+    }
     expect(sent['included']!.last, ['docs']);
     expect(find.byKey(const ValueKey('kept-docs')), findsOneWidget);
     // Its name opens it, to see what is in it (2026-12-06, the owner); back comes here again.
@@ -2698,7 +2768,7 @@ void main() {
     expect(find.text('Documents shows only what is in these folders. The files stay where they are.'), findsOneWidget);
   });
 
-  testWidgets('Photos, only these: the phone\'s backup first and chosen at once, the server\'s suggestions after, none already in (2026-12-05)', (tester) async {
+  testWidgets('Photos, only these: begins with what shows; of what is not in, the phone\'s backup is suggested first, then the server\'s (2026-12-24)', (tester) async {
     final sent = <List<dynamic>>[];
     var now = <Map<String, dynamic>>[];
     Map<String, dynamic> dir(String id, String name, [String parent = 'root']) => {'id': id, 'parent_id': parent, 'name': name, 'kind': 'dir', 'size': 0, 'rev': 1, 'mtime': 0};
@@ -2713,6 +2783,7 @@ void main() {
         }
         return http.Response(jsonEncode({'items': now}), 200);
       }
+      if (p.endsWith('/me/included/media/shown')) return http.Response(jsonEncode({'items': [folders['phone'], folders['pics']]}), 200);
       if (p.endsWith('/me/included/media/suggested')) {
         return http.Response(jsonEncode({'items': [
           // The phone's own folder again: listed once, as the phone's.
@@ -2736,24 +2807,25 @@ void main() {
     expect(find.text('Suggested'), findsNothing, reason: 'suggestions are for choosing only some');
     await tester.tap(find.text('Only these'));
     await tester.pumpAndSettle();
-    expect(sent.last, ['cam'], reason: 'kept to what the phone backs up, at once');
-    expect(find.byKey(const ValueKey('kept-cam')), findsOneWidget);
-    expect(find.byKey(const ValueKey('suggested-cam')), findsNothing, reason: 'already in');
+    expect(sent.last, ['phone', 'pics'], reason: 'nothing goes from Photos by choosing it');
+    expect(find.byKey(const ValueKey('kept-phone')), findsOneWidget);
+    expect(find.text('Suggested'), findsNothing, reason: 'all of it is in');
+    // Taken away: what the phone backs up in it is suggested, as the phone's.
+    await tester.tap(find.byTooltip('Remove Phone'));
+    await tester.pumpAndSettle();
+    expect(sent.last, ['pics']);
+    expect(find.text('Backed up from this phone · Phone'), findsOneWidget);
     expect(find.byKey(const ValueKey('suggested-gone')), findsNothing);
-    expect(find.text('Suggested'), findsOneWidget);
+    expect(find.byKey(const ValueKey('suggested-y23')), findsNothing, reason: 'inside a folder kept to');
+    await tester.tap(find.byTooltip('Remove Pictures'));
+    await tester.pumpAndSettle();
     expect(find.text('1234 photos and videos'), findsOneWidget);
     expect(find.text('40 photos and videos · Pictures'), findsOneWidget);
     // One added: the one inside it goes from the suggestions too.
     await tester.tap(find.byTooltip('Add Pictures'));
     await tester.pumpAndSettle();
-    expect(sent.last, ['cam', 'pics']);
-    expect(find.byKey(const ValueKey('suggested-y23')), findsNothing, reason: 'inside a folder kept to');
-    expect(find.text('Suggested'), findsNothing);
-    // The phone's taken away again: it is suggested as the phone's, and Add all brings back what is left.
-    await tester.tap(find.byTooltip('Remove Camera'));
-    await tester.pumpAndSettle();
     expect(sent.last, ['pics']);
-    expect(find.text('Backed up from this phone · Phone'), findsOneWidget);
+    expect(find.byKey(const ValueKey('suggested-y23')), findsNothing);
     await tester.tap(find.byTooltip('Remove Pictures'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('suggested-all')));
@@ -3104,6 +3176,27 @@ void main() {
       await tester.pumpAndSettle();
       await settled(tester, () => said != 'not yet');
       expect(said, isNull);
+    });
+
+    testWidgets("an iPhone's own copy goes when it is not wanted, and stays while a failed upload waits for another try", (tester) async {
+      final (_, context) = await show(tester);
+      final gone = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(platform, (c) async {
+        if (c.method == 'sharedDone') gone.add(c.arguments['uri']);
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(platform, null));
+      receiveShared(context, api, 'root', [SharedFile('file:///in/a.pdf', 'a.pdf'), SharedFile('content://x', 'b.pdf')], pick: () async => null);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(gone, ['file:///in/a.pdf']);
+
+      await tester.runAsync(() => sendShared(api, 'root', [SharedFile('file:///in/c.pdf', 'c.pdf')], open: (_) => _Unreadable()));
+      expect(gone, hasLength(1));
+      Transfers.instance.cancel(Transfers.instance.items.singleWhere((x) => x.name == 'c.pdf'));
+      await settled(tester, () => gone.length > 1);
+      expect(gone.last, 'file:///in/c.pdf');
     });
 
     testWidgets('the person chooses the folder, and it is offered again next time', (tester) async {
@@ -3699,7 +3792,7 @@ void main() {
       return http.Response('{"items":[]}', 200);
     }));
     final me = App(api: api, me: Me('robin', 'root', 1 << 30, null, true), connection: Connection(api, remote: api.base), signOut: () async {});
-    tester.view.physicalSize = const Size(1080, 4200);
+    tester.view.physicalSize = const Size(1080, 4400);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     AppUpdate.instance
@@ -3716,7 +3809,7 @@ void main() {
     expect(tester.getCenter(find.text('Administration')).dx, greaterThan(tester.getCenter(find.text('robin')).dx));
     expect((tester.getCenter(find.text('Administration')).dy - tester.getCenter(find.text('robin')).dy).abs(), lessThan(4), reason: 'on one line');
     // In this order (the last rows are a short scroll away on a phone, so the view is a tall one).
-    const rows = ['Automatic', 'Backup', 'Photos', 'Security', 'Appearance', 'WebDAV', 'Jobs', 'Shared with me', 'Shared links', 'On this phone', 'Recent', 'Clean up', 'Trash', 'Logs', 'Help and feedback', 'App version', 'Sign out'];
+    const rows = ['Automatic', 'Backup', 'Photos', 'Security', 'Appearance', 'WebDAV', 'Jobs', 'Shared with me', 'Shared links', 'On this phone', 'Recent', 'Clean up', 'Rewind', 'Trash', 'Logs', 'Help and feedback', 'App version', 'Sign out'];
     for (var i = 1; i < rows.length; i++) {
       expect(y(rows[i]), greaterThan(y(rows[i - 1])), reason: '${rows[i]} after ${rows[i - 1]}');
     }
@@ -3845,4 +3938,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.renderObject<RenderParagraph>(find.descendant(of: find.text(why), matching: find.byType(RichText))).didExceedMaxLines, false);
   });
+}
+
+class _Unreadable implements UploadData {
+  @override
+  Future<int> length() async => throw const FileSystemException('none');
+  @override
+  Future<List<int>> read(int offset, int count) async => throw const FileSystemException('none');
+  @override
+  Future<void> close() async {}
 }

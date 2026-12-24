@@ -26,7 +26,7 @@ import 'by_hand.dart';
 import 'camera_backup.dart';
 import 'connection.dart';
 import 'folder_backup.dart';
-import 'free_up_core.dart' show FreeUpFinder, sumsName;
+import 'free_up_core.dart' show sumsName;
 import 'long_lists.dart';
 import 'i18n.dart';
 import 'locked.dart' show LockedAssets, LockedMoves;
@@ -34,9 +34,12 @@ import 'media_exclusions.dart';
 import 'session.dart';
 import 'offline.dart';
 import 'phone_copies.dart';
+import 'phone_delete.dart' show PhoneDelete;
 import 'phone_match.dart';
 import 'phone_media.dart' show PhoneLibrary, PhonePhoto;
+import 'phone_space.dart';
 import 'share_in.dart' show lastPlaceKey, platform;
+import 'song_plays.dart';
 import 'transfers.dart' show SavedFiles, Transfers;
 import 'week.dart';
 import 'waits.dart';
@@ -99,12 +102,14 @@ Future<void> _remove(FileSystemEntity entry) async {
 /// First what still works for it is ended: the app goes on running, and would write down or show the rest again.
 Future<void> forgetPhone() async {
   Transfers.instance.cancelAll();
-  FreeUpFinder.forgetAll();
+  PhoneSpace.instance.forget();
+  PhoneDelete.instance.forgetAhead();
   MediaExclusions.instance.clear();
   Favorites.instance.clear();
   await Disks.instance.forget();
   SleepTimer.instance.off();
   await Music.instance.forget();
+  await SongPlays.instance.forget();
   SongLibrary.instance.forget();
   await BackupMonitor.instance.end();
   try {

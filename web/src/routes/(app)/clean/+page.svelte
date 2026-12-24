@@ -83,6 +83,7 @@
 		for (const id of ids) on ? next.add(id) : next.delete(id);
 		selected = next;
 	}
+	// A picture always opens, chosen or not: one wants to look while choosing. Its circle chooses.
 	const allButBest = (list: SimilarPhotos[]) => list.flatMap((g) => g.items.filter((n) => n.id !== g.best && !n.favorite && !g.kept.includes(n.id)).map((n) => n.id));
 
 	// Gone from the page at once; the list is asked for again behind it.
@@ -158,9 +159,10 @@
 						{#each g.items as n (n.id)}
 							{@const on = selected.has(n.id)}
 							<div class="group relative aspect-square overflow-hidden rounded-file-picture bg-subtle">
-								<button type="button" class="absolute inset-0" aria-label={n.name} onclick={() => (selected.size ? toggle([n.id]) : (viewing = { files: g.items, id: n.id }))} oncontextmenu={(e) => (e.preventDefault(), openMenu(n, e.clientX, e.clientY))}>
-									<Thumbnail entry={n} source={ownerSource} class="size-full object-cover transition-transform {on ? 'scale-90 rounded-md' : ''}" />
+								<button type="button" class="absolute inset-0" aria-label={n.name} onclick={() => (viewing = { files: g.items, id: n.id })} oncontextmenu={(e) => (e.preventDefault(), openMenu(n, e.clientX, e.clientY))}>
+									<Thumbnail entry={n} source={ownerSource} class="size-full object-cover" />
 								</button>
+								{#if on}<span class="pointer-events-none absolute inset-0 rounded-file-picture border-[3px] border-accent bg-accent/15"></span>{/if}
 								<button type="button" role="checkbox" aria-checked={on} aria-label={t('Select {name}', { name: n.name })} class={['absolute start-1.5 top-1.5 grid size-6 place-items-center rounded-full border-2 border-white shadow [@media(pointer:coarse)]:size-8', on ? 'bg-accent text-accent-fg' : 'bg-black/25 text-transparent']} onclick={() => toggle([n.id])}><Check size={14} /></button>
 								{#if n.id === g.best}
 									<span class="pointer-events-none absolute start-1.5 bottom-1.5 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-xs font-medium text-white">

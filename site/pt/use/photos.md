@@ -33,7 +33,9 @@ A cópia no seu celular, se houver, continua como foi tirada.
 
 **Limpeza → Fotos para limpar** junta fotos que você talvez não precise: as tiradas uma depois da outra e quase iguais, as desfocadas e as capturas de tela. Em cada grupo, a mais nítida fica marcada. Você escolhe o que sai, isso vai para a lixeira, e nada é excluído sozinho. **Manter** deixa uma foto de fora a partir de então.
 
-**Limpeza → Os maiores deste celular**, no aplicativo, lista o que ocupa mais espaço no celular e marca o que o KeptBox já tem. O que você escolhe ali sai só do celular; o KeptBox mantém a cópia dele.
+**Limpeza → Os maiores deste celular** e **Os mais antigos deste celular**, no aplicativo, listam o que está no celular e marcam o que o KeptBox já tem. O que
+você escolhe ali sai só do celular; o KeptBox mantém a cópia dele. Se algo estiver só no celular, o aplicativo avisa antes e o item vai para a
+lixeira do celular. Os maiores e os mais antigos do seu servidor têm listas próprias ao lado.
 
 Quando você exclui uma foto que está no celular e no KeptBox, o aplicativo pergunta de onde: deste celular, do KeptBox ou dos dois. Antes de qualquer coisa sair do celular, o KeptBox compara a cópia dele com a do celular. Se não forem iguais, o aplicativo avisa e você decide. Se o servidor não responder, nada é excluído.
 

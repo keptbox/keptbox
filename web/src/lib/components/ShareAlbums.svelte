@@ -59,7 +59,7 @@
 		{#if skipped}<p class="text-sm text-muted">{t('Albums others shared with you are left as they are: {n}', { n: skipped })}</p>{/if}
 		<label class="flex items-center gap-2 text-sm">
 			<input type="checkbox" class="size-4 accent-[var(--kc-accent)]" bind:checked={canAdd} disabled={busy} />
-			{t('Can add photos')}
+			{t('Can add')}
 		</label>
 		<div class="flex items-start gap-2">
 			<div class="min-w-0 flex-1"><PeopleField bind:people bind:typing /></div>

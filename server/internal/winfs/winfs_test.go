@@ -3,10 +3,14 @@
 package winfs
 
 import (
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -328,4 +332,70 @@ func TestWatchTooMuch(t *testing.T) {
 // wine says whether this is Wine and not Windows.
 func wine() bool {
 	return windows.NewLazySystemDLL("ntdll.dll").NewProc("wine_get_version").Find() == nil
+}
+
+// Windows writes what changed into memory of the watch while the program does other things. That memory lay on a
+// goroutine's stack, which Go moves when it grows: Windows then wrote into what had become something else's, and the
+// program fell or read nonsense (seen under Wine, 2026-12-24).
+func TestWhatWindowsWritesIntoStaysWhereItIs(t *testing.T) {
+	for range 60 {
+		root := t.TempDir()
+		w, err := Watch(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		heard := make(chan int)
+		go func() {
+			n := 0
+			for p := range w.Changed {
+				if p != root && filepath.Dir(p) != root {
+					t.Errorf("not a name in the folder: %q", p)
+				}
+				n++
+			}
+			heard <- n
+		}()
+		for i := range 40 {
+			if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("a file with a longer name %d", i)), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if i%8 == 0 {
+				runtime.GC() // stacks are made smaller, and moved, at this
+			}
+		}
+		w.Close()
+		<-heard
+	}
+}
+
+func TestWhatChangedIsReadAsItCame(t *testing.T) {
+	entry := func(next uint32, name string) []byte {
+		u, _ := windows.UTF16FromString(name)
+		u = u[:len(u)-1]
+		b := binary.LittleEndian.AppendUint32(nil, next)
+		b = binary.LittleEndian.AppendUint32(b, 1)
+		b = binary.LittleEndian.AppendUint32(b, uint32(2*len(u)))
+		for _, c := range u {
+			b = binary.LittleEndian.AppendUint16(b, c)
+		}
+		return b
+	}
+	for _, c := range []struct {
+		what  string
+		in    []byte
+		names string
+		whole bool
+	}{
+		{"as Windows has it, at multiples of four", slices.Concat(entry(16, "a"), []byte{0, 0}, entry(0, "şarkı")), "a|şarkı", true},
+		{"as Wine has it, one right after another", slices.Concat(entry(14, "a"), entry(0, "new")), "a|new", true},
+		{"nothing", nil, "", false},
+		{"a next one past the end", entry(111, "a"), "a", false},
+		{"a next one inside this one", entry(3, "a"), "a", false},
+		{"a name longer than what came", entry(0, "name")[:14], "", false},
+	} {
+		names, whole := changedNames(c.in)
+		if got := strings.Join(names, "|"); got != c.names || whole != c.whole {
+			t.Errorf("%s: %q %v", c.what, got, whole)
+		}
+	}
 }

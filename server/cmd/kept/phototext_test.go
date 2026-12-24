@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/keptbox/keptbox/server/internal/drive"
 	"github.com/keptbox/keptbox/server/internal/faces"
 	"github.com/keptbox/keptbox/server/internal/migrate"
+	"github.com/keptbox/keptbox/server/internal/phototext"
 	"github.com/keptbox/keptbox/server/internal/preview"
 )
 
@@ -28,17 +30,29 @@ type fakeReader struct {
 	prepared, closed int
 	say              func(asked int) (string, error)
 	asked            int
+	batches          []int
 }
 
 func (f *fakeReader) Prepare(context.Context) error { f.prepared++; return nil }
 func (f *fakeReader) Close()                        { f.closed++ }
-func (f *fakeReader) Read(_ context.Context, path string) (string, error) {
-	if _, err := os.Stat(path); err != nil {
-		return "", fmt.Errorf("asked to read what is not there: %w", err)
+func (f *fakeReader) Read(_ context.Context, paths []string) ([]phototext.Read, error) {
+	f.batches = append(f.batches, len(paths))
+	out := make([]phototext.Read, len(paths))
+	for i, path := range paths {
+		if _, err := os.Stat(path); err != nil {
+			return nil, fmt.Errorf("asked to read what is not there: %w", err)
+		}
+		f.asked++
+		text, err := f.say(f.asked)
+		if errors.Is(err, faces.ErrHelper) {
+			return nil, err
+		}
+		out[i] = phototext.Read{Text: text, Err: err}
 	}
-	f.asked++
-	return f.say(f.asked)
+	return out, nil
 }
+
+func one() int { return 1 }
 
 func noRest(time.Duration) time.Duration { return 0 }
 
@@ -112,7 +126,7 @@ func TestThePhotosAreReadOnlyWhenItIsOn(t *testing.T) {
 		}
 		return "swordfish", nil
 	}
-	if err := readTexts(t.Context(), log, d, p, r, noRest); err != nil || r.asked != 2 {
+	if err := readTexts(t.Context(), log, d, p, r, one, noRest); err != nil || r.asked != 2 {
 		t.Fatalf("turned off after two: %d read, %v", r.asked, err)
 	}
 	if hits, err := d.SearchContent(t.Context(), user, "swordfish", 10); err != nil || len(hits) != 2 {
@@ -133,11 +147,11 @@ func TestAReaderThatStopsLosesNoPhoto(t *testing.T) {
 		}
 		return "swordfish", nil
 	}}
-	if err := readTexts(t.Context(), log, d, p, r, noRest); !errors.Is(err, faces.ErrHelper) {
+	if err := readTexts(t.Context(), log, d, p, r, one, noRest); !errors.Is(err, faces.ErrHelper) {
 		t.Fatal("it says nothing of the helper: ", err)
 	}
 	// The one that cannot be read is not tried for ever; the one the helper stopped at is read next time.
-	if err := readTexts(t.Context(), log, d, p, r, noRest); err != nil || r.asked != 4 {
+	if err := readTexts(t.Context(), log, d, p, r, one, noRest); err != nil || r.asked != 4 {
 		t.Fatal(r.asked, err)
 	}
 	if hits, _ := d.SearchContent(t.Context(), user, "swordfish", 10); len(hits) != 2 {
@@ -156,12 +170,51 @@ func TestReadingRestsOnlyAsLongAsItIsTold(t *testing.T) {
 	var paused time.Duration
 	asked := 0
 	started := time.Now()
-	err := readTexts(t.Context(), slog.New(slog.DiscardHandler), d, p, r, func(took time.Duration) time.Duration {
+	err := readTexts(t.Context(), slog.New(slog.DiscardHandler), d, p, r, one, func(took time.Duration) time.Duration {
 		asked++
 		paused += took
 		return 0
 	})
 	if all := time.Since(started); err != nil || asked != 4 || paused < 1200*time.Millisecond || all > 2200*time.Millisecond {
 		t.Fatalf("%d asked, %v read, %v in all, %v", asked, paused, all, err)
+	}
+}
+
+// Several at once, each with its own text: one that cannot be read, or is not there to read, costs the others nothing.
+func TestPhotosAreReadSeveralAtOnce(t *testing.T) {
+	d, p, user := photosHere(t, 10)
+	log := slog.New(slog.DiscardHandler)
+	d.SetPhotoText(t.Context(), true)
+	r := &fakeReader{say: func(n int) (string, error) {
+		if n == 6 {
+			return "", errors.New("no picture")
+		}
+		return fmt.Sprintf("word%dx", n), nil
+	}}
+	if err := readTexts(t.Context(), log, d, p, r, func() int { return 4 }, noRest); err != nil || !slices.Equal(r.batches, []int{4, 4, 2}) {
+		t.Fatal(r.batches, err)
+	}
+	found := map[string]bool{}
+	for n := 1; n <= 10; n++ {
+		hits, err := d.SearchContent(t.Context(), user, fmt.Sprintf("word%dx", n), 10)
+		if err != nil || (len(hits) == 1) != (n != 6) {
+			t.Fatalf("word%dx: %d found, %v", n, len(hits), err)
+		}
+		if n != 6 {
+			found[hits[0].Node.ID] = true
+		}
+	}
+	if len(found) != 9 {
+		t.Fatalf("nine texts are in %d photos", len(found))
+	}
+	if done, total, _ := d.PhotosRead(t.Context()); done != 10 || total != 10 {
+		t.Fatal(done, total)
+	}
+	// Turned off meanwhile: those in hand are the last.
+	d, p, _ = photosHere(t, 6)
+	d.SetPhotoText(t.Context(), true)
+	r = &fakeReader{say: func(int) (string, error) { d.SetPhotoText(t.Context(), false); return "", nil }}
+	if err := readTexts(t.Context(), log, d, p, r, func() int { return 4 }, noRest); err != nil || r.asked != 4 {
+		t.Fatal(r.asked, err)
 	}
 }

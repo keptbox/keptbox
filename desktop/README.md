@@ -24,8 +24,11 @@ yet is listed in docs/adr/0073-folders-left-out-and-four-files-at-once.md.
 conflict copy ⚠, cannot be kept ✕) by `desktop/dolphin`, a KDE plugin that asks the program on its socket
 (`$XDG_RUNTIME_DIR/keptbox/desktop.sock`), and right-click there has a KeptBox menu (what the file is, open
 it on the web, share it, its versions, sync now). Build and try them with `tools/dolphin.sh` (a container:
-nothing installed on the machine). For the person: put `keptboxoverlay.so` and `keptboxactions.so` beside
+nothing installed on the machine). For the person: put `keptboxoverlay.so`, `keptboxactions.so` and `keptboxshare.so` beside
 the program and turn on Settings → "Show in Dolphin"; the first time, log out and in once.
+
+**In the Share menu** ([ADR 0098](../docs/adr/0098-the-systems-share-menu.md)): `keptbox-desktop send FILE...` asks which folder on the server the
+files go to and sends them. KDE's Share menu, Thunar, Nemo, Nautilus, the Finder (`desktop/macos/share`) and Explorer's Send to start it.
 
 **Folders to sync** ([ADR 0073](../docs/adr/0073-folders-left-out-and-four-files-at-once.md)). When adding a folder, or later on the
 **Folders** page, **Choose folders…** shows the folders in it as a tree. One you untick stays on the server only. Its files go from this

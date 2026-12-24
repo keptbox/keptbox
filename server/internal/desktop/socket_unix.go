@@ -32,6 +32,8 @@ import (
 //	→ {"op":"ok"}                                                    "web", "share" or "versions"
 //	← {"op":"sync"}                                      a pass now
 //	→ {"op":"ok"}
+//	← {"op":"send","paths":["/home/ada/a.txt"]}          the window to send these (ADR 0098)
+//	→ {"op":"ok"}
 //
 // A mark with on_demand allows "keep" and "free" with the same path.
 // Marks are the Mark* constants. Anything else asked is answered {"op":"error","error":"..."}.
@@ -42,11 +44,12 @@ type message struct {
 	Mark     *string  `json:"mark,omitempty"`
 	Folders  []string `json:"folders,omitempty"`
 	See      string   `json:"see,omitempty"`
+	Paths    []string `json:"paths,omitempty"`
 	Error    string   `json:"error,omitempty"`
 }
 
-// maxLine bounds one line asked: a path is at most 4096 bytes on Linux.
-const maxLine = 16 << 10
+// maxLine bounds one line asked: the files somebody chose to send, thousands of them.
+const maxLine = 1 << 20
 
 // maxAsking bounds the connections at once: a file manager or two, the context menu's runs.
 const maxAsking = 32
@@ -245,6 +248,13 @@ func (c *Client) answer(ctx context.Context, conn net.Conn) {
 				c.Show()
 			}
 			r = message{Op: "ok"}
+		case "send":
+			r = message{Op: "ok"}
+			if err := HandIn(c.path, m.Paths); err != nil {
+				r = message{Op: "error", Error: err.Error()}
+			} else if c.Show != nil {
+				c.Show()
+			}
 		case "open":
 			r = message{Op: "ok"}
 			if addr, err := c.WebAddress(m.Path, m.See); err != nil {

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { ListMusic, Moon, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, X } from '@lucide/svelte';
-	import { api } from '#lib/api.ts';
+	import { songSource } from '#lib/api.ts';
 	import { player } from '#lib/player.svelte.ts';
 	import { songAlbum, songArtist, songLine, songTitle } from '#lib/songs.ts';
 	import Menu, { type MenuItem } from './Menu.svelte';
@@ -47,7 +47,7 @@
 				title: songTitle(current),
 				artist: songArtist(current),
 				album: songAlbum(current) || 'KeptBox',
-				artwork: current.song?.cover ? [{ src: api.thumbnailUrl(current, 768), type: 'image/jpeg' }] : []
+				artwork: current.song?.cover ? [{ src: songSource(current).thumbnailUrl(current, 768), type: 'image/jpeg' }] : []
 			});
 		}
 	});

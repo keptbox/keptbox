@@ -9,6 +9,7 @@ import 'actions.dart' show linkReady;
 import 'people_filter.dart';
 import 'share_sheet.dart' show linkPage;
 import 'albums.dart' show AlbumCover, AlbumScreen;
+import 'song_albums.dart';
 import 'shell.dart' show App, guard, say, Notice;
 
 /// The links this account has given out (K602): what each opens, and, per link, its name, what it
@@ -166,7 +167,7 @@ class _LinksScreenState extends State<LinksScreen> {
             onTap: App.current == null
                 ? null
                 : () async {
-                    await Navigator.push(context, MaterialPageRoute(builder: (_) => AlbumScreen(app: App.current!, album: album)));
+                    await Navigator.push(context, MaterialPageRoute(builder: (_) => album.music ? SongAlbumScreen(app: App.current!, album: album) : AlbumScreen(app: App.current!, album: album)));
                     await _load();
                   },
           ),

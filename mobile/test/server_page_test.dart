@@ -53,7 +53,7 @@ void main() {
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
     expect(sent, isEmpty, reason: 'what it takes is said first');
-    expect(find.textContaining('0.7 GB of memory'), findsOneWidget);
+    expect(find.textContaining('1.5 GB of memory'), findsOneWidget);
     await tester.tap(find.text('Turn on').last);
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump(const Duration(milliseconds: 400));

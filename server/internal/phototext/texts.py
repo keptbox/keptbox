@@ -1,4 +1,4 @@
-# The helper that reads the text in photos (ADR 0071): takes a picture's path a line at a time, answers its text.
+# The helper that reads the text in photos (ADR 0071): takes the paths of some pictures a line, answers the text of each.
 # Started and fed by the KeptBox server. PaddleOCR's PP-OCRv5 models, run by OpenCV: one finds the lines, the other
 # reads each, in the languages written with Latin letters.
 # Usage: python3 texts.py <finds.onnx> <reads.onnx> <reads.yml>
@@ -13,13 +13,14 @@ import cv2
 import numpy
 
 SIDE = 960  # the longer side of the picture lines are looked for in, as the model was taught; bigger letters it breaks up
-WIDTHS = (320, 640, 1280, 1920)  # a line is 48 high and is read in the first of these it fits
+WIDTHS = (160, 320, 480, 640, 960, 1280, 1920)  # a line is 48 high and is read in the first of these it fits; the time goes with it
 LINES = 400  # at most, the largest first: a page of a newspaper takes a minute
+EACH = 512 << 20  # the memory there has to be for each that works at once
 SURE = 0.7  # below this a line is guessed at, not read
 
 # The reading model leaves open how wide a line is, and OpenCV's importer cannot work out the sizes inside it then. So
 # the width is written into the model before it is loaded, once for each width, and with it the one size that follows
-# from it. The few functions here read and write as much of ONNX (Protocol Buffers) as that takes.
+# from it. The few functions here read and write as much of ONNX (Protocol Buffers) as that takes, and as `folded` does.
 
 
 def number(data, at):
@@ -72,13 +73,96 @@ def constant(name, values):
     return message([(2, name.encode()), (4, b"Constant"), (5, message([(1, b"value"), (5, tensor), (20, 4)]))])
 
 
-def with_width(model, width):
+def texts(node, field):
+    return [bytes(v).decode() for f, v in node if f == field]
+
+
+def opened(model):
     whole = list(fields(memoryview(model)))
-    graph = list(fields(next(v for f, v in whole if f == 7)))
+    return whole, list(fields(next(v for f, v in whole if f == 7)))
 
-    def texts(node, field):
-        return [bytes(v).decode() for f, v in node if f == field]
 
+def closed(whole, graph):
+    return message([(f, message(graph) if f == 7 else v) for f, v in whole])
+
+
+def numbers(tensor):
+    """A tensor of 32 bit floats; None for another."""
+    parts = list(fields(tensor))
+    data = next((v for f, v in parts if f in (4, 9)), None)
+    if (2, 1) not in parts or data is None:
+        return None
+    return numpy.frombuffer(data, numpy.float32).reshape([v for f, v in parts if f == 1])
+
+
+def folded(model):
+    """The same model with less to do. The published ones add to, and multiply, what each convolution gives, up to three times
+    over, by fixed numbers. These go into the convolution's own numbers here: a quarter of the time (measured 2026-12-24)."""
+    whole, graph = opened(model)
+    nodes = [list(fields(v)) for f, v in graph if f == 1]
+    made = {name: node for node in nodes for name in texts(node, 2)}
+    users = {}
+    for node in nodes:
+        for name in texts(node, 1):
+            users.setdefault(name, []).append(node)
+    for f, v in graph:
+        if f == 12:  # what the model answers is used by whoever asks it
+            users.setdefault(texts(list(fields(v)), 1)[0], []).extend([None, None])
+    known = {texts(list(fields(v)), 8)[0]: numbers(v) for f, v in graph if f == 5}
+    for node in nodes:
+        if texts(node, 4) == ["Constant"]:
+            known[texts(node, 2)[0]] = next((numbers(v) for a, v in fields(next(v for f, v in node if f == 5)) if a == 5), None)
+
+    def fixed(name):
+        while name in made and texts(made[name], 4)[0] in ("Identity", "Reshape"):
+            name = texts(made[name], 1)[0]
+        return known.get(name)
+
+    replaced, gone, added = {}, set(), []
+    for node in nodes:
+        if texts(node, 4) != ["Conv"]:
+            continue
+        takes, (gives,) = texts(node, 1), texts(node, 2)
+        weights = fixed(takes[1])
+        plus = fixed(takes[2]) if len(takes) > 2 else numpy.zeros(1, numpy.float32)
+        if weights is None or plus is None:
+            continue
+        plus, last, name, on_the_way, passed = plus.reshape(-1), gives, gives, [], []
+        while len(users.get(name, [])) == 1:
+            after = users[name][0]
+            kind, passed = texts(after, 4)[0], passed + [name]
+            if kind != "Identity":
+                others = [fixed(n) for n in texts(after, 1) if n != name]
+                if kind not in ("Add", "Mul") or len(others) != 1 or others[0] is None or others[0].size not in (1, len(weights)):
+                    break
+                by = others[0].reshape(-1)
+                if kind == "Mul":
+                    weights, plus = weights * by.reshape(-1, 1, 1, 1), plus * by
+                else:
+                    plus = plus + by
+            name = texts(after, 2)[0]
+            if kind != "Identity":
+                last, on_the_way = name, passed
+        if last == gives:
+            continue
+        gone.update(on_the_way[1:] + [last])
+        own = ["folded.%s.%d" % (gives, i) for i in (0, 1)]
+        for n, values in zip(own, (weights, numpy.broadcast_to(plus, len(weights)))):
+            added.append((5, message([(1, d) for d in values.shape] + [(2, 1), (8, n.encode()), (9, values.astype(numpy.float32).tobytes())])))
+        replaced[gives] = message([(1, n.encode()) for n in takes[:1] + own] + [(2, last.encode())] + [(f, v) for f, v in node if f not in (1, 2)])
+    out = []
+    for field, value in graph:
+        if field == 1:
+            name = texts(list(fields(value)), 2)[0]
+            if name in gone:
+                continue
+            value = replaced.get(name, value)
+        out.append((field, value))
+    return closed(whole, out + added)
+
+
+def with_width(model, width):
+    whole, graph = opened(model)
     nodes = [list(fields(v)) for f, v in graph if f == 1]
     made = {name: node for node in nodes for name in texts(node, 2)}
 
@@ -123,7 +207,7 @@ def with_width(model, width):
             sizes = message([(1, message([(1, n)])) for n in (1, 3, 48, width)])
             value = message([(1, name), (2, message([(1, message([(1, 1), (2, sizes)]))]))])
         out.append((field, value))
-    return message([(f, message(out) if f == 7 else v) for f, v in whole])
+    return closed(whole, out)
 
 
 def letters(path):
@@ -146,20 +230,41 @@ def letters(path):
     return out + [" "]
 
 
+class Nets:
+    """A model answers one at a time, so there are as many of each as are at work at once, and no more."""
+
+    def __init__(self, load):
+        self.load, self.free, self.lock = load, {}, threading.Lock()
+
+    def ask(self, kind, blob):
+        with self.lock:
+            free = self.free.setdefault(kind, [])
+            net = free.pop() if free else None
+        net = net or self.load(kind)
+        net.setInput(blob)
+        answer = net.forward().copy()
+        with self.lock:
+            free.append(net)
+        return answer
+
+
 class Reader:
+    """Looks for lines in several pictures, and reads several lines, at once. Each of these is done by one processor: shared out
+    among them, one picture is ready sooner, and all of them later (measured 2026-12-24)."""
+
     def __init__(self, finds, reads, settings, workers=1):
         self.workers = ThreadPoolExecutor(workers)
-        self.finder = cv2.dnn.readNetFromONNX(finds)
-        with open(reads, "rb") as file:
-            self.model = file.read()
+        models = []
+        for path in (finds, reads):
+            with open(path, "rb") as file:
+                models.append(folded(file.read()))
         self.letters = letters(settings)
-        self.own = threading.local()  # a loaded model answers one at a time, so each worker has its own
 
-    def net(self, width):
-        nets = self.own.__dict__.setdefault("nets", {})
-        if width not in nets:
-            nets[width] = cv2.dnn.readNetFromONNX(numpy.frombuffer(with_width(self.model, width), numpy.uint8))
-        return nets[width]
+        def load(model):
+            return cv2.dnn.readNetFromONNX(numpy.frombuffer(model, numpy.uint8))
+
+        self.finder = Nets(lambda _: load(models[0]))
+        self.reader = Nets(lambda width: load(with_width(models[1], width)))
 
     def lines(self, image):
         """The four corners of each line, from the top left one on, the way it is read."""
@@ -168,8 +273,7 @@ class Reader:
         w, h = max(32, round(width * scale / 32) * 32), max(32, round(height * scale / 32) * 32)
         small = cv2.resize(image, (w, h), interpolation=cv2.INTER_AREA).astype(numpy.float32) / 255
         small = (small - numpy.array([0.485, 0.456, 0.406], numpy.float32)) / numpy.array([0.229, 0.224, 0.225], numpy.float32)
-        self.finder.setInput(small.transpose(2, 0, 1)[None])
-        found = self.finder.forward()[0, 0]
+        found = self.finder.ask(0, small.transpose(2, 0, 1)[None])[0, 0]
         outlines, _ = cv2.findContours((found > 0.3).astype(numpy.uint8), cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
         for outline in sorted(outlines, key=cv2.contourArea, reverse=True)[:LINES]:
             centre, (across, down), angle = cv2.minAreaRect(outline)
@@ -187,25 +291,27 @@ class Reader:
             left, right = sorted(corners[:2], key=lambda p: p[1]), sorted(corners[2:], key=lambda p: p[1])
             yield numpy.array([left[0], right[0], right[1], left[1]], numpy.float32)
 
-    def line(self, image, corners):
+    def cut(self, image, corners):
+        """The line by itself, lying flat and 48 high; None when it is too small to be one."""
         a, b, c, d = corners
         across = int(max(numpy.linalg.norm(a - b), numpy.linalg.norm(d - c)))
         down = int(max(numpy.linalg.norm(a - d), numpy.linalg.norm(b - c)))
         if across < 8 or down < 8:
-            return ""
+            return None
         flat = numpy.array([[0, 0], [across, 0], [across, down], [0, down]], numpy.float32)
         cut = cv2.warpPerspective(image, cv2.getPerspectiveTransform(corners, flat), (across, down), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
         if down >= across * 1.5:  # written upwards, as on the back of a book
             cut = numpy.rot90(cut)
             across, down = down, across
         wide = max(16, round(48 * across / down))
-        width = next((w for w in WIDTHS if w >= wide), WIDTHS[-1])
-        wide = min(wide, width)
+        return cv2.resize(cut, (min(wide, WIDTHS[-1]), 48))
+
+    def line(self, cut):
+        wide = cut.shape[1]
+        width = next(w for w in WIDTHS if w >= wide)
         blob = numpy.zeros((1, 3, 48, width), numpy.float32)
-        blob[0, :, :, :wide] = (cv2.resize(cut, (wide, 48)).astype(numpy.float32).transpose(2, 0, 1) / 255 - 0.5) / 0.5
-        net = self.net(width)
-        net.setInput(blob)
-        answer = net.forward()[0]
+        blob[0, :, :, :wide] = (cut.astype(numpy.float32).transpose(2, 0, 1) / 255 - 0.5) / 0.5
+        answer = self.reader.ask(width, blob)[0]
         if answer.shape[1] != len(self.letters):
             raise ValueError("the model and its letters do not go together")
         best, sure = answer.argmax(1), answer.max(1)
@@ -215,11 +321,28 @@ class Reader:
         text = "".join(self.letters[i] for i in best[kept]).strip()
         return text if any(c.isalnum() for c in text) else ""
 
-    def text(self, image):
+    def find(self, path):
+        """The lines of a picture, each with where it is, not read yet. The picture itself is let go."""
+        image = cv2.imread(path, cv2.IMREAD_COLOR)
+        if image is None:
+            raise ValueError("the picture cannot be read")
+        cuts = [(corners, self.cut(image, corners)) for corners in self.lines(image)]
+        return [(corners, self.workers.submit(self.line, cut)) for corners, cut in cuts if cut is not None]
+
+    def texts(self, paths):
+        """What each picture says, or what is wrong with it: one picture's trouble is not the others'."""
+        out = []
+        for found in [self.workers.submit(self.find, path) for path in paths]:
+            try:
+                out.append({"text": self.text(found.result())})
+            except Exception as e:
+                out.append({"error": str(e)})
+        return out
+
+    def text(self, found):
         read = []
-        # Several lines at once: a line is too small a piece of work for one to be shared out well.
-        found = list(self.lines(image))
-        for corners, text in zip(found, self.workers.map(lambda corners: self.line(image, corners), found)):
+        for corners, line in found:
+            text = line.result()
             if text:
                 read.append((float(corners[:, 1].mean()), float(corners[0, 0]), float(numpy.linalg.norm(corners[0] - corners[3])), text))
         # As one reads: rows from the top, each from the left.
@@ -242,8 +365,8 @@ def why(e):
 
 
 def workers():
-    """How many lines to read at once: as many as there are processors, up to four; one where memory is short."""
-    many = min(4, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1)
+    """How much to do at once: as much as there are processors, up to eight, and as there is memory for."""
+    many = min(8, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1)
     free = []
     try:
         with open("/proc/meminfo") as file:
@@ -252,7 +375,7 @@ def workers():
             free += [int(x) for x in file if x.strip().isdigit()]
     except OSError:
         pass
-    return many if min(free, default=2 << 30) >= 2 << 30 else 1
+    return max(1, min(many, min(free, default=2 << 30) // EACH))
 
 
 def main():
@@ -260,25 +383,18 @@ def main():
         # Whoever uses the server meanwhile goes first; a tenth of the time is left on a busy one, so no photo runs out of it.
         if hasattr(os, "nice"):
             os.nice(10)
-        many = workers()
-        cv2.setNumThreads(many)
-        reader = Reader(*sys.argv[1:4], many)
+        cv2.setNumThreads(1)
+        reader = Reader(*sys.argv[1:4], workers())
         # Tried once before saying ready: a model this OpenCV cannot run fails here, not on every photo.
         blank = numpy.full((96, 320, 3), 255, numpy.uint8)
         list(reader.lines(blank))
-        reader.line(blank, numpy.array([[0, 0], [320, 0], [320, 48], [0, 48]], numpy.float32))
+        reader.line(blank[:48])
     except Exception as e:
         print(json.dumps({"error": why(e)}), flush=True)
         sys.exit(1)
     print(json.dumps({"ready": cv2.__version__}), flush=True)
     for line in sys.stdin:
-        try:
-            image = cv2.imread(json.loads(line)["path"], cv2.IMREAD_COLOR)
-            if image is None:
-                raise ValueError("the picture cannot be read")
-            print(json.dumps({"text": reader.text(image)}), flush=True)
-        except Exception as e:  # one picture's trouble is not the helper's end
-            print(json.dumps({"error": str(e)}), flush=True)
+        print(json.dumps({"texts": reader.texts(json.loads(line)["paths"])}), flush=True)
 
 
 if __name__ == "__main__":

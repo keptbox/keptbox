@@ -274,3 +274,39 @@ func TestDeletingIsSaidToTheirOwnerOnly(t *testing.T) {
 		bob.expect(bob.do(r[0], r[1], ""), 404)
 	}
 }
+
+// A folder another program made as another user: the answer says that the disk does not allow it, whether it
+// is deleted alone or among others, and not that something went wrong.
+func TestWhatTheDiskDoesNotAllowIsSaid(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root may do everything")
+	}
+	var data string
+	srv := newServerWith(t, func(c *config.Config) { data = c.DataDir })
+	jar, _ := cookiejar.New(nil)
+	c := &client{t: t, url: srv.URL, c: &http.Client{Jar: jar}}
+	root := c.setup()
+	theirs, free := c.mkdir(root, "Theirs"), c.mkdir(root, "Free")
+	at := filepath.Join(data, "files", "alice", "Theirs")
+	if err := os.Chmod(at, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(at, 0o755) })
+	rev := func(id string) string { return strings.Trim(c.rev(id), `"`) }
+
+	var one struct {
+		Error struct{ Code, Message string }
+	}
+	c.expect(c.do("DELETE", "/api/v1/nodes/"+theirs.ID, "", "If-Match", c.rev(theirs.ID)), 500).json(&one)
+	if one.Error.Code != "disk_permission" || !strings.Contains(one.Error.Message, "no permission") {
+		t.Fatalf("alone: %+v", one)
+	}
+	var many struct {
+		Trashed []string
+		Refused []struct{ ID, Code, Message string }
+	}
+	c.expect(c.do("POST", "/api/v1/nodes/trash", `{"items":[{"id":"`+theirs.ID+`","rev":`+rev(theirs.ID)+`},{"id":"`+free.ID+`","rev":`+rev(free.ID)+`}]}`), 200).json(&many)
+	if len(many.Trashed) != 1 || many.Trashed[0] != free.ID || len(many.Refused) != 1 || many.Refused[0].Code != "disk_permission" || strings.Contains(many.Refused[0].Message, at) {
+		t.Fatalf("many: %+v", many)
+	}
+}

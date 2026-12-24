@@ -4,7 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
+	"slices"
 	"time"
+
+	"github.com/keptbox/keptbox/server/internal/names"
 )
 
 // Rewind (K1137): a folder as it was at a date, to look at, as far as KeptBox kept it. What was there then
@@ -26,10 +30,19 @@ func (d *Drive) ListAt(ctx context.Context, userID, dirID string, at int64) ([]R
 		return nil, err
 	}
 	nodes, err := scanNodes(d.db.QueryContext(ctx, `SELECT `+nodeCols+` FROM nodes WHERE parent_id = ? AND created_at <= ?
-		AND (trashed_at IS NULL OR trashed_at > ?)`+notVault("")+` ORDER BY kind, name_key`, dirID, at, at))
+		AND (trashed_at IS NULL OR trashed_at > ?)`+notVault("")+` ORDER BY kind, name_key, COALESCE(trashed_at, ?), rev, id`, dirID, at, at, int64(math.MaxInt64)))
 	if err != nil {
 		return nil, err
 	}
+	// Each state a file on a disk had lies in the trash with its name and age (see place): the first to go is the one
+	// it had then, and what took its place came later.
+	seen := map[place]bool{}
+	nodes = slices.DeleteFunc(nodes, func(n Node) bool {
+		p := place{dirID, names.Key(n.Name), n.CreatedAt}
+		had := seen[p]
+		seen[p] = had || n.TrashedAt != nil
+		return had
+	})
 	out := make([]RewindItem, 0, len(nodes))
 	for _, n := range nodes {
 		item := RewindItem{Node: n, Size: n.Size, Trashed: n.TrashedAt != nil}
@@ -66,10 +79,22 @@ type RewindHours struct {
 	Count int   `json:"count"`
 }
 
-func (d *Drive) RewindRange(ctx context.Context, userID string, keep time.Duration) (RewindRange, error) {
+func (d *Drive) RewindRange(ctx context.Context, userID, dirID string, keep time.Duration) (RewindRange, error) {
 	out := RewindRange{Changes: []RewindHours{}}
+	// Of one folder: what is or was in it, and it itself. What was moved out of it or deleted for good is not known.
+	with, in, inLog, args := "", "", "", []any(nil)
+	if dirID != "" {
+		n, _, err := d.liveDir(ctx, d.db, userID, dirID)
+		if err != nil {
+			return out, err
+		}
+		if n.ParentID != nil { // else it is all of it
+			with = `WITH RECURSIVE t(id) AS (SELECT id FROM nodes WHERE id = ? UNION ALL SELECT n.id FROM nodes n JOIN t ON n.parent_id = t.id) `
+			in, inLog, args = ` AND id IN (SELECT id FROM t)`, ` AND node_id IN (SELECT id FROM t)`, []any{dirID}
+		}
+	}
 	var first sql.NullInt64
-	err := d.db.QueryRowContext(ctx, `SELECT MIN(created_at) FROM nodes WHERE owner_id = ? AND parent_id IS NOT NULL`+notVault(""), userID).Scan(&first)
+	err := d.db.QueryRowContext(ctx, with+`SELECT MIN(created_at) FROM nodes WHERE owner_id = ? AND parent_id IS NOT NULL`+notVault("")+in, append(args, userID)...).Scan(&first)
 	if err != nil {
 		return out, err
 	}
@@ -82,8 +107,8 @@ func (d *Drive) RewindRange(ctx context.Context, userID string, keep time.Durati
 		out.From = max(out.From, now-keep.Milliseconds())
 	}
 	const hour = int64(time.Hour / time.Millisecond)
-	rows, err := d.db.QueryContext(ctx, `SELECT (at / ?) * ?, count(*) FROM change_log WHERE owner_id = ? AND at >= ? GROUP BY 1 ORDER BY 1`,
-		hour, hour, userID, out.From-out.From%hour)
+	rows, err := d.db.QueryContext(ctx, with+`SELECT (at / ?) * ?, count(*) FROM change_log WHERE owner_id = ? AND at >= ?`+inLog+` GROUP BY 1 ORDER BY 1`,
+		append(args, hour, hour, userID, out.From-out.From%hour)...)
 	if err != nil {
 		return out, err
 	}

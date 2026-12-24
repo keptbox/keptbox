@@ -23,6 +23,11 @@ flutter test integration_test/folders_ios_test.dart -d <simulator id> # keptbox_
 The app's own tests (`flutter test`) run on Linux in the gate. On a Mac three of them fail (`backup_page_test`, `data_limit_test`): the background plugin for
 Apple's systems is loaded there, and has nothing to talk to in a test.
 
+## Its native tests, and the share menu (ADR 0092)
+
+`cd mobile/ios && xcodebuild test -workspace Runner.xcworkspace -scheme Runner -destination id=<simulator id> -only-testing:RunnerTests`, after one
+`flutter build ios --simulator --debug`. The share menu is tried by hand: Photos or Files, share, KeptBox. The part in the menu is `ios/Share`.
+
 ## The photo library
 
 `xcrun simctl privacy <id> grant photos app.keptbox.keptbox` writes the permission into the simulator's

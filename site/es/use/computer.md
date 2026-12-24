@@ -50,6 +50,15 @@ Lo que cambias en el ordenador está en el servidor unos dos segundos después, 
 
 **Files on demand** (Linux) muestra todos los archivos y descarga uno cuando lo abres. Necesita `fuse3`. Actívalo cuando añadas una carpeta, o más tarde en **Folders**.
 
+## Escritorio, Documentos e Imágenes {#own-folders}
+
+**Hacer copia de este ordenador**, en la primera página y en **Carpetas**, guarda estas tres en tu servidor al instante. Se quedan donde están. En el servidor están
+en una carpeta con el nombre del ordenador. Las carpetas que mantiene OneDrive quedan fuera, y también las bibliotecas de Fotos, Música y TV en un Mac.
+
+## Con batería {#on-battery}
+
+**Ajustes → Pausar con batería**: no se envía ni se trae nada hasta que el ordenador se vuelva a conectar. **Reanudar** continúa al instante.
+
 ## En tu gestor de archivos {#in-your-file-manager}
 
 **En Windows y en un Mac** hay dos interruptores en los ajustes:
@@ -59,6 +68,17 @@ Lo que cambias en el ordenador está en el servidor unos dos segundos después, 
 - **Mostrar como un disco**: tus carpetas de KeptBox a la izquierda del Explorador de archivos y en Este equipo, o en la barra lateral del Finder.
 
 **En Dolphin**, el gestor de archivos de KDE, cada archivo muestra si está en el servidor, y al hacer clic derecho tiene un menú de KeptBox. Actívalo en **Settings → Show in Dolphin**. Necesita KDE Plasma 6.
+
+## En el menú Compartir {#in-the-share-menu}
+
+Los archivos que no están en ninguna de tus carpetas de KeptBox se pueden subir desde donde estén. Selecciónalos, abre el menú Compartir y elige KeptBox. Una ventana pequeña
+muestra los archivos y pregunta a qué carpeta de tu servidor van; recuerda la última. No se reemplaza nada en el servidor: un archivo cuyo nombre ya
+esté ocupado recibe un número.
+
+- **Linux, KDE**: clic derecho, **Compartir → Subir a KeptBox**. Activa primero **Ajustes → Mostrar en Dolphin**, y cierra sesión y vuelve a entrar una vez. En Thunar está en
+  **Enviar a**, en Nemo en el menú del clic derecho y en Archivos de GNOME en **Scripts**.
+- **Mac**: clic derecho, **Compartir → KeptBox**. Activa primero **Ajustes → KeptBox en el menú Compartir**.
+- **Windows**: clic derecho, **Enviar a → KeptBox**. En Windows 11 está en **Mostrar más opciones**.
 
 ## Nuevas versiones {#new-versions}
 

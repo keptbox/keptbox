@@ -1,0 +1,15 @@
+{
+    "KPlugin": {
+        "Category": "Utilities",
+        "Description": "Upload to your KeptBox server",
+        "Icon": "app.keptbox.desktop",
+        "Id": "keptboxshare",
+        "License": "AGPL-3.0",
+        "Name": "KeptBox"
+    },
+    "X-Purpose-ActionDisplay": "Upload to KeptBox…",
+    "X-Purpose-ActionDisplay[tr]": "KeptBox'a yükle…",
+    "X-Purpose-Configuration": [],
+    "X-Purpose-Constraints": ["application:app.keptbox.desktop.desktop"],
+    "X-Purpose-PluginTypes": ["Export"]
+}

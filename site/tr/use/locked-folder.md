@@ -47,8 +47,14 @@ kaybolur.** Sunucunuzda da olmasını istiyorsanız seçip **Yedekle**'yi seçin
 dokunun. Doğruca sunucunuzun kilitli klasörüne gider; orada da kimse görmez. Telefondaki kopya, sunucu tam olarak aynı dosyayı
 tutunca ve siz klasörden çıkınca gider.
 
-Bağlantı olmadan da kilitli klasör, daha önce açtığınız bir telefonda yine açılır ve o telefondaki şeyleri gösterir. Çıkış
-yaparsanız, o fotoğraflar telefonda kalır ve aynı hesapla giriş yaptığınızda yeniden orada olur.
+Bağlantı olmadan da kilitli klasör telefonun kendi kilidiyle açılır ve o telefondaki şeyleri gösterir. Sunucunuzdakiler, sunucuya
+ulaşıldığında kendiliğinden eklenir. Çıkış yaparsanız, telefondaki fotoğraflar orada kalır ve aynı hesapla giriş yaptığınızda yeniden orada olur.
+
+## Uygulamayı kaldırmadan önce {#before-you-remove-the-app}
+
+**Ayarlar**'ı açın ve en alttaki **Uygulamayı kaldırmadan önce** seçeneğini seçin. Yalnızca bu telefonda olan ve uygulamayla birlikte silinecek
+şeyleri gösterir. Bunları sunucunuza yedekleyebilir ya da bağlantı gerektirmeden telefonun galerisine geri koyabilirsiniz. Hiçbir şey kalmadığında
+uygulamayı kaldırabileceğinizi söyler. Eski sürümün üstüne kurulan yeni bir sürüm hiçbir şeyi silmez.
 
 ## Çıkarma ya da silme {#take-it-out-or-delete-it}
 

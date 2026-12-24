@@ -28,7 +28,8 @@ import 'links.dart';
 import 'map.dart';
 import 'memories.dart';
 import 'transfers_screen.dart';
-import 'files.dart' show FileTile, NoServerBanner, fileSearch, revealInFolder;
+import 'files.dart' show FileTile, NoServerBanner, revealInFolder;
+import 'search.dart';
 import 'sections.dart';
 import 'shell.dart';
 import 'locked.dart' show openLocked;
@@ -183,6 +184,7 @@ class _HomeScreenState extends State<HomeScreen> {
     unawaited(ArrivalWatch.instance.look(api));
     final report = api.storage(summary: true).then((r) {
       if (mounted) setState(() => storage = r);
+      if (mounted) Disks.instance.knowRoom(r);
       Offline.instance.saveAnswer(_storageAnswer, r);
     }, onError: (_) {});
     try {
@@ -242,7 +244,7 @@ class _HomeScreenState extends State<HomeScreen> {
         child: SizedBox(
           width: double.infinity,
           child: OutlinedButton.icon(
-            onPressed: () => showSearch(context: context, delegate: fileSearch(context, widget.app, changed: _load)),
+            onPressed: () => openSearch(context, widget.app, changed: _load),
             style: OutlinedButton.styleFrom(alignment: AlignmentDirectional.centerStart, foregroundColor: context.kb.muted, minimumSize: const Size(0, 48), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
             icon: const Icon(LucideIcons.search, size: 18),
             label: Text(t('Search in KeptBox'), maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -255,11 +257,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final kb = context.kb, trash = (report?['trash_bytes'] as int?) ?? 0;
     _Half tile(String id) => switch (id) {
           'favorites' => _Half(icon: LucideIcons.heart, color: const Color(0xFFE5484D), label: t('Favorites'), detail: favorites == null ? '' : (favorites == 1 ? t('1 file') : t('{n} files', {'n': favorites!})), onTap: () => _open(FavoritesScreen(app: widget.app))),
-          'phone' => _Half(icon: LucideIcons.smartphone, color: kb.accent, label: t('On this phone'), detail: onPhone == null ? '' : formatSize(onPhone!), onTap: () => _open(SavedScreen(api: away ? null : api))),
+          'phone' => _Half(icon: LucideIcons.smartphone, color: kb.accent, label: t('On this phone'), detail: (onPhone ?? 0) == 0 ? '' : formatSize(onPhone!), onTap: () => _open(SavedScreen(api: away ? null : api))),
           'music' => _Half(icon: LucideIcons.music, color: kindColor(Kind.audio), label: t('Music'), detail: '', onTap: () => _open(MusicScreen(app: widget.app))),
           'vault' => _Half(icon: LucideIcons.lock, color: kb.accent, label: t('Vault'), detail: away ? t('Needs a connection') : t('Encrypted'), dim: away, onTap: () => openVault(context, widget.app)),
           'locked' => _Half(icon: LucideIcons.folderLock, color: kb.accent, label: t('Locked folder'), detail: away ? t('Needs a connection') : '', dim: away, onTap: () => openLocked(context, widget.app)),
-          'trash' => _Half(icon: LucideIcons.trash2, color: kb.muted, label: t('Trash'), detail: away ? t('Needs a connection') : formatSize(trash), dim: away, onTap: () => _open(TrashScreen(api: api))),
+          'trash' => _Half(icon: LucideIcons.trash2, color: kb.muted, label: t('Trash'), detail: away ? t('Needs a connection') : trash == 0 ? '' : formatSize(trash), dim: away, onTap: () => _open(TrashScreen(api: api))),
           'albums' => _Half(icon: LucideIcons.bookImage, color: kb.accent, label: t('Albums'), detail: '', dim: away, onTap: () => _open(Scaffold(appBar: AppBar(title: Text(t('Albums'))), body: AlbumsView(app: widget.app)))),
           'people' => _Half(icon: LucideIcons.users, color: kb.accent, label: t('People'), detail: '', dim: away, onTap: () => _open(PeopleScreen(app: widget.app))),
           'shared' => _Half(icon: LucideIcons.userRound, color: kb.accent, label: t('Shared with me'), detail: '', dim: away, onTap: () => _open(SharedScreen(api: api, app: widget.app))),

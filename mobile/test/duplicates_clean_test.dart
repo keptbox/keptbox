@@ -5,33 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:keptbox/api.dart';
-import 'package:keptbox/phone_match.dart';
 import 'package:keptbox/screens/sections.dart';
 import 'package:keptbox/ui/theme.dart';
-
-class _Match extends PhoneMatch {
-  final byHand = <bool>[];
-  bool _ran = false;
-  @override
-  bool get ran => _ran;
-  @override
-  Future<void> run(Api api, {bool byHand = false}) async {
-    this.byHand.add(byHand);
-    going = true;
-    done = 3;
-    total = 9;
-    notifyListeners();
-  }
-
-  void ends({int found = 0, int other = 0, bool failed = false}) {
-    going = false;
-    _ran = true;
-    this.found = found;
-    this.other = other;
-    this.failed = failed;
-    notifyListeners();
-  }
-}
 
 Widget _app(Widget home) => MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: home);
 
@@ -105,29 +80,6 @@ void main() {
     final oldApi = Api('https://k', token: 't', client: MockClient((r) async => http.Response('', 404)));
     expect(await oldApi.duplicateCleaningStatus(), isNull);
     expect(await oldApi.startDuplicateCleaning(account: 'alice-id'), isNull);
-  });
-
-  testWidgets('Clean up compares the photos of this phone with the server when asked, and says how it goes', (tester) async {
-    final match = PhoneMatch.instance = _Match();
-    addTearDown(() => PhoneMatch.instance = PhoneMatch());
-    final api = Api('https://k', token: 't', client: MockClient((r) async => r.url.path.endsWith('/me') ? _me('alice-id') : http.Response('', 404)));
-    await tester.pumpWidget(_app(CleanupScreen(api: api)));
-    await tester.pumpAndSettle();
-    final row = find.text('Find photos that are in both places');
-    expect(find.text('Each is then shown once, as backed up. Nothing is uploaded.'), findsOneWidget);
-    await tester.tap(row);
-    await tester.pump();
-    expect(match.byHand, [true]);
-    expect(find.text('Comparing with your server: 3 of 9'), findsOneWidget);
-    await tester.tap(row);
-    await tester.pump();
-    expect(match.byHand, [true], reason: 'one at a time');
-    match.ends(found: 7, other: 2);
-    await tester.pumpAndSettle();
-    expect(find.text('7 found · 2 are as large as a file on the server but not the same'), findsOneWidget);
-    match.ends(failed: true);
-    await tester.pumpAndSettle();
-    expect(find.text('Could not compare now. Try again later.'), findsOneWidget);
   });
 
   testWidgets('CleanupScreen shows real count above 200, background progress, and Stop button', (tester) async {

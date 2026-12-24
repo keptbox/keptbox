@@ -35,7 +35,9 @@ Telefonunuzdaki kopya, varsa, çekildiği gibi kalır.
 
 **Temizlik → Temizlenecek fotoğraflar** ihtiyacınız olmayabilecek fotoğrafları toplar: birbiri ardına çekilen ve neredeyse aynı olanlar, bulanık olanlar ve ekran görüntüleri. Her grupta en keskin olanı işaretlenir. Neyin gideceğine siz karar verirsiniz, o çöp kutusuna gider ve hiçbir şey kendiliğinden silinmez. **Tut**, bir fotoğrafı o andan itibaren dışarıda bırakır.
 
-**Temizlik → Bu telefondaki en büyükler**, uygulamada, telefonda en çok yer kaplayanları listeler ve KeptBox'ın zaten hangilerine sahip olduğunu işaretler. Orada seçtikleriniz yalnızca telefondan gider; KeptBox kendi kopyasını tutar.
+**Temizlik → Bu telefondaki en büyükler** ve **Bu telefondaki en eskiler**, uygulamada, telefonda olanları listeler ve KeptBox'ın zaten hangilerine sahip olduğunu işaretler. Orada
+seçtikleriniz yalnızca telefondan gider; KeptBox kendi kopyasını tutar. Bir şey yalnızca telefonda ise uygulama bunu önce söyler ve o öğe
+telefonun çöp kutusuna gider. Sunucunuzdaki en büyük ve en eski dosyaların da hemen yanında kendi listeleri vardır.
 
 Hem telefonda hem de KeptBox'ta olan bir fotoğrafı sildiğinizde uygulama nereden silineceğini sorar: bu telefondan mı, KeptBox'tan mı, yoksa ikisinden de mi. Telefondan bir şey ayrılmadan önce KeptBox kendi kopyasıyla onu karşılaştırır. Aynı değillerse uygulama bunu söyler ve kararı siz verirsiniz. Sunucu yanıt vermezse hiçbir şey silinmez.
 

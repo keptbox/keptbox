@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 
@@ -88,11 +90,14 @@ func chooseWorld(t *testing.T, another bool, places func(got func([]place, error
 			json.NewDecoder(q.Body).Decode(&in)
 			mu.Lock()
 			made = append(made, id+"/"+in.Name)
+			made := "new" + strings.Repeat("+", len(made)-1)
 			mu.Unlock()
-			json.NewEncoder(w).Encode(map[string]any{"id": "new", "name": in.Name, "kind": "dir"})
+			json.NewEncoder(w).Encode(map[string]any{"id": made, "name": in.Name, "kind": "dir"})
 		case strings.HasSuffix(q.URL.Path, "/children"):
 			in := map[string][]map[string]any{"root": {{"id": "docs", "name": "Documents", "kind": "dir"}, {"id": "big", "name": "Films", "kind": "dir"}, {"id": "n", "name": "note.txt", "kind": "file"}},
-				"big": {{"id": "west", "name": "Westerns", "kind": "dir"}}}[id]
+				"big":  {{"id": "west", "name": "Westerns", "kind": "dir"}},
+				"arch": {{"id": "before", "name": fmt.Sprintf(T("%s backup"), "ada-laptop"), "kind": "dir"}}, "before": {{"id": "desk", "name": "Desktop", "kind": "dir"}},
+				"desk": {{"id": "x", "name": "x.txt", "kind": "file"}}}[id]
 			json.NewEncoder(w).Encode(map[string]any{"items": append([]map[string]any{}, in...)})
 		case strings.HasPrefix(q.URL.Path, "/api/v1/nodes/"):
 			json.NewEncoder(w).Encode(map[string]any{"id": id, "name": id, "kind": "dir"})
@@ -270,5 +275,165 @@ func TestPickingAFolderInThePlaceChosen(t *testing.T) {
 	choose()
 	if s := linesIn(page); !strings.Contains(s, "Films / Laptop") || !slices.Equal(made(), []string{"big/Laptop"}) {
 		t.Fatal(s, made())
+	}
+}
+
+// chosen has a folder of the server chosen in the window's own dialog, as a person does: into it by its row, then the button.
+func chosen(t *testing.T, u *ui, i int) {
+	t.Helper()
+	in := inWindow
+	turn := make(chan func(), 20)
+	inWindow = func(f func()) { turn <- f }
+	defer func() { inWindow = in }()
+	next := func() {
+		t.Helper()
+		select {
+		case f := <-turn:
+			f()
+		case <-time.After(5 * time.Second):
+			t.Fatal("the folder's list did not come")
+		}
+	}
+	buttonIn(t, u.w.Content(), T("Choose…"), 1).Tapped(nil)
+	next()
+	top := u.w.Canvas().Overlays().Top()
+	shownIn[*widget.List](top)[0].OnSelected(i)
+	next()
+	for _, b := range shownIn[*widget.Button](top) {
+		if b.Text == T("Choose this folder") {
+			b.OnTapped()
+			return
+		}
+	}
+	t.Fatal("no button to choose the folder")
+}
+
+// seenIn is linesIn without what is in a hidden part.
+func seenIn(o fyne.CanvasObject) string {
+	if !o.Visible() {
+		return ""
+	}
+	switch o := o.(type) {
+	case *line:
+		return o.Text + "|"
+	case *container.Scroll:
+		return seenIn(o.Content)
+	case *fyne.Container:
+		all := ""
+		for _, in := range o.Objects {
+			all += seenIn(in)
+		}
+		return all
+	}
+	return ""
+}
+
+// The folders in a chosen folder are asked about only when it has any, and the row says what happens with them (the owner,
+// 2026-12-24: "All folders are on this computer", before anything had come, told nothing).
+func TestTheFoldersInAChosenFolderAreAskedAboutWhenThereAreSome(t *testing.T) {
+	u, _ := chooseWorld(t, false, disksOf())
+	chosen(t, u, 0) // Documents: nothing in it
+	if s := seenIn(u.w.Content()); strings.Contains(s, T("Folders in it")) || !strings.Contains(s, "Documents") {
+		t.Fatal(s)
+	}
+	u, _ = chooseWorld(t, false, disksOf())
+	chosen(t, u, 1) // Films has Westerns
+	if s := seenIn(u.w.Content()); !strings.Contains(s, T("Folders in it")) || !strings.Contains(s, T("All of them come to this computer")) {
+		t.Fatal(s)
+	}
+}
+
+// What was chosen stays when the window is closed and opened again, or something is told meanwhile: the page was made anew,
+// and "Start syncing" then began with another folder than the one chosen.
+func TestTheChoiceStaysWhileThePageIsOpen(t *testing.T) {
+	u, _ := chooseWorld(t, false, disksOf())
+	u.refresh()
+	u.w.SetContent(u.choosePage(false))
+	chosen(t, u, 1)
+	u.hidden = true
+	u.show()
+	if s := linesIn(u.w.Content()); !strings.Contains(s, "Films") {
+		t.Fatalf("the choice is gone: %s", s)
+	}
+}
+
+// Two empty folders kept the same look as if nothing happened (the owner, 2026-12-24): the overview says it, and what to do.
+func TestEmptyFoldersSayWhatToDo(t *testing.T) {
+	a := test.NewApp()
+	defer test.NewApp()
+	c, _ := desktop.Open(filepath.Join(t.TempDir(), "desktop.json"))
+	u := newUI(a, c)
+	s := desktop.Settings{Folders: []desktop.Pair{{Local: "/home/ada/KeptBox", RemoteID: "r"}}}
+	st := desktop.Status{State: desktop.Idle, Last: time.Now()}
+	if w := describe(st, s, 0, 0); w.title != T("Sync is on. There are no files yet") || !strings.Contains(w.said, "/home/ada/KeptBox") {
+		t.Fatalf("%+v", w)
+	}
+	if w := describe(desktop.Status{State: desktop.Idle}, s, 0, 0); w.title == T("Sync is on. There are no files yet") {
+		t.Fatal("said before anything was looked at")
+	}
+	if w := describe(st, s, 3, 100); w.title != T("All kept") {
+		t.Fatalf("%+v", w)
+	}
+	u.page = desktop.Idle
+	u.buildStatus()
+	u.showOverview(st, s)
+	if u.status.open.Hidden {
+		t.Fatal("no button to open the folder")
+	}
+	u.showOverview(desktop.Status{State: desktop.Syncing, Last: time.Now()}, s)
+	if !u.status.open.Hidden {
+		t.Fatal("the button stays")
+	}
+}
+
+// painted is every paragraph the window really draws: what is wrapped in a type of ours is laid out, and never drawn.
+func painted(o fyne.CanvasObject) string {
+	all := ""
+	for _, p := range shownIn[*para](o) {
+		all += p.Text + "|"
+	}
+	return all
+}
+
+// What went wrong was laid out as an empty gap and never drawn, on every page (the owner, 2026-12-24: "it goes up for a
+// moment and comes down again").
+func TestWhatWentWrongIsDrawn(t *testing.T) {
+	u, _ := chooseWorld(t, false, func(got func([]place, error)) { got(nil, errors.New("the wire is cut")) })
+	if s := painted(u.w.Content()); !strings.Contains(s, "the wire is cut") {
+		t.Fatalf("choosing: %s", s)
+	}
+	for name, page := range map[string]fyne.CanvasObject{"signing in": u.signInPage("that went wrong")} {
+		u.w.SetContent(page)
+		if s := painted(u.w.Content()); !strings.Contains(s, "that went wrong") {
+			t.Fatalf("%s: %s", name, s)
+		}
+	}
+}
+
+// A folder of the server that is kept already is said to be so when it is chosen, not after "Start syncing".
+func TestAFolderKeptAlreadyIsSaidAtOnce(t *testing.T) {
+	u, _ := chooseWorld(t, true, disksOf())
+	here := t.TempDir()
+	if err := u.c.ChooseWithout(here, "docs", "My files / Documents", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	u.adding = true
+	u.w.SetContent(u.choosePage(true))
+	chosen(t, u, 0) // Documents
+	page := u.w.Content()
+	if s := painted(page); !strings.Contains(s, here) || !buttonIn(t, page, T("Start syncing"), 0).Disabled() {
+		t.Fatalf("not said: %s", s)
+	}
+	if out := os.Getenv("KEPT_DESK_LOOK"); out != "" {
+		u.w.Resize(fyne.NewSize(700, 700))
+		u.w.Content().Refresh()
+		u.w.Content().Refresh()
+		f, _ := os.Create(filepath.Join(out, "6c-kept-already.png"))
+		png.Encode(f, u.w.Canvas().Capture())
+		f.Close()
+	}
+	chosen(t, u, 1) // Films
+	if s := painted(u.w.Content()); strings.Contains(s, here) {
+		t.Fatalf("said of another: %s", s)
 	}
 }

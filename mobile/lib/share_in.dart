@@ -16,7 +16,7 @@ import 'ui/theme.dart';
 import 'ui/widgets.dart';
 import 'vault.dart' show safeName;
 
-/// The native side: MainActivity.kt.
+/// The native side: MainActivity.kt, and PlatformChannel.swift on an iPhone.
 const platform = MethodChannel('keptbox/platform');
 
 class SharedFile {
@@ -94,14 +94,29 @@ Future<void> secureScreen(bool on) async {
   }
 }
 
+/// An iPhone hands over copies, which lie in this app: a long film is not kept twice. Android's lie in the other app.
+Future<void> _done(List<SharedFile> files) async {
+  for (final f in files.where((f) => f.uri.startsWith('file:'))) {
+    try {
+      await platform.invokeMethod('sharedDone', {'uri': f.uri});
+    } on PlatformException {
+      // It goes at the next start.
+    } on MissingPluginException {
+      // Not on a phone.
+    }
+  }
+}
+
 const lastPlaceKey = 'share-last-folder';
 
 /// Sends the files into a folder, a few at a time, and says how it went. They show among the transfers.
 Future<String> sendShared(Api api, String folder, List<SharedFile> files, {UploadData Function(SharedFile)? open, Set<String> replace = const {}}) async {
   String? trouble;
+  final replaced = <String>{}; // two cameras' IMG_1.jpg sent together: the second one goes beside the first
   await Transfers.instance.queue(files, await uploadWidth(), (f) async {
+    final name = safeName(f.name), instead = replace.contains(name) && replaced.add(name);
     try {
-      await Transfers.instance.uploadData(api, (open ?? (x) => SharedData(x.uri))(f), folder, name: safeName(f.name), mtime: f.mtime, replace: replace.contains(safeName(f.name)));
+      await Transfers.instance.uploadData(api, (open ?? (x) => SharedData(x.uri))(f), folder, name: name, mtime: f.mtime, replace: instead, after: () => _done([f]));
     } on ApiError catch (e) {
       trouble ??= e.message;
     } on PlatformException {
@@ -171,11 +186,17 @@ Future<String?> receiveShared(BuildContext context, Api api, String rootId, List
           ]),
         ]),
       )));
-  if (!yes) return null;
+  if (!yes) {
+    await _done(files);
+    return null;
+  }
   await p.setString(lastPlaceKey, jsonEncode({'id': folder, 'path': path}));
   // The letter edited in another app and shared again: the new one in its place, or beside it.
   final replace = context.mounted ? await askSameNames(context, api, folder, [for (final f in files) safeName(f.name)]) : <String>{};
-  if (replace == null) return null;
+  if (replace == null) {
+    await _done(files);
+    return null;
+  }
   return sendShared(api, folder, files, open: open, replace: replace);
 }
 

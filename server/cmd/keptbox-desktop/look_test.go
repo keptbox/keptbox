@@ -81,6 +81,9 @@ func TestThePagesDraw(t *testing.T) {
 		u.w.Resize(fyne.NewSize(940, 660))
 		u.refresh()
 		shot("3-up-to-date")
+		u.showOverview(desktop.Status{State: desktop.Idle, Last: time.Now()}, desktop.Settings{Folders: []desktop.Pair{{Local: "/home/ada/KeptBox", RemoteID: "r"}}})
+		shot("3-nothing-yet")
+		u.refresh()
 		u.statusPage(desktop.Status{State: desktop.Syncing, Doing: "/home/ada/KeptBox", Done: 1200, Total: 13000})
 		shot("3b-checking")
 		u.statusPage(desktop.Status{State: desktop.Syncing, Doing: "/home/ada/KeptBox", Done: 300, Total: 13000, Speed: 8_400_000,
@@ -124,6 +127,12 @@ func TestThePagesDraw(t *testing.T) {
 		u.statusPage(desktop.Status{State: desktop.Paused, Last: at})
 		shot("3f-paused")
 		c2.Pause(false)
+		u.statusPage(desktop.Status{State: desktop.Paused, Resting: true, Last: at})
+		if u.status.pause.Text != T("Resume") {
+			t.Fatal("resting on battery, it cannot be told to go on")
+		}
+		shot("3g-on-battery")
+		c2.Pause(false)
 		u.statusPage(desktop.Status{State: desktop.NeedsYou, Err: "many gone",
 			Folders: []desktop.FolderStatus{{Pair: c2.Settings().Folders[0], ManyGone: true, Review: &desktop.DeletionReview{Here: 75, There: 0}}}})
 		shot("4-needs-you")
@@ -140,10 +149,18 @@ func TestThePagesDraw(t *testing.T) {
 		u.adding, u.built = true, false
 		u.places = disks
 		u.w.SetContent(u.choosePage(true))
+		u.own = func() []desktop.OwnFolder {
+			return []desktop.OwnFolder{{Kind: "Desktop", Local: "/home/ada/Desktop"}, {Kind: "Documents", Local: "/home/ada/OneDrive/Documents", By: "OneDrive"}, {Kind: "Pictures", Local: "/home/ada/Pictures"}}
+		}
+		u.w.SetContent(u.ownPage(func() {}))
+		shot("7-own-folders")
+		u.w.SetContent(u.foldersPage(c2.Settings()))
+		shot("7b-folders")
+		u.w.SetContent(u.choosePage(true))
 		shot("6-add-a-folder")
 		in := map[string][]named{"": {{"d", "Documents"}, {"f", "Films"}, {"m", "Music"}, {"p", "Photos"}}, "p": {{"p5", "2025"}, {"p6", "2026"}}, "p6": {{"h", "The long holiday in the mountains, all of its days one by one"}}, "h": {}}
 		tr := newTree(map[string]string{"f": "Films", "p5": "Photos/2025"})
-		content, begin, again := foldersToChoose(tr, func(b *branch, got func([]named)) { got(in[b.id]) }, newTrouble(""))
+		content, begin, again := foldersToChoose(tr, func(b *branch, got func([]named)) { got(in[b.id]) }, newTrouble("").box)
 		u.w.SetContent(ground(cPage, "", 0))
 		d := dialog.NewCustomConfirm(T("Folders on this computer"), T("Save"), T("Cancel"), content, nil, u.w)
 		d.Resize(fyne.NewSize(520, 540))
@@ -213,11 +230,14 @@ func TestItTellsWhatNeedsThePerson(t *testing.T) {
 	quiet := many
 	quiet.Last, quiet.Report.Conflicts = at.Add(2*time.Second), 0
 	test.AssertNotificationSent(t, nil, func() { u.notify(quiet) })
-	ask := desktop.Status{State: desktop.NeedsYou, Last: quiet.Last}
+	folder := desktop.Pair{RemoteID: "a"}
+	ask := desktop.Status{State: desktop.NeedsYou, Last: quiet.Last, Folders: []desktop.FolderStatus{{Pair: folder, ManyGone: true, Err: "asks"}}}
 	want := fyne.NewNotification(T("KeptBox needs you"), T("Many files are gone from one side at once. Open KeptBox to say whether you deleted them."))
 	test.AssertNotificationSent(t, want, func() { u.notify(ask) })
 	test.AssertNotificationSent(t, nil, func() { u.notify(ask) }) // still asking: told once
-	test.AssertNotificationSent(t, nil, func() { u.notify(desktop.Status{State: desktop.Idle, Last: quiet.Last}) })
+	test.AssertNotificationSent(t, nil, func() {
+		u.notify(desktop.Status{State: desktop.Idle, Last: quiet.Last, Folders: []desktop.FolderStatus{{Pair: folder}}})
+	})
 	test.AssertNotificationSent(t, want, func() { u.notify(ask) }) // asking again
 }
 
@@ -268,5 +288,51 @@ func TestWarningAndRetryForEveryFile(t *testing.T) {
 	u.statusPage(st)
 	if len(u.status.problems.Objects) != 0 || trayBadge(st) != desktop.Idle {
 		t.Fatal("warning still there")
+	}
+}
+
+// A question stays one question while passes come and go: each one says "Syncing" first and then asks again, and the
+// person was told every time (the owner, 2026-12-24: "two notifications").
+func TestAQuestionIsToldOnceHoweverManyPassesGoBy(t *testing.T) {
+	a := test.NewApp()
+	defer test.NewApp()
+	u := &ui{a: a}
+	want := fyne.NewNotification(T("KeptBox needs you"), T("Many files are gone from one side at once. Open KeptBox to say whether you deleted them."))
+	asks := func(id string) desktop.FolderStatus {
+		return desktop.FolderStatus{Pair: desktop.Pair{RemoteID: id}, Err: "asks", ManyGone: true}
+	}
+	at := func(state desktop.State, f ...desktop.FolderStatus) func() {
+		return func() { u.notify(desktop.Status{State: state, Folders: f}) }
+	}
+	test.AssertNotificationSent(t, want, at(desktop.NeedsYou, asks("a")))
+	for range 3 {
+		test.AssertNotificationSent(t, nil, at(desktop.Syncing, asks("a")))
+		test.AssertNotificationSent(t, nil, at(desktop.NeedsYou, asks("a")))
+	}
+	test.AssertNotificationSent(t, nil, at(desktop.Paused, asks("a")))
+	test.AssertNotificationSent(t, nil, at(desktop.Idle, asks("a")))
+	test.AssertNotificationSent(t, nil, at(desktop.NeedsYou, asks("a")))
+	// The server was away for a pass: it is still the same question after it.
+	test.AssertNotificationSent(t, nil, at(desktop.Trouble, desktop.FolderStatus{Pair: desktop.Pair{RemoteID: "a"}, Err: "away"}))
+	test.AssertNotificationSent(t, nil, at(desktop.NeedsYou, asks("a")))
+	// Another folder's is another one, and so is a later one of the same folder.
+	test.AssertNotificationSent(t, want, at(desktop.NeedsYou, asks("a"), asks("b")))
+	test.AssertNotificationSent(t, nil, at(desktop.Idle, desktop.FolderStatus{Pair: desktop.Pair{RemoteID: "a"}}, desktop.FolderStatus{Pair: desktop.Pair{RemoteID: "b"}}))
+	test.AssertNotificationSent(t, want, at(desktop.NeedsYou, asks("a")))
+}
+
+// A folder renamed or deleted shows as a folder, not as a file of no known kind.
+func TestAFolderInTheActivityLooksLikeOne(t *testing.T) {
+	test.NewApp()
+	r := (&ui{}).newHappened()
+	for _, what := range []string{desktop.Renamed, desktop.WentHere, desktop.WentThere} {
+		r.set(desktop.Happened{Event: desktop.Event{What: what, Path: "Trip", To: "Albums/Trip", Dir: true}})
+		if r.pic.kind != "folder" {
+			t.Errorf("%s: %s", what, r.pic.kind)
+		}
+		r.set(desktop.Happened{Event: desktop.Event{What: what, Path: "Trip", To: "Albums/Trip"}})
+		if r.pic.kind == "folder" {
+			t.Errorf("%s: a file as a folder", what)
+		}
 	}
 }

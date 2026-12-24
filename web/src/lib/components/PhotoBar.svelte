@@ -5,6 +5,7 @@
 	import type { Node } from '#lib/api.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { downloadNodes, photoDialogs, shareItems, trashNodes } from '#lib/photoActions.svelte.ts';
+	import { isAudio } from '#lib/player.svelte.ts';
 	import Menu from './Menu.svelte';
 
 	let { chosen, after, album = true }: { chosen: Node[]; after?: () => void; album?: boolean } = $props();
@@ -18,7 +19,7 @@
 	<Menu items={shareItems(chosen)} x={sharing.left} y={sharing.bottom + 6} anchor={sharing} onclose={() => (sharing = null)} />
 {/if}
 {#if album}
-	<button type="button" aria-label={t('Add to album')} class={button} onclick={() => (photoDialogs.albumFor = { ids: chosen.map((n) => n.id), after })}><ImagePlus size={16} class="text-muted" /> <span class="max-sm:hidden">{t('Add to album')}</span></button>
+	<button type="button" aria-label={t('Add to album')} class={button} onclick={() => (photoDialogs.albumFor = { ids: chosen.map((n) => n.id), kind: chosen.every(isAudio) ? 'music' : 'photos', after })}><ImagePlus size={16} class="text-muted" /> <span class="max-sm:hidden">{t('Add to album')}</span></button>
 {/if}
 <button type="button" aria-label={t('Move to…')} class={[button, 'max-md:hidden']} onclick={() => (photoDialogs.moveFor = { items: chosen, after })}><FolderInput size={16} class="text-muted" /> <span class="max-lg:hidden">{t('Move to…')}</span></button>
 <button type="button" aria-label={t('Move to trash')} class={[button, 'text-danger']} onclick={() => trashNodes(chosen, after)}><Trash2 size={16} /> <span class="max-sm:hidden">{t('Move to trash')}</span></button>

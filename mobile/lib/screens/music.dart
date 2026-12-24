@@ -1,18 +1,31 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../api.dart';
 import '../audio.dart';
+import '../favorites.dart';
 import '../i18n.dart';
+import '../music_layout.dart';
+import '../network_wait.dart' show unreachable;
+import '../song_plays.dart';
 import '../songs.dart';
 import '../transfers.dart';
+import '../ui/equalizer.dart';
 import '../ui/theme.dart';
+import '../ui/vinyl.dart';
 import '../ui/widgets.dart';
-import 'files.dart' show NoServerBanner;
+import 'files.dart' show ViewChoice, ViewMenu, notHere, pulled;
+import 'albums.dart' show albumsChanged, albumsGoing, newAlbum;
+import 'music_settings.dart';
 import 'sections.dart' show ExcludedFoldersScreen, KindScreen;
 import 'shell.dart';
+import 'song_albums.dart';
+import 'song_head.dart';
+import 'song_select.dart';
+import 'song_shelves.dart';
 import 'viewer.dart';
 
 /// Music (ADR 0077): every song of the account by song, album, artist and folder, as the files say of themselves. The
@@ -27,13 +40,19 @@ class MusicScreen extends StatefulWidget {
 class _MusicScreenState extends State<MusicScreen> {
   final library = SongLibrary.instance;
   final pages = PageController(), lists = [for (var i = 0; i < 4; i++) ScrollController()], words = TextEditingController();
+  final selection = SongSelection();
   int at = 0;
-  bool searching = false;
+  bool searching = false, pinching = false;
+  // Albums and artists: a grid of any size or a list, as My files has it (the owner, 2026-12-24).
+  late final view = ViewChoice('music-grid', grid: true, columns: 0, onChange: () {
+    if (mounted) setState(() {});
+  });
 
   // What is shown, worked out again only when the songs, the words or the order change.
   (List<Node>?, String, String)? _of;
   List<Node> songs = const [];
   List<List<SongGroup>> groups = const [[], [], []];
+  List<ServerAlbum> own = const []; // albums people made, before those the files name
 
   @override
   void initState() {
@@ -41,6 +60,10 @@ class _MusicScreenState extends State<MusicScreen> {
     library.addListener(_changed);
     Transfers.instance.arrived.addListener(_soon);
     KindScreen.excludedChanged.addListener(_load);
+    albumsChanged.addListener(_own);
+    albumsGoing.addListener(_changed);
+    unawaited(MusicLayout.instance.load());
+    unawaited(view.load());
     unawaited(_load());
   }
 
@@ -50,6 +73,9 @@ class _MusicScreenState extends State<MusicScreen> {
     Transfers.instance.arrived.removeListener(_soon);
     soon?.cancel();
     KindScreen.excludedChanged.removeListener(_load);
+    albumsChanged.removeListener(_own);
+    albumsGoing.removeListener(_changed);
+    selection.dispose();
     pages.dispose();
     words.dispose();
     for (final l in lists) {
@@ -66,9 +92,20 @@ class _MusicScreenState extends State<MusicScreen> {
   }
 
   Future<void> _load() => library.load(widget.app.api);
+  Future<void> _pulled() => pulled(context, _load, () => library.stale);
+  Future<void> _own() => library.loadOwn(widget.app.api);
   void _changed() => setState(() {});
 
+  Future<void> _newAlbum() async {
+    final made = await newAlbum(context, widget.app, music: true);
+    if (made != null && mounted) _openOwn(made);
+  }
+
+  void _openOwn(ServerAlbum a) => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => SongAlbumScreen(app: widget.app, album: a)));
+
   void _work() {
+    final wanted = plain(words.text).split(' ').where((w) => w.isNotEmpty);
+    own = [for (final a in library.own) if (!albumsGoing.value.contains(a.id) && wanted.every(plain(a.name).contains)) a];
     final now = (library.songs, words.text, library.sort);
     if (_of == now) return;
     _of = now;
@@ -90,8 +127,11 @@ class _MusicScreenState extends State<MusicScreen> {
     return PopScope(
       canPop: !searching,
       onPopInvokedWithResult: (popped, _) => popped ? null : _search(false),
-      child: Scaffold(
-        appBar: AppBar(
+      child: SelectingSongs(
+        app: widget.app,
+        selection: selection,
+        all: () => songs,
+        bar: AppBar(
           title: searching
               ? TextField(
                   controller: words,
@@ -128,12 +168,20 @@ class _MusicScreenState extends State<MusicScreen> {
                   ),
               ],
             ),
+            if (at == 0 && !searching)
+              IconButton(
+                key: const ValueKey('music-customize'),
+                tooltip: t('Choose what Music shows'),
+                icon: const Icon(LucideIcons.slidersHorizontal, size: 21),
+                onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const MusicSettingsScreen())),
+              ),
+            if (at == 1 || at == 2) ViewMenu(view: view),
+            if (at == 1 && !searching) IconButton(key: const ValueKey('music-new-album'), tooltip: t('New album'), icon: const Icon(LucideIcons.plus, size: 23), onPressed: _newAlbum),
             const SizedBox(width: 6),
           ],
         ),
         body: Stack(children: [
           Column(children: [
-            if (library.stale && library.songs != null) NoServerBanner(message: t('Offline. Your music from last time.'), onRetry: _load, stillAway: () => library.stale),
             SizedBox(
               height: 48,
               child: ListView(
@@ -160,7 +208,8 @@ class _MusicScreenState extends State<MusicScreen> {
     final all = library.songs;
     if (all == null) {
       if (library.failed case final e?) {
-        return Empty(icon: LucideIcons.cloudOff, title: t('Your music could not be loaded'), body: e is ApiError ? e.message : null, action: FilledButton(onPressed: _load, child: Text(t('Try again'))));
+        if (unreachable(e)) return notHere(LucideIcons.music);
+        return Empty(icon: LucideIcons.music, title: t('Your music could not be loaded'), body: e is ApiError ? e.message : null, action: FilledButton(onPressed: _load, child: Text(t('Try again'))));
       }
       return ListView(physics: const NeverScrollableScrollPhysics(), padding: const EdgeInsets.all(Gap.screen), children: [for (var i = 0; i < 9; i++) const Padding(padding: EdgeInsets.only(bottom: 12), child: Skeleton(height: 52, radius: 12))]);
     }
@@ -172,12 +221,25 @@ class _MusicScreenState extends State<MusicScreen> {
         action: TextButton(onPressed: _folders, child: Text(t('Choose folders'))),
       );
     }
-    if (songs.isEmpty && words.text.trim().isNotEmpty) return Empty(icon: LucideIcons.searchX, title: t('Nothing found'));
+    if (songs.isEmpty && own.isEmpty && words.text.trim().isNotEmpty) return Empty(icon: LucideIcons.searchX, title: t('Nothing found'));
     return InnerPages(
       controller: pages,
-      onTurned: (i) => setState(() => at = i),
+      still: pinching,
+      onTurned: (i) => setState(() {
+        at = i;
+        selection.clear();
+      }),
       children: [
-        SongList(api: widget.app.api, songs: songs, controller: lists[0], loading: library.loading, onRefresh: _load, labelAt: _letter),
+        SongList(
+          api: widget.app.api,
+          songs: songs,
+          selection: selection,
+          controller: lists[0],
+          loading: library.loading,
+          onRefresh: _pulled,
+          labelAt: _letter,
+          above: words.text.trim().isEmpty ? SongShelves(app: widget.app, songs: library.songs ?? const [], own: own, groups: groups, onPart: _go, onGroup: (g, part) => _open(g, const [LucideIcons.disc3, LucideIcons.micVocal, LucideIcons.folder][part - 1]), onOwn: _openOwn) : null,
+        ),
         _covers(0),
         _covers(1),
         _folderList(),
@@ -196,41 +258,92 @@ class _MusicScreenState extends State<MusicScreen> {
   void _folders() => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ExcludedFoldersScreen(app: widget.app, type: 'audio', title: t('Music'))));
 
   Widget _covers(int part) {
-    final width = MediaQuery.sizeOf(context).width, columns = width > 1000 ? 6 : width > 700 ? 4 : 2, list = groups[part];
-    final icon = part == 0 ? LucideIcons.disc3 : LucideIcons.micVocal;
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: GridView.builder(
-        key: PageStorageKey('music-covers-$part'),
-        controller: lists[part + 1],
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(Gap.screen, 6, Gap.screen, navRoom(context) + 90),
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: columns,
-          mainAxisSpacing: 14,
-          crossAxisSpacing: 14,
-          mainAxisExtent: (width - 2 * Gap.screen - (columns - 1) * 14) / columns + 10 + MediaQuery.textScalerOf(context).scale(44),
+    final width = MediaQuery.sizeOf(context).width, scale = MediaQuery.textScalerOf(context), list = groups[part];
+    final columns = view.columns > 0 ? view.columns : width > 1000 ? 6 : width > 700 ? 4 : 2; // until one chooses
+    final icon = part == 0 ? LucideIcons.disc3 : LucideIcons.micVocal, mine = part == 0 ? own : const <ServerAlbum>[];
+    // Its name, what is under it, its picture and what a tap does.
+    (String, String, Widget, VoidCallback) card(int i) {
+      if (i < mine.length) {
+        final a = mine[i];
+        return (a.name, a.mine ? songCount(a.count) : t('From {name}', {'name': a.owner.name}), OwnAlbumCover(api: widget.app.api, album: a, radius: view.grid ? 16 : 10), () => _openOwn(a));
+      }
+      final g = list[i - mine.length];
+      return (g.name, g.line, SongCover(api: widget.app.api, node: g.cover, icon: part == 0 ? null : icon, name: g.name, radius: view.grid ? 16 : 10), () => _open(g, icon));
+    }
+
+    final count = mine.length + list.length, room = navRoom(context) + 90, key = PageStorageKey('music-covers-$part-${view.grid ? 'grid' : 'list'}');
+    if (!view.grid) {
+      final side = view.large ? 84.0 : 50.0;
+      return RefreshIndicator(
+        onRefresh: _pulled,
+        child: ListView.builder(
+          key: key,
+          controller: lists[part + 1],
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.only(top: 4, bottom: room),
+          itemExtent: max(side + 14, scale.scale(48) + 12),
+          itemCount: count,
+          itemBuilder: (_, i) {
+            final (name, line, cover, tap) = card(i);
+            return InkWell(
+              onTap: tap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Gap.screen),
+                child: Row(children: [
+                  SizedBox.square(dimension: side, child: cover),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodyLarge?.copyWith(fontWeight: FontWeight.w500)),
+                      if (line.isNotEmpty) Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodySmall),
+                    ]),
+                  ),
+                ]),
+              ),
+            );
+          },
         ),
-        itemCount: list.length,
-        itemBuilder: (_, i) {
-          final g = list[i];
-          return Tap(
-            onTap: () => _open(g, icon),
-            borderRadius: BorderRadius.circular(16),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(child: SongCover(api: widget.app.api, node: g.cover, icon: icon, radius: 16)),
-              const SizedBox(height: 7),
-              Text(g.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.titleSmall),
-              Text(g.line, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodySmall),
-            ]),
-          );
-        },
+      );
+    }
+    return PinchColumns(
+      columns: columns,
+      most: max(5, columns),
+      onChange: view.setColumns,
+      onFingers: (two) => setState(() => pinching = two),
+      child: RefreshIndicator(
+        onRefresh: _pulled,
+        child: GridView.builder(
+          key: key,
+          controller: lists[part + 1],
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(Gap.screen, 6, Gap.screen, room),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            mainAxisSpacing: 14,
+            crossAxisSpacing: 14,
+            mainAxisExtent: (width - 2 * Gap.screen - (columns - 1) * 14) / columns + 10 + scale.scale(44),
+          ),
+          itemCount: count,
+          itemBuilder: (_, i) {
+            final (name, line, cover, tap) = card(i);
+            return Tap(
+              onTap: tap,
+              borderRadius: BorderRadius.circular(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: cover),
+                const SizedBox(height: 7),
+                Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.titleSmall),
+                Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodySmall),
+              ]),
+            );
+          },
+        ),
       ),
     );
   }
 
   Widget _folderList() => RefreshIndicator(
-        onRefresh: _load,
+        onRefresh: _pulled,
         child: ListView.builder(
           key: const PageStorageKey('music-folders'),
           controller: lists[3],
@@ -258,48 +371,67 @@ class _MusicScreenState extends State<MusicScreen> {
       );
 }
 
-/// A song's picture, or a note on a quiet ground for a file with none.
+/// A song's picture, or a note on a quiet ground for a file with none; an album with none has a record.
 class SongCover extends StatelessWidget {
-  const SongCover({super.key, required this.api, required this.node, this.size, this.radius = 10, this.icon = LucideIcons.music});
+  const SongCover({super.key, required this.api, required this.node, this.size, this.radius = 10, this.icon, this.name, this.colours, this.plays = false});
   final Api? api;
   final Node? node;
+  final (Color, Color)? colours; // with an icon, where the page has its own
+  final bool plays; // in a list: the one that plays, with the equalizer over it
   final double? size; // none: the room it is given
   final double radius;
-  final IconData icon;
+  final IconData? icon; // for what is not a song: an artist, a list
+  final String? name; // of an album, a singer or a list, which has the colours of it with no picture; none: a song
 
   @override
   Widget build(BuildContext context) {
-    final kb = context.kb;
-    final none = LayoutBuilder(
-      builder: (_, box) => ColoredBox(color: kb.raised, child: Center(child: Icon(icon, size: (box.biggest.shortestSide * .42).clamp(16.0, 96.0), color: kb.faint))),
-    );
     final n = node, api = this.api;
+    final own = name, shown = !(n == null || api == null || !(n.song?.cover ?? false));
+    final none = own == null && icon == null ? const NoteTile() : NoCover(name: own ?? '', icon: icon, colours: colours);
     return SizedBox(
       width: size,
       height: size,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(radius),
         child: SizedBox.expand(
-          child: n == null || api == null || !(n.song?.cover ?? false)
-              ? none
-              : LayoutBuilder(
-                  builder: (_, box) => Image(
-                    image: gridImage(api, n, context, box.maxWidth),
-                    fit: BoxFit.cover,
-                    gaplessPlayback: true,
-                    excludeFromSemantics: true,
-                    frameBuilder: (_, child, frame, sync) => sync ? child : AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: const Duration(milliseconds: 220), child: child),
-                    errorBuilder: (_, _, _) {
-                      forgetThumbnail(api, n, gridPixels);
-                      return none;
-                    },
-                  ),
+          child: Stack(fit: StackFit.expand, children: [
+            if (!shown)
+              none
+            else
+              LayoutBuilder(
+                builder: (_, box) => Image(
+                  image: gridImage(api, n, context, box.maxWidth),
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                  excludeFromSemantics: true,
+                  frameBuilder: (_, child, frame, sync) => sync ? child : AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: const Duration(milliseconds: 220), child: child),
+                  errorBuilder: (_, _, _) {
+                    forgetThumbnail(api, n, gridPixels);
+                    return none;
+                  },
                 ),
+              ),
+            if (plays)
+              ColoredBox(
+                key: const ValueKey('song-plays'),
+                color: shown ? const Color(0x99000000) : context.kb.accentSoft,
+                child: Center(child: Equalizer(playing: Music.instance.playing, color: shown ? Colors.white : context.kb.accent, label: t('Playing now'))),
+              ),
+          ]),
         ),
       ),
     );
   }
 }
+
+/// This song, and after it others that go with it: its artist, its album, and what is liked here.
+Future<void> _mixFrom(BuildContext context, Api api, Node song) => guard(context, () async {
+      final library = SongLibrary.instance, plays = SongPlays.instance;
+      if (library.songs == null) await library.load(api);
+      await plays.load();
+      final others = SongPlays.mix(library.songs ?? const [], of: plays.of, last: plays.last, loved: Favorites.instance.of, dice: Random(), like: song);
+      if (context.mounted) unawaited(playSongs(context, api, [song, ...others], song, shuffle: false));
+    });
 
 /// What is done with a song from its three dots: a file's own sheet.
 Future<void> songMenu(BuildContext context, Api api, Node song) => ViewerBar(
@@ -307,20 +439,37 @@ Future<void> songMenu(BuildContext context, Api api, Node song) => ViewerBar(
       node: song,
       changed: () => SongLibrary.instance.load(api),
       onTrashed: () {
-        SongLibrary.instance.without(song.id);
+        SongLibrary.instance.without({song.id});
         final music = Music.instance;
         music.remove(music.queue.indexWhere((s) => s.id == song.id));
         return () => SongLibrary.instance.load(api); // it stayed
       },
-    ).menu(context, onBar: const {});
+    ).menu(context, onBar: const {}, extra: [
+      for (final (icon, label, next) in [(LucideIcons.listStart, t('Play next'), true), (LucideIcons.listEnd, t('Add to the queue'), false)])
+        Builder(
+          builder: (c) => SheetItem(dense: true, icon: icon, label: label, onTap: () {
+            Navigator.pop(c);
+            queueSongs(context, api, [song], next: next);
+          }),
+        ),
+      Builder(
+        builder: (c) => SheetItem(dense: true, icon: LucideIcons.sparkles, label: t('Mix from this song'), onTap: () {
+          Navigator.pop(c);
+          unawaited(_mixFrom(context, api, song));
+        }),
+      ),
+    ]);
 
-/// Songs one under another, with Play and Shuffle above them; [head] before those, on the page of an album.
+/// Songs one under another, with Play and Shuffle above them; [head] has its own, on the page of an album.
 class SongList extends StatelessWidget {
-  const SongList({super.key, required this.api, required this.songs, this.controller, this.head, this.numbered = false, this.loading = false, this.onRefresh, this.labelAt});
+  const SongList({super.key, required this.api, required this.songs, required this.selection, this.bare = false, this.controller, this.head, this.above, this.numbered = false, this.loading = false, this.onRefresh, this.labelAt});
   final Api api;
   final List<Node> songs;
+  final SongSelection selection;
+  final bool bare; // the songs alone, to choose some
   final ScrollController? controller;
   final Widget? head;
+  final Widget? above; // over all of the songs: the shelves of the first page
   final bool numbered; // an album: the number on the record, and who plays instead of the album
   final bool loading;
   final Future<void> Function()? onRefresh;
@@ -335,25 +484,28 @@ class SongList extends StatelessWidget {
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
         if (head != null) SliverToBoxAdapter(child: head),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(Gap.screen, 6, Gap.screen, 8),
-            child: Row(children: [
-              FilledButton.icon(onPressed: songs.isEmpty ? null : () => playSongs(context, api, songs, null, shuffle: false), icon: const Icon(LucideIcons.play, size: 18), label: Text(t('Play'))),
-              const SizedBox(width: 8),
-              OutlinedButton.icon(onPressed: songs.isEmpty ? null : () => playSongs(context, api, songs, null, shuffle: true), icon: const Icon(LucideIcons.shuffle, size: 18), label: Text(t('Shuffle'))),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                  if (loading) const Padding(padding: EdgeInsetsDirectional.only(end: 8), child: SizedBox.square(dimension: 13, child: CircularProgressIndicator(strokeWidth: 2))),
-                  if (head == null) Flexible(child: Text(songCount(songs.length), maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodySmall)),
-                ]),
-              ),
-            ]),
+        if (above != null) SliverToBoxAdapter(child: above),
+        if (!bare && head == null)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(Gap.screen, 10, 8, 2),
+              child: Row(children: [
+                // In the room that is left: a hundred thousand is a long number.
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(children: [if (above != null) TextSpan(text: '${t('All songs')}   ', style: context.type.titleMedium), TextSpan(text: above != null ? formatCount(songs.length) : songCount(songs.length), style: context.type.bodySmall)]),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (loading) const Padding(padding: EdgeInsetsDirectional.only(end: 8), child: SizedBox.square(dimension: 13, child: CircularProgressIndicator(strokeWidth: 2))),
+                IconButton(tooltip: t('Shuffle'), onPressed: songs.isEmpty ? null : () => playSongs(context, api, songs, null, shuffle: true), icon: const Icon(LucideIcons.shuffle, size: 20)),
+                IconButton(tooltip: t('Play'), onPressed: songs.isEmpty ? null : () => playSongs(context, api, songs, null, shuffle: false), icon: Icon(Icons.play_arrow_rounded, size: 32, color: context.kb.accent)),
+              ]),
+            ),
           ),
-        ),
         ListenableBuilder(
-          listenable: Music.instance,
+          listenable: Listenable.merge([Music.instance, selection]),
           builder: (context, _) {
             final plays = Music.instance.shown?.id;
             return SliverFixedExtentList.builder(
@@ -373,16 +525,23 @@ class SongList extends StatelessWidget {
 
   Widget _row(BuildContext context, Node s, bool plays) {
     final kb = context.kb, below = numbered ? s.songArtist : s.songLine, track = s.song?.track ?? 0;
+    final selecting = selection.on, chosen = selection.has(s);
     return InkWell(
-      onTap: () => openFile(context, api, songs, s),
-      onLongPress: () => songMenu(context, api, s),
-      child: Padding(
+      onTap: () => selecting ? selection.toggle(s) : openFile(context, api, songs, s),
+      onLongPress: () => selection.hold(s),
+      child: Ink(
+        color: chosen ? kb.accentSoft : null,
         padding: const EdgeInsetsDirectional.only(start: Gap.screen, end: 6),
         child: Row(children: [
           if (numbered)
-            SizedBox(width: 30, child: Text(track > 0 ? '$track' : '·', textAlign: TextAlign.center, style: context.type.bodyMedium?.copyWith(color: kb.muted, fontFeatures: const [FontFeature.tabularFigures()])))
+            SizedBox(
+              width: 30,
+              child: plays
+                  ? Center(key: const ValueKey('song-plays'), child: Equalizer(playing: Music.instance.playing, color: kb.accent, label: t('Playing now')))
+                  : Text(track > 0 ? '$track' : '·', textAlign: TextAlign.center, style: context.type.bodyMedium?.copyWith(color: kb.muted, fontFeatures: const [FontFeature.tabularFigures()])),
+            )
           else
-            SongCover(api: api, node: s, size: 48),
+            SongCover(api: api, node: s, size: 48, plays: plays),
           const SizedBox(width: 12),
           Expanded(
             child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -390,8 +549,10 @@ class SongList extends StatelessWidget {
               if (below.isNotEmpty) Text(below, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodySmall),
             ]),
           ),
-          if (plays) Icon(LucideIcons.audioLines, key: const ValueKey('song-plays'), size: 20, color: kb.accent, semanticLabel: t('Playing now')),
-          IconButton(tooltip: t('More actions'), icon: Icon(LucideIcons.ellipsisVertical, size: 19, color: kb.muted), onPressed: () => songMenu(context, api, s)),
+          if (selecting)
+            Padding(padding: const EdgeInsets.all(13), child: Icon(chosen ? LucideIcons.circleCheck : LucideIcons.circle, size: 22, color: chosen ? kb.accent : kb.faint))
+          else
+            IconButton(tooltip: t('More actions'), icon: Icon(LucideIcons.ellipsisVertical, size: 19, color: kb.muted), onPressed: () => songMenu(context, api, s)),
         ]),
       ),
     );
@@ -399,41 +560,59 @@ class SongList extends StatelessWidget {
 }
 
 /// The songs of one album, artist or folder.
-class SongGroupScreen extends StatelessWidget {
-  const SongGroupScreen({super.key, required this.app, required this.group, required this.icon});
+class SongGroupScreen extends StatefulWidget {
+  const SongGroupScreen({super.key, required this.app, required this.group, required this.icon, this.colours});
+  final (Color, Color)? colours; // of Favorites and the other quick tiles, whose sign and colours it has
   final App app;
   final SongGroup group;
   final IconData icon;
+  @override
+  State<SongGroupScreen> createState() => _SongGroupScreenState();
+}
+
+class _SongGroupScreenState extends State<SongGroupScreen> {
+  final selection = SongSelection(), list = ScrollController();
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(),
+  void dispose() {
+    list.dispose();
+    selection.dispose();
+    super.dispose();
+  }
+
+  // One gone to the trash from here is gone here too.
+  List<Node> get songs {
+    final there = {for (final s in SongLibrary.instance.songs ?? widget.group.songs) s.id};
+    return [for (final s in widget.group.songs) if (there.contains(s.id)) s];
+  }
+
+  @override
+  Widget build(BuildContext context) => SelectingSongs(
+        app: widget.app,
+        selection: selection,
+        all: () => songs,
+        under: true,
+        bar: SongsBar(list: list, title: widget.group.name.isEmpty ? t('My files') : widget.group.name),
         body: Stack(children: [
           ListenableBuilder(
             listenable: SongLibrary.instance,
             builder: (context, _) {
-              // One gone to the trash from here is gone here too.
-              final there = {for (final s in SongLibrary.instance.songs ?? group.songs) s.id};
-              final songs = [for (final s in group.songs) if (there.contains(s.id)) s];
-              final album = icon == LucideIcons.disc3, count = songCount(songs.length);
+              final group = widget.group, songs = this.songs, album = widget.icon == LucideIcons.disc3, count = songCount(songs.length);
               return SongList(
-                api: app.api,
+                api: widget.app.api,
                 songs: songs,
+                selection: selection,
+                controller: list,
                 numbered: album && songs.any((s) => (s.song?.track ?? 0) > 0),
-                head: Padding(
-                  padding: const EdgeInsets.fromLTRB(Gap.screen, 0, Gap.screen, 10),
-                  child: Row(children: [
-                    SongCover(api: app.api, node: group.cover, size: 116, radius: 16, icon: icon),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(group.name.isEmpty ? t('My files') : group.name, maxLines: 3, overflow: TextOverflow.ellipsis, style: context.type.headlineSmall),
-                        if (album && group.line.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Text(group.line, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.type.bodyMedium)),
-                        const SizedBox(height: 3),
-                        Text(album && group.year > 0 ? '$count · ${group.year}' : count, style: context.type.bodySmall),
-                      ]),
-                    ),
-                  ]),
+                head: SongsHead(
+                  api: widget.app.api,
+                  songs: songs,
+                  of: group.cover,
+                  colours: widget.colours,
+                  cover: SongCover(api: widget.app.api, node: widget.colours == null ? group.cover : null, radius: 12, icon: album ? null : widget.icon, name: group.name, colours: widget.colours),
+                  title: group.name.isEmpty ? t('My files') : group.name,
+                  line: album || group.key.startsWith('mix') ? group.line : '',
+                  count: album && group.year > 0 ? '$count · ${group.year}' : count,
                 ),
               );
             },

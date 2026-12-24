@@ -483,3 +483,28 @@ next:
 	}
 	return id
 }
+
+// Every signed-in page and phone keeps a stream of news open. A server that is told to stop ends them: waiting for them
+// to leave by themselves, an update or a restart took half a minute.
+func TestAStoppingServerDoesNotWaitForThoseWhoListen(t *testing.T) {
+	stop, base := startServer(t, t.TempDir())
+	c := &client{t: t, base: base}
+	req := c.request("POST", "/setup", strings.NewReader(`{"username":"alice","email":"alice@example.com","password":"correct horse battery"}`))
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil || res.StatusCode >= 300 {
+		t.Fatal(res, err)
+	}
+	res.Body.Close()
+	c = signIn(t, base, "alice", "correct horse battery")
+	news, err := http.DefaultClient.Do(c.request("GET", "/events", nil))
+	if err != nil || news.StatusCode != 200 {
+		t.Fatal(news, err)
+	}
+	defer news.Body.Close()
+	began := time.Now()
+	stop()
+	if took := time.Since(began); took > 10*time.Second {
+		t.Fatalf("it took %v to stop", took.Round(time.Second))
+	}
+}

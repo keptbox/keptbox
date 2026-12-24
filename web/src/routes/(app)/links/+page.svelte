@@ -141,7 +141,7 @@
 					</span>
 					<div class="min-w-0 flex-1">
 						{#if thing.album}
-							<a href={`/albums/${thing.album.id}`} class="flex max-w-full items-center gap-1.5 truncate font-medium hover:underline" data-shared-album><Images size={14} class="shrink-0 text-muted" /><span class="truncate">{thing.album.name}</span></a>
+							<a href={thing.album.kind === 'music' ? `/type/audio?part=albums&own=${thing.album.id}` : `/albums/${thing.album.id}`} class="flex max-w-full items-center gap-1.5 truncate font-medium hover:underline" data-shared-album><Images size={14} class="shrink-0 text-muted" /><span class="truncate">{thing.album.name}</span></a>
 						{:else if thing.node}
 							{@const node = thing.node}
 							<button type="button" class="block max-w-full truncate text-left font-medium hover:underline" onclick={() => (changing = node)}>{node.name}</button>

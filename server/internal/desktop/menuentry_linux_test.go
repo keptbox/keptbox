@@ -18,7 +18,7 @@ func TestTheMenuEntryIsPutInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(entry)
-	for _, want := range []string{"[Desktop Entry]\n", "\nName=KeptBox\n", "\nExec=\"/home/ada/my apps/keptbox-desktop\"\n", "\nIcon=app.keptbox.desktop\n", "\nStartupWMClass=app.keptbox.desktop\n"} {
+	for _, want := range []string{"[Desktop Entry]\n", "\nName=KeptBox\n", "\nExec=\"/home/ada/my apps/keptbox-desktop\" send %F\n", "\nIcon=app.keptbox.desktop\n", "\nStartupWMClass=app.keptbox.desktop\n"} {
 		if !strings.Contains(string(b), want) {
 			t.Fatalf("%q not in\n%s", want, b)
 		}
@@ -30,7 +30,7 @@ func TestTheMenuEntryIsPutInPlace(t *testing.T) {
 	if err := PutMenuEntry("/opt/keptbox-desktop", []byte("<svg/>")); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(entry); !strings.Contains(string(b), "\nExec=/opt/keptbox-desktop\n") {
+	if b, _ := os.ReadFile(entry); !strings.Contains(string(b), "\nExec=/opt/keptbox-desktop send %F\n") {
 		t.Fatalf("%s", b)
 	}
 	was, _ := os.Stat(entry)

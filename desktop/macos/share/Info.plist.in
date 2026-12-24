@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>app.keptbox.desktop.share</string>
+	<key>CFBundleName</key><string>KeptBoxShare</string>
+	<key>CFBundleDisplayName</key><string>KeptBox</string>
+	<key>CFBundleExecutable</key><string>KeptBoxShare</string>
+	<key>CFBundleIconFile</key><string>KeptBox</string>
+	<key>CFBundlePackageType</key><string>XPC!</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleShortVersionString</key><string>@NUMBERS@</string>
+	<key>CFBundleVersion</key><string>@NUMBERS@</string>
+	<key>LSMinimumSystemVersion</key><string>@OLDEST@</string>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionPointIdentifier</key><string>com.apple.share-services</string>
+		<key>NSExtensionPrincipalClass</key><string>KeptBoxShare</string>
+		<key>NSExtensionAttributes</key>
+		<dict>
+			<!-- Files and folders, and pictures and films of a program that keeps them itself. Not addresses nor text. -->
+			<key>NSExtensionActivationRule</key>
+			<string>SUBQUERY(extensionItems, $e, $e.attachments.@count &gt; 0 AND SUBQUERY($e.attachments, $a, ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "public.file-url" OR ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "public.image" OR ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "public.movie").@count == $e.attachments.@count).@count == extensionItems.@count</string>
+		</dict>
+	</dict>
+	<key>NSHumanReadableCopyright</key><string>AGPL-3.0</string>
+</dict>
+</plist>

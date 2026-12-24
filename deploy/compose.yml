@@ -28,9 +28,10 @@ services:
       # could otherwise say they come from any address.
       # KEPT_TRUST_PROXY: "true"
       # KEPT_PUBLIC_URL: "https://kept.example.com"
-      # Full re-scan of the files folder, for changes made over SMB/NFS
-      # from other machines (local changes are seen within seconds):
-      # KEPT_SCAN_INTERVAL: "15m"
+      # How often to look through everything for changes made outside KeptBox.
+      # Without it once a day, and every 15 minutes only what cannot be
+      # watched, like network shares (other changes are seen within seconds):
+      # KEPT_SCAN_INTERVAL: "12h"
       # Concurrent thumbnail/archive jobs (default: min(2, CPUs)):
       # KEPT_PREVIEW_WORKERS: "2"
       # KEPT_LOG_LEVEL: "info"   # debug, info, warn, error

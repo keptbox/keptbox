@@ -76,6 +76,7 @@ export const serverMessages = [
 	message('the copy is not the same as the original; nothing was removed'),
 	message('the disk with your files has become read-only, so nothing can be saved; your files can still be there, check the disk'),
 	message('the disk with your files is not available right now; nothing was lost, check that it is connected and mounted'),
+	message('KeptBox has no permission for this on the server\'s disk, often because another program or container made it; whoever runs the server can give it to the user KeptBox runs as'),
 	message('this file is too big for the file system of the server\'s disk'),
 	message('moving folders across file systems is not supported yet'),
 	message('this account already has something of that name'),

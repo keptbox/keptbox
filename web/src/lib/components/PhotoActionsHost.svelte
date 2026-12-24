@@ -7,6 +7,12 @@
 	import ItemsLinkDialog from './ItemsLinkDialog.svelte';
 	import ItemsPeopleDialog from './ItemsPeopleDialog.svelte';
 	import ShareDialog from './ShareDialog.svelte';
+
+	// What is to be done after is taken before the picker goes: its job is gone with it.
+	function finish(close: () => void, after?: () => void) {
+		close();
+		after?.();
+	}
 </script>
 
 {#if photoDialogs.peopleFor}
@@ -20,7 +26,7 @@
 
 {#if photoDialogs.albumFor}
 	{@const job = photoDialogs.albumFor}
-	<AddToAlbum items={job.ids} onclose={() => ((photoDialogs.albumFor = null), job.after?.())} />
+	<AddToAlbum items={job.ids} kind={job.kind} onclose={() => finish(() => (photoDialogs.albumFor = null), job.after)} />
 {/if}
 {#if photoDialogs.moveFor}
 	{@const job = photoDialogs.moveFor}
@@ -30,8 +36,9 @@
 		skip={job.items.map((n) => n.id)}
 		onclose={() => (photoDialogs.moveFor = null)}
 		onpick={(folder) => {
+			const { items, after } = job;
 			photoDialogs.moveFor = null;
-			moveNodes(job.items, folder, job.after);
+			moveNodes(items, folder, after);
 		}}
 	/>
 {/if}
