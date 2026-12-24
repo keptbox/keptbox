@@ -16,6 +16,7 @@ trap end EXIT
 ok() { echo "ok    $1"; }
 no() { echo "FAIL  $1"; bad=1; }
 is() { local say=$1; shift; if "$@" >/dev/null 2>&1; then ok "$say"; else no "$say"; fi; }
+alive() { if kill -0 "$2" 2>/dev/null; then ok "$1"; else no "$1"; grep -v '^$' "$3" | head -12 | sed 's/^/      /'; fi; } # why it ended, in its own words
 until_() { local n=$1; shift; for _ in $(seq "$((n * 5))"); do "$@" >/dev/null 2>&1 && return 0; sleep 0.2; done; return 1; }
 
 files() { # each package's tests in parts, at the same time
@@ -55,10 +56,10 @@ program() {
   "$app" --hidden > "$W/one.log" 2>&1 & P=$!
   is "it starts" until_ 20 test -S "$sock"
   sleep 2
-  is "and stays" kill -0 $P
+  alive "and stays" $P "$W/one.log"
   "$app" > "$W/two.log" 2>&1 & two=$!
   is "a second start ends by itself" until_ 10 bash -c "! kill -0 $two"
-  is "and leaves the first" kill -0 $P
+  alive "and leaves the first" $P "$W/one.log"
   is "settings are the person's alone" bash -c "[ \"\$(stat -f %Lp '$HOME/Library/Application Support/KeptBox/run')\" = 700 ]"
   # As macOS does when it shuts down or somebody signs out: it asks, and waits for the program to end.
   cat > "$W/quit.swift" <<'S'
@@ -76,7 +77,7 @@ S
   "$app" --hidden > "$W/three.log" 2>&1 & P=$!
   is "it starts with a long home path" until_ 20 test -e "$HOME/Library/Application Support/KeptBox/desktop.json.lock"
   sleep 2
-  is "and stays" kill -0 $P
+  alive "and stays" $P "$W/three.log"
   "$app" --hidden > "$W/four.log" 2>&1 & two=$!
   is "a second start there ends too" until_ 10 bash -c "! kill -0 $two"
 }
