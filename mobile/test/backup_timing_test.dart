@@ -19,6 +19,7 @@ import 'package:keptbox_folders/keptbox_folders.dart';
 import 'package:keptbox/notify.dart';
 import 'package:keptbox/phone.dart';
 import 'package:keptbox/screens/backup.dart';
+import 'package:keptbox/screens/home.dart' show BackupLine;
 import 'package:keptbox/screens/transfers_screen.dart' show BackupOverview;
 import 'package:keptbox/i18n.dart';
 import 'package:keptbox/ui/theme.dart';
@@ -75,6 +76,7 @@ void main() {
     late Directory dir;
     late List<String> sent;
     Api api() => Api('https://k', token: 't', client: MockClient((r) async {
+          if (nothingThere(r.url) case final said?) return http.Response(said, 200);
           if (r.url.path.endsWith('/children') && r.method == 'POST') return http.Response(jsonEncode({'id': 'd', 'name': 'x', 'kind': 'dir', 'rev': 1}), 200);
           if (r.url.path.endsWith('/children')) return http.Response(jsonEncode({'items': []}), 200);
           if (r.method == 'PATCH') return http.Response('', 204, headers: {'kept-node-id': 'n', 'upload-offset': '4'});
@@ -246,6 +248,33 @@ void main() {
         expect(sourceLooks(s), isFalse, reason: s);
       }
     });
+
+    test('iOS: its one task looks through the photos every time, as nothing there hears a new one (ADR 0088)', () {
+      expect(sourceOf(iosBackupTask), 'ios');
+      expect(sourceLooks('ios'), isTrue);
+    });
+
+    test('iOS is asked for its task: at once, at the next set time, on a charger, or not at all (ADR 0088)', () {
+      final now = DateTime(2026, 11, 9, 12);
+      ({Duration delay, bool charger})? ask({bool camera = true, BackupTiming? timing, PhotoState? state, List<WatchedFolder> folders = const [], bool chargerPref = false}) =>
+          iosRequest(cameraOn: camera, timing: timing, photosRan: now.subtract(const Duration(hours: 1)), state: state, folders: folders, chargerPref: chargerPref, now: now);
+      expect(ask(camera: false), isNull, reason: 'nothing to back up: the task is taken away');
+      expect(ask()!.delay, Duration.zero, reason: 'photos as they come: every run looks');
+      expect(ask()!.charger, isFalse);
+      expect(ask(chargerPref: true)!.charger, isTrue);
+      const evening = BackupTiming(mode: 'days', minute: 20 * 60);
+      expect(ask(timing: evening)!.delay, const Duration(hours: 8), reason: 'photos at a set time: not before it');
+      expect(ask(timing: evening, state: PhotoState(at: now, left: 3))!.delay, Duration.zero, reason: 'something was left');
+      final folder = WatchedFolder('ios-folder:x', 'Notes', timing: const BackupTiming(hours: 6), lastRun: now.subtract(const Duration(hours: 2)));
+      final r = ask(camera: false, folders: [folder])!;
+      expect(r.delay, const Duration(hours: 4), reason: 'a folder every 6 hours, last 2 hours ago');
+      expect(r.charger, isFalse);
+      expect(ask(folders: [folder])!.delay, Duration.zero, reason: 'photos as they come do not wait for the folder\'s time');
+      expect(ask(camera: false, folders: [WatchedFolder('ios-folder:n', 'New')])!.delay, Duration.zero, reason: 'a folder never backed up is due now, not in 15 minutes');
+      final charging = WatchedFolder('ios-folder:y', 'Big', chargerOnly: true, lastRun: now);
+      expect(ask(camera: false, folders: [charging])!.charger, isTrue, reason: 'all that is set waits for a charger');
+      expect(ask(camera: false, folders: [charging, folder])!.charger, isFalse, reason: 'one that does not wait keeps it from waiting');
+    });
   });
 
   group('what happened', () {
@@ -290,7 +319,8 @@ void main() {
     test('never looked: it looks', () => expect(wanted(), true));
     test('a new photo goes', () => expect(wanted(newPhoto: true, state: ago(soon)), true));
     test('all done and nothing new costs nothing', () => expect(wanted(state: ago(soon)), false));
-    test('all done goes through again after a good while', () => expect(wanted(state: ago(photosAtLeast)), true));
+    // It did after six hours, through all albums (the owner, 2026-12-23): the phone says when there is something (ADR 0089).
+    test('all done stays done, however long ago', () => expect(wanted(state: ago(photosAtLeast * 9)), false));
 
     test('a run that stopped short goes on at the next check, with no new photo', () {
       expect(wanted(state: ago(soon, left: 30, stopped: 'network down')), true);
@@ -372,6 +402,7 @@ void main() {
     group('a run', () {
       late Directory dir;
       Api api(int status) => Api('https://k', token: 't', client: MockClient((r) async {
+            if (nothingThere(r.url) case final said?) return http.Response(said, 200);
             if (status != 201) return http.Response('{"error":{"code":"x","message":"no"}}', status);
             if (r.url.path.endsWith('/children') && r.method == 'POST') return http.Response(jsonEncode({'id': 'cam', 'name': 'Camera', 'kind': 'dir', 'rev': 1}), 200);
             if (r.url.path.endsWith('/children')) return http.Response(jsonEncode({'items': []}), 200);
@@ -423,6 +454,29 @@ void main() {
       test('that was cut short goes again at the next check', () async {
         await BackupMonitor.runHere(api(503), await phone(), 'root');
         expect(await photosDue(DateTime.now()), true);
+      });
+
+      group('when the battery has to last', () {
+        tearDown(() => phoneRests = () async => null);
+
+        for (final why in ['battery', 'saver']) {
+          test('$why: one that starts by itself stops, says why, and goes on by itself later', () async {
+            phoneRests = () async => why;
+            final r = await BackupMonitor.runHere(api(201), await phone(), 'root');
+            expect((r.stopped, r.sent), (why, 0));
+            final state = (await loadPhotoState())!;
+            expect((state.stopped, state.paused, photosLeft(state)), (why, false, true));
+            phoneRests = () async => null; // on the charger
+            final then = await BackupMonitor.runHere(api(201), await phone(), 'root');
+            expect((then.stopped, then.sent), (null, 1));
+          });
+        }
+
+        test('one the person started goes on', () async {
+          phoneRests = () async => 'battery';
+          final r = await BackupMonitor.runHere(api(201), await phone(), 'root', allFolders: true);
+          expect((r.stopped, r.sent), (null, 1));
+        });
       });
 
       group('when the phone is hot', () {
@@ -481,6 +535,7 @@ void main() {
     late List<String> items;
     final seed = List.filled(32, 3), box = List.filled(32, 4);
     Api api() => Api('https://k', token: 't', client: MockClient((r) async {
+          if (nothingThere(r.url) case final said?) return http.Response(said, 200);
           if (r.url.path.contains('/me/vault/items/')) {
             items.add(jsonDecode(r.body)['meta']);
             return http.Response('{}', 200);
@@ -574,6 +629,16 @@ void main() {
     expect(find.byType(LinearProgressIndicator), findsNothing, reason: 'no bar');
     final sent = tester.getTopLeft(find.text('Sent')), left = tester.getTopLeft(find.text('Left')), time = tester.getTopLeft(find.text('Time left'));
     expect((left.dx - sent.dx - (time.dx - left.dx)).abs() < 2, true, reason: 'evenly spread');
+  });
+
+  testWidgets('a run whose server is away says that, on every page, in place of a speed (ADR 0067)', (tester) async {
+    final live = LiveBackup(total: 30, done: 8, sent: 8, away: true, at: 1, bytes: 5 << 20, files: [LiveFile('k1', 'IMG_1.jpg', 4 << 20, sent: 1 << 20, started: 0)]);
+    for (final page in [BackupRunPanel(live: live), BackupOverview(live: live), BackupLine(monitor: BackupMonitor()..live = live, onTap: () {})]) {
+      await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: Scaffold(body: page)));
+      expect(find.text('Your server cannot be reached, at home or from outside'), findsOneWidget, reason: '$page');
+      expect(find.textContaining('/s'), findsNothing);
+    }
+    expect(runningDetail(live), contains('cannot be reached'), reason: 'the notification too');
   });
 
   testWidgets('the backup page says how much of how much when it is known (K1702)', (tester) async {

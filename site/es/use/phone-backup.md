@@ -7,18 +7,27 @@ La aplicación de Android envía tus fotos, vídeos y cualquier carpeta que elij
 ## Activarla {#turn-it-on}
 
 1. En la aplicación, abre *Ajustes → Copia de seguridad*, toca **Fotos y vídeos** y activa **Hacer copia de fotos nuevas**.
-2. En **Álbumes de fotos**, elige qué álbumes del teléfono quieres enviar. También pueden convertirse en álbumes en KeptBox.
+2. En **Álbumes de fotos**, elige qué álbumes del teléfono quieres enviar. También pueden convertirse en álbumes en KeptBox. Los vacíos se omiten, a menos que actives **Crear también álbumes vacíos**.
 3. Permite que la aplicación pueda **ejecutarse en segundo plano** cuando te lo pida. Muchos teléfonos detienen las aplicaciones para ahorrar batería, y entonces
    las copias solo se hacen mientras la tienes abierta.
 
 Las fotos se envían poco después de hacerlas y esperan a tener Wi-Fi. Con **También con datos móviles** se envían también sin Wi-Fi, y entonces los vídeos
 tienen su propio interruptor.
 
+La aplicación no repasa tus álbumes cada vez: le pregunta al teléfono qué hay nuevo y envía solo eso. Si no hay nada nuevo, abrir la aplicación
+no inicia nada. Una vez a la semana, mientras el teléfono carga, revisa todas las fotos para asegurarse de que no se ha perdido ninguna.
+
+Una foto que editas en el teléfono se vuelve a enviar. La que se envió antes también se queda en tu servidor.
+
+**Álbumes de fotos** también indican cuánto de cada álbum está respaldado. **Comprobar todo de nuevo** allí busca cada foto en tu servidor y envía lo que falta, también lo que borraste allí.
+
 ## Otras carpetas {#other-folders}
 
 **Añadir una carpeta**, en la página Copia de seguridad, sirve para elegir cualquier carpeta del teléfono, como la de las imágenes de WhatsApp. Cada carpeta tiene su
 propia tarjeta y, detrás, sus propias opciones: adónde va (**Mis archivos** o la [caja fuerte](/use/vault)), cuándo, si también con datos móviles
 y cuántas copias anteriores se conservan.
+
+Un álbum o una carpeta también pueden ir a una carpeta que alguien de tu servidor comparte contigo: toca adónde va y elige **Compartido conmigo**. Si ya no se comparte contigo, esa parte espera y lo indica.
 
 ## Para todas ellas {#for-all-of-them}
 
@@ -27,6 +36,11 @@ Estas opciones están en la página Copia de seguridad, debajo de las carpetas, 
 - **Límite mensual de datos móviles**: cuánto pueden enviar las copias por datos móviles. Si un archivo superara ese límite, no empieza a enviarse y
   espera a tener Wi-Fi. Elige una cantidad o escribe la tuya, en MB o GB.
 - **Solo mientras carga**: todo espera al cargador.
+- **Batería**: al 15 por ciento o menos, o mientras el ahorro de batería del teléfono está activado, la copia descansa y sigue sola más tarde.
+  En el cargador, o cuando la inicias tú, se ejecuta de todas formas.
+- **Copia nocturna**: para la primera grande. La pantalla se oscurece y sigue encendida, se envían varios archivos a la vez, y por la mañana dice qué
+  se envió y qué no. Pon el teléfono en su cargador.
+- **Resumen semanal**, en **Velocidad y notificaciones**: una vez por semana, una notificación dice qué se respaldó y qué no.
 
 **Hacer copia de todo ahora**, debajo de tus carpetas, no espera a que le toque. **Enviado recientemente**, al pie de la página,
 muestra lo último que se envió.
@@ -43,7 +57,8 @@ Después de eso, tu servidor tendrá la única copia. Haz antes una [copia de se
 
 ## Si no se ejecuta {#if-it-does-not-run}
 
-- **¿Está esperando?** La página Copia de seguridad te dice a qué: Wi-Fi, el cargador o que el teléfono se enfríe.
+- **¿Está esperando?** La página Copia de seguridad y **Tareas** (en Ajustes) dicen a qué, y cuántos archivos: Wi-Fi, el cargador, la batería,
+  que el teléfono se enfríe, o algo que tienes que arreglar, como un servidor con el disco lleno.
 - **¿La detiene el teléfono?** Busca los ajustes de batería de KeptBox en los ajustes del teléfono y permítele ejecutarse en
   segundo plano sin restricciones.
 - En *Ajustes → Registros* puedes ver qué hizo y cuándo.

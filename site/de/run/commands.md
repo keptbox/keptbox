@@ -92,7 +92,7 @@ Wenn die Festplatte unter einem anderen Pfad zurückgekehrt ist, gib statt des O
 
 ## Die Datenbank wechseln {#change-the-database}
 
-Am einfachsten geht es über *Verwaltung → Datenbank* in der Web-App. Von Hand, bei gestopptem Server:
+Am einfachsten geht es über *Verwaltung → Server → Datenbank* in der Web-App. Von Hand, bei gestopptem Server:
 
 ```sh
 sudo -u kept kept database copy --data-dir /srv/kept --to postgres://kept:password@localhost/kept

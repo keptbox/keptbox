@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { appendNew } from '#lib/pages.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import Loading from '#lib/components/Loading.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Archive, EllipsisVertical, EyeOff, ChevronDown, ChevronRight, HardDrive, Copy, FilePlus, Download, ExternalLink, Eye, FolderInput, FolderMinus, FolderOpen, FolderPlus, FolderUp, Heart, History, Images, Link2, Lock, LogOut, PackageOpen, FolderOutput, Pencil, Plus, Trash2, Upload, Users, X, Image, ImageOff, ImagePlus } from '@lucide/svelte';
+	import { Archive, EllipsisVertical, EyeOff, ChevronDown, ChevronRight, HardDrive, Copy, FilePlus, Download, ExternalLink, Eye, FolderInput, FolderMinus, FolderOpen, FolderPlus, FolderUp, Heart, History, Images, Link2, Lock, FolderLock, LogOut, PackageOpen, FolderOutput, Pencil, Plus, Trash2, Upload, Users, X, Image, ImageOff, ImagePlus } from '@lucide/svelte';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { api, ApiError, opensInBrowser, type Node, type SharedFolder } from '#lib/api.ts';
 	import { currentFolder } from '#lib/actions.svelte.ts';
@@ -11,11 +12,11 @@
 	import { session } from '#lib/session.svelte.ts';
 	import { incoming } from '#lib/vault/incoming.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
-	import { moveBack, sayNotBack, sayRefused } from '#lib/photoActions.svelte.ts';
+	import { lockNodes, moveBack, sayNotBack, sayRefused } from '#lib/photoActions.svelte.ts';
 	import { filesFromDrop, uploads } from '#lib/uploads.svelte.ts';
 	import { onFilesChanged } from '#lib/events.ts';
 	import { isAudio, player } from '#lib/player.svelte.ts';
-	import { fileTypes } from '#lib/nav.ts';
+	import { fileKinds } from '#lib/nav.ts';
 	import { categoryOf, sortNodes } from '#lib/sort.ts';
 	import { fileView } from '#lib/view.svelte.ts';
 	import AddSheet from './AddSheet.svelte';
@@ -47,6 +48,18 @@
 	let notFound = $state(false);
 	let selected = $state(new Set<string>());
 	let moving = $state(false); // the selection bar makes way for the path at the top
+	// Folders change their size all day, and a new one comes a moment after the list: it is written in its row, but no row
+	// changes its place before the eyes (the owner, 2026-12-23). The order is made anew on opening and by choosing one.
+	let placedBy = $state.raw<Record<string, number>>({});
+	function place(items: Node[], anew = false) {
+		const next = anew ? {} : { ...placedBy };
+		for (const n of items) if (n.kind === 'dir' && n.size >= 0) next[n.id] ??= n.size;
+		placedBy = next;
+	}
+	$effect(() => {
+		void [fileView.sortKey, fileView.sortDescending];
+		untrack(() => place(entries, true));
+	});
 	let viewerId = $state<string | null>(null);
 	let sharing = $state<Node | null>(null);
 	let linking = $state<Node[] | null>(null); // several chosen, as one link (K813)
@@ -69,12 +82,13 @@
 			fileView.sortKey,
 			fileView.sortDescending,
 			undefined,
-			fileView.firsts
+			fileView.firsts,
+			placedBy
 		)
 	);
 	// Someone else's folders kept here, above the rest, when asked (K1033).
 	const ordered = $derived(typeFilter === 'shared-first' ? [...shown.filter((e) => e.shared_by), ...shown.filter((e) => !e.shared_by)] : shown);
-	const filterLabel = $derived(typeFilter === 'shared-first' ? t('Shared with me first') : typeFilter === 'folders' ? t('Folders') : typeFilter === 'other' ? t('Other files') : t(fileTypes.find((f) => f.kind === typeFilter)?.label ?? ''));
+	const filterLabel = $derived(typeFilter === 'shared-first' ? t('Shared with me first') : typeFilter === 'folders' ? t('Folders') : typeFilter === 'other' ? t('Other files') : t(fileKinds.find((f) => f.kind === typeFilter)?.label ?? ''));
 	const files = $derived(shown.filter((e) => e.kind === 'file'));
 	// Someone else's folder is never among what is moved, trashed or shared from here: it is theirs.
 	const chosen = $derived(shown.filter((e) => selected.has(e.id) && !e.shared_by));
@@ -140,6 +154,24 @@
 		api.sharedWithMe().then((l) => (pinned = l.folders.filter((f) => f.in_my_files)), () => {});
 	});
 
+	// One question at a time, and its answer is taken however often the list loaded again meanwhile: each change
+	// loads it, and while many files went the sizes were asked for without end and never shown (2026-12-23).
+	let sizesOf = '', sizesAgain = false;
+	async function askSizes(id: string) {
+		if (sizesOf === id) return void (sizesAgain = true);
+		sizesOf = id;
+		do {
+			sizesAgain = false;
+			const sizes = await api.folderSizes(id).catch(() => null);
+			if (sizesOf !== id) return; // another folder's are being asked for
+			if (id !== folderId) break;
+			if (!sizes) continue;
+			entries = entries.map((n) => (n.kind === 'dir' && sizes[n.id] !== undefined ? { ...n, size: sizes[n.id] } : n));
+			place(entries); // only those that had none
+		} while (sizesAgain);
+		sizesOf = '';
+	}
+
 	let loadSeq = 0;
 	// A very big folder (K819): its first part shows at once, the rest follows without waiting for a scroll,
 	// and the page says how far it has come. Sorting takes what has come, and again as more does.
@@ -153,7 +185,10 @@
 			if (seq !== loadSeq) return;
 			let items = appendNew([], first.items).items;
 			const total = first.total ?? items.length;
-			entries = items;
+			const had = new Map(entries.filter((n) => n.kind === 'dir' && n.size >= 0).map((n) => [n.id, n.size]));
+			const known = (list: Node[]) => list.map((n) => (n.kind === 'dir' && n.size < 0 && had.has(n.id) ? { ...n, size: had.get(n.id)! } : n));
+			entries = known(items);
+			place(entries);
 			path = p;
 			notFound = false;
 			loading = false;
@@ -164,17 +199,13 @@
 				const merged = appendNew(items, next.items);
 				if (!merged.added) break; // nothing new: the folder changed under us, what is here is all
 				items = merged.items;
-				entries = items;
+				entries = known(items);
+				place(entries);
 			}
 			arriving = null;
 			selected = new Set([...selected].filter((id) => items.some((n) => n.id === id)));
 			// Folders whose size the server had no time for: filled in as it comes (K902).
-			if (items.some((n) => n.kind === 'dir' && n.size < 0)) {
-				api.folderSizes(folderId).then((sizes) => {
-					if (seq !== loadSeq) return;
-					entries = entries.map((n) => (n.kind === 'dir' && sizes[n.id] !== undefined ? { ...n, size: sizes[n.id] } : n));
-				}, () => {});
-			}
+			if (items.some((n) => n.kind === 'dir' && (n.size < 0 || n.size_old))) askSizes(folderId);
 		} catch (e) {
 			if (seq !== loadSeq) return;
 			if (e instanceof ApiError && (e.status === 404 || e.code === 'not_a_folder')) notFound = true;
@@ -192,6 +223,7 @@
 		openFolder;
 		typeFilter = ''; // a filter from another folder would hide things here
 		selected = new Set();
+		placedBy = {};
 		entries = []; // another folder: its own list, with the loading rows meanwhile, not the last one's (K902)
 		untrack(() => load(true)); // it reads folderId too
 	});
@@ -427,6 +459,25 @@
 		}
 	}
 
+	async function freeLocalFile(dir: FileSystemDirectoryHandle, name: string): Promise<FileSystemFileHandle> {
+		const dot = name.lastIndexOf('.');
+		const stem = dot > 0 ? name.slice(0, dot) : name;
+		const ext = dot > 0 ? name.slice(dot) : '';
+		for (let i = 1; i < 10_000; i++) {
+			const candidate = i === 1 ? name : `${stem} (${i})${ext}`;
+			try {
+				await dir.getFileHandle(candidate, { create: false });
+				continue; // a file of this name is already there
+			} catch (e) {
+				const kind = (e as { name?: string })?.name;
+				if (kind === 'NotFoundError') return dir.getFileHandle(candidate, { create: true });
+				if (kind === 'TypeMismatchError') continue; // a folder of this name is already there
+				throw e;
+			}
+		}
+		throw new Error(t('Download failed'));
+	}
+
 	async function saveToFolder(items: Node[]) {
 		let dir: FileSystemDirectoryHandle;
 		try {
@@ -439,7 +490,7 @@
 			try {
 				const res = await fetch(api.contentUrl(n.id, true));
 				if (!res.ok || !res.body) throw new Error(t('Download failed'));
-				const out = await (await dir.getFileHandle(n.name, { create: true })).createWritable();
+				const out = await (await freeLocalFile(dir, n.name)).createWritable();
 				await res.body.pipeTo(out); // streamed: a big file never sits in memory
 				saved++;
 			} catch (e) {
@@ -521,6 +572,7 @@
 			items.push({ label: t('Copy to My files'), icon: Copy, action: () => (picking = { items: forVault, copy: true }) });
 		}
 		if (!sharedRoot && forVault.every((x) => x.kind === 'file' && !x.name.endsWith('.kbv'))) items.push({ label: t('Move to vault'), icon: Lock, action: () => moveToVault(forVault) });
+		if (!sharedRoot && forVault.every((x) => x.kind === 'file' && !x.name.endsWith('.kbv'))) items.push({ label: t('Move to locked folder'), icon: FolderLock, action: () => lockNodes(forVault, () => (selected = new Set())) });
 		items.push({ separator: true });
 		items.push({
 			label: many ? t('Move {n} items to trash', { n: sel.length }) : t('Move to trash'),
@@ -668,7 +720,7 @@
 	>
 		<option value="">{t('All')}</option>
 		<option value="folders">{t('Folders')}</option>
-		{#each fileTypes as f (f.kind)}<option value={f.kind}>{t(f.label)}</option>{/each}
+		{#each fileKinds as f (f.kind)}<option value={f.kind}>{t(f.label)}</option>{/each}
 		<option value="other">{t('Other files')}</option>
 		{#if pinnedHere().length}<option value="shared-first">{t('Shared with me first')}</option>{/if}
 	</select>
@@ -798,21 +850,10 @@
 	{/if}
 
 
-	{#if loading}
-		<!-- Working on it, whatever is on screen (K902). -->
-		<div class="pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden" role="progressbar" aria-label={t('Loading')}>
-			<div class="h-full w-1/3 animate-[kb-slide_1s_ease-in-out_infinite] bg-accent"></div>
-		</div>
-	{/if}
-
 	{#if notFound}
 		<EmptyState icon={FolderOpen} title={t('Folder not found')} body={t('It may have been moved to the trash or deleted.')} />
 	{:else if loading && entries.length === 0}
-		<div class="space-y-px px-4 pt-10 md:px-6" aria-busy="true" aria-label={t('Loading')}>
-			{#each Array(6) as _, i (i)}
-				<div class="h-11 animate-pulse rounded bg-subtle" style="opacity: {1 - i * 0.14}"></div>
-			{/each}
-		</div>
+		<div class="pt-10"><Loading count={8} /></div>
 	{:else if listed.length === 0 && hiddenHere > 0}
 		<EmptyState icon={EyeOff} title={t('Only hidden items here')} body={t('Show them with Show hidden files in the menu at the top.')} />
 	{:else if listed.length === 0}

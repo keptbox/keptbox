@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keptbox/api.dart';
+import 'package:keptbox/screens/files.dart';
 import 'package:keptbox/ui/theme.dart';
 import 'package:keptbox/ui/widgets.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -12,6 +15,114 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 Widget _in(double width, String name) => MaterialApp(home: Scaffold(body: Center(child: SizedBox(width: width, child: FileName(name)))));
 
 void main() {
+  testWidgets('the words of a button in a menu are never cut', (tester) async {
+    expect([for (final l in ['Repeat', 'In the background', 'Play the next', 'Sıradakine geç']) inTwo(l)], ['Repeat', 'In the\nbackground', 'Play\nthe next', 'Sıradakine\ngeç']);
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: Center(child: SizedBox(width: 48, child: Material(child: MenuTileButton(icon: Icons.headphones, label: 'In the background', hint: 'x', on: true, onTap: () {}))))));
+    expect(tester.getSize(find.byType(FittedBox)).width, lessThanOrEqualTo(48));
+    expect(tester.takeException(), isNull);
+  });
+
+  // 2026-12-20, the owner: the small list as it was, its names semibold; the large list the roomy one,
+  // with 16 px names and a 48 px menu target; a hairline under every row but the last in both.
+  testWidgets('file rows: the small list as it was, the large one roomy, a hairline between rows in both', (t) async {
+    t.view.devicePixelRatio = 2.5;
+    addTearDown(t.view.resetDevicePixelRatio);
+    final node = Node('doc', 'Budget.txt', false, 100, 'text/plain', 1, 0);
+    var opened = 0, menus = 0;
+    Widget row(String name, {bool divide = false, bool dense = false, bool large = false}) => FileTile(
+          key: ValueKey(name), api: null, node: node, detail: name, divideAfter: divide, dense: dense, large: large,
+          onTap: () => opened++, onMenu: dense ? null : () => menus++,
+        );
+    await t.pumpWidget(MaterialApp(
+      theme: themeOf(KB.dark, Brightness.dark),
+      home: Scaffold(body: Column(children: [
+        row('first', divide: true), row('last'), row('dense', dense: true), row('large', large: true, divide: true), row('large last', large: true),
+      ])),
+    ));
+
+    final first = find.byKey(const ValueKey('first')), large = find.byKey(const ValueKey('large'));
+    Finder within(Finder of, Finder finder) => find.descendant(of: of, matching: finder);
+    expect(t.getSize(first).height, 60, reason: 'as it was: the menu\'s 48 px target and the padding');
+    expect(t.getSize(find.byKey(const ValueKey('last'))).height, 60);
+    expect(t.getSize(find.byKey(const ValueKey('dense'))).height, 46);
+    expect(t.getSize(large).height, 70);
+    expect(t.getSize(within(first, find.byType(Glyph))), const Size.square(40), reason: '36 read as cramped (the owner, 2026-12-20)');
+    final smallName = t.widget<FileName>(within(first, find.byType(FileName))).style!;
+    expect((smallName.fontSize, smallName.fontWeight), (15, FontWeight.w600));
+    final largeName = t.widget<FileName>(within(large, find.byType(FileName))).style!;
+    expect((largeName.fontSize, largeName.fontWeight), (16, FontWeight.w600));
+    final largeDetail = t.widget<Text>(find.text('large')).style!;
+    // The muted grey, not the faint one: faint was under 3:1 in the light theme (review rev-feel finding 1, 2026-12-20).
+    expect((largeDetail.fontSize, largeDetail.color), (13, KB.dark.muted));
+    final lines = find.byWidgetPredicate((w) => w is ColoredBox && w.color == KB.dark.line);
+    expect(lines, findsNWidgets(2), reason: 'under first and large, not under the last of each');
+    expect(t.getSize(lines.first), Size(t.getSize(first).width, 1 / 2.5));
+
+    final roomy = t.getSize(within(large, find.byTooltip('More actions')));
+    expect((roomy.width >= 48, roomy.height >= 48), (true, true));
+    expect(t.widget<Icon>(within(first, find.byIcon(LucideIcons.ellipsisVertical))).color, KB.dark.icon);
+    await t.tap(within(first, find.byTooltip('More actions')));
+    expect((menus, opened), (1, 0));
+    await t.tap(within(first, find.text('Budget.txt')));
+    expect((menus, opened), (1, 1));
+  });
+
+  testWidgets('ink paints above an opaque tile, follows its corners and keeps both actions', (t) async {
+    final key = GlobalKey();
+    final area = find.byKey(key);
+    final taps = <String>[], haptics = <String?>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'HapticFeedback.vibrate') haptics.add(call.arguments as String?);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await t.pumpWidget(MaterialApp(
+      theme: themeOf(KB.dark, Brightness.dark),
+      home: Scaffold(body: Center(child: RepaintBoundary(
+        key: key,
+        child: Tap(
+          inkOnTop: true, borderRadius: BorderRadius.circular(16), label: 'Open photo',
+          onTap: () => taps.add('tap'), onLongPress: () => taps.add('hold'),
+          child: const SizedBox.square(dimension: 80, child: ColoredBox(color: Colors.black)),
+        ),
+      ))),
+    ));
+    final semantics = t.ensureSemantics();
+    try {
+      expect(find.bySemanticsLabel('Open photo'), findsOneWidget);
+    } finally {
+      semantics.dispose();
+    }
+    Future<(int, int)> pixels() async {
+      final boundary = t.renderObject<RenderRepaintBoundary>(area);
+      return (await t.runAsync(() async {
+        final image = await boundary.toImage();
+        try {
+          final bytes = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+          return (bytes.getUint32(0), bytes.getUint32((40 * 80 + 40) * 4));
+        } finally {
+          image.dispose();
+        }
+      }))!;
+    }
+
+    final (corner, center) = await pixels();
+    final finger = await t.startGesture(t.getCenter(area));
+    await t.pump(const Duration(milliseconds: 110));
+    await t.pump(const Duration(milliseconds: 90));
+    final (pressedCorner, pressedCenter) = await pixels();
+    expect(pressedCenter, isNot(center));
+    expect(pressedCorner, corner);
+    expect(t.getSize(area), const Size.square(80));
+    await finger.up();
+    await t.pumpAndSettle();
+    await t.longPress(area);
+    await t.pumpAndSettle();
+    expect(taps, ['tap', 'hold']);
+    expect(haptics, ['HapticFeedbackType.mediumImpact']);
+  });
+
   testWidgets('an open menu goes away when a finger drags anywhere, not only on a tap', (t) async {
     await t.pumpWidget(MaterialApp(
       navigatorObservers: [PopupWatch()],

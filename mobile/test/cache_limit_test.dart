@@ -28,7 +28,22 @@ void main() {
     await put('keptbox-views/b', 200, 1);
     await put('files/x/c.pdf', 300, 1);
     await put('share_plus/d', 50, 1);
-    expect(await CacheLimit.instance.sizes(), {'copies': 350, 'previews': 200, 'pictures': 100});
+    await put('share-out/batch/file/a.pdf', 25, 1);
+    expect(await CacheLimit.instance.sizes(), {'copies': 375, 'previews': 200, 'pictures': 100});
+  });
+
+  test('the limit trims unused shares, and Clear includes recent handoffs', () async {
+    final unused = await put('share-out/unused/file/a', 400, 1);
+    final handed = await put('share-out/handed/file/b', 300, 2);
+    await put('share-out/handed/used', 0, 0);
+    final offline = await put('offline/kept', 100, 2);
+    await CacheLimit.instance.enforce(bytes: 300);
+    expect(await unused.exists(), isFalse);
+    expect(await handed.exists(), isTrue, reason: 'automatic trimming keeps the receiving app’s copy for a day');
+    await CacheLimit.instance.clearCopies();
+    expect(await handed.exists(), isFalse);
+    expect(await offline.exists(), isTrue);
+    expect((await CacheLimit.instance.sizes())['copies'], 0);
   });
 
   test('over the limit, opened files go first, the oldest first, then previews; pictures stay', () async {
@@ -49,12 +64,15 @@ void main() {
     expect(await f.exists(), true);
   });
 
-  test('the limit is 5 GB unless chosen, and remembered; one of the old ones counts as 5 GB (K1706)', () async {
+  test('1, 5, 16 GB or none: 1 GB unless chosen; one no longer on offer counts as the nearest (the owner, 2026-12-22)', () async {
+    expect(CacheLimit.choices, [1024, 5 * 1024, 16 * 1024, CacheLimit.unlimited]);
+    expect(await CacheLimit.instance.limitMb(), 1024);
+    await CacheLimit.instance.setLimitMb(5 * 1024);
     expect(await CacheLimit.instance.limitMb(), 5 * 1024);
-    await CacheLimit.instance.setLimitMb(32 * 1024);
-    expect(await CacheLimit.instance.limitMb(), 32 * 1024);
-    SharedPreferences.setMockInitialValues({'cache-limit-mb': 250});
-    expect(await CacheLimit.instance.limitMb(), 5 * 1024);
+    for (final (was, now) in [(250, 1024), (32 * 1024, 16 * 1024), (2048, 1024)]) {
+      SharedPreferences.setMockInitialValues({'cache-limit-mb': was});
+      expect(await CacheLimit.instance.limitMb(), now);
+    }
   });
 
   test('with no limit nothing goes by itself', () async {

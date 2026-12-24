@@ -127,6 +127,7 @@ func (p *plan) skip(path, reason string) { p.skipped = append(p.skipped, path+":
 
 // ScanUser reconciles one user's folder.
 func (d *Drive) ScanUser(ctx context.Context, userID string) (ScanResult, error) {
+	ctx = Through(ctx, "disk") // whatever is found was done outside KeptBox (ADR 0070)
 	var res ScanResult
 	var username string
 	var disabled bool
@@ -185,7 +186,7 @@ func (d *Drive) trackedChildren(ctx context.Context, parentID string) ([]tracked
 		var t tracked
 		n := &t.Node
 		if err := rows.Scan(&n.ID, &n.OwnerID, &n.ParentID, &n.Name, &n.Kind, &n.Size, &n.ContentHash, &n.Mime,
-			&n.Rev, &n.Mtime, &n.CreatedAt, &n.TrashedAt, &t.ino, &t.mtime); err != nil {
+			&n.Rev, &n.Mtime, &n.CreatedAt, &n.TrashedAt, &n.EditedFrom, &t.ino, &t.mtime); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -586,9 +587,9 @@ func (d *Drive) applyChanged(ctx context.Context, items []planItem) (int, error)
 			if err := d.keepReplaced(ctx, tx, it.node, it.path); err != nil {
 				return nil, err
 			}
-			n.Size, n.Rev, n.Mtime, n.ContentHash = e.size, n.Rev+1, e.mtime/1e6, nil
+			n.Size, n.Rev, n.Mtime, n.ContentHash, n.EditedFrom = e.size, n.Rev+1, e.mtime/1e6, nil, nil
 			if _, err := tx.ExecContext(ctx,
-				`UPDATE nodes SET size = ?, content_hash = NULL, rev = ?, mtime = ?, disk_ino = ?, disk_mtime = ? WHERE id = ?`,
+				`UPDATE nodes SET size = ?, content_hash = NULL, rev = ?, mtime = ?, edited_from = NULL, disk_ino = ?, disk_mtime = ? WHERE id = ?`,
 				n.Size, n.Rev, n.Mtime, int64(e.ino), e.mtime, n.ID); err != nil {
 				return nil, err
 			}
@@ -825,7 +826,7 @@ func (d *Drive) HashPending(ctx context.Context) (int, error) {
 			var t tracked
 			n := &t.Node
 			if err := rows.Scan(&n.ID, &n.OwnerID, &n.ParentID, &n.Name, &n.Kind, &n.Size, &n.ContentHash, &n.Mime,
-				&n.Rev, &n.Mtime, &n.CreatedAt, &n.TrashedAt, &t.ino, &t.mtime); err != nil {
+				&n.Rev, &n.Mtime, &n.CreatedAt, &n.TrashedAt, &n.EditedFrom, &t.ino, &t.mtime); err != nil {
 				rows.Close()
 				return hashed, err
 			}

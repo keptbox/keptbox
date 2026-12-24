@@ -86,6 +86,10 @@ public abstract class VideoPlayer implements VideoPlayerInstanceApi {
     exoPlayerEventListener = createExoPlayerEventListener(exoPlayer, surfaceProducer);
     exoPlayer.addListener(exoPlayerEventListener);
     setAudioAttributes(exoPlayer, options.mixWithOthers);
+    // KeptBox: a film may play on with the screen off. The phone and its Wi-Fi stay awake while it does, and
+    // headphones pulled out pause it rather than go on aloud.
+    exoPlayer.setHandleAudioBecomingNoisy(true);
+    exoPlayer.setWakeMode(C.WAKE_MODE_NETWORK);
   }
 
   public void setDisposeHandler(@Nullable DisposeHandler handler) {

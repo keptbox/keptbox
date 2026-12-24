@@ -44,5 +44,13 @@ are not used: KeptBox makes its own in the background, in its own sizes, after t
   and the next brings only what is missing.
 - **The photos and the videos are asked for**, beside the albums and the names.
   `no_photos` and `no_videos` leave them out; both left out is refused, nothing would come. A live photo's moving
-  part goes with its photo. The names are asked for always now, not only where faces are off: with faces on, each goes to
-  the face found in its place.
+  clip comes together with its photo into the same year folder (kept when photos come, even with `no_videos`, and left
+  out with its photo when `no_photos` is set). The names are asked for always now, not only where faces are off: with
+  faces on, each goes to the face found in its place.
+
+## Since then (2026-12-22)
+
+- Eight at a time now, for Immich only: on this machine's disk 160 files of 2 MB were taken in 3.2 s one at a time, 1.4 s four
+  at a time, 1.15 s eight at a time and 1.4 s sixteen at a time. A slow disk was not measured.
+- A file is summed while it comes, no longer read a second time from the disk.
+- Previews made ahead of need wait for an import: one at a time, resting four times as long as they work.

@@ -1,13 +1,16 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import Loading from '#lib/components/Loading.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Search, X } from '@lucide/svelte';
-	import { api, type ContentHit, type Node } from '#lib/api.ts';
+	import { ScanText, Search, X } from '@lucide/svelte';
+	import { api, ownerSource, type AdminPhotoText, type ContentHit, type Node } from '#lib/api.ts';
+	import { session } from '#lib/session.svelte.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import FileIcon, { kindOf } from '#lib/components/FileIcon.svelte';
 	import FileList, { formatSize } from '#lib/components/FileList.svelte';
+	import Thumbnail from '#lib/components/Thumbnail.svelte';
 	import { anyFilter, endings, filtersFrom, searchURL, typeName, type SearchFilters } from '#lib/searchFilters.ts';
 
 	const q = $derived(page.url.searchParams.get('q') ?? '');
@@ -46,6 +49,12 @@
 			.finally(() => (loading = false));
 	});
 
+	// To whoever runs the server: the words in photos are not read, or not all of them yet. An older server: nothing.
+	let words = $state<AdminPhotoText | null>(null);
+	$effect(() => {
+		if (session.me?.user.is_admin) api.adminPhotoText().then((w) => (words = w), () => {});
+	});
+
 	// Folders open; a file is shown where it is, its row pointed out.
 	function open(n: Node) {
 		if (n.kind === 'dir') goto(`/folder/${n.id}`);
@@ -71,7 +80,17 @@
 	</ul>
 {/if}
 
-{#if !loading && results.length === 0 && inside.length === 0}
+{#if words && (!words.on || words.read < words.photos)}
+	<p class="flex items-center gap-2 px-4 pb-3 text-sm text-muted md:px-6" data-photo-words>
+		<ScanText size={16} class="shrink-0" />
+		{words.on ? t('Reading the words in photos: {n} of {total}', { n: words.read.toLocaleString(), total: words.photos.toLocaleString() }) : t('Words in photos are not read yet.')}
+		<a href="/admin#photos" class="font-medium text-accent hover:underline">{words.on ? t('Open') : t('Turn on')}</a>
+	</p>
+{/if}
+
+{#if loading && results.length === 0 && inside.length === 0}
+	<Loading />
+{:else if !loading && results.length === 0 && inside.length === 0}
 	<EmptyState icon={Search} title={t('Nothing found')} body={anyFilter(filters) ? t('Nothing matches this search and its filters. Items in the trash are not searched.') : t('No file or folder has these letters in its name or text. Items in the trash are not searched.')} />
 {:else}
 	<FileList entries={results} bind:selected selectable={false} onopen={open} fit={inside.length > 0} />
@@ -85,7 +104,11 @@
 				{#each inside as hit (hit.node.id)}
 					<li>
 						<button type="button" class="flex w-full items-start gap-3 rounded-md px-2 py-2 text-start hover:bg-hover" onclick={() => open(hit.node)}>
-							<FileIcon kind={kindOf(hit.node.name)} />
+							{#if hit.node.mime?.startsWith('image/')}
+								<span class="size-14 shrink-0 overflow-hidden rounded-file-picture bg-subtle"><Thumbnail entry={hit.node} source={ownerSource} class="size-full object-cover" /></span>
+							{:else}
+								<FileIcon kind={kindOf(hit.node.name)} />
+							{/if}
 							<span class="min-w-0 flex-1">
 								<span class="block truncate font-medium">{hit.node.name}</span>
 								<span class="line-clamp-2 text-xs text-muted">{hit.snippet}</span>

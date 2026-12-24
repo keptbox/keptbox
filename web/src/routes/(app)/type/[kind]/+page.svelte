@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import Loading from '#lib/components/Loading.svelte';
 	import MemoriesStory, { type Memory, type MemoryYear } from '#lib/components/MemoriesStory.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -16,9 +17,10 @@
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import FileList from '#lib/components/FileList.svelte';
 	import PhotoTimeline from '#lib/components/PhotoTimeline.svelte';
+	import PhotoLevels from '#lib/components/PhotoLevels.svelte';
 	import PhotoSize, { ctrlWheel } from '#lib/components/PhotoSize.svelte';
 	import Menu, { type MenuItem } from '#lib/components/Menu.svelte';
-	import { ArrowDown, ArrowUp, CalendarDays, Grid3x3 } from '@lucide/svelte';
+	import { ArrowDown, ArrowUp } from '@lucide/svelte';
 	import PhotoBar from '#lib/components/PhotoBar.svelte';
 	import { photoMenu, sayRefused } from '#lib/photoActions.svelte.ts';
 	import SelectionBar from '#lib/components/SelectionBar.svelte';
@@ -27,8 +29,14 @@
 	import AddToAlbum from '#lib/components/AddToAlbum.svelte';
 	import { FolderCog } from '@lucide/svelte';
 	import Viewer from '#lib/components/Viewer.svelte';
+	import MusicTabs from '#lib/components/MusicTabs.svelte';
+	import MusicView from '#lib/components/MusicView.svelte';
 
 	const type = $derived(fileTypes.find((t) => t.kind === page.params.kind) ?? fileTypes[0]);
+	// Music by song, album, artist and folder (ADR 0077); as files, as every kind is, to choose several of.
+	const musicParts = ['songs', 'albums', 'artists', 'folders'] as const;
+	const music = $derived(type.kind !== 'audio' || page.url.searchParams.get('part') === 'files' ? null : (musicParts.find((p) => p === page.url.searchParams.get('part')) ?? 'songs'));
+	let musicView = $state<MusicView>();
 	let items = $state<Node[]>([]);
 	// Photos and videos come in the order they were taken; the rest as chosen.
 	const media = $derived(type.kind === 'images' || type.kind === 'videos' || type.kind === 'media');
@@ -187,7 +195,7 @@
 	$effect(() => {
 		const kind = type.kind, sort = serverSort; // a list sorted on the server comes again in the new order
 		// Opening the page sets the route twice: the same list is not asked for twice.
-		if (`${kind} ${sort}` === shownFor) return;
+		if (music || `${kind} ${sort}` === shownFor) return;
 		shownFor = `${kind} ${sort}`;
 		loading = true;
 		items = [];
@@ -214,7 +222,7 @@
 		}
 	}
 
-	onDestroy(onFilesChanged(() => load(type.kind)));
+	onDestroy(onFilesChanged(() => { if (!music) load(type.kind); }));
 
 	function fetchUrl(url: string, name = '') {
 		const a = document.createElement('a');
@@ -274,14 +282,12 @@
 
 <svelte:head><title>{t(type.label)} · KeptBox</title></svelte:head>
 
-<div class="flex h-14 shrink-0 items-center gap-2 px-4 md:px-6">
+<!-- It stays while the photos go by, so that day, month and year are at hand wherever one is (the owner, 2026-12-23). -->
+<div class={['flex h-14 shrink-0 items-center gap-2 px-4 md:px-6', media && 'sticky top-0 z-20 bg-bg']}>
 	<h1 class="me-auto text-lg font-semibold tracking-tight">{t(type.label)}</h1>
 	{#if media}
-		<!-- By day, or one grid sorted as chosen (K1735). -->
-		<div class="flex items-center rounded-md border border-line p-0.5" role="radiogroup" aria-label={t('Layout')}>
-			<button type="button" role="radio" aria-checked={!grid} aria-label={t('By day')} title={t('By day')} class={['grid size-8 place-items-center rounded', !grid ? 'bg-subtle text-fg' : 'text-muted hover:text-fg']} onclick={() => fileView.setPhotoLayout('days')}><CalendarDays size={16} /></button>
-			<button type="button" role="radio" aria-checked={grid} aria-label={t('Grid')} title={t('Grid')} class={['grid size-8 place-items-center rounded', grid ? 'bg-subtle text-fg' : 'text-muted hover:text-fg']} onclick={() => fileView.setPhotoLayout('grid')}><Grid3x3 size={16} /></button>
-		</div>
+		<!-- By day, month or year, or one grid sorted as chosen (K1735). -->
+		<PhotoLevels grid />
 		{#if grid}
 			<select aria-label={t('Sort by')} class="h-9 rounded-md border border-line bg-bg px-2 text-sm" value={fileView.photoSort} onchange={(e) => fileView.setPhotoSort(e.currentTarget.value as 'date' | 'size' | 'type')}>
 				<option value="date">{t('Date')}</option>
@@ -301,16 +307,17 @@
 	<!-- Folders left out of this list, such as recordings out of Audio. Photos, Videos and All have one list,
 	     the Photos page's, which the map and On this day keep too (K1704). -->
 	<button type="button" aria-label={t('Choose folders')} title={t('Choose folders')} class="grid size-9 place-items-center rounded-md text-muted hover:bg-hover hover:text-fg" onclick={() => (excluding = true)}><FolderCog size={18} /></button>
-	{#if !media}<ViewToggle />{/if}
+	{#if !media && !music}<ViewToggle />{/if}
 </div>
 {#if media}<MediaTabs />{/if}
+{#if type.kind === 'audio'}<MusicTabs part={music ?? 'files'} />{/if}
 
 {#if albumFor}
 	<AddToAlbum items={albumFor} onclose={() => { albumFor = null; selected = new Set(); }} />
 {/if}
 
 {#if excluding}
-	<ExcludedFolders kind={media ? 'media' : type.kind} label={media ? t('Photos') : t(type.label)} onclose={() => (excluding = false)} onchanged={() => load(type.kind)} />
+	<ExcludedFolders kind={media ? 'media' : type.kind} label={media ? t('Photos') : t(type.label)} onclose={() => (excluding = false)} onchanged={() => (music ? musicView?.reload() : load(type.kind))} />
 {/if}
 
 {#if memories.length}
@@ -341,7 +348,11 @@
 	</section>
 {/if}
 
-{#if !loading && items.length === 0}
+{#if music}
+	<MusicView bind:this={musicView} part={music} />
+{:else if loading && items.length === 0}
+	<Loading kind={media ? 'photos' : 'rows'} count={media ? 24 : 10} />
+{:else if items.length === 0}
 	<EmptyState icon={type.icon} title={t('Nothing here yet')} body={t('Files of this type show up here, whichever folder they are in.')} />
 {:else}
 	<div>

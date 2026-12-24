@@ -92,7 +92,7 @@ sudo -u kept kept move --data-dir /srv/kept --remove-old
 
 ## تغيير قاعدة البيانات {#change-the-database}
 
-الطريقة الأسهل هي من *الإدارة ← قاعدة البيانات* في تطبيق الويب. أما يدويًا، فأوقف الخادم أولًا ثم شغّل:
+الطريقة الأسهل هي من *الإدارة ← الخادم ← قاعدة البيانات* في تطبيق الويب. أما يدويًا، فأوقف الخادم أولًا ثم شغّل:
 
 ```sh
 sudo -u kept kept database copy --data-dir /srv/kept --to postgres://kept:password@localhost/kept

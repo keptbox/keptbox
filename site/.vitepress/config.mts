@@ -10,7 +10,7 @@ const address = 'https://keptbox.github.io/keptbox/';
 // The pages, in their order. Their names in the menu are their own first headings, in each language.
 const pages = {
 	start: ['what', 'ai', 'docker', 'linux', 'raspberry-pi', 'home-server', 'disk', 'first-steps', 'android', 'outside'],
-	use: ['files', 'photos', 'phone-backup', 'sharing', 'undo', 'vault', 'webdav', 'bring-in', 'signing-in'],
+	use: ['files', 'photos', 'music', 'phone-backup', 'sharing', 'undo', 'locked-folder', 'vault', 'computer', 'webdav', 'bring-in', 'signing-in'],
 	run: ['people', 'disks', 'backups', 'updates', 'new-machine', 'commands', 'settings', 'database', 'faces', 'troubleshooting'],
 	about: ['help', 'roadmap', 'support', 'security', 'leaving', 'nextcloud-alternative', 'questions', 'translating']
 };

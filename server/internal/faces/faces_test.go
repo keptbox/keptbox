@@ -378,3 +378,26 @@ func TestADownloadSaysHowItGoes(t *testing.T) {
 type readerFunc func([]byte) (int, error)
 
 func (r readerFunc) Read(p []byte) (int, error) { return r(p) }
+
+// Interrupted downloads leave .model-* files behind; Prepare sweeps them at start without touching unrelated files.
+func TestPrepareSweepsLeftoverDownloads(t *testing.T) {
+	dir := t.TempDir()
+	leftover := filepath.Join(dir, ".model-12345")
+	keep := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(leftover, bytes.Repeat([]byte("x"), 1024), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keep, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := newWith(dir, nil, func(ctx context.Context, url string) (io.ReadCloser, error) {
+		return nil, errors.New("offline")
+	})
+	_ = f.Prepare(context.Background())
+	if _, err := os.Stat(leftover); !os.IsNotExist(err) {
+		t.Fatalf("leftover %s was not removed: %v", leftover, err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("unrelated file was removed: %v", err)
+	}
+}

@@ -2,6 +2,22 @@
 // of a picture from about 20 bytes, at once, with nothing asked of the network. The same as the app's
 // mobile/lib/ui/thumbhash.dart.
 
+// How wide a picture is for its height, as the hash knows it, in sevenths: near enough to lay it out before
+// the picture is there. 1 where there is no hash; a strip or a tower is cut to three to one, or a little under half.
+export function thumbhashRatio(hash: string | undefined): number {
+	if (!hash) return 1;
+	let h: string;
+	try {
+		h = atob(hash);
+	} catch {
+		return 1;
+	}
+	if (h.length < 5) return 1;
+	const h16 = h.charCodeAt(3) | (h.charCodeAt(4) << 8);
+	const shorter = Math.max(1, h16 & 7);
+	return Math.min(3, Math.max(0.42, h16 >> 15 ? 7 / shorter : shorter / 7));
+}
+
 export function decodeThumbhash(hash: Uint8Array): { width: number; height: number; rgb: Uint8ClampedArray<ArrayBuffer> } {
 	const h24 = hash[0] | (hash[1] << 8) | (hash[2] << 16), h16 = hash[3] | (hash[4] << 8);
 	const lDc = (h24 & 63) / 63, pDc = ((h24 >> 6) & 63) / 31.5 - 1, qDc = ((h24 >> 12) & 63) / 31.5 - 1;

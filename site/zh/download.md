@@ -1,6 +1,6 @@
 ---
 aside: false
-description: "下载 KeptBox：Android 应用（APK）、Linux 和树莓派上的服务器，以及 Docker 镜像。免费开源。"
+description: "下载 KeptBox：Android 应用（APK）、Windows、macOS 和 Linux 的桌面程序、Linux 和树莓派上的服务器，以及 Docker 镜像。免费开源。"
 ---
 
 # 下载
@@ -32,6 +32,33 @@ description: "下载 KeptBox：Android 应用（APK）、Linux 和树莓派上�
 
 每个版本都附有校验和与更新内容：[版本发布](https://github.com/keptbox/keptbox/releases)。
 
-## 在电脑或 iPhone 上 {#on-a-computer-or-an-iphone}
+## 你的电脑端程序 {#the-program-for-your-computer}
 
-用 Web 应用：在浏览器里打开服务器地址。在电脑上，还可以把文件当作[网络驱动器](/use/webdav)来用。电脑程序和 iOS 应用[即将推出](/about/roadmap)。
+让电脑上的文件夹与服务器上的保持一致。
+
+**Windows** 10 及更新版本：
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe">KeptBox-Setup.exe</a>
+</p>
+
+**macOS** 13 及更新版本，支持 Apple 和 Intel 芯片：
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg">KeptBox.dmg</a>
+</p>
+
+**Linux：**
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.AppImage">AppImage</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-amd64.deb">.deb</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.rpm">.rpm</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.pkg.tar.zst">Arch</a>
+</p>
+
+AppImage 可在任何 Linux 上运行。[哪个适合你、该怎么安装](/use/computer)
+
+## 在 iPhone 上 {#on-an-iphone}
+
+用 Web 应用：在浏览器里打开服务器地址。iOS 应用[即将推出](/about/roadmap)。

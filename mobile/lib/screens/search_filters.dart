@@ -100,7 +100,7 @@ class _FiltersPanelState extends State<_FiltersPanel> {
         padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
-            Icon(LucideIcons.slidersHorizontal, size: 19, color: context.kb.accent),
+            Icon(LucideIcons.slidersHorizontal, size: 19, color: context.kb.ink),
             const SizedBox(width: 10),
             Expanded(child: Text(t('Search filters'), style: context.type.titleMedium)),
             TextButton(

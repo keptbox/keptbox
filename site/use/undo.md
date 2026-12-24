@@ -33,3 +33,14 @@ It cannot do everything:
 ::: warning Not a backup
 All of this is on the same disk as your files. For a broken disk or a stolen server you need a [backup](/run/backups).
 :::
+
+## When many files change at once
+
+If a program changes or deletes many files in a short time, KeptBox says so at the top of every page and in the app. A program here
+is the desktop client on a computer, something connected over WebDAV, a public link, a member of a shared folder, or something that
+works on the disk itself. What you do yourself in the browser or the app is not counted.
+
+- **That was me** puts the warning away.
+- **Bring them back** first says how many files would come back, then does it. Only the files the warning speaks of are touched.
+
+If it was not you, stop what did it first: turn that computer off, or sign it out under *Settings → Devices*.

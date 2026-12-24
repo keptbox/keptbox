@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import Loading from '#lib/components/Loading.svelte';
 	import { page } from '$app/state';
 	import { ChevronRight, FolderOpen, RotateCcw, Search, Trash2 } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
@@ -247,9 +248,11 @@
 	<p class="px-4 pb-2 text-sm text-muted md:px-6" role="status">{t('{have} of {total} loaded…', { have: arriving.have.toLocaleString(), total: arriving.total.toLocaleString() })}</p>
 {/if}
 
-{#if !loading && items.length === 0 && (searching || inside)}
+{#if loading && items.length === 0}
+	<Loading />
+{:else if items.length === 0 && (searching || inside)}
 	<p class="px-4 py-12 text-center text-muted md:px-6">{searching ? t('Nothing found') : t('This folder is empty')}</p>
-{:else if !loading && items.length === 0}
+{:else if items.length === 0}
 	<EmptyState icon={Trash2} title={t('Trash is empty')} body={t('Deleted files stay here until you remove them for good.')} />
 {:else if items.length > 0}
 	<p class="px-4 pb-3 text-muted md:px-6">{t('Items here still use storage, and go for good after 30 days.')}</p>

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -271,6 +272,7 @@ void main() {
     late Map<String, String?> revisions; // what the trash was asked for
     String? bent, brokenRead, refused; // a stored file that comes back changed, or not at all; one the trash refuses
     late String? vaultHeader;
+    final inTrash = <String>{};
     var headerWrites = <String>[];
     var failMeta = 0;
     var seq = 0;
@@ -325,6 +327,16 @@ void main() {
           }
           if (r.method == 'GET' && path.contains('/nodes/')) {
             return http.Response(jsonEncode({'id': path.split('/').last, 'name': 'x', 'kind': 'file', 'size': stored[path.split('/').last]?.length ?? 0, 'rev': 1, 'mtime': 0}), 200);
+          }
+          if (r.method == 'POST' && (path.endsWith('/nodes/trash') || path.endsWith('/trash/purge'))) {
+            final trash = path.endsWith('/nodes/trash'), body = jsonDecode(r.body) as Map;
+            final ids = [for (final x in body[trash ? 'items' : 'ids'] as List) trash ? '${x['id']}' : '$x'];
+            final went = [for (final id in ids) if (id != refused) id];
+            for (final id in went) {
+              trash ? inTrash.add(id) : inTrash.remove(id);
+              metas.remove(id);
+            }
+            return http.Response(jsonEncode({trash ? 'trashed' : 'purged': went, 'refused': [for (final id in ids) if (id == refused) {'id': id, 'code': 'stale', 'message': 'changed'}]}), 200);
           }
           if (r.method == 'DELETE') {
             final id = path.split('/').last;
@@ -780,6 +792,7 @@ void main() {
       uploadMeta = {};
       revisions = {};
       bent = brokenRead = refused = null;
+      inTrash.clear();
       vaultHeader = jsonEncode(header);
       failMeta = 0;
     });
@@ -799,7 +812,8 @@ void main() {
       final sent = latin1.decode(stored.values.single);
       expect(sent, startsWith('KBV1'));
       expect(sent, isNot(contains('secret')));
-      expect(metas.values.single, isNot(contains('tax')));
+      // Not three letters: what is sealed is written in letters too, and now and then has them by chance.
+      expect(metas.values.single, isNot(anyOf(contains('tax 2026'), contains(base64.encode(utf8.encode('tax 2026'.substring(0, 6)))))));
       expect(v.temp.listSync(), isEmpty);
       final list = await v.list();
       expect(list.single.name, 'tax 2026.pdf');
@@ -1012,7 +1026,8 @@ void main() {
 
       test('renaming a folder takes what is in it along, at any depth', () async {
         final v = await withTree();
-        await v.renameFolder(await v.list(), item(await v.list(), 'Trips'), 'Travel');
+        final was = await v.list();
+        await v.changing(v.renamed(was, item(was, 'Trips'), 'Travel'))();
         final all = await v.list();
         expect(item(all, 'a.txt').folder, 'Travel/2024');
         expect(item(all, 'b.txt').folder, 'Travel');
@@ -1024,10 +1039,10 @@ void main() {
         final v = await withTree();
         await v.addFolder('Old', '');
         var all = await v.list();
-        await v.moveFolder(all, item(all, '2024'), 'Old');
+        await v.changing(v.moved(all, [item(all, '2024')], 'Old'))();
         all = await v.list();
         expect(item(all, 'a.txt').path, 'Old/2024/a.txt');
-        await expectLater(v.moveFolder(all, item(all, 'Old'), 'Old/2024'), throwsA(isA<VaultError>()));
+        expect(() => v.moved(all, [item(all, 'Old')], 'Old/2024'), throwsA(isA<VaultError>()));
         expect(item(await v.list(), 'a.txt').path, 'Old/2024/a.txt');
       });
 
@@ -1042,8 +1057,69 @@ void main() {
       test('a folder in the trash takes what is in it', () async {
         final v = await withTree();
         final all = await v.list();
-        await v.removeFolder(all, item(all, 'Trips'));
+        expect(await v.removing(all, [item(all, 'Trips')])(), isEmpty);
         expect((await v.list()).map((f) => f.name), ['c.txt']);
+        expect(inTrash, isEmpty, reason: 'nobody could open it there');
+      });
+
+      test('many go in a few requests, each with its picture; one the server refuses stays with its own', () async {
+        final v = await withTree();
+        final doc = File('${dir.path}/doc')..writeAsStringSync('p');
+        for (final n in ['p', 'q']) {
+          await v.add(doc, name: '$n.jpg', picture: (_) async => utf8.encode('small $n'));
+        }
+        final all = await v.list(), kept = item(all, 'q.jpg');
+        refused = kept.id;
+        calls.clear();
+        final left = await v.removing(all, [item(all, 'Trips'), item(all, 'a.txt'), item(all, 'p.jpg'), kept])();
+        expect(left.map((r) => (r.id, r.message)), [(kept.id, 'changed')]);
+        expect(calls, ['POST /nodes/trash', 'POST /nodes/trash', 'POST /trash/purge']);
+        expect((await v.list()).map((f) => f.name).toSet(), {'c.txt', 'q.jpg'});
+        expect(v.thumbs.keys, [kept.fileId]);
+      });
+
+      test('deleting and moving go on with the vault locked meanwhile', () async {
+        final v = await withTree();
+        await v.add(File('${dir.path}/doc')..writeAsStringSync('p'), name: 'p.jpg', picture: (_) async => utf8.encode('small'));
+        final all = await v.list();
+        final small = v.thumbs.length;
+        final moving = v.changing(v.moved(all, [item(all, 'c.txt')], 'Trips')), going = v.removing(all, [item(all, 'b.txt'), item(all, 'p.jpg')]);
+        await v.lock();
+        await moving();
+        expect(await going(), isEmpty);
+        expect(small, 1);
+        final after = await (await opened()).list();
+        expect(item(after, 'c.txt').folder, 'Trips');
+        expect(after.where((f) => f.name == 'b.txt'), isEmpty);
+        expect(inTrash, isEmpty);
+        expect(stored.keys.toSet().intersection(metas.keys.toSet()), hasLength(4), reason: 'the picture went with its file');
+      });
+
+      test('what is shown before the server knows holds against an older list, and is over with the job', () async {
+        final v = await withTree();
+        final all = await v.list(), behind = VaultBehind(), wait = Completer<void>();
+        final a = item(all, 'a.txt'), b = item(all, 'b.txt'), to = v.moved(all, [b], '').single;
+        final job = behind.run({a.id: null, b.id: to}, () => wait.future);
+        expect(behind.over(all).map((f) => f.path), isNot(contains(a.path)));
+        expect(item(behind.over(all), 'b.txt').folder, '');
+        final before = behind.shown;
+        wait.complete();
+        await job;
+        expect(behind.over(all).map((f) => f.path), contains(a.path), reason: 'the server says now');
+        expect(behind.over(all, before).map((f) => f.path), isNot(contains(a.path)), reason: 'asked for before it was over');
+      });
+
+      test('one after the other, and a failure stops none of the next', () async {
+        final behind = VaultBehind(), done = <int>[];
+        final first = behind.run({}, () async {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          done.add(1);
+          throw VaultError('no');
+        });
+        final second = behind.run({}, () async => done.add(2));
+        await expectLater(first, throwsA(isA<VaultError>()));
+        await second;
+        expect(done, [1, 2]);
       });
 
       test('a move in lands in the folder chosen', () async {
@@ -1317,7 +1393,7 @@ void main() {
       final v = await opened();
       await v.add(File('${dir.path}/doc')..writeAsStringSync('x'), name: 'old');
       final f = (await v.list()).single;
-      await v.rename(f, 'new');
+      await v.changing(v.renamed([f], f, 'new'))();
       final renamed = (await v.list()).single;
       expect(renamed.name, 'new');
       expect(renamed.fileId, f.fileId);

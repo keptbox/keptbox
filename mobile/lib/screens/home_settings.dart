@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../home_layout.dart';
 import '../i18n.dart';
 import '../ui/theme.dart';
+import '../ui/widgets.dart';
 import 'shell.dart' show navRoom;
 
 /// What Home shows and in which order, and Mine's tiles (K1744, K1746): a switch for each, and a handle to
@@ -12,6 +13,7 @@ class HomeSettingsScreen extends StatelessWidget {
   const HomeSettingsScreen({super.key});
 
   static (IconData, String, String?) part(String id) => switch (id) {
+        'search' => (LucideIcons.search, t('Search bar'), t('Searches everything in KeptBox')),
         'space' => (LucideIcons.hardDrive, t('Space used'), t('How full your server is')),
         'photos' => (LucideIcons.images, t('Photos on KeptBox'), t('The newest few, and how many there are')),
         'latest' => (LucideIcons.fileClock, t('Added to KeptBox'), t('The newest files that are not photos')),
@@ -29,44 +31,46 @@ class HomeSettingsScreen extends StatelessWidget {
   static (IconData, String) tile(String id) => switch (id) {
         'favorites' => (LucideIcons.heart, t('Favorites')),
         'phone' => (LucideIcons.smartphone, t('On this phone')),
+        'music' => (LucideIcons.music, t('Music')),
         'vault' => (LucideIcons.lock, t('Vault')),
+        'locked' => (LucideIcons.folderLock, t('Locked folder')),
         'trash' => (LucideIcons.trash2, t('Trash')),
         'albums' => (LucideIcons.bookImage, t('Albums')),
         'people' => (LucideIcons.users, t('People')),
         'shared' => (LucideIcons.userRound, t('Shared with me')),
         'links' => (LucideIcons.link, t('Shared links')),
         'recent' => (LucideIcons.history, t('Recent')),
-        'transfers' => (LucideIcons.arrowUpDown, t('Transfers')),
+        'transfers' => (LucideIcons.arrowUpDown, t('Jobs')),
         'cleanup' => (LucideIcons.brushCleaning, t('Clean up')),
         'map' => (LucideIcons.map, t('Map')),
         _ => (LucideIcons.circle, id),
       };
 
+  static String _place(String id) => switch (id) {
+        'mine' => t('Inside Mine'),
+        'server' => t('Inside On your server'),
+        _ => t('By itself, where you drag it'),
+      };
+
+  Future<void> _choosePlace(BuildContext context) async {
+    final layout = HomeLayout.instance;
+    final to = await showPanel<String>(
+      context,
+      (c) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(padding: const EdgeInsets.fromLTRB(22, 2, 22, 8), child: Text(t('Search bar'), style: c.type.titleMedium)),
+        for (final (id, icon) in const [('own', LucideIcons.rectangleHorizontal), ('mine', LucideIcons.layoutGrid), ('server', LucideIcons.server)])
+          SheetItem(icon: layout.searchIn == id ? LucideIcons.check : icon, label: _place(id), onTap: () => Navigator.pop(c, id)),
+        const SizedBox(height: 8),
+      ]),
+    );
+    if (to == null) return;
+    await layout.putSearch(to);
+    if (!layout.shows('search')) await layout.turnPart('search', true); // chosen, so wanted
+  }
+
   @override
   Widget build(BuildContext context) {
     final layout = HomeLayout.instance;
-    Widget heading(String text, String below) => Padding(
-          padding: const EdgeInsets.fromLTRB(Gap.screen, 18, Gap.screen, 6),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(text, style: context.type.titleSmall?.copyWith(color: context.kb.muted)),
-            Text(below, style: context.type.bodySmall),
-          ]),
-        );
-    Widget row(int i, String id, bool on, IconData icon, String title, String? below, void Function(bool) turn) => Material(
-          key: ValueKey(id),
-          color: Colors.transparent,
-          child: ListTile(
-            contentPadding: const EdgeInsetsDirectional.only(start: 4, end: Gap.screen),
-            leading: Row(mainAxisSize: MainAxisSize.min, children: [
-              ReorderableDragStartListener(index: i, child: Padding(padding: const EdgeInsets.all(10), child: Icon(LucideIcons.gripVertical, size: 20, color: context.kb.faint, semanticLabel: t('Drag to move')))),
-              Icon(icon, size: 20, color: on ? context.kb.accent : context.kb.faint),
-            ]),
-            title: Text(title),
-            subtitle: below == null ? null : Text(below, maxLines: 1, overflow: TextOverflow.ellipsis),
-            trailing: Switch(value: on, onChanged: turn),
-            onTap: () => turn(!on),
-          ),
-        );
     return Scaffold(
       appBar: AppBar(
         title: Text(t('Home')),
@@ -81,7 +85,7 @@ class HomeSettingsScreen extends StatelessWidget {
       body: ListenableBuilder(
         listenable: layout,
         builder: (context, _) => CustomScrollView(slivers: [
-          SliverToBoxAdapter(child: heading(t('Parts of Home'), t('Switch them on or off, and drag them into the order you want.'))),
+          SliverToBoxAdapter(child: layoutHeading(context, t('Parts of Home'), t('Switch them on or off, and drag them into the order you want.'))),
           SliverReorderableList(
             key: const ValueKey('home-parts'),
             itemCount: layout.parts.length,
@@ -89,10 +93,12 @@ class HomeSettingsScreen extends StatelessWidget {
             itemBuilder: (c, i) {
               final (id, on) = layout.parts[i];
               final (icon, title, below) = part(id);
-              return row(i, 'part-$id', on, icon, title, below, (v) => layout.turnPart(id, v));
+              // The search bar has a place of its own too: a tap chooses it.
+              if (id == 'search') return layoutRow(c, i, 'part-$id', on, icon, title, _place(layout.searchIn), (v) => layout.turnPart(id, v), tap: () => _choosePlace(context));
+              return layoutRow(c, i, 'part-$id', on, icon, title, below, (v) => layout.turnPart(id, v));
             },
           ),
-          SliverToBoxAdapter(child: heading(t('Tiles of Mine'), t('Two to a row, in this order.'))),
+          SliverToBoxAdapter(child: layoutHeading(context, t('Tiles of Mine'), t('Two to a row, in this order.'))),
           SliverReorderableList(
             key: const ValueKey('home-tiles'),
             itemCount: layout.tiles.length,
@@ -100,7 +106,7 @@ class HomeSettingsScreen extends StatelessWidget {
             itemBuilder: (c, i) {
               final (id, on) = layout.tiles[i];
               final (icon, title) = tile(id);
-              return row(i, 'tile-$id', on, icon, title, null, (v) => layout.turnTile(id, v));
+              return layoutRow(c, i, 'tile-$id', on, icon, title, null, (v) => layout.turnTile(id, v));
             },
           ),
           SliverToBoxAdapter(child: SizedBox(height: navRoom(context) + 24)), // clear of the bottom bar, which stays under it
@@ -109,3 +115,29 @@ class HomeSettingsScreen extends StatelessWidget {
     );
   }
 }
+
+/// A heading on the pages that arrange Home and Albums, with what is done below it.
+Widget layoutHeading(BuildContext context, String text, String below) => Padding(
+      padding: const EdgeInsets.fromLTRB(Gap.screen, 18, Gap.screen, 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(text, style: context.type.titleSmall?.copyWith(color: context.kb.muted)),
+        Text(below, style: context.type.bodySmall),
+      ]),
+    );
+
+/// One part there: a handle to drag it by, and its switch.
+Widget layoutRow(BuildContext context, int i, String id, bool on, IconData icon, String title, String? below, void Function(bool) turn, {VoidCallback? tap}) => Material(
+      key: ValueKey(id),
+      color: Colors.transparent,
+      child: ListTile(
+        contentPadding: const EdgeInsetsDirectional.only(start: 4, end: Gap.screen),
+        leading: Row(mainAxisSize: MainAxisSize.min, children: [
+          ReorderableDragStartListener(index: i, child: Padding(padding: const EdgeInsets.all(10), child: Icon(LucideIcons.gripVertical, size: 20, color: context.kb.faint, semanticLabel: t('Drag to move')))),
+          Icon(icon, size: 20, color: on ? context.kb.accent : context.kb.faint),
+        ]),
+        title: Text(title),
+        subtitle: below == null ? null : Text(below, maxLines: 1, overflow: TextOverflow.ellipsis),
+        trailing: Switch(value: on, onChanged: turn),
+        onTap: tap ?? () => turn(!on),
+      ),
+    );

@@ -230,7 +230,7 @@ test('a file can be renamed, and deleted for good, not left in the trash', async
 	await act('renamed.txt', 'Delete for good');
 	await page.getByRole('dialog').getByRole('button', { name: 'Delete for good' }).click();
 	await expect(page.getByText('renamed.txt')).toHaveCount(0);
-	expect(await trashed()).toBe(before);
+	await expect.poll(trashed).toBe(before);
 	await expect(page.getByText('other.txt')).toBeVisible();
 });
 
@@ -750,10 +750,13 @@ test('folders: made, entered, renamed with what they hold, moved into, and trash
 	await expect(row('Travel')).toBeVisible();
 	await expect(page).toHaveURL(/\/vault$/);
 
+	const before = (await (await page.request.get('/api/v1/me/vault/items')).json()).items.length;
 	await act('Travel', 'Delete for good');
 	await dialog.getByRole('button', { name: 'Delete for good' }).click();
 	await expect(row('Travel')).toHaveCount(0, { timeout: 30_000 });
-	const left = (await (await page.request.get('/api/v1/me/vault/items')).json()).items.length;
+	const items = async () => (await (await page.request.get('/api/v1/me/vault/items')).json()).items.length;
+	await expect.poll(items).toBe(before - 3); // it is gone from the page before the server has been told
+	const left = await items();
 	await page.reload();
 	await page.getByLabel('Vault password', { exact: true }).fill(' spaces count ');
 	await page.getByRole('button', { name: 'Open the vault' }).click();
@@ -1095,4 +1098,108 @@ test('a vault set to open only in the app: the browser says so, never offers to 
 	await ctx.close();
 	await page.goto('/vault');
 	await expect(page.getByRole('button', { name: 'Open the vault' })).toBeVisible();
+});
+
+// Finding 2: a file moved into the vault must stay in My files when storing its sealed name fails.
+test('a move into the vault keeps the original in My files when storing the sealed name fails', async () => {
+	await putFile('keep-on-403.txt', 'must not be lost');
+	await page.route('**/api/v1/me/vault/items/*', (route) =>
+		route.request().method() === 'PUT'
+			? route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: { code: 'app_only', message: 'this vault opens only in the KeptBox app' } }) })
+			: route.continue()
+	);
+	await chooseForVault('keep-on-403.txt');
+	await openBox();
+	await expect(page.getByText(/keep-on-403\.txt: /)).toBeVisible({ timeout: 60_000 });
+	await page.unroute('**/api/v1/me/vault/items/*');
+	expect((await myFiles()).map((n) => n.name)).toContain('keep-on-403.txt');
+	expect(await inTrash()).not.toContain('keep-on-403.txt');
+	await expect(row('keep-on-403.txt')).toHaveCount(0);
+	// Clear pending unnamed upload left in localStorage so later visits stay clean.
+	await page.evaluate(() => {
+		for (const k of Object.keys(localStorage)) if (k.startsWith('kept-vault-uploads-')) localStorage.removeItem(k);
+	});
+});
+
+// Finding 3: two vault folders cannot take the same name in the same folder.
+test('two vault folders cannot take the same name in one place', async () => {
+	const dialog = page.getByRole('dialog');
+	for (const name of ['DupA', 'DupB']) {
+		await page.getByRole('button', { name: 'New folder' }).click();
+		await dialog.getByRole('textbox').fill(name);
+		await dialog.getByRole('button', { name: 'Create' }).click();
+		await expect(row(name)).toBeVisible({ timeout: 30_000 });
+	}
+	await act('DupB', 'Rename');
+	await dialog.getByRole('textbox').fill('DupA');
+	await dialog.getByRole('button', { name: 'Rename' }).click();
+	await expect(page.getByText(/already exists/i)).toBeVisible({ timeout: 15_000 });
+	await expect(row('DupB')).toBeVisible();
+	for (const name of ['DupA', 'DupB']) {
+		await act(name, 'Delete for good');
+		await dialog.getByRole('button', { name: 'Delete for good' }).click();
+		await expect(row(name)).toHaveCount(0, { timeout: 30_000 });
+	}
+});
+
+// Finding 5: deleting a vault folder removes the sealed thumbnails of pictures inside it too.
+test('deleting a vault folder removes its pictures\' sealed thumbnails too', async () => {
+	const dialog = page.getByRole('dialog');
+	const countItems = async () => ((await (await page.request.get('/api/v1/me/vault/items')).json()).items as unknown[]).length;
+	const before = await countItems();
+
+	await page.getByRole('button', { name: 'New folder' }).click();
+	await dialog.getByRole('textbox').fill('Pics');
+	await dialog.getByRole('button', { name: 'Create' }).click();
+	await expect(row('Pics')).toBeVisible({ timeout: 30_000 });
+
+	await row('Pics').getByText('Pics', { exact: true }).click();
+	const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+	await page.getByLabel('Add to the vault').setInputFiles([{ name: 'thumb-check.png', mimeType: 'image/png', buffer: png }]);
+	await expect(row('thumb-check.png')).toBeVisible({ timeout: 30_000 });
+
+	// Switch to Grid view so the vault generates and uploads a sealed thumbnail for thumb-check.png.
+	await page.getByRole('button', { name: 'Grid view' }).click();
+	await expect.poll(countItems, { timeout: 30_000 }).toBe(before + 3); // folder + picture + sealed thumbnail
+	await page.getByRole('button', { name: 'List view' }).click();
+
+	await page.getByRole('button', { name: 'Back' }).click();
+	await expect(row('Pics')).toBeVisible();
+	await act('Pics', 'Delete for good');
+	await dialog.getByRole('button', { name: 'Delete for good' }).click();
+	await expect(row('Pics')).toHaveCount(0, { timeout: 30_000 });
+	await expect.poll(countItems).toBe(before);
+});
+
+test('what is deleted is gone at once, not when the server has answered; what it keeps comes back', async () => {
+	const dialog = page.getByRole('dialog');
+	const sealed = async () => (await (await page.request.get('/api/v1/trash')).json()).items.filter((n: { name: string }) => n.name.endsWith('.kbv')).length;
+	const before = await sealed(); // copies that came back changed lie there
+	await page.getByLabel('Add to the vault').setInputFiles(['one.txt', 'two.txt'].map((name) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(name) })));
+	await expect(row('two.txt')).toBeVisible({ timeout: 30_000 });
+	await expect(row('one.txt')).toBeVisible({ timeout: 30_000 });
+	const had = (await (await page.request.get('/api/v1/me/vault/items')).json()).items.length;
+	let answer = () => {};
+	const waits = new Promise<void>((done) => (answer = done));
+	await page.route('**/api/v1/nodes/trash', async (r) => {
+		await waits;
+		const [first] = r.request().postDataJSON().items;
+		await r.fulfill({ json: { trashed: [], refused: first ? [{ id: first.id, code: 'stale', message: 'It changed' }] : [] } });
+	});
+	await act('one.txt', 'Delete for good');
+	await dialog.getByRole('button', { name: 'Delete for good' }).click();
+	await expect(row('one.txt')).toHaveCount(0);
+	await expect(row('two.txt')).toBeVisible();
+	answer();
+	await expect(row('one.txt')).toBeVisible();
+	await expect(page.getByText('1 not deleted: It changed')).toBeVisible();
+	await page.unroute('**/api/v1/nodes/trash');
+	for (const name of ['one.txt', 'two.txt']) {
+		await act(name, 'Delete for good');
+		await dialog.getByRole('button', { name: 'Delete for good' }).click();
+		await expect(row(name)).toHaveCount(0);
+	}
+	const items = async () => (await (await page.request.get('/api/v1/me/vault/items')).json()).items.length;
+	await expect.poll(items).toBe(had - 2);
+	await expect.poll(sealed).toBe(before);
 });

@@ -14,11 +14,13 @@ import 'package:keptbox/api.dart';
 import 'package:keptbox/backup_monitor.dart';
 import 'package:keptbox/camera_backup.dart';
 import 'package:keptbox/connection.dart';
+import 'package:keptbox/i18n.dart';
 import 'package:keptbox/screens/account.dart';
 import 'package:keptbox/screens/files.dart';
 import 'package:keptbox/screens/home.dart';
 import 'package:keptbox/screens/login.dart';
 import 'package:keptbox/screens/photos.dart';
+import 'package:keptbox/screens/server_page.dart';
 import 'package:keptbox/screens/shell.dart';
 import 'package:keptbox/ui/theme.dart';
 import 'package:keptbox/ui/widgets.dart';
@@ -132,5 +134,15 @@ void main() {
   });
   testWidgets('photos', (tester) async => shot(tester, 'photos', PhotosScreen(app: app)));
   testWidgets('account', (tester) async => shot(tester, 'account', AccountScreen(app: app)));
+  // For whoever runs the server, in Turkish: what it is doing, and the settings in their groups.
+  testWidgets('administration', (tester) async {
+    addTearDown(() => I18n.use({}));
+    await tester.runAsync(() => I18n.load('tr'));
+    final api = Api('https://box.tail0000.ts.net', token: 't', client: MockClient((r) async => http.Response(jsonEncode(
+        r.url.path.endsWith('/admin/faces') ? {'available': true, 'model': 'light', 'recommended': 'arcface', 'scanned': 13210, 'photos': 13210} : {'available': true, 'on': true, 'read': 4120, 'photos': 13210}), 200)));
+    final mine = App(api: api, me: Me('robin', 'root', 103 << 30, null, true), connection: Connection(api, remote: api.base), signOut: () async {});
+    await shot(tester, 'administration', ServerPage(app: mine));
+    await shot(tester, 'settings', AccountScreen(app: mine));
+  });
   testWidgets('login', (tester) async => shot(tester, 'login', LoginScreen(onSignedIn: (_, _) {}), brightness: Brightness.light));
 }

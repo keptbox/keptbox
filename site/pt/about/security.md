@@ -6,9 +6,10 @@ Nada sobre você ou seus arquivos vai para o projeto: sem telemetria, sem conta,
 
 | O quê | De quem | Como desativar |
 |---|---|---|
-| Se saiu uma versão nova, uma vez por dia | GitHub | *Administração → Atualizações* ou `KEPT_UPDATE_URL=off` |
+| Se saiu uma versão nova, uma vez por dia | GitHub | *Administração → Servidor → Atualizações* ou `KEPT_UPDATE_URL=off` |
 | Os programas para rostos, vídeos e PDFs, uma vez (não com Docker) | GitHub e PyPI | `KEPT_HELPERS=off` |
 | Os modelos de reconhecimento facial, uma vez | GitHub | `KEPT_FACES=off` |
+| Os modelos que leem texto nas fotos, uma vez, só se você ativar isso | Hugging Face | Deixe desativado: *Administração → Fotos e pesquisa* |
 | Backups na nuvem ou trazer arquivos | O serviço que você escolher | Não configurar |
 
 Seu navegador ou celular busca as imagens do [mapa](/use/photos#the-map) no OpenStreetMap e as imagens de satélite na Esri, depois que você autorizar.

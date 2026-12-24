@@ -1,0 +1,73 @@
+---
+description: "Mantenha as pastas do seu computador Windows, macOS ou Linux iguais às do seu servidor KeptBox: instale o programa para desktop, escolha pastas, arquivos sob demanda."
+---
+
+# No seu computador
+
+O programa para desktop mantém as pastas do seu computador iguais às do seu servidor, nos dois sentidos. É para Windows e Linux, em PCs com processador Intel ou AMD, e para Macs. Também há o aplicativo web e os seus arquivos como uma [unidade de rede](/use/webdav).
+
+<Shot name="computer" alt="O programa para computador enquanto mantém as pastas iguais" />
+
+## Instalar no Windows {#install-it-on-windows}
+
+Para Windows 10 ou mais recente.
+
+1. Baixe o [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe) e abra-o.
+2. O Windows ainda não conhece o instalador e diz "O Windows protegeu o seu PC". Clique em **Mais informações** e depois em **Executar mesmo assim**.
+3. O KeptBox é instalado na sua conta e abre. Não precisa de administrador.
+
+## Instalar no Mac {#install-it-on-a-mac}
+
+Para macOS 13 ou mais recente, em Macs com processador Apple ou Intel.
+
+1. Baixe o [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg), abra-o e arraste o **KeptBox** para **Aplicativos**.
+2. Abra o KeptBox em Aplicativos. O macOS ainda não o conhece e diz que ele não foi aberto. Clique em **Concluído**, não em *Mover para o Lixo*.
+3. Abra **Configurações do Sistema → Privacidade e Segurança**, desça até *"KeptBox" foi bloqueado* e clique em **Abrir mesmo assim**. Isso só é necessário uma vez.
+
+## Instalar no Linux {#install-it}
+
+| Seu sistema | Arquivo | Como |
+|---|---|---|
+| Qualquer Linux | [KeptBox-x86_64.AppImage](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.AppImage) | Torne-o executável e abra-o |
+| Debian 12, Ubuntu 22.04, Mint 21 e mais recentes | [KeptBox-amd64.deb](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-amd64.deb) | `sudo apt install ./KeptBox-amd64.deb` |
+| Fedora, RHEL 9 e mais recentes | [KeptBox-x86_64.rpm](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.rpm) | `sudo dnf install ./KeptBox-x86_64.rpm` |
+| openSUSE | [KeptBox-x86_64.rpm](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.rpm) | `sudo zypper install --allow-unsigned-rpm ./KeptBox-x86_64.rpm` |
+| Arch, Manjaro, EndeavourOS | [KeptBox-x86_64.pkg.tar.zst](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.pkg.tar.zst) | `sudo pacman -U KeptBox-x86_64.pkg.tar.zst` |
+
+**O AppImage** é um único arquivo que roda sem ser instalado. Coloque-o onde ele possa ficar, como em uma pasta *Applications* na sua pasta pessoal. Clique com o botão direito nele, abra as propriedades e permita que ele seja executado como programa (ou `chmod +x KeptBox-x86_64.AppImage`), depois clique duas vezes nele. Ele se adiciona ao menu. Aparece que o FUSE está faltando? Instale o `fuse3` ou inicie-o com `--appimage-extract-and-run`.
+
+## Iniciar {#start}
+
+1. Abra o KeptBox e faça login com o endereço do seu servidor e a sua conta.
+2. Escolha o que sincronizar: todos os seus arquivos ou algumas pastas.
+3. Feche a janela. O KeptBox continua na bandeja, perto do relógio (no Mac, na barra de menu). Ele inicia com o computador de agora em diante; você pode desativar isso nas configurações.
+
+**Mais de um disco no servidor?** Escolha em **Disco no servidor** onde a pasta fica. Enquanto um disco não está conectado, a pasta dele espera, e nada é excluído de nenhum dos lados.
+
+O que você altera no computador fica no servidor cerca de dois segundos depois, e vice-versa. Em **Folders**, você pode deixar subpastas de fora: elas ficam no servidor e não ocupam espaço aqui.
+
+**Files on demand** (Linux) mostra todos os arquivos e baixa um quando você o abre. Precisa do `fuse3`. Ative-o ao adicionar uma pasta ou mais tarde em **Folders**.
+
+## No seu gerenciador de arquivos {#in-your-file-manager}
+
+**No Windows e no Mac** há duas opções nas configurações:
+
+- **Ícones de status nos arquivos**: um visto verde está no servidor, setas azuis estão a caminho de lá, vermelho não pode ser mantido. No Mac, o macOS pergunta uma vez em Configurações do Sistema; com o botão direito também há um menu do KeptBox. No Windows, um administrador confirma uma vez. Saia da conta e entre de novo se os ícones não aparecerem.
+- **Mostrar como um disco**: suas pastas do KeptBox à esquerda do Explorador de Arquivos e em Este PC, ou na barra lateral do Finder.
+
+**No Dolphin**, o gerenciador de arquivos do KDE, cada arquivo mostra se está no servidor, e com o botão direito há um menu do KeptBox. Ative em **Settings → Show in Dolphin**. Precisa do KDE Plasma 6.
+
+## Novas versões {#new-versions}
+
+Uma vez por dia, o KeptBox procura uma nova versão no GitHub e a mostra na sua janela. Você pode desativar isso nas configurações, ou clicar em **Verificar agora** ali. Nada é instalado por conta própria:
+
+- O AppImage é substituído quando você clica em **Install**, após a verificação da assinatura. Depois clique em **Start again**.
+- No Windows, no Mac e para um pacote, **Download** abre a página da versão. Instale a nova como a primeira.
+
+## Remover {#remove-it}
+
+No Windows: **Configurações → Aplicativos → Aplicativos instalados → KeptBox → Desinstalar**.
+
+No Mac: desative **Iniciar com o computador** e **Mostrar como um disco** nas configurações, feche o KeptBox pela barra de menu e mova-o de Aplicativos para o lixo.
+
+No Linux: `sudo apt remove keptbox-desktop`, `sudo dnf remove keptbox-desktop`, `sudo zypper remove keptbox-desktop` ou `sudo pacman -R keptbox-desktop`. Exclua o AppImage. Suas pastas sincronizadas ficam como estão, no computador e no servidor. As configurações ficam em `~/.config/KeptBox`, no Windows em `%AppData%\KeptBox`, no Mac em `~/Library/Application Support/KeptBox`.

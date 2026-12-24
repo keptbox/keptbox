@@ -1,6 +1,7 @@
 # People and storage
 
-*Settings → Account → Administration* is the page for whoever runs the server.
+*Settings → Account → Administration* is the page for whoever runs the server, with a tab for each subject. The first says what the server is
+doing: how far it is with the faces and the text in photos. The Android app has that too, and turns both on and off: tap *Administration* beside your name.
 
 <Shot name="administration" alt="The Administration page: people, disks and backups" />
 

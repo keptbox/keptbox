@@ -1,14 +1,17 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +19,7 @@ import (
 	"github.com/keptbox/keptbox/server/internal/drive"
 	"github.com/keptbox/keptbox/server/internal/preview"
 	"github.com/keptbox/keptbox/server/internal/share"
+	"github.com/keptbox/keptbox/server/internal/tags"
 )
 
 // sandboxCSP is sent with every response that carries user-controlled
@@ -34,7 +38,26 @@ func attachment(name string) string {
 // thumbnail serves a file's picture. With find, one made before is served without opening the file: a screen
 // of a grid is dozens of them, and the files may be on a slow disk, busy with a backup (ADR 0052).
 func (s *server) thumbnail(open opener, find func(r *http.Request) (drive.Node, error)) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) { s.serveThumbnail(w, r, open, find) }
+	return func(w http.ResponseWriter, r *http.Request) { s.serveThumbnail(w, r, open, find, noCount) }
+}
+
+// details is what a photo or video says about itself, for its info panel: read from the file each time, never
+// kept, so the file is the only place it lives.
+func (s *server) details(open opener) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		f, n, err := open(r)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		defer f.Close()
+		d, err := s.Drive.Details(r.Context(), f, n)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, d)
+	}
 }
 
 func (s *server) ownerNode(r *http.Request) (drive.Node, error) {
@@ -77,7 +100,7 @@ func (s *server) linkNode(r *http.Request) (drive.Node, error) {
 	return n, err
 }
 
-func (s *server) serveThumbnail(w http.ResponseWriter, r *http.Request, open opener, find func(r *http.Request) (drive.Node, error)) {
+func (s *server) serveThumbnail(w http.ResponseWriter, r *http.Request, open opener, find func(r *http.Request) (drive.Node, error), count counter) {
 	size := 256
 	if v := r.URL.Query().Get("size"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -94,7 +117,7 @@ func (s *server) serveThumbnail(w http.ResponseWriter, r *http.Request, open ope
 			return
 		}
 		if made, ok := s.Preview.Cached(fmt.Sprintf("%s-%d", n.ID, n.Rev), size); ok {
-			s.sendThumbnail(w, r, n, size, made)
+			s.sendThumbnail(w, r, n, size, made, count)
 			return
 		}
 	}
@@ -112,20 +135,28 @@ func (s *server) serveThumbnail(w http.ResponseWriter, r *http.Request, open ope
 	if mime := mimeOf(n); err != nil && s.Preview.CanFrame(n.Name, mime) && s.Preview.Frame(r.Context(), key, n.Name, mime, f) == nil {
 		thumb, err = s.Preview.Thumbnail(r.Context(), key, size, f)
 	}
+	// A song: the picture inside the file (ADR 0077).
+	if err != nil && drive.Category(mimeOf(n), n.Name) == drive.CategoryAudio {
+		thumb, err = s.Preview.Inside(r.Context(), key, size, func() []byte { return tags.Picture(f) })
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	s.sendThumbnail(w, r, n, size, thumb)
+	s.sendThumbnail(w, r, n, size, thumb, count)
 }
 
-func (s *server) sendThumbnail(w http.ResponseWriter, r *http.Request, n drive.Node, size int, made string) {
+func (s *server) sendThumbnail(w http.ResponseWriter, r *http.Request, n drive.Node, size int, made string, count counter) {
 	out, err := os.Open(made)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	defer out.Close()
+	if err := count(w, r); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 
 	h := w.Header()
 	h.Set("Content-Type", "image/jpeg")
@@ -138,24 +169,32 @@ func (s *server) sendThumbnail(w http.ResponseWriter, r *http.Request, n drive.N
 	} else {
 		h.Set("Cache-Control", "private, no-cache")
 	}
+	if fromLocked(r.Context()) {
+		h.Set("Cache-Control", "no-store")
+	}
 	http.ServeContent(w, r, "", time.UnixMilli(n.Mtime), out)
 }
 
 // madeByBrowser reports whether thumbnails of this file come from the owner's
-// browser: the server has no video or PDF decoders (ADR 0006).
+// browser or phone: the server has no video or PDF decoders (ADR 0006), and none
+// for the photos of an iPhone, which its own app reads (ADR 0088).
 func madeByBrowser(n drive.Node) bool {
 	mime := ""
 	if n.Mime != nil {
 		mime = *n.Mime
 	}
 	return drive.Category(mime, n.Name) == drive.CategoryVideos || mime == "application/pdf" ||
-		strings.EqualFold(path.Ext(n.Name), ".pdf")
+		strings.EqualFold(path.Ext(n.Name), ".pdf") || slices.Contains([]string{".heic", ".heif", ".avif"}, strings.ToLower(path.Ext(n.Name)))
 }
 
-// putThumbnail stores a picture the owner's browser made of a video or PDF.
+// putThumbnail stores a picture the owner's browser or phone made of what the server cannot read.
 // rev says which version it shows: if the file has changed since, it is refused.
-func (s *server) putThumbnail(w http.ResponseWriter, r *http.Request) {
-	f, n, err := s.ownerOpen(r)
+func (s *server) putThumbnail(open opener) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { s.storeThumbnail(w, r, open) }
+}
+
+func (s *server) storeThumbnail(w http.ResponseWriter, r *http.Request, open opener) {
+	f, n, err := open(r)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -193,12 +232,12 @@ func (s *server) putThumbnail(w http.ResponseWriter, r *http.Request) {
 
 // text returns the start of a text file as plain text. It shows content,
 // so for share links it counts as a download.
-func (s *server) text(open opener, count counter) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) { s.serveText(w, r, open, count) }
+func (s *server) text(open opener, count counter, signedIn bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { s.serveText(w, r, open, count, signedIn) }
 }
 
-func (s *server) serveText(w http.ResponseWriter, r *http.Request, open opener, count counter) {
-	f, _, err := open(r)
+func (s *server) serveText(w http.ResponseWriter, r *http.Request, open opener, count counter, signedIn bool) {
+	f, n, err := open(r)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -208,7 +247,7 @@ func (s *server) serveText(w http.ResponseWriter, r *http.Request, open opener, 
 		s.fail(w, r, err)
 		return
 	}
-	text, truncated, err := preview.ReadText(f)
+	text, truncated, bom, err := preview.ReadText(f)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -219,6 +258,14 @@ func (s *server) serveText(w http.ResponseWriter, r *http.Request, open opener, 
 	h.Set("Cache-Control", "private, no-cache")
 	if truncated {
 		h.Set("Kept-Truncated", "true")
+	}
+	if bom {
+		h.Set("Kept-UTF8-BOM", "true")
+	}
+	// Replacement uploads require both add and change rights. A vault item never: an editor would write plain
+	// text over sealed bytes, which the vault could then never open (2026-12-20). Not known, no hint.
+	if signedIn && !truncated && may(r, canAdd) && may(r, canChange) && !s.sealed(r, n) {
+		h.Set("Kept-Can-Edit", "true")
 	}
 	io.WriteString(w, text)
 }
@@ -428,4 +475,66 @@ func mimeOf(n drive.Node) string {
 		return ""
 	}
 	return *n.Mime
+}
+
+// sealed: the node is the vault's, or that could not be found out. Only ever a reason to offer less.
+func (s *server) sealed(r *http.Request, n drive.Node) bool {
+	sealed, err := s.Drive.Sealed(r.Context(), n.OwnerID, n.ID)
+	return err != nil || sealed
+}
+
+// editPicture turns or cuts a photo. The result is a new version of the same file, so it keeps its place in albums, its
+// heart and its links, and the one before is among the older versions (ADR 0066). It keeps its date too: a photo does
+// not go to today because it was turned.
+func (s *server) editPicture(w http.ResponseWriter, r *http.Request) {
+	rev, ok := ifMatch(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Turns int           `json:"turns"`
+		Crop  *preview.Crop `json:"crop"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	user := userFrom(r.Context()).ID
+	f, n, err := s.ownerOpen(r)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	defer f.Close()
+	if n.Rev != rev || n.ParentID == nil {
+		s.fail(w, r, drive.ErrStale)
+		return
+	}
+	release, err := s.Preview.Limit(r.Context()) // a picture decoded, a few at a time
+	if err != nil {
+		return // the client went away while waiting
+	}
+	made, err := preview.Edit(r.Context(), f, in.Turns, in.Crop)
+	release()
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	ctx := drive.AsEdit(context.WithoutCancel(r.Context())) // begun, it is finished, also with the client gone
+	u, err := s.Drive.ReplaceUpload(ctx, user, *n.ParentID, n.Name, int64(len(made)), n.ID, rev)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	_, done, err := s.Drive.WriteUpload(ctx, user, u.ID, 0, bytes.NewReader(made))
+	if err != nil || done == nil {
+		if gone := s.Drive.CancelUpload(ctx, user, u.ID); gone != nil && !errors.Is(gone, drive.ErrNotFound) {
+			slog.Warn("could not take back an edit that failed", "err", gone)
+		}
+		if err == nil {
+			err = errors.New("the edited picture was not taken whole")
+		}
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, done)
 }

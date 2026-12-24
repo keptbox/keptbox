@@ -11,12 +11,14 @@
 		full,
 		name,
 		turns = 0,
+		film = null,
+		onfilmend,
 		away = false,
 		onclick,
 		onerror,
 		onzoom,
 		onfullscreen
-	}: { fit: string; full: string; name: string; turns?: number; away?: boolean; onclick?: (e: MouseEvent) => void; onerror?: () => void; onzoom?: (zoomed: boolean) => void; onfullscreen?: () => void } = $props(); // onfullscreen: the viewer over everything, beside the map (K1731)
+	}: { fit: string; full: string; name: string; turns?: number; film?: string | null; onfilmend?: (failed: boolean) => void; away?: boolean; onclick?: (e: MouseEvent) => void; onerror?: () => void; onzoom?: (zoomed: boolean) => void; onfullscreen?: () => void } = $props(); // onfullscreen: the viewer over everything, beside the map (K1731)
 
 	const MAX = 8;
 	let scale = $state(1);
@@ -168,6 +170,11 @@
 		style="{side} transform: translate({x}px, {y}px) scale({scale}) rotate({turns * 90}deg)"
 		onerror={() => (sharp ? (sharp = false) : onerror?.())}
 	/>
+	{#if film}
+		<!-- The film of a motion photo, once, over its picture: turned and zoomed as that is. -->
+		<!-- svelte-ignore a11y_media_has_caption -->
+		<video src={film} autoplay playsinline class="pointer-events-none absolute inset-0 h-full w-full object-contain" style="{side} transform: translate({x}px, {y}px) scale({scale}) rotate({turns * 90}deg)" onended={() => onfilmend?.(false)} onerror={() => onfilmend?.(true)}></video>
+	{/if}
 	<div
 		class={['absolute bottom-5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-full bg-black/60 p-1 backdrop-blur transition-opacity', away && !zoomed && 'pointer-events-none opacity-0']}
 		role="toolbar"

@@ -353,3 +353,27 @@ func TestNothingToGoBackTo(t *testing.T) {
 		t.Fatal("found something")
 	}
 }
+
+// The desktop program has no database to go back with: nothing is left beside it.
+func TestKeepNoneLeavesNothingBeside(t *testing.T) {
+	s := newSetup(t)
+	s.in.KeepNone = true
+	if err := s.in.Install(context.Background(), s.manifest()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(s.in.Exe)
+	all, _ := os.ReadDir(s.dir)
+	if string(got) != string(s.binary) || len(all) != 1 {
+		t.Fatalf("%v", all)
+	}
+}
+
+// 11.1.0 has 1.1.0 in it, and is another.
+func TestABuildOfALongerVersionIsNotTheOne(t *testing.T) {
+	s := newSetup(t)
+	s.binary = script("v11.1.0")
+	if err := s.in.Install(context.Background(), s.manifest()); err == nil {
+		t.Fatal("installed")
+	}
+	s.untouched(t)
+}

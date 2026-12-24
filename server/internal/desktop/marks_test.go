@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -150,9 +151,39 @@ func TestTheClientMarksByPath(t *testing.T) {
 	}
 }
 
+// Linux caps Unix socket paths at 108 bytes. t.TempDir includes the test name
+// and can cross that limit when TMPDIR or GOTMPDIR is long.
+func shortSocket(t *testing.T) string {
+	t.Helper()
+	var bases []string
+	if d := os.TempDir(); d != "" {
+		bases = append(bases, d)
+	}
+	if d := os.Getenv("GOTMPDIR"); d != "" && d != os.TempDir() {
+		bases = append(bases, d)
+	}
+	if os.TempDir() != "/tmp" {
+		bases = append(bases, "/tmp")
+	}
+	for _, base := range bases {
+		dir, err := os.MkdirTemp(base, "kb-")
+		if err != nil {
+			continue
+		}
+		sock := filepath.Join(dir, "d", "s")
+		if len(sock) < 104 {
+			t.Cleanup(func() { os.RemoveAll(dir) })
+			return sock
+		}
+		os.RemoveAll(dir)
+	}
+	return filepath.Join(t.TempDir(), "d", "s")
+}
+
 // The socket the file manager asks on (K1815): the person's own, one JSON line each way, told what changes,
 // and none of what it is sent can stop the program or reach outside the kept folders.
 func TestTheFileManagersSocket(t *testing.T) {
+	desktop.MarksWhenAsked(t, false) // on a Mac the folders are told once marks are asked for: a test of its own
 	w := newWorld(t)
 	c, _ := desktop.Open(filepath.Join(t.TempDir(), "desktop.json"))
 	c.SignIn(w.ctx, w.url, "alice", "correct horse battery", "")
@@ -166,11 +197,18 @@ func TestTheFileManagersSocket(t *testing.T) {
 
 	var shown atomic.Bool
 	c.Show = func() { shown.Store(true) }
-	run := t.TempDir()
-	sock := filepath.Join(run, "keptbox", "desktop.sock")
+	sock := shortSocket(t)
 	served := make(chan error, 1)
 	go func() { served <- c.ServeMarks(ctx, sock) }()
-	eventually(t, "the socket", func() bool { _, err := os.Stat(sock); return err == nil })
+	eventually(t, "the socket", func() bool {
+		select {
+		case err := <-served:
+			t.Fatalf("ServeMarks: %v", err)
+		default:
+		}
+		_, err := os.Stat(sock)
+		return err == nil
+	})
 	if fi, _ := os.Stat(sock); fi.Mode().Perm() != 0o600 {
 		t.Fatalf("the socket is %v", fi.Mode())
 	}
@@ -375,6 +413,9 @@ func TestTheSocketIsOnlyMadeInAFolderOfOnesOwn(t *testing.T) {
 	if b, _ := os.ReadFile(notSock); string(b) != "a file" {
 		t.Fatal("the file in its place is gone")
 	}
+	if runtime.GOOS != "linux" {
+		return // macOS has it beside the settings
+	}
 	t.Setenv("XDG_RUNTIME_DIR", "")
 	if _, err := desktop.SocketPath(); err == nil {
 		t.Fatal("a socket with no runtime folder")
@@ -388,6 +429,7 @@ func TestTheSocketIsOnlyMadeInAFolderOfOnesOwn(t *testing.T) {
 // The file manager's menu (K1817): each file and folder shown on the web where it is, its share dialog or
 // its versions; nothing for what the server does not have yet, or is outside.
 func TestTheMenuOpensTheWebWhereTheFileIs(t *testing.T) {
+	desktop.MarksWhenAsked(t, false) // on a Mac the folders are told once marks are asked for: a test of its own
 	w := newWorld(t)
 	c, _ := desktop.Open(filepath.Join(t.TempDir(), "desktop.json"))
 	c.SignIn(w.ctx, w.url, "alice", "correct horse battery", "")
@@ -435,10 +477,18 @@ func TestTheMenuOpensTheWebWhereTheFileIs(t *testing.T) {
 	// Asked on the socket: the browser opened there; a pass asked for.
 	var opened atomic.Value
 	c.OpenURL = func(u string) { opened.Store(u) }
-	// Leave room for a long test directory in Linux's socket path.
-	sock := filepath.Join(t.TempDir(), "kb", "sock")
-	go c.ServeMarks(ctx, sock)
-	eventually(t, "the socket", func() bool { _, err := os.Stat(sock); return err == nil })
+	sock := shortSocket(t)
+	served := make(chan error, 1)
+	go func() { served <- c.ServeMarks(ctx, sock) }()
+	eventually(t, "the socket", func() bool {
+		select {
+		case err := <-served:
+			t.Fatalf("ServeMarks: %v", err)
+		default:
+		}
+		_, err := os.Stat(sock)
+		return err == nil
+	})
 	if err := desktop.AskAbout(sock, "open", at("docs/b.txt"), desktop.SeeShare); err != nil || opened.Load() != w.url+"/folder/"+docs.ID+"?do=share&show="+b.ID {
 		t.Fatalf("open: %v %v", err, opened.Load())
 	}

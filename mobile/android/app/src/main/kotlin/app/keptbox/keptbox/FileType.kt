@@ -18,4 +18,14 @@ internal object FileType {
     /** To hand a file to another app: by its name when the type says nothing, and any app when that does not either. */
     fun toOpen(mime: String?, name: String, byEnding: (String) -> String?): String =
         clean(mime)?.takeIf { it != ANYTHING } ?: byEnding(name.substringAfterLast('.', "").lowercase()) ?: "*/*"
+
+    /** The narrowest Android type that covers every file in a share. */
+    fun common(mimes: List<String>): String {
+        val family = mimes.first().substringBefore('/')
+        return when {
+            mimes.all { it == mimes.first() } -> mimes.first()
+            mimes.all { it.substringBefore('/') == family } -> "$family/*"
+            else -> "*/*"
+        }
+    }
 }

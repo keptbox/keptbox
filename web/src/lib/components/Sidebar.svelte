@@ -1,13 +1,14 @@
 <script lang="ts">
-	import { t } from '#lib/i18n/index.svelte.ts';
+	import { locale, t } from '#lib/i18n/index.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ChevronRight, HardDrive, Map as MapIcon, Plus } from '@lucide/svelte';
-	import { onDestroy } from 'svelte';
+	import { BookOpen, ChevronRight, HandHeart, HardDrive, FolderLock, Map as MapIcon, Plus } from '@lucide/svelte';
+	import { onDestroy, type Snippet } from 'svelte';
 	import { disks, listing, loadDisks } from '#lib/disks.svelte.ts';
 	import { onFilesChanged } from '#lib/events.ts';
 	import { currentFolder } from '#lib/actions.svelte.ts';
 	import { fileTypes, sections } from '#lib/nav.ts';
+	import { docs, sourceCode } from '#lib/project.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { updates } from '#lib/updates.svelte.ts';
 	import { formatSize } from './FileList.svelte';
@@ -104,6 +105,18 @@
 						<span class="min-w-0 truncate">{t('Map')}</span>
 					</a>
 				</li>
+				{@const onLocked = page.url.pathname === '/locked'}
+				<li>
+					<a
+						href="/locked"
+						onclick={onnavigate}
+						aria-current={onLocked ? 'page' : undefined}
+						class={['flex h-9 items-center gap-3 rounded-md px-3 transition-colors [@media(pointer:coarse)]:h-10', onLocked ? 'bg-side-active text-fg' : 'text-side hover:bg-hover hover:text-fg']}
+					>
+						<FolderLock size={17} strokeWidth={onLocked ? 2.1 : 1.8} class={onLocked ? 'text-accent' : ''} />
+						<span class="min-w-0 truncate">{t('Locked folder')}</span>
+					</a>
+				</li>
 			{/if}
 		{/each}
 
@@ -173,6 +186,18 @@
 					<span class="size-1.5 rounded-full bg-accent" aria-hidden="true"></span>{t('{version} is out', { version: updates.newer.version })}
 				</a>
 			{/if}
+			<!-- The project itself, small and out of the way (the owner, 2026-12-23). -->
+			<span class="-me-1.5 ms-auto flex">
+				{#snippet project(href: string, label: string, icon: Snippet)}
+					<a {href} target="_blank" rel="noopener noreferrer" aria-label={label} title={label} class="grid size-7 place-items-center rounded-md hover:bg-hover hover:text-fg">{@render icon()}</a>
+				{/snippet}
+				{#snippet octocat()}<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" /></svg>{/snippet}
+				{#snippet book()}<BookOpen size={14} />{/snippet}
+				{#snippet heart()}<HandHeart size={15} />{/snippet}
+				{@render project(sourceCode, 'GitHub', octocat)}
+				{@render project(docs(locale.current), t('Documentation'), book)}
+				{@render project(docs(locale.current, 'about/support'), t('Support KeptBox'), heart)}
+			</span>
 		</span>
 	</div>
 </nav>

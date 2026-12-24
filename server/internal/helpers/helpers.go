@@ -133,6 +133,7 @@ func (k *Kit) Ensure(ctx context.Context) error {
 	if err := os.MkdirAll(filepath.Join(k.dir, "fetched"), 0o750); err != nil {
 		return err
 	}
+	sweepParts(filepath.Join(k.dir, "fetched"))
 	for _, f := range k.files {
 		if err := k.download(ctx, f); err != nil {
 			return err
@@ -178,6 +179,19 @@ func (k *Kit) Ensure(ctx context.Context) error {
 	k.ready = true
 	k.mu.Unlock()
 	return nil
+}
+
+// sweepParts removes leftover .part-* files from interrupted downloads.
+func sweepParts(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), ".part-") {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 // download fetches f unless it is there with its sum, and checks it.

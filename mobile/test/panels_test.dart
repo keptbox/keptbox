@@ -11,6 +11,7 @@ import 'package:keptbox/api.dart';
 import 'package:keptbox/backup_monitor.dart';
 import 'package:keptbox/connection.dart';
 import 'package:keptbox/folder_backup.dart';
+import 'package:keptbox/phone.dart' show onIOS;
 import 'package:keptbox/screens/actions.dart';
 import 'package:keptbox/screens/backup.dart';
 import 'package:keptbox/screens/gallery.dart';
@@ -81,6 +82,32 @@ void main() {
     await open(tester, (c) => showPanel(c, (_) => SingleChildScrollView(child: Column(children: [for (var i = 0; i < 40; i++) SizedBox(height: 48, child: Text('row $i'))]))));
     expect(tester.getTopLeft(find.byKey(const ValueKey('panel-handle'))).dy, greaterThanOrEqualTo(640 * .15 - 1));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('iOS: says that iOS decides, and Android\'s warning is not there (ADR 0088)', (tester) async {
+    onIOS = true;
+    addTearDown(() => onIOS = false);
+    SharedPreferences.setMockInitialValues({
+      'camera-folders': [jsonEncode(WatchedFolder('ios-folder:a', 'Notes', lastRun: DateTime(2026, 11, 22)))],
+    });
+    FlutterSecureStorage.setMockInitialValues({});
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: BackupScreen(app: me())));
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Android may stop backups'), findsNothing);
+    final row = find.byKey(const ValueKey('ios-background'));
+    await tester.scrollUntilVisible(row, 200, scrollable: find.byType(Scrollable).first);
+    expect(find.text('iOS decides when backups run in the background'), findsOneWidget);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(find.text('Backups on iPhone'), findsOneWidget);
+    expect(find.textContaining('mostly at night'), findsOneWidget);
+    expect(find.textContaining('WhatsApp'), findsOneWidget);
+    expect(find.text('Open Settings'), findsNothing, reason: 'Background App Refresh is on, as far as is known');
+    BackupMonitor.instance.unwatch(); // the page's watch on the backup ends with the test
+    await tester.pumpWidget(const SizedBox());
   });
 
   // A folder was a panel of three tabs (K1749) because all of it at once was taller than a small phone. It is a

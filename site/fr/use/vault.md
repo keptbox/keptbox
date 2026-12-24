@@ -15,6 +15,7 @@ Si vous perdez à la fois le mot de passe et la clé de récupération, les fich
 ## L'utiliser {#use-it}
 
 - Le coffre s'ouvre avec son mot de passe, ou avec une clé d'accès ou votre empreinte une fois cette option activée.
+- Les photos et les films s'ouvrent dans le même lecteur que partout ailleurs. Dans l'application, un film se lit aussi dans une petite fenêtre ou en arrière-plan, et le téléphone indique alors seulement que quelque chose du coffre se lit, sans dire quoi.
 - **Ce que vous y supprimez disparaît immédiatement.** Rien ne passe par la corbeille, où personne ne pourrait l'ouvrir.
 - Déplacer un fichier dans le coffre le chiffre, puis supprime l'original et ses anciennes versions. Les copies antérieures, comme celles d'une sauvegarde, restent telles quelles : le fichier est protégé à partir de ce moment, pas rétroactivement.
 - Un téléphone peut [sauvegarder des dossiers](/use/phone-backup) dans le coffre même lorsque celui-ci est verrouillé. Il peut y ajouter des fichiers, mais pas les lire. Si vous perdez le téléphone, retirez-le de la liste sous **Téléphones**.

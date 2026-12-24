@@ -82,6 +82,9 @@ func (s *server) browse(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		items, err = s.Drive.WithDurations(r.Context(), items)
 	}
+	if err == nil {
+		items, err = s.Drive.WithSongs(r.Context(), items)
+	}
 	items, err = s.withFavorites(r, items, err)
 	if err != nil {
 		s.fail(w, r, err)
@@ -173,7 +176,21 @@ func (s *server) storageReport(w http.ResponseWriter, r *http.Request) {
 
 // duplicates lists the person's identical files, for cleaning up.
 func (s *server) duplicates(w http.ResponseWriter, r *http.Request) {
-	out, err := s.Drive.Duplicates(r.Context(), userFrom(r.Context()).ID, 200)
+	q := r.URL.Query()
+	offset, ok := wholeNumber(q.Get("offset"))
+	if !ok || offset > math.MaxInt32 {
+		writeError(w, http.StatusBadRequest, "bad_request", "offset must be a whole number")
+		return
+	}
+	limit, ok := wholeNumber(q.Get("limit"))
+	if !ok || limit > 500 {
+		writeError(w, http.StatusBadRequest, "bad_request", "limit must be a whole number up to 500")
+		return
+	}
+	if limit == 0 {
+		limit = 200
+	}
+	out, err := s.Drive.DuplicatesPage(r.Context(), userFrom(r.Context()).ID, int(offset), int(limit))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -225,6 +242,10 @@ func (s *server) verifyContents(w http.ResponseWriter, r *http.Request) {
 		Items []drive.Content `json:"items"`
 		// A sum made earlier will do: for finding candidates, never for what is about to be deleted.
 		Known bool `json:"known"`
+		// Trashed asks about files in the trash instead: always read from the disk.
+		Trashed bool `json:"trashed"`
+		// Backup asks what a phone's backup need not send: wherever it is here, attached disks too.
+		Backup bool `json:"backup"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -239,7 +260,19 @@ func (s *server) verifyContents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	found, err := s.Drive.HaveContents(r.Context(), userFrom(r.Context()).ID, in.Items, in.Known)
+	var found []drive.Content
+	var err error
+	if in.Backup {
+		if in.Trashed {
+			writeError(w, http.StatusBadRequest, "bad_request", "backup asks about live files, not the trash")
+			return
+		}
+		found, err = s.Drive.BackedUp(r.Context(), userFrom(r.Context()).ID, in.Items)
+	} else if in.Trashed {
+		found, err = s.Drive.HaveInTrash(r.Context(), userFrom(r.Context()).ID, in.Items)
+	} else {
+		found, err = s.Drive.HaveContents(r.Context(), userFrom(r.Context()).ID, in.Items, in.Known)
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -249,6 +282,87 @@ func (s *server) verifyContents(w http.ResponseWriter, r *http.Request) {
 
 // Each one is read from the disk: the phone asks for a few at a time.
 const maxVerified = 100
+
+// compareFiles answers, for a phone about to delete photos it shows as backed up, whether the files they are backed up
+// by hold what it has (ADR 0085).
+func (s *server) compareFiles(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Items []drive.Content `json:"items"`
+		// A sum made earlier will do: where the phone's own trash keeps what it deletes.
+		Known bool `json:"known"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if len(in.Items) > maxVerified {
+		writeError(w, http.StatusBadRequest, "bad_request", "at most "+strconv.Itoa(maxVerified)+" at a time")
+		return
+	}
+	for _, c := range in.Items {
+		if c.ID == "" || !isSHA256(c.SHA256) || c.Size <= 0 {
+			writeError(w, http.StatusBadRequest, "bad_request", "each item needs an id, a sha256 and a size")
+			return
+		}
+	}
+	states, err := s.Drive.Compare(r.Context(), userFrom(r.Context()).ID, in.Items, in.Known)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	items := make([]map[string]string, len(states))
+	for i, state := range states {
+		items[i] = map[string]string{"id": in.Items[i].ID, "state": state}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// haveSizes answers which of these lengths some file of the person has, for a phone's backup to know what to hash.
+func (s *server) haveSizes(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Sizes []int64 `json:"sizes"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if len(in.Sizes) > maxSizes {
+		writeError(w, http.StatusBadRequest, "bad_request", "at most "+strconv.Itoa(maxSizes)+" at a time")
+		return
+	}
+	for _, size := range in.Sizes {
+		if size <= 0 {
+			writeError(w, http.StatusBadRequest, "bad_request", "a size is above zero")
+			return
+		}
+	}
+	found, err := s.Drive.HaveSizes(r.Context(), userFrom(r.Context()).ID, in.Sizes)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sizes": found})
+}
+
+const maxSizes = 500
+
+// goneFiles answers which files a phone's photos are paired with are no longer here.
+func (s *server) goneFiles(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		IDs []string `json:"ids"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if len(in.IDs) > maxSizes {
+		writeError(w, http.StatusBadRequest, "bad_request", "at most "+strconv.Itoa(maxSizes)+" at a time")
+		return
+	}
+	gone, err := s.Drive.Gone(r.Context(), userFrom(r.Context()).ID, in.IDs)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"gone": gone})
+}
 
 // isSHA256 is 64 hex digits, in the lower case the hashes are kept in.
 func isSHA256(s string) bool {

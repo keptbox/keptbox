@@ -2,11 +2,14 @@ package drive
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/keptbox/keptbox/server/internal/ids"
 	"github.com/keptbox/keptbox/server/internal/names"
+	"github.com/zeebo/blake3"
 )
 
 // ErrImportLonger: the other service sent more than it said the file holds.
@@ -16,6 +19,11 @@ var ErrImportLonger = errors.New("the other service sent more than the file it n
 // mtime (ms) when it is given: a file brought in from another service (K1041). size is what the other
 // side says it holds, checked against the room first and while it comes; -1 when it said nothing.
 func (d *Drive) BringIn(ctx context.Context, userID, parentID, name string, r io.Reader, size, mtime int64) (Node, error) {
+	d.bringing.Add(1)
+	defer func() {
+		d.broughtAt.Store(time.Now().UnixNano())
+		d.bringing.Add(-1)
+	}()
 	clean, err := names.Clean(name)
 	if err != nil {
 		return Node{}, err
@@ -37,7 +45,9 @@ func (d *Drive) BringIn(ctx context.Context, userID, parentID, name string, r io
 		return Node{}, err
 	}
 	defer d.remove(tmp.Name()) // does nothing once the file is in place
-	n, err := io.Copy(tmp, r)
+	// Summed up as it comes: reading it all again doubles the work of a slow disk.
+	h3 := blake3.New()
+	n, err := io.Copy(io.MultiWriter(tmp, h3), r)
 	if err == nil && size >= 0 && n > size {
 		err = ErrImportLonger
 	}
@@ -50,12 +60,15 @@ func (d *Drive) BringIn(ctx context.Context, userID, parentID, name string, r io
 	if err != nil {
 		return Node{}, err
 	}
-	sum, err := d.hashFile(tmp.Name())
-	if err != nil {
-		return Node{}, err
-	}
+	sum := hex.EncodeToString(h3.Sum(nil))
 	u := Upload{ID: ids.New(), UserID: userID, ParentID: parentID, Name: clean, Size: n, OnConflict: "rename", Mtime: mtime}
 	return d.commitFile(WithHold(ctx, h), u, tmp.Name(), sum, d.detectMime(tmp.Name(), clean))
+}
+
+// BringingIn says whether an import is under way: what else works through the files in the background makes room for
+// it, as both want the same disk.
+func (d *Drive) BringingIn() bool {
+	return d.bringing.Load() > 0 || time.Since(time.Unix(0, d.broughtAt.Load())) < 5*time.Second
 }
 
 // NewFolder makes a folder in parentID named name, or "name (2)" and on when it is taken.

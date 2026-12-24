@@ -6,7 +6,7 @@ Sim. O KeptBox é software livre sob a licença AGPL-3.0. Os recursos de que as 
 
 ### Existe um aplicativo para iPhone? E para computador? {#is-there-an-app-for-iphone-for-my-computer}
 
-Ainda não. No iPhone, use o aplicativo web pelo navegador. No computador, use o aplicativo web ou acesse seus arquivos como uma [unidade de rede](/use/webdav). Um programa para computador e um aplicativo para iOS estão [nos planos](/about/roadmap).
+Para Windows, macOS e Linux há um [programa que mantém as pastas iguais](/use/computer). No iPhone, use o aplicativo web no navegador; um aplicativo está [nos planos](/about/roadmap).
 
 ### Posso continuar usando a pasta com outros programas? {#can-i-keep-using-the-folder-with-other-programs}
 
@@ -30,6 +30,6 @@ Os envios passam a ser recusados um pouco antes de o disco lotar por completo, p
 
 ### Quem faz o KeptBox? {#who-makes-it}
 
-Um engenheiro de software sênior e o Claude, uma IA, trabalhando em equipe. O engenheiro decide o que o KeptBox é e como deve funcionar na prática, usa o sistema todos os dias em um servidor doméstico real e em celulares reais, testa cada compilação e devolve o que não está bom o suficiente. O Claude escreve a maior parte do código. O KeptBox é o resultado de centenas dessas rodadas.
+Um engenheiro de software sênior e o Claude, uma IA, trabalhando em equipe. O engenheiro decide o que o KeptBox é e como deve funcionar na prática, usa o sistema todos os dias em um servidor doméstico real e em celulares reais, testa cada compilação e devolve o que não está bom o suficiente. O KeptBox é o resultado de centenas dessas rodadas.
 
 Cada alteração precisa passar em todos os testes, e cada decisão fica [registrada com seus motivos](https://github.com/keptbox/keptbox/tree/main/docs/adr), para você poder avaliar o trabalho por conta própria.

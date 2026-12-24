@@ -92,7 +92,7 @@ sudo -u kept kept move --data-dir /srv/kept --remove-old
 
 ## データベースを変更する {#change-the-database}
 
-簡単なのは Web アプリの *管理 → データベース* から行う方法です。手動で行う場合は、サーバーを止めてから次のように実行します。
+簡単なのは Web アプリの *管理 → サーバー → データベース* から行う方法です。手動で行う場合は、サーバーを止めてから次のように実行します。
 
 ```sh
 sudo -u kept kept database copy --data-dir /srv/kept --to postgres://kept:password@localhost/kept

@@ -56,12 +56,18 @@ class Opening {
 /// A server out of reach says nothing about the sign-in: only the server itself can end that. And it
 /// is no reason to keep anyone out of the app, whose kept files and last lists are on the phone. Only
 /// the very first time, with nothing remembered, is there nothing to open into.
-Future<Opening> openSession(Session session) async {
+///
+/// [onKnown] gets what is remembered at once, before the server is asked: the app is on screen then, not a ring that turns.
+Future<Opening> openSession(Session session, {void Function(bool)? onSession, void Function(Opening)? onKnown}) async {
   final saved = await session.restore();
+  onSession?.call(saved != null);
   if (saved == null) return Opening();
-  final way = await Connection.load(saved);
+  final way = await Connection.saved(saved);
+  if (await rememberedMe() case final known?) onKnown?.call(Opening(api: saved, me: known, connection: way));
+  await way.apply();
   try {
-    final found = await saved.me();
+    // Out of reach it says no more than why: not worth the minutes a dead line can take.
+    final found = way.unreachable ? await saved.me().timeout(const Duration(seconds: 2)) : await saved.me();
     await rememberMe(found);
     await way.learnProofKey();
     return Opening(api: saved, me: found, connection: way);
@@ -72,6 +78,7 @@ Future<Opening> openSession(Session session) async {
     // so, and the sign-in shown next would hand it the password.
     if (e.status == 401 && e.code == 'unauthenticated' && !(saved.atHome && way.proofKey == null)) {
       await session.clear();
+      onSession?.call(false);
       await forgetMe();
       return Opening();
     }

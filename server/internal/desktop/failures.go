@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 )
 
 // Failure identifies the file and the operation that needs another try.
@@ -18,11 +19,25 @@ func (e *Engine) problem(p, reason string) {
 }
 
 func (e *Engine) recordFailure(p, reason, action string) {
-	e.report.failures = append(e.report.failures, Failure{Path: p, Reason: reason, action: action})
-	if p != "" {
-		reason = p + ": " + reason
+	f := Failure{Path: p, Reason: reason, action: action}
+	e.report.failures = append(e.report.failures, f)
+	e.report.Problems = append(e.report.Problems, f.said())
+}
+
+func (f Failure) said() string {
+	if f.Path == "" {
+		return f.Reason
 	}
-	e.report.Problems = append(e.report.Problems, reason)
+	return f.Path + ": " + f.Reason
+}
+
+// inOrder puts the problems met since from in their paths' order: files on their way together end in any.
+func (r *Report) inOrder(from int) {
+	some := r.failures[from:]
+	slices.SortStableFunc(some, func(a, b Failure) int { return strings.Compare(a.Path, b.Path) })
+	for i, f := range some {
+		r.Problems[from+i] = f.said()
+	}
 }
 
 // Keep earlier failures if the pass could not check the whole folder.
@@ -60,6 +75,9 @@ func (s *Status) forgetFailures(id string) {
 // Opening a file and changing its availability happen outside a sync.
 // A successful listing alone cannot clear an unsuccessful open.
 func (c *Client) demandResult(pair Pair, p, action string, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
 	matches := func(old Failure) bool {
 		if old.Pair != pair || old.Path != p || old.action == "" || old.action == "restore" {
 			return false
@@ -77,7 +95,7 @@ func (c *Client) demandResult(pair Pair, p, action string, err error) {
 			}
 		}
 		if err != nil {
-			next = append(next, Failure{pair, p, err.Error(), action})
+			next = append(next, Failure{pair, p, words(err), action})
 		}
 		s.Failures = next
 		if s.State == Idle || s.State == Trouble && s.Err == "" {
@@ -100,6 +118,8 @@ func (c *Client) Retry(ctx context.Context, item Failure) error {
 		}
 		return nil
 	}
+	ctx, done := c.workContext(ctx)
+	defer done()
 	c.work.Lock()
 	defer c.work.Unlock()
 	c.mu.Lock()

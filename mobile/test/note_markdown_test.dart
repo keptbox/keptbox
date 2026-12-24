@@ -1,0 +1,125 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:keptbox/api.dart';
+import 'package:keptbox/ui/note_markdown.dart';
+import 'package:keptbox/ui/theme.dart';
+import 'package:keptbox/ui/widgets.dart';
+
+// Notes as Obsidian writes them (the owner, 2026-12-23). The web reads them the same way: web/e2e/note-markdown-unit.spec.ts.
+String plain(List<Inline> parts) => parts.map((p) => p.kind == InlineKind.text ? p.text : p.children.isNotEmpty ? '<${p.kind.name}>${plain(p.children)}</>' : '<${p.kind.name}>${p.text}</>').join();
+String only(String text) => plain(readMarkdown(text).first.parts);
+
+void main() {
+  test('words: highlight, tags, addresses, notes at the foot, and files by name', () {
+    expect(only('a ==bright **b**== c'), 'a <mark>bright <bold>b</></> c');
+    expect(only('see #work/plan, not a#b, #12 or issue/#x'), 'see <tag>work/plan</>, not a#b, #12 or issue/#x');
+    expect(only('at https://example.test/a?b=1. And (https://example.test)'), 'at <link>https://example.test/a?b=1</>. And (<link>https://example.test</>)');
+    expect(only('one[^1]'), 'one<foot>1</>');
+    expect(only('snake_case_name and _this_ and __that__'), 'snake_case_name and <italic>this</> and <bold>that</>');
+    final files = readMarkdown('[[Plans/Trip#Day 1|the trip]] [[Home]] ![[map.png|300]] ![m](img/a%20b.png) [n](../note.md)').first.parts.where((p) => p.kind == InlineKind.file);
+    expect([for (final f in files) (f.name, f.text, f.embed, f.width)], [('Trip', 'the trip', false, null), ('Home', 'Home', false, null), ('map.png', 'map.png', true, 300.0), ('a b.png', 'm', true, null), ('note.md', 'n', false, null)]);
+  });
+
+  test('what is no safe address stays words', () {
+    for (final s in ['[x](javascript:alert(1))', '[x](file:///etc/passwd)', '[x](data:text/html,a)', '[x](//example.test/a)', '[x](https://user@example.test/)', '![x](vbscript:a)', 'https://user:pw@example.test/']) {
+      expect(only(s), isNot(matches('<(link|file)>')), reason: s);
+    }
+  });
+
+  test('blocks: about the note, callouts, quotes in quotes, tables, code, headings to the sixth', () {
+    final about = readMarkdown('---\ntitle: "My trip"\ntags:\n  - sea\n  - sun\n---\nHello');
+    expect(about[0].values, [('title', 'My trip'), ('tags', 'sea, sun')]);
+    expect(plain(about[1].parts), 'Hello');
+    expect(readMarkdown('---\nno such thing\n---').first.kind, BlockKind.rule, reason: 'a line, not something about the note');
+    final box = readMarkdown('> [!warning]- Mind the step\n> first\n>\n> - a\n> > deeper\nafter').first;
+    expect((box.kind, box.type, box.open, plain(box.parts)), (BlockKind.callout, 'warning', false, 'Mind the step'));
+    expect([for (final b in box.blocks) b.kind], [BlockKind.paragraph, BlockKind.list, BlockKind.quote]);
+    final tip = readMarkdown('> [!tip]\n> x').first;
+    expect((plain(tip.parts), tip.open), ('Tip', null));
+    final [table, next] = readMarkdown('| Name | Cost |\n|:--|--:|\n| a \\| b | `1|2` |\n| short\n\nend');
+    expect(table.kind, BlockKind.table);
+    expect(table.align, [TextAlign.start, TextAlign.end]);
+    expect([for (final r in table.rows.skip(1)) r.map(plain).toList()], [['a | b', '<code>1|2</>'], ['short', '']]);
+    expect(next.kind, BlockKind.paragraph);
+    expect([for (final b in readMarkdown('a | b\nnot a table')) b.kind], [BlockKind.paragraph]);
+    final code = readMarkdown('```ts title="x"\nlet a = 1\n```').first;
+    expect((code.text, code.type), ('let a = 1', 'ts'));
+    expect(readMarkdown('###### six').first.kind, BlockKind.h6);
+    expect(plain(readMarkdown('- one\n  goes on\n- two').first.items.first.parts), 'one\ngoes on');
+  });
+
+  test('code is coloured without a letter of it changed', () {
+    const code = 'const a = "x // y"; // say\nreturn 12';
+    final got = coloredCode(code, 'js');
+    expect(got.map((p) => p.$2).join(), code);
+    expect(got.where((p) => p.$1 != CodeKind.plain), [(CodeKind.word, 'const'), (CodeKind.string, '"x // y"'), (CodeKind.comment, '// say'), (CodeKind.word, 'return'), (CodeKind.number, '12')]);
+    expect(coloredCode('# not code', ''), [(CodeKind.plain, '# not code')]);
+  });
+
+  test('text made to be slow is read quickly', () {
+    for (final s in ['[' * 60000, '[[' * 40000, '*a ' * 40000, '==' * 50000, '> ' * 50000, '${'|' * 90000}\n${'|-' * 45000}', '`' * 90001, '![[a|' * 20000, '> > > > > > > > x\n' * 8000, '#' * 90000, 'https://' * 20000, '[a](' * 30000]) {
+      final watch = Stopwatch()..start();
+      readMarkdown(s);
+      expect(watch.elapsedMilliseconds, lessThan(4000), reason: s.substring(0, 12));
+    }
+    final watch = Stopwatch()..start();
+    coloredCode('/*' * 9000, 'js');
+    expect(watch.elapsedMilliseconds, lessThan(4000));
+  });
+
+  testWidgets('a note shows its callouts, tables, code and the files it names; nothing is fetched from elsewhere', (tester) async {
+    tester.view
+      ..physicalSize = const Size(400, 1600)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final before = thumbnailOf;
+    thumbnailOf = (_, _, _) => MemoryImage(base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='));
+    addTearDown(() => thumbnailOf = before);
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = call.arguments['text'] as String;
+      return null;
+    });
+    final asked = <String>[], shown = <String>[];
+    Map<String, dynamic> file(String id, String name, String mime, String parent) => {'id': id, 'parent_id': parent, 'name': name, 'kind': 'file', 'size': 1, 'mime': mime, 'rev': 1, 'mtime': 1};
+    final api = Api('https://k', token: 't', client: MockClient((r) async {
+      asked.add('${r.url.host} ${r.url.queryParameters['q']}');
+      final items = switch (r.url.queryParameters['q']) {
+        'Packing' => [file('far', 'packing.md', 'text/markdown', 'other'), file('near', 'Packing.md', 'text/markdown', 'here'), file('no', 'Packing list.md', 'text/markdown', 'here')],
+        'map.png' => [file('map', 'map.png', 'image/png', 'here')],
+        _ => <Map<String, dynamic>>[],
+      };
+      return http.Response(jsonEncode({'items': items, 'inside': []}), 200);
+    }));
+    final note = Node('n', 'Trip.md', false, 1, 'text/markdown', 1, 0, parentId: 'here');
+    const text = '---\nplace: Datça\n---\n# Trip\nRead ==this== first #travel, then [[Packing|the list]] and [[Nowhere]].\n\n> [!warning] Mind the step\n> The pier is **wet**.\n\n> [!tip]- More\n> hidden words\n\n'
+        '| Day | Cost |\n|---|--:|\n| One | 12 |\n\n```js\nconst a = 1; // one\n```\n\n- [x] tickets\n- [ ] shoes\n\n![[map.png|200]]\n\n![far](https://example.test/x.png)';
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: Scaffold(body: NoteMarkdown(text, files: NoteFiles(api, note, (_, n) => shown.add(n.id))))));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    for (final words in ['Datça', 'Mind the step', 'The pier is wet.', 'One', '12', 'const a = 1; // one', 'tickets']) {
+      expect(find.text(words, findRichText: true), findsOneWidget, reason: words);
+    }
+    expect(find.text('hidden words', findRichText: true), findsNothing);
+    await tester.tap(find.text('More', findRichText: true));
+    await tester.pumpAndSettle();
+    expect(find.text('hidden words', findRichText: true), findsOneWidget);
+    expect(tester.getSize(find.byType(Image)).width, 200);
+    expect(asked.where((a) => !a.startsWith('k ')), isEmpty);
+    await tester.tap(find.text('the list'));
+    await tester.pumpAndSettle();
+    expect(shown, ['near'], reason: 'the one beside the note, not another of that name');
+    await tester.tap(find.byTooltip('Copy'));
+    await tester.pump();
+    expect(copied, 'const a = 1; // one');
+    await tester.tap(find.text('Nowhere'));
+    await tester.pumpAndSettle();
+    expect(find.text('“Nowhere” was not found in your files.'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 9));
+  });
+}

@@ -4,12 +4,15 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:video_player/video_player.dart';
 
 import '../api.dart';
 import '../folder_backup.dart';
@@ -17,6 +20,7 @@ import '../data_limit.dart';
 import '../i18n.dart';
 import '../local_copy.dart';
 import '../native_cipher.dart';
+import '../phone_words.dart';
 import '../posters.dart';
 import '../notify.dart';
 import '../offline.dart';
@@ -25,13 +29,15 @@ import '../transfers.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../pool.dart';
+import '../put_where.dart' show shotName;
 import '../vault.dart';
 import '../vault_key.dart';
 import 'file_sheet.dart' show SheetAction, SheetGroup;
-import 'files.dart' show FileCard, FileTile, ViewChoice, ViewMenu, fileGrid, fileGridPadding;
-import 'gallery.dart' show MediaFrame, PictureTaps, ZoomBox, ZoomBoxState;
+import 'files.dart' show FileCard, FileTile, PathBar, ViewChoice, ViewMenu, endingOf, fileGrid, fileGridPadding, listHandle, showSortMenu, sorted;
+import 'gallery.dart' show ImageScreen;
 import 'sections.dart' show deviceName;
-import 'actions.dart' show shareLink;
+import 'share_sheet.dart' show linkPage;
+import 'share_targets.dart';
 import 'shell.dart' show App, guard, say, Notice;
 import 'viewer.dart';
 
@@ -88,9 +94,21 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     if (mounted) setState(() {});
   });
   bool get grid => view.grid;
+  String sortKey = 'name';
+  bool descending = false;
+  final scroll = ScrollController();
+  static const _sortKey = 'vault-sort';
   bool _phonesShown = false;
   double? progress;
   String? moving; // says which of several, while they move
+  int _jobs = 0; // what [_work] has under way: the list can be used meanwhile
+  bool get busy => working || _jobs > 0;
+  final _running = <Future<void>>{};
+
+  // The viewer over this page follows both: what is in the folder, and whether something is being fetched.
+  final _pictured = ValueNotifier<List<Node>>(const []);
+  final _busy = ValueNotifier<(bool, double?)>((false, null));
+  final _films = <VaultFeed>[]; // the last few opened: one swiped back to is still there
   String path = ''; // the vault folder on screen
   String query = '';
   bool searching = false;
@@ -109,13 +127,32 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     secureScreen(true);
     view.load();
+    SharedPreferences.getInstance().then((p) {
+      final had = p.getStringList(_sortKey);
+      if (had != null && had.length == 2 && mounted) {
+        setState(() {
+          sortKey = had.first;
+          descending = had.last == 'down';
+        });
+      }
+    });
     _load();
+  }
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _busy.value = (busy, progress);
+    if (!_viewing) return;
+    final now = _pictures();
+    if (!listEquals([for (final n in now) (n.id, n.name)], [for (final n in _pictured.value) (n.id, n.name)])) _pictured.value = now;
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     timer?.cancel();
+    scroll.dispose();
     secret.dispose();
     secretFocus.dispose();
     repeat.dispose();
@@ -123,8 +160,8 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     // Leaving the vault while it seals or sends: it locks once that is done, not half way, which made
     // a big move start over.
     final v = vault;
-    if (working && _running != null) {
-      _running!.whenComplete(() => v?.lock());
+    if (_running.isNotEmpty) {
+      Future.wait([for (final job in _running) job.then<void>((_) {}, onError: (Object _, StackTrace _) {})]).then((_) => v?.lock());
     } else {
       v?.lock();
     }
@@ -139,16 +176,19 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
       away = false;
       leftWhileWorking = false;
       // A timer does not run while Android has the app frozen: the clock tells.
-      final gone = leftAt == null ? Duration.zero : DateTime.now().difference(leftAt!);
+      // A film that played on, in the small window or with the screen off, kept it in use.
+      final since = leftAt != null && touched.isAfter(leftAt!) ? touched : leftAt;
+      final gone = since == null ? Duration.zero : DateTime.now().difference(since);
       leftAt = null;
-      if ((vault?.isOpen ?? false) && !working && (gone > grace || DateTime.now().difference(touched) > idle)) {
+      if ((vault?.isOpen ?? false) && !busy && (gone > grace || DateTime.now().difference(touched) > idle)) {
         _lock();
-      } else if (back && !working && !handed) {
+      } else if (back && !busy && !handed) {
         _forgetShown(); // what another app was showing
       }
     }
+    if (state == AppLifecycleState.detached && !busy) leftAt = touched = DateTime(0); // closed, though the app lives on for a transfer
     if (state == AppLifecycleState.paused && !away) {
-      if (working) {
+      if (busy) {
         leftWhileWorking = true;
       } else {
         leftAt = DateTime.now();
@@ -166,7 +206,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
   void _touch() {
     timer?.cancel();
     touched = DateTime.now();
-    if (vault?.isOpen ?? false) timer = Timer(idle, () => working ? _touch() : _lock());
+    if (vault?.isOpen ?? false) timer = Timer(idle, () => busy ? _touch() : _lock());
   }
 
   Future<void> _lock() async {
@@ -180,6 +220,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
       if (mounted) {
         setState(() {
           files = [];
+          picked.clear();
           status = _Status.locked;
         });
       }
@@ -249,10 +290,41 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
       _placesAt = vault!.opens;
       await _syncPlaces();
     }
+    final before = VaultBehind.instance.shown;
     final found = await vault!.list();
-    found.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-    if (mounted) setState(() => files = found);
+    if (mounted && vault!.isOpen) setState(() => files = VaultBehind.instance.over(found, before));
     unawaited(_backfill());
+  }
+
+  /// Shown as done at once, the server told behind it (the owner, 2026-12-24: deleting made one wait). What it does not
+  /// take comes back, with why.
+  void _behind(Map<String, VaultFile?> as, Future<List<Refused>> Function() job, {bool deletes = false}) {
+    final was = {for (final f in files) if (as.containsKey(f.id)) f.id: f};
+    final going = VaultBehind.instance.run(as, job);
+    setState(() {
+      picked.clear();
+      files = VaultBehind.instance.over(files);
+    });
+    void back(Iterable<String> ids, String why) {
+      if (!mounted) return;
+      if (vault?.isOpen ?? false) {
+        final these = {for (final id in ids) id: ?was[id]};
+        setState(() => files = [for (final f in files) if (!these.containsKey(f.id)) f, ...these.values]);
+      }
+      final n = ids.length;
+      say(context, overButton: true, !deletes ? why : n == 1 ? t('1 not deleted: {why}', {'why': why}) : t('{n} not deleted: {why}', {'n': n, 'why': why}), kind: Notice.error, long: true);
+    }
+
+    going.then((refused) {
+      if (refused.isNotEmpty) back([for (final r in refused) r.id], refused.first.message);
+    }, onError: (Object e) => back(as.keys, e is ApiError ? e.message : t('Something went wrong'))).whenComplete(() async {
+      if (!mounted || !(vault?.isOpen ?? false)) return;
+      try {
+        await _refresh();
+      } on Exception {
+        // As it is shown, until the next look.
+      }
+    });
   }
 
   /// This phone may drop only into the vault's folders its backed-up folders go to (review F5). Once per
@@ -451,36 +523,77 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     key.fillRange(0, key.length, 0);
     if (!mounted) return;
     setState(() => fingerprint = done);
-    if (done) say(context, overButton: true, t('The vault now opens with your fingerprint.'), kind: Notice.success);
+    if (done) say(context, overButton: true, phoneWords.vaultOpens, kind: Notice.success);
   }
 
-  PreferredSizeWidget _selectionBar() => AppBar(
+  // The way back up, in a folder. It stays while files are chosen: the list must not move under the finger.
+  PathBar? _way() => status != _Status.open || path.isEmpty || searching
+          ? null
+          : PathBar(trail: [('', t('Vault')), for (final x in path.split('/').take('/'.allMatches(path).length)) (x, x)], here: path.split('/').last, onUp: _upTo);
+
+  // The count at the top and what can be done at the bottom, where the thumb is, as in My files.
+  PreferredSizeWidget _countBar() => AppBar(
+        toolbarHeight: 64,
         backgroundColor: context.kb.accentSoft,
         leading: IconButton(tooltip: t('Clear selection'), icon: const Icon(LucideIcons.x), onPressed: () => setState(picked.clear)),
+        titleSpacing: 0,
         title: Text(t('{n} selected', {'n': picked.length})),
+        bottom: _way(),
         actions: [
           // With everything chosen the same button undoes it.
           if (picked.length < here.length)
             IconButton(tooltip: t('Select all'), icon: const Icon(LucideIcons.checkCheck), onPressed: () => setState(() => picked.addAll(here.map((f) => f.id))))
           else
             IconButton(tooltip: t('Deselect all'), icon: const Icon(LucideIcons.squareMinus), onPressed: () => setState(picked.clear)),
-          IconButton(tooltip: t('Move to folder…'), icon: const Icon(LucideIcons.folderInput), onPressed: () => _moveInside(chosen)),
-          if (chosen.every((f) => !f.isFolder)) IconButton(tooltip: t('Move to My files'), icon: const Icon(LucideIcons.lockOpen), onPressed: _takeOutAll),
-          IconButton(tooltip: t('Delete for good'), icon: Icon(LucideIcons.trash2, color: context.kb.danger), onPressed: () => _trashAll(chosen)),
         ],
+      );
+
+  Widget _selectionBar() {
+    final many = chosen, plain = many.every((f) => !f.isFolder);
+    Widget act(String tip, IconData icon, VoidCallback? onTap, {Color? color}) => IconButton(tooltip: tip, onPressed: onTap, icon: Icon(icon, size: 21, color: onTap == null ? context.kb.faint : (color ?? context.kb.text)));
+    return Material(
+      color: context.kb.raised,
+      elevation: 6,
+      shadowColor: Colors.black54,
+      borderRadius: BorderRadius.circular(28),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+          act(t('Share'), LucideIcons.share2, plain ? () => _share(many) : null),
+          act(t('Move to folder…'), LucideIcons.folderInput, () => _moveInside(many)),
+          act(t('Move to My files'), LucideIcons.lockOpen, plain ? _takeOutAll : null),
+          act(t('Delete for good'), LucideIcons.trash2, () => _deleteAll(many), color: context.kb.danger),
+          act(t('More actions'), LucideIcons.ellipsisVertical, many.length == 1 ? () => _menu(many.single, onBar: const {'share', 'move', 'out', 'delete'}) : null),
+        ]),
+      ),
+    );
+  }
+
+  // Each opened first, then all handed on together.
+  Future<void> _share(List<VaultFile> list) => shareTargets(
+        context,
+        [for (final f in list) _node(f)],
+        link: list.length == 1 ? () => _shareLink(list.single) : null,
+        prepare: (send, _, _) => _out(list, (plain) async {
+          await send([for (final f in plain) f.path]);
+          handed = true; // the vault keeps the copies until it locks
+        }),
       );
 
   Future<void> _takeOutAll() async {
     final list = chosen;
     if (!await askSure(context, title: t('Move to My files'), body: t('{n} files leave the vault. The server can read them again.', {'n': list.length}), confirm: t('Move to My files')) || !mounted) return;
+    setState(picked.clear);
     await _work(() async {
-      for (final f in list) {
+      for (final (i, f) in list.indexed) {
+        if (mounted) setState(() => moving = t('Moving {i} of {n}', {'i': i + 1, 'n': list.length}));
         await vault!.takeOut(f, progress: _show);
+        if (mounted) setState(() => files = [for (final x in files) if (x.id != f.id) x]);
       }
+      moving = null;
       progress = null;
       Transfers.instance.arrived.value++;
     });
-    if (mounted) setState(picked.clear);
   }
 
   // However it was opened: what waits to move in goes now.
@@ -537,42 +650,60 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     }
   }
 
-  /// Runs something that takes a while, and says it if it fails.
-  Future<void>? _running;
-
-  Future<void> _work(Future<void> Function() job) async {
+  /// Runs something that takes a while, and says it if it fails. The list can be used meanwhile, and another be started.
+  // [saying]: what it is, over the list; nothing for what the bar of transfers tells already.
+  Future<void> _work(Future<void> Function() job, {String? saying}) async {
     setState(() {
-      working = true;
+      _jobs++;
+      moving = saying == '' ? null : saying ?? t('Saving…');
       error = null;
     });
     _touch();
+    final going = job();
+    _running.add(going);
     try {
-      await (_running = job());
-      await _refresh();
-      if (mounted) setState(() => working = false);
+      await going;
+      if (mounted && (vault?.isOpen ?? false)) await _refresh();
     } on ApiError catch (e) {
       _fail(e.message);
     } on VaultError catch (e) {
       _fail(e.message);
     } on FileSystemException catch (e) {
       _fail(e.message);
-    }
-    _touch();
-    if (leftWhileWorking) {
-      leftWhileWorking = false;
-      await _lock();
+    } finally {
+      _running.remove(going);
+      _jobs--;
+      if (_jobs == 0) {
+        progress = null;
+        moving = null;
+      }
+      if (mounted) {
+        setState(() {});
+        _touch();
+        if (leftWhileWorking && _jobs == 0) {
+          leftWhileWorking = false;
+          await _lock();
+        }
+      }
     }
   }
 
   List<VaultFile> get here {
     // Names are only known here, in the open vault: a search asks nothing of the server.
     final wanted = foldName(query.trim());
-    final found = files.where((f) => wanted.isEmpty ? f.folder == path : foldName(f.name).contains(wanted)).toList();
-    found.sort((a, b) => a.isFolder == b.isFolder ? 0 : (a.isFolder ? -1 : 1));
-    return found;
+    final found = {for (final f in files) if (wanted.isEmpty ? f.folder == path : foldName(f.name).contains(wanted)) f.id: f};
+    return [for (final n in sorted([for (final f in found.values) _node(f)], sortKey, descending)) found[n.id]!];
   }
 
   List<VaultFile> get chosen => files.where((f) => picked.contains(f.id)).toList();
+
+  void _sort() => showSortMenu(context, () => (sortKey, descending), (key, down) {
+        setState(() {
+          sortKey = key;
+          descending = down;
+        });
+        SharedPreferences.getInstance().then((p) => p.setStringList(_sortKey, [key, down ? 'down' : 'up']));
+      });
 
   void _pick(VaultFile f) => setState(() => picked.contains(f.id) ? picked.remove(f.id) : picked.add(f.id));
 
@@ -614,10 +745,8 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     final shot = video ? await ImagePicker().pickVideo(source: ImageSource.camera) : await ImagePicker().pickImage(source: ImageSource.camera);
     if (shot == null) return;
     final file = File(shot.path);
-    final stamp = DateTime.now().toIso8601String().substring(0, 19).replaceAll(RegExp('[-:]'), '').replaceFirst('T', '_');
-    final ending = shot.path.contains('.') ? shot.path.substring(shot.path.lastIndexOf('.')) : (video ? '.mp4' : '.jpg');
     try {
-      await _addAll([(file, '${video ? 'VID' : 'IMG'}_$stamp$ending')]);
+      await _addAll([(file, shotName(shot.path, video: video))]);
     } finally {
       if (await file.exists()) await file.delete();
     }
@@ -642,23 +771,33 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
 
   Future<void> _moveInside(List<VaultFile> list) async {
     final to = await _chooseFolder(skip: {for (final f in list) if (f.isFolder) f.path});
-    if (to == null) return;
-    await _work(() async {
-      for (final f in list) {
-        await (f.isFolder ? vault!.moveFolder(files, f, to) : vault!.moveTo(f, to));
-      }
-    });
-    if (mounted) setState(picked.clear);
+    if (to == null || !mounted || !(vault?.isOpen ?? false)) return;
+    _change(() => vault!.moved(files, list, to));
   }
 
-  Future<void> _trashAll(List<VaultFile> list) async {
-    if (!await askSure(context, title: t('Delete {n} items for good?', {'n': list.length}), body: t('What is deleted in the vault does not go to the trash: nobody could open it there.'), confirm: t('Delete for good'), danger: true) || !mounted) return;
-    await _work(() async {
-      for (final f in list) {
-        await (f.isFolder ? vault!.removeFolder(files, f) : vault!.remove(f));
-      }
+  void _change(List<VaultFile> Function() so) {
+    final List<VaultFile> now;
+    try {
+      now = so();
+    } on VaultError catch (e) {
+      return say(context, overButton: true, e.message, kind: Notice.warning);
+    }
+    final send = vault!.changing(now);
+    _behind({for (final f in now) f.id: f}, () async {
+      await send();
+      return const [];
     });
-    if (mounted) setState(picked.clear);
+  }
+
+  /// Whether they go. The rest is done behind the list, which is without them at once.
+  Future<bool> _deleteAll(List<VaultFile> list) async {
+    if (!await askSure(context, title: t('Delete {n} items for good?', {'n': list.length}), body: t('What is deleted in the vault does not go to the trash: nobody could open it there.'), confirm: t('Delete for good'), danger: true)) return false;
+    if (!mounted || !(vault?.isOpen ?? false)) return false;
+    final all = files, job = vault!.removing(all, list);
+    _behind({
+      for (final f in list) ...{f.id: null, if (f.isFolder) for (final x in Vault.inside(all, f)) x.id: null},
+    }, job, deletes: true);
+    return true;
   }
 
   Future<void> _add() async {
@@ -678,7 +817,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
 
   Future<void> _addAll(List<(File, String)> list) async {
     if (list.isEmpty) return;
-    await _work(() async {
+    await _work(saying: '', () async {
       for (final (file, name) in list) {
         // In the list of transfers and its notification too, where its name is not shown.
         final item = Transfers.instance.track(name, await file.length(), vault: true);
@@ -712,9 +851,8 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     if (folder == null) return; // left the picker: nothing moves
     final failed = <String>[];
     final took = MoveTiming()..downloaded = false;
-    await _work(() async {
-      for (final (i, n) in list.indexed) {
-        if (mounted) setState(() => moving = t('Moving {i} of {n}', {'i': i + 1, 'n': list.length}));
+    await _work(saying: '', () async {
+        for (final n in list) {
         try {
           // A copy already on this phone saves downloading it: kept, saved, the phone's own, or one
           // opened lately. The sealed file must go up in any case: only this phone has the key.
@@ -772,7 +910,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     try {
       final fragment = await vault!.linkTo(f);
       away = true; // the share sheet is another app
-      if (mounted) await shareLink(context, widget.api, _node(f), fragment: fragment);
+      if (mounted) await linkPage(context, widget.api, [_node(f)], fragment: fragment, thumbnail: _thumb(f));
     } on ApiError catch (e) {
       if (mounted) say(context, overButton: true, e.message, kind: Notice.error);
     } on VaultError catch (e) {
@@ -780,29 +918,32 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _takeOut(VaultFile f) async {
-    if (!await askSure(context, title: t('Move to My files'), body: t('“{name}” leaves the vault. The server can read it again.', {'name': f.name}), confirm: t('Move to My files')) || !mounted) return;
-    await _work(() async {
+  /// Whether it leaves: it is on its way then, and shown until it has.
+  Future<bool> _takeOut(VaultFile f) async {
+    if (!await askSure(context, title: t('Move to My files'), body: t('“{name}” leaves the vault. The server can read it again.', {'name': f.name}), confirm: t('Move to My files')) || !mounted || !(vault?.isOpen ?? false)) return false;
+    unawaited(_work(saying: t('Moving {i} of {n}', {'i': 1, 'n': 1}), () async {
       await vault!.takeOut(f, progress: _show);
       progress = null;
       pictures.remove(f.id);
       Transfers.instance.arrived.value++; // My files has a new file
       if (mounted) say(context, overButton: true, t('Moved to My files: {n}', {'n': 1}), kind: Notice.success);
-    });
+    }));
+    return true;
   }
 
-  Node _node(VaultFile f) => Node(f.id, f.name, false, f.size, f.meta['type'] as String?, f.rev, f.meta['mtime'] as int? ?? 0);
+  Node _node(VaultFile f) => Node(f.id, f.name, f.isFolder, f.isFolder ? _sizeOf(f) : f.size, f.meta['type'] as String?, f.rev, f.meta['mtime'] as int? ?? 0);
 
   Future<void> _open(VaultFile f) async {
     if (f.isFolder) {
+      if (scroll.hasClients) scroll.jumpTo(0);
       return setState(() {
         path = f.path;
         searching = false;
         query = '';
       });
     }
-    if (kindOf(_node(f)) == Kind.image) return _showPictures(f);
-    await _openFile(f);
+    if (_shows(f)) return _showPictures(f);
+    if (!busy) await _openFile(f);
   }
 
   // What a thumbnail already opened is not fetched and opened again. Not behind the queue of
@@ -819,6 +960,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
 
   // Made once, from a picture that had to be opened whole anyway.
   Future<void> _makeThumb(VaultFile f, File whole) async {
+    if (!files.any((x) => x.id == f.id)) return; // deleted meanwhile
     try {
       final codec = await ui.instantiateImageCodec(await whole.readAsBytes(), targetWidth: 512);
       final frame = await codec.getNextFrame();
@@ -833,27 +975,67 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     }
   }
 
+  bool _shows(VaultFile f) => !f.isFolder && const {Kind.image, Kind.video}.contains(kindOf(_node(f)));
+  List<Node> _pictures() => [for (final f in here) if (_shows(f)) _node(f)];
+  bool _viewing = false;
+
+  // The viewer every photo and film has, with what this page opens for it.
   Future<void> _showPictures(VaultFile f) async {
-    final all = here.where((x) => !x.isFolder && kindOf(_node(x)) == Kind.image).toList();
-    await Navigator.push(context, MaterialPageRoute(builder: (_) => VaultPictures(all: all, start: all.indexOf(f), load: _pictureNow, touched: _touch)));
+    final all = {for (final x in here) x.id: x}, nodes = _pictures();
+    VaultFile of(Node n) => files.where((x) => x.id == n.id).firstOrNull ?? all[n.id]!;
+    _viewing = true;
+    _pictured.value = nodes;
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => ImageScreen(
+          api: widget.api,
+          images: nodes,
+          start: nodes.indexWhere((n) => n.id == f.id),
+          following: _pictured,
+          sealed: SealedView(
+            file: (n) {
+              _touch();
+              return _pictureNow(of(n));
+            },
+            film: (n) => _film(of(n)),
+            small: (n) => vault?.thumbs[of(n).fileId] == null ? Future.value() : _picture(of(n)),
+            details: (n) async => _details(of(n)),
+            menu: (n) => _menu(of(n), onBar: const {'share', 'out', 'delete', 'details'}),
+            share: (n) => _share([of(n)]),
+            takeOut: (n) => _takeOut(of(n)),
+            delete: (n) => _deleteAll([of(n)]),
+            plays: _touch,
+            work: _busy,
+            temp: vault!.temp,
+          ),
+        ),
+      ),
+    );
+    _viewing = false;
+    while (_films.isNotEmpty) {
+      unawaited(_films.removeLast().close());
+    }
   }
 
-  Future<void> _openFile(VaultFile f) => _work(() async {
-        // A film plays while it arrives (K918); one that cannot be fed so comes whole, as before.
-        if (kindOf(_node(f)) == Kind.video) {
-          VaultFeed? feed;
-          try {
-            feed = await vault!.feed(f);
-          } on Exception {
-            feed = null;
-          }
-          if (feed != null) {
-            if (!mounted) return feed.close();
-            final open = feed;
-            unawaited(Navigator.push(context, MaterialPageRoute(builder: (_) => LocalViewer(file: File(''), stream: open.url, name: f.name, kind: Kind.video))).whenComplete(open.close));
-            return;
-          }
-        }
+  // It plays while it arrives (K918); one that cannot be fed so comes whole.
+  Future<VideoPlayerController> _film(VaultFile f) async {
+    _touch();
+    final open = vault;
+    if (open == null || !open.isOpen) throw VaultError('the vault is locked');
+    try {
+      final feed = await open.feed(f);
+      _films.add(feed);
+      if (_films.length > 4) unawaited(_films.removeAt(0).close());
+      return VideoPlayerController.networkUrl(feed.url, videoPlayerOptions: videoOptions(), viewType: await videoView(url: '${feed.url}', pictured: open.thumbs.containsKey(f.fileId)));
+    } on Exception {
+      final whole = await _pictureNow(f);
+      if (whole == null) rethrow;
+      return VideoPlayerController.file(whole, videoPlayerOptions: videoOptions(), viewType: await videoView(path: whole.path));
+    }
+  }
+
+  Future<void> _openFile(VaultFile f) => _work(saying: t('Opening…'), () async {
         final plain = await vault!.open(f, progress: (got) {
           if (mounted && f.sealedSize > 0) setState(() => progress = got / f.sealedSize);
         });
@@ -934,7 +1116,8 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
   // As My files' sheet, with what has a sense in a vault: no heart, no keeping offline, no zip, which
   // would tell the server about a sealed file or leave it open on the phone. What leaves the vault
   // (share, another app, save) is opened here first, by the person's own choice.
-  Future<void> _menu(VaultFile f) => showPanel(
+  // [onBar]: what the bar it was opened from has already.
+  Future<void> _menu(VaultFile f, {Set<String> onBar = const {}}) => showPanel(
         context,
         (c) {
           void act(Future<void> Function() work) {
@@ -947,35 +1130,31 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
               Padding(
                 padding: const EdgeInsets.fromLTRB(18, 2, 8, 4),
                 child: Row(children: [
-                  ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox.square(dimension: 40, child: _thumb(f))),
+                  SizedBox.square(dimension: 40, child: _hasPicture(f) ? ClipRRect(borderRadius: BorderRadius.circular(filePictureRadius), child: _thumb(f)) : Glyph(kindOf(_node(f)), size: 40, name: f.name)),
                   const SizedBox(width: 12),
                   Expanded(child: Text(f.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: c.type.titleSmall)),
-                  IconButton(tooltip: t('Details'), icon: Icon(LucideIcons.info, size: 20, color: c.kb.muted), onPressed: () => act(() async => _details(f))),
+                  if (!onBar.contains('details')) IconButton(tooltip: t('Details'), icon: Icon(LucideIcons.info, size: 20, color: c.kb.muted), onPressed: () => act(() async => _details(f))),
                 ]),
               ),
               if (!f.isFolder)
                 SheetGroup(t('Share'), [
-                  SheetAction(LucideIcons.link, t('Share link'), () => act(() => _shareLink(f))),
-                  SheetAction(LucideIcons.share2, t('Share'), () => act(() => _out(f, (plain) {
-                        // The app's own way, which hands out this very file. The plugin makes a copy that the lock
-                        // knows nothing of. It stays until the vault locks: the other app may be slow to read it.
-                        handed = true;
-                        return platform.invokeMethod('shareFiles', {'items': [plain.path], 'mime': _node(f).mime});
-                      }))),
-                  SheetAction(LucideIcons.externalLink, t('Open with'), () => act(() => _out(f, (plain) async {
-                        if (!await openOutside(plain) && mounted) say(context, overButton: true, t('No app on this phone opens this file.'), kind: Notice.warning);
+                  if (!onBar.contains('share')) SheetAction(LucideIcons.share2, t('Share'), () => act(() => _share([f]))),
+                  SheetAction(LucideIcons.externalLink, t('Open with'), () => act(() => _out([f], (plain) async {
+                        if (!await openOutside(plain.single) && mounted) say(context, overButton: true, t('No app on this phone opens this file.'), kind: Notice.warning);
                       }))),
                 ]),
-              SheetGroup(t('Keep'), [
-                if (!f.isFolder) SheetAction(LucideIcons.folderDown, t('Save as…'), () => act(() => _out(f, (plain) => guard(context, () => platform.invokeMethod('saveAs', {'path': plain.path, 'name': f.name, 'mime': _node(f).mime}))))),
-                if (!f.isFolder) SheetAction(LucideIcons.lockOpen, t('Move to My files'), () => act(() => _takeOut(f))),
+              if (!f.isFolder) SheetGroup(t('Keep'), [
+                SheetAction(LucideIcons.folderDown, t('Save as…'), () => act(() => _out([f], (plain) => guard(context, () => platform.invokeMethod('saveAs', {'path': plain.single.path, 'name': f.name, 'mime': _node(f).mime}))))),
+                if (!onBar.contains('out')) SheetAction(LucideIcons.lockOpen, t('Move to My files'), () => act(() => _takeOut(f))),
               ]),
               SheetGroup(t('Organize'), [
                 SheetAction(LucideIcons.pencil, t('Rename'), () => act(() => _rename(f))),
-                SheetAction(LucideIcons.folderInput, t('Move to…'), () => act(() => _moveInside([f]))),
+                if (!onBar.contains('move')) SheetAction(LucideIcons.folderInput, t('Move to…'), () => act(() => _moveInside([f]))),
               ]),
-              const Divider(height: 14),
-              SheetItem(icon: LucideIcons.trash2, label: t('Delete for good'), danger: true, centered: true, onTap: () => act(() => _trashAll([f]))),
+              if (!onBar.contains('delete')) ...[
+                const Divider(height: 14),
+                SheetItem(icon: LucideIcons.trash2, label: t('Delete for good'), danger: true, centered: true, onTap: () => act(() => _deleteAll([f]))),
+              ],
               const SizedBox(height: 4),
             ]),
           );
@@ -983,13 +1162,32 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
       );
 
   // Opened here, then handed on: away is set, as leaving for another app must not lock the vault midway.
-  Future<void> _out(VaultFile f, Future<void> Function(File plain) then) => _work(() async {
-        final plain = await vault!.open(f, progress: (got) {
-          if (mounted && f.sealedSize > 0) setState(() => progress = got / f.sealedSize);
-        });
-        progress = null;
-        away = true;
-        await then(plain);
+  Future<void> _out(List<VaultFile> list, Future<void> Function(List<File> plain) then) => _work(saying: t('Opening…'), () async {
+        final plain = <File>[];
+        final wasAway = away;
+        try {
+          final whole = list.fold(0, (n, f) => n + f.sealedSize);
+          var before = 0;
+          for (final f in list) {
+            plain.add(await vault!.open(f, progress: (got) {
+              if (mounted && whole > 0) setState(() => progress = (before + got) / whole);
+            }));
+            before += f.sealedSize;
+          }
+          progress = null;
+          away = true;
+          await then(plain);
+        } catch (_) {
+          away = wasAway;
+          for (final f in plain) {
+            try {
+              await f.parent.delete(recursive: true);
+            } on FileSystemException {
+              // Locking also clears it.
+            }
+          }
+          rethrow;
+        }
       });
 
   void _details(VaultFile f) {
@@ -1013,7 +1211,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
 
   Future<void> _rename(VaultFile f) async {
     final name = await askText(context, title: t('Rename'), label: t('New name'), confirm: t('Rename'), value: f.name, private: true);
-    if (name != null && name.isNotEmpty && name != f.name) await _work(() => f.isFolder ? vault!.renameFolder(files, f, name) : vault!.rename(f, name));
+    if (name != null && name.isNotEmpty && name != f.name && mounted && (vault?.isOpen ?? false)) _change(() => vault!.renamed(files, f, name));
   }
 
   InputDecoration _password(String label) => InputDecoration(
@@ -1025,11 +1223,34 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
         ),
       );
 
-  Widget _createForm() => ListView(padding: const EdgeInsets.fromLTRB(Gap.screen, 12, Gap.screen, 30), children: [
-        Text(t('Create the vault'), style: context.type.headlineMedium),
-        const SizedBox(height: 8),
-        Text(t('Files in the vault are encrypted on this phone before they are uploaded. Nobody else can read them or their names, not even whoever runs this server.'), style: context.type.bodyMedium?.copyWith(color: context.kb.muted)),
-        const SizedBox(height: 20),
+  /// What stands before the vault, as before the locked folder: a sign, what it is, and what is asked, in the middle.
+  Widget _gate(IconData icon, String title, String about, List<Widget> asked, {Widget? first}) => Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(28, 12, 28, 48),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (first != null) ...[first, const SizedBox(height: 24)],
+              Center(
+                child: Container(
+                  width: 60,
+                  height: 60,
+                  decoration: BoxDecoration(color: context.kb.raised, borderRadius: BorderRadius.circular(17)),
+                  child: Icon(icon, size: 28, color: context.kb.text),
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(title, textAlign: TextAlign.center, style: context.type.titleLarge),
+              const SizedBox(height: 6),
+              Text(about, textAlign: TextAlign.center, style: context.type.bodyMedium?.copyWith(color: context.kb.muted)),
+              const SizedBox(height: 22),
+              ...asked,
+            ]),
+          ),
+        ),
+      );
+
+  Widget _createForm() => _gate(LucideIcons.lockKeyhole, t('Create the vault'), t('Files in the vault are encrypted on this phone before they are uploaded. Nobody else can read them or their names, not even whoever runs this server.'), [
         TextField(controller: secret, obscureText: !showSecret, autocorrect: false, enableSuggestions: false, enableIMEPersonalizedLearning: false, keyboardType: TextInputType.visiblePassword, autofillHints: const [AutofillHints.newPassword], decoration: _password(t('Vault password'))),
         const SizedBox(height: 12),
         TextField(controller: repeat, obscureText: !showSecret, autocorrect: false, enableSuggestions: false, enableIMEPersonalizedLearning: false, keyboardType: TextInputType.visiblePassword, autofillHints: const [AutofillHints.newPassword], decoration: InputDecoration(labelText: t('Repeat the vault password'))),
@@ -1037,7 +1258,6 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
         const SizedBox(height: 16),
         Tap(
           onTap: () => setState(() => understood = !understood),
-          scale: 1,
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Icon(understood ? LucideIcons.circleCheck : LucideIcons.circle, size: 21, color: understood ? context.kb.accent : context.kb.faint),
             const SizedBox(width: 12),
@@ -1048,11 +1268,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
         FilledButton(onPressed: working || !understood ? null : _create, child: Text(working ? t('Creating…') : t('Create the vault'))),
       ]);
 
-  Widget _recoveryPage() => ListView(padding: const EdgeInsets.fromLTRB(Gap.screen, 12, Gap.screen, 30), children: [
-        Text(t('Save your recovery key'), style: context.type.headlineMedium),
-        const SizedBox(height: 8),
-        Text(t('If you forget the vault password, this key is the only way in. Keep it somewhere safe, away from this server. It will not be shown again.'), style: context.type.bodyMedium?.copyWith(color: context.kb.muted)),
-        const SizedBox(height: 18),
+  Widget _recoveryPage() => _gate(LucideIcons.lifeBuoy, t('Save your recovery key'), t('If you forget the vault password, this key is the only way in. Keep it somewhere safe, away from this server. It will not be shown again.'), [
         Panel(child: SelectableText(recovery!, style: context.type.bodyLarge?.copyWith(fontFeatures: const [FontFeature.tabularFigures()], height: 1.6))),
         const SizedBox(height: 12),
         // Copy, into a password manager or anywhere safe: the button that asked a manager to save it did not
@@ -1061,7 +1277,6 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
         const SizedBox(height: 16),
         Tap(
           onTap: () => setState(() => saved = !saved),
-          scale: 1,
           child: Row(children: [
             Icon(saved ? LucideIcons.circleCheck : LucideIcons.circle, size: 21, color: saved ? context.kb.accent : context.kb.faint),
             const SizedBox(width: 12),
@@ -1106,13 +1321,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     }
   }
 
-  Widget _confirmForm() => ListView(padding: const EdgeInsets.fromLTRB(Gap.screen, 30, Gap.screen, 30), children: [
-        Center(child: Icon(LucideIcons.shieldCheck, size: 34, color: context.kb.muted)),
-        const SizedBox(height: 18),
-        Text(t('Your account password, once'), textAlign: TextAlign.center, style: context.type.headlineSmall),
-        const SizedBox(height: 6),
-        Text(t('This app was signed in through the browser, and your vault opens only in the app. Type your account password once, and this phone may open it.'), textAlign: TextAlign.center, style: context.type.bodyMedium?.copyWith(color: context.kb.muted)),
-        const SizedBox(height: 22),
+  Widget _confirmForm() => _gate(LucideIcons.shieldCheck, t('Your account password, once'), t('This app was signed in through the browser, and your vault opens only in the app. Type your account password once, and this phone may open it.'), [
         TextField(controller: secret, obscureText: true, autofillHints: const [AutofillHints.password], decoration: InputDecoration(labelText: t('Account password')), onSubmitted: (_) => askCode ? null : _confirm()),
         if (askCode) ...[
           const SizedBox(height: 12),
@@ -1148,16 +1357,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
         ]),
       );
 
-  Widget _unlockForm() => ListView(padding: const EdgeInsets.fromLTRB(Gap.screen, 30, Gap.screen, 30), children: [
-        if (vault?.older case final older?) ...[_olderHeader(older), const SizedBox(height: 22)],
-        Center(
-          child: Icon(LucideIcons.lock, size: 34, color: context.kb.muted),
-        ),
-        const SizedBox(height: 18),
-        Text(t('Vault'), textAlign: TextAlign.center, style: context.type.headlineSmall),
-        const SizedBox(height: 4),
-        Text(t('Only you can open what is in here.'), textAlign: TextAlign.center, style: context.type.bodyMedium?.copyWith(color: context.kb.muted)),
-        const SizedBox(height: 26),
+  Widget _unlockForm() => _gate(LucideIcons.lockKeyhole, t('Vault'), t('Only you can open what is in here.'), first: vault?.older == null ? null : _olderHeader(vault!.older!), [
         TextField(
           controller: secret,
           focusNode: secretFocus,
@@ -1185,7 +1385,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
         FilledButton(onPressed: working ? null : _unlock, child: Text(working ? t('Opening…') : t('Open the vault'))),
         if (fingerprint) ...[
           const SizedBox(height: 8),
-          OutlinedButton.icon(onPressed: working ? null : _unlockWithFinger, icon: const Icon(LucideIcons.fingerprintPattern, size: 19), label: Text(t('Use fingerprint'))),
+          OutlinedButton.icon(onPressed: working ? null : _unlockWithFinger, icon: const Icon(LucideIcons.fingerprintPattern, size: 19), label: Text(phoneWords.useFinger)),
         ],
         TextButton(
           onPressed: () => setState(() {
@@ -1226,73 +1426,121 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     }
   }
 
-  Widget _thumb(VaultFile f) {
-    if (f.isFolder) return Container(color: context.kb.raised, child: LayoutBuilder(builder: (_, box) => Center(child: Icon(LucideIcons.folder, color: folderColor(context), size: (box.biggest.shortestSide * .5).clamp(22, 84)))));
+  // A sealed picture made when it came in shows for any kind; a picture without one is small enough to open whole.
+  bool _hasPicture(VaultFile f) => !f.isFolder && ((vault?.thumbs.containsKey(f.fileId) ?? false) || const {Kind.image, Kind.video, Kind.pdf}.contains(kindOf(_node(f))));
+
+  // For a tile; [small]: for a row, where a file without a picture has the icon of every list.
+  Widget _thumb(VaultFile f, {bool small = false}) {
     final node = _node(f), kind = kindOf(node);
-    final icon = Container(color: kindColor(kind).withValues(alpha: .12), child: Center(child: Icon(kindIcon(kind), color: kindColor(kind), size: 28)));
-    // A sealed picture made when it came in shows for any kind; a picture without one is small
-    // enough to open whole; a video or a PDF without one keeps its icon.
-    final hasSmall = vault!.thumbs.containsKey(f.fileId);
-    if (!hasSmall && (kind != Kind.image && kind != Kind.video && kind != Kind.pdf)) return icon;
+    final icon = small ? Glyph(kind, name: f.name) : TileIcon(kind, name: f.name);
+    if (!_hasPicture(f)) return icon;
     final picture = FutureBuilder<ImageProvider?>(
       future: _picture(f),
       builder: (_, s) => s.data == null ? icon : Image(image: s.data!, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => icon),
     );
     if (kind != Kind.video) return picture;
-    return Stack(fit: StackFit.expand, children: [picture, Positioned(top: 5, right: 5, child: VideoMark(node: node))]);
+    return Stack(fit: StackFit.expand, children: [
+      picture,
+      if (small)
+        Center(child: Container(padding: const EdgeInsets.all(4), decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle), child: const Icon(LucideIcons.play, size: 10, color: Colors.white)))
+      else
+        Positioned(top: 5, right: 5, child: VideoMark(node: node)),
+    ]);
+  }
+
+  FileTile _row(List<VaultFile> shown, int i) {
+    final f = shown[i], found = query.trim().isNotEmpty && f.folder.isNotEmpty;
+    final size = formatSize(f.isFolder ? _sizeOf(f) : f.size);
+    return FileTile(
+      divideAfter: i < shown.length - 1,
+      api: null,
+      node: _node(f),
+      picture: _hasPicture(f) ? _thumb(f, small: !view.large) : null,
+      marks: false,
+      large: view.large,
+      detail: found ? '${f.folder} · $size' : size,
+      selected: picked.contains(f.id),
+      selecting: picked.isNotEmpty,
+      onTap: () => picked.isEmpty ? _open(f) : _pick(f),
+      onHold: () => _hold(shown, i),
+      onMenu: () => _menu(f),
+    );
   }
 
   Widget _list() {
-    final shown = here;
-    if (shown.isEmpty && query.trim().isNotEmpty) return Empty(icon: LucideIcons.searchX, title: t('Nothing found'));
-    if (shown.isEmpty) return Empty(icon: LucideIcons.lockOpen, title: t('Nothing in the vault yet.'), body: t('Add with the plus button. Files are encrypted on this phone first.'));
+    final shown = here, all = <Node>[for (final f in shown) _node(f)];
+    if (shown.isEmpty) {
+      return ListView(children: [
+        SizedBox(
+          height: 420,
+          child: query.trim().isNotEmpty
+              ? Empty(icon: LucideIcons.searchX, title: t('Nothing found'))
+              : path.isNotEmpty
+              ? Empty(icon: LucideIcons.folderOpen, title: t('This folder is empty'), body: t('Add something with the plus button.'))
+              : Empty(icon: LucideIcons.lockOpen, title: t('Nothing in the vault yet.'), body: t('Add with the plus button. Files are encrypted on this phone first.')),
+        ),
+      ]);
+    }
     final note = vault!.unreadable > 0 ? Padding(padding: const EdgeInsets.all(Gap.screen), child: Text(t('{n} items could not be read with this vault key.', {'n': vault!.unreadable}), style: TextStyle(color: context.kb.danger))) : null;
+    final under = MediaQuery.paddingOf(context).bottom + 100;
     // The tiles and rows of My files, with the vault's own sealed pictures: every list of files alike.
-    if (grid && query.trim().isEmpty) {
-      return CustomScrollView(slivers: [
-        if (note != null) SliverToBoxAdapter(child: note),
+    final view = CustomScrollView(controller: scroll, physics: const AlwaysScrollableScrollPhysics(), slivers: [
+      if (note != null) SliverToBoxAdapter(child: note),
+      if (grid && query.trim().isEmpty)
         SliverPadding(
-          padding: fileGridPadding.copyWith(top: 10, bottom: 110),
+          padding: fileGridPadding.copyWith(bottom: under),
           sliver: SliverGrid.builder(
-            gridDelegate: fileGrid(context, view.columns),
+            gridDelegate: fileGrid(context, this.view.columns),
             itemCount: shown.length,
             itemBuilder: (_, i) => FileCard(
               api: null,
-              node: _node(shown[i]),
+              node: all[i],
               picture: _thumb(shown[i]),
               marks: false,
               selected: picked.contains(shown[i].id),
-              onTap: working ? () {} : () => picked.isEmpty ? _open(shown[i]) : _pick(shown[i]),
+              onTap: () => picked.isEmpty ? _open(shown[i]) : _pick(shown[i]),
               onHold: () => _hold(shown, i),
               onMenu: picked.isEmpty ? () => _menu(shown[i]) : null,
             ),
           ),
+        )
+      else
+        SliverPadding(
+          padding: EdgeInsets.only(bottom: under),
+          sliver: SliverPrototypeExtentList(
+            prototypeItem: FileTile(api: null, node: all.first, marks: false, large: this.view.large, detail: '', onTap: () {}),
+            delegate: SliverChildBuilderDelegate(childCount: shown.length, (_, i) => _row(shown, i)),
+          ),
         ),
-      ]);
-    }
-    return ListView.builder(
-      padding: const EdgeInsets.only(bottom: 110),
-      itemCount: shown.length + (note == null ? 0 : 1),
-      itemBuilder: (_, k) {
-        if (note != null && k == 0) return note;
-        final i = note == null ? k : k - 1, f = shown[i];
-        final searchingHere = query.trim().isNotEmpty && f.folder.isNotEmpty;
-        return FileTile(
-          api: null,
-          node: _node(f),
-          picture: _thumb(f),
-          marks: false,
-          large: view.large,
-          detail: f.isFolder ? (searchingHere ? f.folder : formatSize(_sizeOf(f))) : (searchingHere ? '${f.folder} · ${formatSize(f.size)}' : formatSize(f.size)),
-          selected: picked.contains(f.id),
-          selecting: picked.isNotEmpty,
-          onTap: working ? () {} : () => picked.isEmpty ? _open(f) : _pick(f),
-          onHold: () => _hold(shown, i),
-          onMenu: () => _menu(f),
-        );
-      },
-    );
+    ]);
+    return listHandle(scroll, view, (c, part) {
+      final n = all[(part * (all.length - 1)).round().clamp(0, all.length - 1)];
+      return switch (sortKey) {
+        'type' => endingOf(n.name).toUpperCase(),
+        'size' => formatSize(n.size),
+        'date' => MaterialLocalizations.of(c).formatMonthYear(n.when),
+        _ => n.name.isEmpty ? '' : n.name.characters.first.toUpperCase(),
+      };
+    });
   }
+
+  // The vault and the folders above this one, each a tap away.
+  void _upTo(int i) => setState(() {
+        path = path.split('/').take(i).join('/');
+        picked.clear();
+      });
+
+  // What goes on meanwhile, in words, over the list.
+  Widget _doing() => Padding(
+        key: const ValueKey('vault-doing'),
+        padding: const EdgeInsets.fromLTRB(Gap.screen, 4, Gap.screen, 6),
+        child: Row(children: [
+          SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2, value: progress)),
+          const SizedBox(width: 10),
+          Expanded(child: Text(moving!, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodySmall)),
+          if (progress case final part?) Text('${(part * 100).floor()}%', style: context.type.bodySmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+        ]),
+      );
 
   @override
   Widget build(BuildContext context) => Listener(
@@ -1314,21 +1562,23 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
           });
         },
         child: Scaffold(
-          appBar: picked.isNotEmpty ? _selectionBar() : AppBar(
+          appBar: picked.isNotEmpty ? _countBar() : AppBar(
+            toolbarHeight: 64,
             leading: IconButton(icon: const Icon(LucideIcons.chevronLeft), onPressed: () => Navigator.maybePop(context)),
             titleSpacing: 0,
-            title: Text(status != _Status.open ? '' : (path.isEmpty ? t('Vault') : path.split('/').last), maxLines: 1, overflow: TextOverflow.ellipsis),
+            title: Text(status != _Status.open ? '' : (path.isEmpty ? t('Vault') : path.split('/').last), maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.titleLarge),
+            bottom: _way(),
             actions: [
               if (status == _Status.open && recovery == null) ...[
                 IconButton(tooltip: t('Search in the vault'), icon: const Icon(LucideIcons.search, size: 21), onPressed: () => setState(() => searching = true)),
                 ViewMenu(view: view),
-                IconButton(tooltip: t('Lock'), icon: const Icon(LucideIcons.lock, size: 21), onPressed: working ? null : _lock),
+                IconButton(tooltip: t('Lock'), icon: const Icon(LucideIcons.lock, size: 21), onPressed: busy ? null : _lock),
                 PopupMenuButton<String>(
                   popUpAnimationStyle: quickMenu,
-                  tooltip: t('More actions'),
-                  enabled: !working,
+                  tooltip: t('More options'),
                   icon: const Icon(LucideIcons.ellipsisVertical, size: 21),
                   onSelected: (what) => switch (what) {
+                    'sort' => _sort(),
                     'password' => _changePassword(),
                     'recovery' => _newRecovery(),
                     'phones' => _phones(),
@@ -1336,11 +1586,13 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                     _ => _toggleFinger(),
                   },
                   itemBuilder: (c) => [
+                    menuLine(c, 'sort', LucideIcons.arrowDownUp, t('Sort by')),
+                    const PopupMenuDivider(height: 8),
                     for (final (value, icon, label, on) in [
                       ('password', LucideIcons.keyRound, t('Change vault password'), false),
                       ('recovery', LucideIcons.lifeBuoy, t('New recovery key'), false),
                       ('phones', LucideIcons.smartphone, t('Phones'), false),
-                      ('finger', LucideIcons.fingerprintPattern, t('Use fingerprint'), fingerprint),
+                      ('finger', LucideIcons.fingerprintPattern, phoneWords.useFinger, fingerprint),
                       ('app', LucideIcons.shieldCheck, t('Open only in the app'), vault?.appOnly ?? false),
                     ])
                       // The last two are on or off: their switch says which (K807).
@@ -1351,122 +1603,53 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
               ],
             ],
           ),
-          floatingActionButton: status == _Status.open && !working && recovery == null
+          floatingActionButton: status == _Status.open && recovery == null && picked.isEmpty
               ? Tap(
                   onTap: _addMenu,
                   label: t('Add to the vault'),
+                  inkOnTop: true,
+                  borderRadius: BorderRadius.circular(20),
                   child: Container(width: 58, height: 58, decoration: BoxDecoration(color: context.kb.accent, borderRadius: BorderRadius.circular(20)), child: Icon(LucideIcons.plus, color: context.kb.onAccent)),
                 )
               : null,
-          body: Column(children: [
-            if (working) LinearProgressIndicator(value: progress, minHeight: 3),
-            if (searching && status == _Status.open)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(Gap.screen, 0, Gap.screen, 8),
-                child: TextField(autofocus: true, autocorrect: false, enableSuggestions: false, enableIMEPersonalizedLearning: false, onChanged: (q) => setState(() => query = q), textInputAction: TextInputAction.search, decoration: InputDecoration(hintText: t('Search in the vault'), isDense: true)),
+          body: Stack(children: [
+            Column(children: [
+              if (searching && status == _Status.open)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(Gap.screen, 6, Gap.screen, 8),
+                  child: TextField(
+                    autofocus: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    enableIMEPersonalizedLearning: false,
+                    onChanged: (q) => setState(() => query = q),
+                    textInputAction: TextInputAction.search,
+                    decoration: InputDecoration(
+                      hintText: t('Search in the vault'),
+                      prefixIcon: const Icon(LucideIcons.search, size: 19),
+                      suffixIcon: IconButton(tooltip: t('Close'), icon: const Icon(LucideIcons.x, size: 19), onPressed: () => setState(() {
+                        searching = false;
+                        query = '';
+                      })),
+                    ),
+                  ),
+                ),
+              if (busy && moving != null && status == _Status.open) _doing(),
+              // On the forms the message sits under the field it is about; elsewhere at the top.
+              if (error != null && status == _Status.open) Padding(padding: const EdgeInsets.fromLTRB(Gap.screen, 4, Gap.screen, 10), child: Text(error!, style: TextStyle(color: context.kb.danger))),
+              Expanded(
+                child: switch (status) {
+                  _Status.loading => const Center(child: CircularProgressIndicator()),
+                  _Status.none => _createForm(),
+                  _Status.locked => _unlockForm(),
+                  _Status.confirm => _confirmForm(),
+                  _Status.open => recovery != null ? _recoveryPage() : PinchColumns(columns: view.columns, most: 5, onChange: view.setColumns, child: RefreshIndicator(onRefresh: () => guard(context, _refresh), child: _list())),
+                },
               ),
-            if (moving != null) Padding(padding: const EdgeInsets.fromLTRB(Gap.screen, 10, Gap.screen, 0), child: Text(moving!, style: context.type.bodySmall)),
-            // On the forms the message sits under the field it is about; elsewhere at the top.
-            if (error != null && status == _Status.open) Padding(padding: const EdgeInsets.all(16), child: Text(error!, style: TextStyle(color: context.kb.danger))),
-            Expanded(
-              child: switch (status) {
-                _Status.loading => const Center(child: CircularProgressIndicator()),
-                _Status.none => _createForm(),
-                _Status.locked => _unlockForm(),
-                _Status.confirm => _confirmForm(),
-                _Status.open => recovery != null ? _recoveryPage() : PinchColumns(columns: view.columns, most: 4, onChange: view.setColumns, child: _list()),
-              },
-            ),
+            ]),
+            if (picked.isNotEmpty) Positioned(left: 12, right: 12, bottom: MediaQuery.paddingOf(context).bottom + 12, child: _selectionBar()),
           ]),
         ),
-        ),
-      );
-}
-
-/// The pictures of a vault folder: swipe between them. The ones beside the one on screen are opened
-/// ahead, so that the next is there when the finger gets to it.
-class VaultPictures extends StatefulWidget {
-  const VaultPictures({super.key, required this.all, required this.start, required this.load, required this.touched});
-  final List<VaultFile> all;
-  final int start;
-  final Future<File?> Function(VaultFile) load;
-  final VoidCallback touched;
-  @override
-  State<VaultPictures> createState() => _VaultPicturesState();
-}
-
-class _VaultPicturesState extends State<VaultPictures> {
-  late final pages = PageController(initialPage: widget.start);
-  late int index = widget.start;
-  bool zoomed = false;
-  final _boxes = <String, GlobalKey<ZoomBoxState>>{};
-  final _opened = <String, File>{}; // opened already: shown at once, with no ring in between
-
-  @override
-  void initState() {
-    super.initState();
-    _open(index);
-    _ahead();
-  }
-
-  // Opened, and drawn ready, before its page comes.
-  Future<File?> _open(int i) => widget.load(widget.all[i]).then((file) {
-        if (file != null && mounted) {
-          _opened[widget.all[i].id] = file;
-          precacheImage(pictureFile(file, 2048), context, onError: (_, _) {});
-        }
-        return file;
-      });
-
-  @override
-  void dispose() {
-    pages.dispose();
-    super.dispose();
-  }
-
-  void _ahead() {
-    for (final i in [index + 1, index - 1]) {
-      if (i >= 0 && i < widget.all.length) _open(i);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => MediaFrame(
-        bar: AppBar(
-          backgroundColor: Colors.black54,
-          foregroundColor: Colors.white,
-          leading: IconButton(icon: const Icon(LucideIcons.chevronLeft), onPressed: () => Navigator.pop(context)),
-          titleSpacing: 0,
-          title: FileName(widget.all[index].name, style: const TextStyle(color: Colors.white, fontSize: 15)),
-        ),
-        child: PictureTaps(
-          box: () => _boxes[widget.all[index].id]?.currentState,
-          child: PageView.builder(
-          controller: pages,
-          physics: zoomed ? const NeverScrollableScrollPhysics() : const QuickPages(),
-          itemCount: widget.all.length,
-          onPageChanged: (i) {
-            widget.touched();
-            setState(() {
-              index = i;
-              zoomed = false;
-            });
-            _ahead();
-          },
-          itemBuilder: (_, i) => FutureBuilder<File?>(
-            future: widget.load(widget.all[i]),
-            builder: (c, s) {
-              final file = s.data ?? _opened[widget.all[i].id];
-              if (file == null && s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator(color: Colors.white70));
-              if (file == null) return const Center(child: Icon(LucideIcons.imageOff, color: Colors.white54, size: 56));
-              return ZoomBox(
-                key: _boxes.putIfAbsent(widget.all[i].id, GlobalKey.new),
-                onZoom: (z) => setState(() => zoomed = z),
-                child: Center(child: Image(image: pictureFile(file, 2048), gaplessPlayback: true)),
-              );
-            },
-          ),
-          ),
         ),
       );
 }
@@ -1517,30 +1700,28 @@ class _VaultFoldersState extends State<_VaultFolders> {
       },
       child: Scaffold(
         appBar: AppBar(
-          leading: IconButton(icon: const Icon(LucideIcons.chevronLeft), onPressed: () => Navigator.maybePop(context)),
+          leading: IconButton(tooltip: t('Close'), icon: const Icon(LucideIcons.x), onPressed: () => Navigator.pop(context)),
           titleSpacing: 0,
           title: Text(t('Move to…')),
           actions: [
-            if (widget.make != null) IconButton(tooltip: t('New folder'), icon: const Icon(LucideIcons.folderPlus, size: 21), onPressed: making ? null : _newFolder),
+            if (widget.make != null) IconButton(tooltip: t('New folder'), icon: const Icon(LucideIcons.folderPlus), onPressed: making ? null : _newFolder),
             const SizedBox(width: 6),
           ],
         ),
         body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(Gap.screen, 4, Gap.screen, 10),
-            child: Row(children: [
-              Icon(LucideIcons.lock, size: 16, color: context.kb.muted),
-              const SizedBox(width: 6),
-              Expanded(child: Text(at.isEmpty ? t('Vault') : '${t('Vault')} / $at', maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.titleMedium)),
-            ]),
+          PathBar(
+            trail: at.isEmpty ? const [] : [('', t('Vault')), for (final x in at.split('/').take('/'.allMatches(at).length)) (x, x)],
+            here: at.isEmpty ? t('Vault') : at.split('/').last,
+            onUp: (i) => setState(() => at = at.split('/').take(i).join('/')),
           ),
+          Divider(height: 1, color: context.kb.line),
           Expanded(
             child: here.isEmpty
                 ? Empty(icon: LucideIcons.folder, title: t('No folders here'))
                 : ListView(children: [
                     for (final f in here)
                       Row2(
-                        icon: LucideIcons.folder,
+                        picture: const Glyph(Kind.folder, size: 40),
                         title: f.substring(f.lastIndexOf('/') + 1),
                         onTap: () {
                           widget.touched();

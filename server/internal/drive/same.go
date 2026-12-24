@@ -48,11 +48,10 @@ func (d *Drive) fileAt(ctx context.Context, userID, id string) (Node, string, er
 	if n.IsDir() {
 		return Node{}, "", ErrNotSame
 	}
-	var sealed int
-	if err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM vault_items WHERE node_id = ?`, id).Scan(&sealed); err != nil {
+	// Nothing in the vault is anyone's duplicate, marked yet or not (K813).
+	if sealed, err := inVault(ctx, d.db, id, anc); err != nil {
 		return Node{}, "", err
-	}
-	if sealed > 0 {
+	} else if sealed {
 		return Node{}, "", ErrNotFound
 	}
 	p, err := d.diskPath(ctx, d.db, anc)

@@ -1,6 +1,6 @@
 ---
 aside: false
-description: "Download KeptBox: the Android app (APK), the server for Linux and Raspberry Pi, and the Docker image. Free and open source."
+description: "Скачать KeptBox: приложение для Android (APK), программа для Windows, macOS и Linux, сервер для Linux и Raspberry Pi и образ Docker. Бесплатно и с открытым исходным кодом."
 ---
 
 # Скачать
@@ -32,6 +32,33 @@ description: "Download KeptBox: the Android app (APK), the server for Linux and 
 
 Все версии, контрольные суммы и что нового в каждой — в разделе [Релизы](https://github.com/keptbox/keptbox/releases).
 
-## На компьютере или iPhone {#on-a-computer-or-an-iphone}
+## Программа для вашего компьютера {#the-program-for-your-computer}
 
-Откройте адрес вашего сервера в браузере — это и есть веб-приложение. На компьютере вы можете ещё подключить файлы как [сетевой диск](/use/webdav). Приложения для компьютеров и iOS [скоро появятся](/about/roadmap).
+Держит папки на вашем компьютере такими же, как на сервере.
+
+**Windows** 10 и новее:
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe">KeptBox-Setup.exe</a>
+</p>
+
+**macOS** 13 и новее, Apple и Intel:
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg">KeptBox.dmg</a>
+</p>
+
+**Linux:**
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.AppImage">AppImage</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-amd64.deb">.deb</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.rpm">.rpm</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.pkg.tar.zst">Arch</a>
+</p>
+
+AppImage работает в любом Linux. [Какой вариант вам подходит и как его установить](/use/computer)
+
+## На iPhone {#on-an-iphone}
+
+Откройте адрес вашего сервера в браузере — это и есть веб-приложение. Приложение для iOS [скоро появится](/about/roadmap).

@@ -1,6 +1,6 @@
 ---
 aside: false
-description: "نزّل KeptBox: تطبيق Android (APK)، وخادم Linux وRaspberry Pi، وصورة Docker. مجاني ومفتوح المصدر."
+description: "نزّل KeptBox: تطبيق Android (APK)، وبرنامج سطح المكتب لأنظمة Windows وmacOS وLinux، وخادم Linux وRaspberry Pi، وصورة Docker. مجاني ومفتوح المصدر."
 ---
 
 # تنزيل
@@ -32,6 +32,33 @@ description: "نزّل KeptBox: تطبيق Android (APK)، وخادم Linux وRa
 
 كل إصدار مع قيم التحقق وما الجديد فيه: [الإصدارات](https://github.com/keptbox/keptbox/releases).
 
-## على حاسوب أو iPhone {#on-a-computer-or-an-iphone}
+## برنامج حاسوبك {#the-program-for-your-computer}
 
-استخدم تطبيق الويب: افتح عنوان خادمك في المتصفح. وعلى حاسوب يمكنك أيضًا الوصول إلى ملفاتك كقرص [شبكي](/use/webdav). برامج الحواسيب وتطبيق iOS في [الطريق](/about/roadmap).
+يحافظ على المجلدات على حاسوبك مطابقة لما على خادمك.
+
+**Windows** 10 وما بعده:
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe">KeptBox-Setup.exe</a>
+</p>
+
+**macOS** 13 وما بعده، Apple وIntel:
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg">KeptBox.dmg</a>
+</p>
+
+**Linux:**
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.AppImage">AppImage</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-amd64.deb">.deb</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.rpm">.rpm</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.pkg.tar.zst">Arch</a>
+</p>
+
+يعمل AppImage على أي Linux. [أيها يناسبك وكيف تثبته](/use/computer)
+
+## على iPhone {#on-an-iphone}
+
+استخدم تطبيق الويب: افتح عنوان خادمك في المتصفح. وتطبيق iOS في [الطريق](/about/roadmap).

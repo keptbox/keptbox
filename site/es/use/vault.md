@@ -17,6 +17,8 @@ Si pierdes tanto la contraseña como la clave de recuperación, los archivos se 
 ## Usarla {#use-it}
 
 - La caja fuerte se abre con su contraseña, o con una clave de acceso o tu huella una vez que lo hayas activado.
+- Las fotos y las películas se abren en el mismo visor que en todo lo demás. En la aplicación una película también se reproduce en una ventana pequeña o en
+  segundo plano, y el teléfono entonces solo dice que se está reproduciendo algo de la caja fuerte, no qué.
 - **Lo que eliminas ahí desaparece.** No va a la papelera, donde nadie podría abrirlo.
 - Al mover un archivo dentro, se cifra y luego se eliminan el original y sus versiones. Las copias anteriores, como las de una copia de seguridad, quedan tal como
   estaban: queda protegido a partir de ahora, no hacia atrás.

@@ -10,6 +10,7 @@ import 'api.dart';
 import 'backup_log.dart';
 import 'i18n.dart';
 import 'pool.dart';
+import 'shared_place.dart' show placeText;
 import 'transfers.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
@@ -143,7 +144,7 @@ Future<String?> receiveShared(BuildContext context, Api api, String rootId, List
           Row2(
             icon: LucideIcons.folder,
             title: t('Upload to'),
-            subtitle: path.isEmpty ? t('My files') : '${t('My files')} / ${path.replaceAll('/', ' / ')}',
+            subtitle: placeText(path),
             onTap: () async {
               final to = await pick();
               if (to != null) {

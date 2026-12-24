@@ -1,16 +1,20 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' show max;
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:video_player/video_player.dart';
 
 import '../api.dart';
 import '../i18n.dart';
+import '../keep_awake.dart';
 import '../local_copy.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'photo_zoom.dart';
 import 'shell.dart' show guard;
-import 'viewer.dart' show openFile;
+import 'viewer.dart' show openFile, videoView;
 
 typedef Memory = ({Node node, int takenAt});
 
@@ -49,6 +53,8 @@ class MemoriesRow extends StatelessWidget {
         itemBuilder: (_, i) => Tap(
           onTap: () => Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(builder: (_) => MemoriesScreen(api: api, onDay: onDay, groups: groups, start: i))),
           label: yearsAgo(groups[i].$1),
+          inkOnTop: true,
+          borderRadius: BorderRadius.circular(14),
           child: SizedBox(
             width: 112,
             child: ClipRRect(
@@ -72,7 +78,8 @@ class MemoriesRow extends StatelessWidget {
   }
 }
 
-/// A year's photos one after another, like stories: a bar for each, on by itself; a tap on the right
+/// A year's photos and films one after another, like stories: a bar for each, on by itself, a film as long as it
+/// lasts (the owner, 2026-12-23: it plays unasked, and one goes past it as past a picture); a tap on the right
 /// or a swipe to the left goes on, the other way back; holding shows only the picture, and pauses; a
 /// pull down leaves. After a year comes the next.
 class MemoriesScreen extends StatefulWidget {
@@ -90,6 +97,13 @@ class MemoriesScreen extends StatefulWidget {
   /// What is said above the date, for a group: by default how many years ago. A spot on the map says
   /// how many photos it has.
   final String Function(int group)? heading;
+
+  /// Opens a film of the story: this phone's copy where there is one. Tests put one of their own here.
+  static Future<VideoPlayerController> Function(Api api, Node n) film = (api, n) async {
+    if (await localCopy(n) case final f?) return VideoPlayerController.file(f, viewType: await videoView(path: f.path));
+    final at = api.contentUrl(n);
+    return VideoPlayerController.networkUrl(Uri.parse(at), httpHeaders: api.auth, viewType: await videoView(url: at, headers: api.auth, pictured: n.thumbhash != null));
+  };
   @override
   State<MemoriesScreen> createState() => _MemoriesScreenState();
 }
@@ -111,10 +125,35 @@ class _MemoriesScreenState extends State<MemoriesScreen> with SingleTickerProvid
 
   List<Memory> get photos => widget.groups[group].$2;
 
+  // A film has no clock but its own: the bar follows it, and what stops the clock stops it. One that cannot be
+  // played is a picture like the others, with Play to try it in the viewer.
+  final _film = GlobalKey<_StoryFilmState>();
+  final _broken = <String>{};
+  bool get _filmed => kindOf(photos[at].node) == Kind.video && !_broken.contains(photos[at].node.id);
+
+  void _run(bool on) {
+    if (_filmed) return _film.currentState?.run(on);
+    on ? clock.forward() : clock.stop();
+  }
+
+  void _begin() {
+    if (_filmed) {
+      clock.stop();
+      clock.value = 0;
+    } else {
+      clock.forward(from: 0);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
-    clock.forward();
+    if (widget.sheet != null) {
+      _zoom.load().then((_) {
+        if (mounted) setState(() {});
+      });
+    }
+    _begin();
   }
 
   @override
@@ -141,7 +180,7 @@ class _MemoriesScreenState extends State<MemoriesScreen> with SingleTickerProvid
       group = g;
       at = i;
     });
-    clock.forward(from: 0);
+    _begin();
   }
 
   // Out of the story, to where it lies among the others: to go on looking around that day.
@@ -160,7 +199,7 @@ class _MemoriesScreenState extends State<MemoriesScreen> with SingleTickerProvid
     final up = sheet.isAttached && sheet.size > _low * 1.25 + .03; // above where it opens (K1306)
     if (up == sheetUp) return;
     setState(() => sheetUp = up);
-    up ? clock.stop() : (holding ? null : clock.forward());
+    if (up || !holding) _run(!up);
   }
 
   double _low = .05; // the sheet's least, as a part of the screen: its line and the date
@@ -168,7 +207,7 @@ class _MemoriesScreenState extends State<MemoriesScreen> with SingleTickerProvid
 
   // Opened among all of the place's photos, to swipe through as in Photos (K611).
   Future<void> _openFromSheet(List<Node> all, int i) async {
-    clock.stop();
+    _run(false);
     final api = widget.api;
     await guard(context, () async {
       final n = all[i];
@@ -178,35 +217,22 @@ class _MemoriesScreenState extends State<MemoriesScreen> with SingleTickerProvid
     });
   }
 
-  // The place's photos day by day, the newest first; those known only by their id at the end.
-  static List<(DateTime?, List<Node>)> _days(List<Node> all) {
-    final out = <(DateTime?, List<Node>)>[];
-    final unknown = <Node>[];
-    for (final n in all) {
-      if (n.name.isEmpty) {
-        unknown.add(n);
-        continue;
-      }
-      final w = n.when, day = DateTime(w.year, w.month, w.day);
-      if (out.isNotEmpty && out.last.$1 == day) {
-        out.last.$2.add(n);
-      } else {
-        out.add((day, [n]));
-      }
-    }
-    if (unknown.isNotEmpty) out.add((null, unknown));
-    return out;
-  }
+  final _zoom = PhotoZoom('map-columns');
+  int get _columns => _zoom.columns;
+  bool _zooming = false, _hideZoom = false;
+  final _anchor = PhotoAnchor();
 
   // The sheet's top is the faint line, then the date and the calendar icon: they live in the sheet,
   // and pulling it up shows the place's photos day by day (the owner, 2026-11-13). Built as it scrolls.
   Widget _sheet(BuildContext context, EdgeInsets pad, Widget dateRow) {
-    final all = widget.sheet!, days = _days(all), index = {for (final (i, n) in all.indexed) n.id: i};
+    final all = widget.sheet!, index = {for (final (i, n) in all.indexed) n.id: i};
     return LayoutBuilder(builder: (context, box) {
       final low = _low = ((26 + 64 + pad.bottom) / box.maxHeight).clamp(.05, .5);
       // Pulled up, it stops first at two rows of photos (K917): the line, the date, the day, two rows and
       // a little of the next to say there is more; pulled again it goes up to the top.
-      final tile = (box.maxWidth - 4 - 6) / 4;
+      final rows = photoRows(context, all, _columns, box.maxWidth - 4, level: _zoom.level, map: true);
+      final footer = pad.bottom + 72;
+      final tile = (box.maxWidth - 4 - photoGap * (_columns - 1)) / _columns;
       final half = ((26 + 52 + 42 + 2 * tile + 2 + 28) / box.maxHeight).clamp(low + .05, .8);
       // The same list while the size is the same (K1001): a new one on each build reads as new stops, and the
       // sheet snaps back to the nearest one in the middle of a pull.
@@ -225,48 +251,72 @@ class _MemoriesScreenState extends State<MemoriesScreen> with SingleTickerProvid
         snap: true,
         snapSizes: _snaps,
         snapAnimationDuration: null, // the finger's speed carries it, not a fixed time
-        builder: (c, scroll) => AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          // Solid once pulled up: pictures that come late must not show the story through them.
-          decoration: BoxDecoration(color: sheetUp ? const Color(0xFF141414) : Colors.transparent, borderRadius: const BorderRadius.vertical(top: Radius.circular(16))),
-          child: CustomScrollView(controller: scroll, slivers: [
-            SliverToBoxAdapter(
-              child: Column(children: [
-                // A faint line, there to be pulled: it does not catch the eye over a photo.
-                Semantics(
-                  label: t('All photos here'),
-                  child: SizedBox(height: 26, child: Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(color: Colors.white38, borderRadius: BorderRadius.circular(2))))),
-                ),
-                Padding(padding: EdgeInsets.fromLTRB(Gap.screen, 0, 8, sheetUp ? 4 : pad.bottom + 8), child: chrome(dateRow)),
-              ]),
-            ),
-            for (final (day, photos) in days) ...[
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(Gap.screen, 14, Gap.screen, 8),
-                  child: Text(day == null ? t('More from this place') : MaterialLocalizations.of(c).formatFullDate(day), style: const TextStyle(color: Colors.white70, fontSize: 14, fontWeight: FontWeight.w600)),
-                ),
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                sliver: SliverGrid.builder(
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 4, mainAxisSpacing: 2, crossAxisSpacing: 2),
-                  itemCount: photos.length,
-                  itemBuilder: (_, i) => Tap(
-                    onTap: () => _openFromSheet(all, index[photos[i].id]!),
-                    scale: .96,
-                    // A grey place while the picture comes: never a hole in the grid.
-                    child: ColoredBox(
-                      color: Colors.white10,
-                      child: Image(image: thumbnailOf(widget.api, photos[i], 256), fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => const SizedBox()),
+        builder: (c, scroll) {
+          void zoom(int n) {
+            if (n == _columns || n < _zoom.level.least || n > _zoom.level.most) return;
+            _anchor.keepMiddle(scroll);
+            setState(() => _zoom.pinch(n));
+          }
+
+          void level(PhotoLevel next) {
+            if (next == _zoom.level) return;
+            _anchor.keepMiddle(scroll);
+            setState(() => _zoom.choose(next));
+          }
+
+          return AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            // Solid once pulled up: pictures that come late must not show the story through them.
+            decoration: BoxDecoration(color: sheetUp ? const Color(0xFF141414) : Colors.transparent, borderRadius: const BorderRadius.vertical(top: Radius.circular(16))),
+            child: Stack(children: [
+              NotificationListener<ScrollUpdateNotification>(
+                onNotification: (n) {
+                  if (n.dragDetails != null && !_zooming) {
+                    final hide = (n.scrollDelta ?? 0) > 0 && n.metrics.pixels > 0;
+                    if (_hideZoom != hide) setState(() => _hideZoom = hide);
+                  }
+                  return false;
+                },
+                child: PinchColumns(
+                  columns: _columns,
+                  least: _zoom.level.least,
+                  most: _zoom.level.most,
+                  onChange: zoom,
+                  onFingers: (two) => setState(() => _zooming = two),
+                  child: CustomScrollView(controller: scroll, physics: _zooming ? const NeverScrollableScrollPhysics() : null, slivers: [
+                    SliverToBoxAdapter(
+                      child: Column(children: [
+                        // A faint line, there to be pulled: it does not catch the eye over a photo.
+                        Semantics(
+                          label: t('All photos here'),
+                          child: SizedBox(height: 26, child: Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(color: Colors.white38, borderRadius: BorderRadius.circular(2))))),
+                        ),
+                        Padding(padding: EdgeInsets.fromLTRB(Gap.screen, 0, 8, sheetUp ? 4 : pad.bottom + 8), child: chrome(dateRow)),
+                      ]),
                     ),
+                    PhotoGridSliver(
+                      key: _anchor.key,
+                      rows: rows,
+                      columns: _columns,
+                      map: true,
+                      tile: (n) => Tap(
+                        onTap: () => _openFromSheet(all, index[n.id]!),
+                        inkOnTop: true,
+                        child: ColoredBox(
+                          color: Colors.white10,
+                          child: Image(image: thumbnailOf(widget.api, n, 256), fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => const SizedBox()),
+                        ),
+                      ),
+                    ),
+                    SliverToBoxAdapter(child: SizedBox(height: footer)),
+                  ]),
                   ),
                 ),
-              ),
-            ],
-            SliverToBoxAdapter(child: SizedBox(height: pad.bottom + 12)),
-          ]),
-        ),
+                if (sheetUp && !_hideZoom)
+                  Positioned(bottom: pad.bottom + 10, left: 12, right: 12, child: PhotoZoomBar(level: _zoom.level, onChoose: level)),
+              ]),
+          );
+        },
       )));
     });
   }
@@ -276,6 +326,7 @@ class _MemoriesScreenState extends State<MemoriesScreen> with SingleTickerProvid
   List<Offset> get _two => fingers.values.take(2).toList();
 
   void _down(PointerDownEvent e) {
+    if (sheetUp) return;
     if (fingers.isEmpty) pinched = false;
     fingers[e.pointer] = e.localPosition;
     if (fingers.length == 2) {
@@ -307,7 +358,7 @@ class _MemoriesScreenState extends State<MemoriesScreen> with SingleTickerProvid
     if (fingers.isEmpty && holding) _hold(false);
   }
 
-  // A film plays in the viewer, the story waiting meanwhile.
+  // One the story could not play, tried in the viewer, the story waiting meanwhile.
   Future<void> _play(Node n) async {
     clock.stop();
     await openFile(context, widget.api, [n], n);
@@ -316,7 +367,7 @@ class _MemoriesScreenState extends State<MemoriesScreen> with SingleTickerProvid
 
   void _hold(bool on) {
     setState(() => holding = on);
-    on ? clock.stop() : clock.forward();
+    _run(!on);
   }
 
   // The next one is ready when it comes.
@@ -381,7 +432,20 @@ class _MemoriesScreenState extends State<MemoriesScreen> with SingleTickerProvid
             duration: fingers.length >= 2 ? Duration.zero : const Duration(milliseconds: 200),
             curve: Curves.easeOut,
             transform: Matrix4.translationValues(shift.dx + startMid.dx, shift.dy + startMid.dy, 0)..scaleByDouble(scale, scale, 1, 1)..translateByDouble(-startMid.dx, -startMid.dy, 0, 1),
-            child: _StoryPicture(key: ValueKey(m.node.id), api: widget.api, node: m.node),
+            child: _filmed
+                ? _StoryFilm(
+                    key: _film,
+                    api: widget.api,
+                    node: m.node,
+                    waits: () => holding || sheetUp,
+                    onAt: (part) => clock.value = part,
+                    onEnded: () => _step(1),
+                    onBroken: () {
+                      setState(() => _broken.add(m.node.id));
+                      if (!holding && !sheetUp) _begin();
+                    },
+                  )
+                : _StoryPicture(key: ValueKey(m.node.id), api: widget.api, node: m.node),
           ),
           // A faint dark at the very bottom, so the date reads on a white photo too: not a band.
           Positioned(
@@ -391,7 +455,7 @@ class _MemoriesScreenState extends State<MemoriesScreen> with SingleTickerProvid
             height: pad.bottom + 140,
             child: IgnorePointer(child: chrome(const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x00000000), Color(0x59000000)]))))),
           ),
-          if (kindOf(m.node) == Kind.video)
+          if (_broken.contains(m.node.id))
             Center(
               child: chrome(IconButton.filled(
                 tooltip: t('Play'),
@@ -470,5 +534,110 @@ class _StoryPictureState extends State<_StoryPicture> {
   Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [
         wholePicture(widget.api, widget.node, 2048),
         if (phone case final file?) Image.file(file, cacheWidth: 2048, fit: BoxFit.contain, frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : const SizedBox(), errorBuilder: (_, _, _) => const SizedBox()),
+      ]);
+}
+
+/// A story's film, over its picture until its own first one is there.
+class _StoryFilm extends StatefulWidget {
+  const _StoryFilm({super.key, required this.api, required this.node, required this.waits, required this.onAt, required this.onEnded, required this.onBroken});
+  final Api api;
+  final Node node;
+  final bool Function() waits; // whether it is to stand still just now
+  final void Function(double part) onAt;
+  final VoidCallback onEnded, onBroken;
+  @override
+  State<_StoryFilm> createState() => _StoryFilmState();
+}
+
+class _StoryFilmState extends State<_StoryFilm> {
+  VideoPlayerController? film;
+  bool ready = false, ended = false, leaving = false;
+  int _serial = 0;
+  Animation<double>? route;
+
+  @override
+  void initState() {
+    super.initState();
+    _open();
+  }
+
+  @override
+  void didUpdateWidget(_StoryFilm old) {
+    super.didUpdateWidget(old);
+    if (old.node.id != widget.node.id) _open(); // from one film to the next
+  }
+
+  // Drawn by the phone above everything: it goes as the story begins to close, as in the viewer.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final a = ModalRoute.of(context)?.animation;
+    if (a == route) return;
+    route?.removeStatusListener(_routeMoved);
+    route = a?..addStatusListener(_routeMoved);
+  }
+
+  void _routeMoved(AnimationStatus s) {
+    if (s != AnimationStatus.reverse || leaving || !mounted) return;
+    film?.pause();
+    setState(() => leaving = true);
+  }
+
+  void _close() {
+    KeepAwake.hold(this, false);
+    film?.removeListener(_tick);
+    film?.dispose();
+    film = null;
+    ready = ended = false;
+  }
+
+  Future<void> _open() async {
+    final serial = ++_serial;
+    _close();
+    VideoPlayerController? v;
+    try {
+      v = await MemoriesScreen.film(widget.api, widget.node);
+      await v.initialize();
+      if (v.viewType == VideoViewType.textureView) await v.seekTo(Duration.zero); // black on some phones without (K537)
+    } on Exception {
+      unawaited(v?.dispose());
+      if (mounted && serial == _serial) widget.onBroken();
+      return;
+    }
+    if (!mounted || serial != _serial) return unawaited(v.dispose());
+    film = v..addListener(_tick);
+    setState(() => ready = true);
+    if (!widget.waits() && !leaving) await v.play();
+  }
+
+  void run(bool on) {
+    if (!leaving) on ? film?.play() : film?.pause();
+  }
+
+  void _tick() {
+    final value = film?.value;
+    if (value == null || !mounted || ended) return;
+    KeepAwake.hold(this, value.isPlaying && !value.isCompleted);
+    if (value.hasError) return widget.onBroken();
+    final whole = value.duration.inMilliseconds;
+    if (whole > 0) widget.onAt((value.position.inMilliseconds / whole).clamp(0, .999)); // whole is the clock's own end
+    if (!value.isCompleted) return;
+    ended = true;
+    widget.onEnded();
+  }
+
+  @override
+  void dispose() {
+    _serial++;
+    route?.removeStatusListener(_routeMoved);
+    _close();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [
+        _StoryPicture(key: ValueKey(widget.node.id), api: widget.api, node: widget.node),
+        if (ready && !leaving)
+          IgnorePointer(child: Center(child: AspectRatio(aspectRatio: film!.value.aspectRatio, child: VideoPlayer(film!)))),
       ]);
 }

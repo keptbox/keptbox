@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <application>
         <!-- The set time: only the phone's alarm, on this app's behalf, reaches it (K1789, audit A16). -->
@@ -22,7 +23,14 @@
         <service android:name=".BackupWatchService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Hears new photos, the charger and Wi-Fi at once, to back up to the person's own server."/>
         </service>
+        <!-- Back up now, among the phone's quick settings. Only the system may bind it. -->
+        <service android:name=".BackupTile" android:exported="true" android:label="KeptBox" android:icon="@drawable/ic_tile_backup" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE"/>
+            </intent-filter>
+        </service>
         <!-- Keeps the app's own backup alive, also with the app in the background. -->
         <service android:name=".BackupRunService" android:exported="false" android:foregroundServiceType="dataSync"/>
+        <service android:name=".BackupJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
     </application>
 </manifest>

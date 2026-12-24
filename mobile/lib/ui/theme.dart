@@ -21,14 +21,32 @@ class KB extends ThemeExtension<KB> {
     required this.success,
     required this.warning,
     required this.glow,
+    this.folder = const Color(0xFFF7BE31), // yellow unless chosen
   });
 
-  final Color bg, surface, raised, line, text, muted, faint, accent, accentSoft, onAccent, danger, success, warning, glow;
+  final Color bg, surface, raised, line, text, muted, faint, accent, accentSoft, onAccent, danger, success, warning, glow, folder;
 
   /// Behind white text: a notice that something worked.
   Color get successSolid => const Color(0xFF2E7D4F);
 
   bool get isDark => bg.computeLuminance() < .2;
+
+  /// The accent as words and thin icons on the page. A light accent (the yellow) is a fill on a light ground,
+  /// with dark words on it, but as words of its own it would not read: there it is darkened until it does
+  /// (4.5:1 on the cards). Otherwise the accent itself.
+  Color get ink {
+    double contrast(Color a, Color b) {
+      final (x, y) = (a.computeLuminance(), b.computeLuminance());
+      return (x > y ? x + .05 : y + .05) / (x > y ? y + .05 : x + .05);
+    }
+
+    if (isDark || contrast(accent, surface) >= 3) return accent;
+    var h = HSLColor.fromColor(accent);
+    while (h.lightness > .1 && contrast(h.toColor(), surface) < 4.5) {
+      h = h.withLightness(h.lightness - .02);
+    }
+    return h.toColor();
+  }
 
   /// The words under an action and the icons beside a sheet's lines: in the dark nearly the text's own
   /// colour, as greyed words and thin dark icons were hard to make out there (K808); light stays as it was.
@@ -60,7 +78,7 @@ class KB extends ThemeExtension<KB> {
     bg: Color(0xFF000000),
     surface: Color(0xFF0C0C0D),
     raised: Color(0xFF1A1B1D),
-    line: Color(0xFF27292B),
+    line: Color(0xFF34363A), // a little clearer: the lines between rows were hard to see on black (2026-12-20, the owner)
     text: Color(0xFFF1F3F4),
     muted: Color(0xFFC4C7C5),
     faint: Color(0xFF9AA0A6),
@@ -93,66 +111,51 @@ class KB extends ThemeExtension<KB> {
 
   /// The same palette with another accent (K606): the web has the same four, in the same colours.
   KB withAccent(Accent a) {
-    final dark = bg.computeLuminance() < .2;
-    // The earlier seven drawn as their nearest in the balanced family (K910).
-    final shown = switch (a) {
-      Accent.blue => shownAccent(a, dark: dark),
-      Accent.plum => Accent.cViolet,
-      Accent.ember => Accent.cOrange,
-      Accent.graphite => Accent.cGraphite,
-      Accent.indigo => Accent.cIndigo,
-      Accent.teal => Accent.cTeal,
-      Accent.green => Accent.cGreen,
-      Accent.rose => Accent.cRose,
-      _ => a,
-    };
-    // Light, dark, and what reads on the light one: the owner's three families (K910).
-    final (light, darkValue, onLight) = switch (shown) {
-      Accent.aBlue => (0xFF1A6FD8, 0xFF8AB4F8, 0xFFFFFFFF),
-      Accent.aIndigo => (0xFF3F51B5, 0xFFA5ADEB, 0xFFFFFFFF),
-      Accent.aViolet => (0xFF7148C0, 0xFFBDA4EC, 0xFFFFFFFF),
-      Accent.aTeal => (0xFF00837A, 0xFF7FD0C6, 0xFFFFFFFF),
-      Accent.aGreen => (0xFF2A7D38, 0xFF86CF97, 0xFFFFFFFF),
-      Accent.aOrange => (0xFFC55A0E, 0xFFF6AA6A, 0xFFFFFFFF),
-      Accent.aRose => (0xFFC2185B, 0xFFF48FB1, 0xFFFFFFFF),
-      Accent.aGraphite => (0xFF4F5B66, 0xFFB2BCC6, 0xFFFFFFFF),
-      Accent.bBlue => (0xFF0A6CFF, 0xFF3D93FF, 0xFFFFFFFF),
-      Accent.bIndigo => (0xFF5150D6, 0xFF7A79F0, 0xFFFFFFFF),
-      Accent.bViolet => (0xFFA043D6, 0xFFC77DF0, 0xFFFFFFFF),
-      Accent.bTeal => (0xFF0F9FB8, 0xFF4CCBE0, 0xFF14161C),
-      Accent.bGreen => (0xFF1F9D4A, 0xFF3ED16E, 0xFF14161C),
-      Accent.bOrange => (0xFFE8820C, 0xFFFFA63D, 0xFF14161C),
-      Accent.bRose => (0xFFE5245A, 0xFFFF5C80, 0xFFFFFFFF),
-      Accent.bGraphite => (0xFF636970, 0xFFA0A6AD, 0xFFFFFFFF),
-      Accent.cBlue => (0xFF2F6FDB, 0xFF7FA8F0, 0xFFFFFFFF),
-      Accent.cIndigo => (0xFF5B5FC7, 0xFFA3A6EC, 0xFFFFFFFF),
-      Accent.cViolet => (0xFF8358C2, 0xFFC2A6EC, 0xFFFFFFFF),
-      Accent.cTeal => (0xFF12857A, 0xFF6CC7BC, 0xFFFFFFFF),
-      Accent.cGreen => (0xFF2F8A4E, 0xFF7FCB95, 0xFFFFFFFF),
-      Accent.cOrange => (0xFFC25E1B, 0xFFF0A36A, 0xFFFFFFFF),
-      Accent.cRose => (0xFFC23B63, 0xFFEE9AB2, 0xFFFFFFFF),
-      Accent.cGraphite => (0xFF5A6470, 0xFFAEB6C0, 0xFFFFFFFF),
-      _ => (0xFF2F6FDB, 0xFF7FA8F0, 0xFFFFFFFF),
-    };
-    final base = Color(dark ? darkValue : light);
-    final (accent, soft, on) = (base.toARGB32(), (dark ? Color.lerp(base, bg, .82)! : Color.lerp(base, Colors.white, .84)!).toARGB32(), dark ? 0xFF14161C : onLight);
-    return KB(
-      bg: bg,
-      surface: surface,
-      raised: raised,
-      line: line,
-      text: text,
-      muted: muted,
-      faint: faint,
-      accent: Color(accent),
-      accentSoft: Color(soft),
-      onAccent: Color(on),
-      danger: danger,
-      success: success,
-      warning: warning,
-      glow: Color(soft),
-    );
+    final dark = _dark;
+    final (base, onLight) = _colours(a, dark);
+    final (soft, on) = ((dark ? Color.lerp(base, bg, .82)! : Color.lerp(base, Colors.white, .84)!).toARGB32(), dark ? 0xFF14161C : onLight);
+    return _with(accent: base, accentSoft: Color(soft), onAccent: Color(on), glow: Color(soft));
   }
+
+  /// The same palette with folders of this colour, apart from the accent (the owner, 2026-12-21): the nine are the same.
+  KB withFolders(Accent a) => _with(folder: _colours(a, _dark).$1);
+
+  bool get _dark => bg.computeLuminance() < .2;
+
+  // The colour on this ground, and what reads on the light one: Apple's system colours (the owner's choice, 2026-12-21);
+  // the yellow is the owner's own, the same in light and dark. Every earlier accent is drawn as its nearest.
+  static (Color, int) _colours(Accent a, bool dark) {
+    final (light, darkValue, onLight) = switch (shownAccent(a, dark: dark)) {
+      Accent.iIndigo => (0xFF5856D6, 0xFF5E5CE6, 0xFFFFFFFF),
+      Accent.iPurple => (0xFFAF52DE, 0xFFBF5AF2, 0xFFFFFFFF),
+      Accent.iCyan => (0xFF30B0C7, 0xFF40C8E0, 0xFF14161C),
+      Accent.iGreen => (0xFF34C759, 0xFF30D158, 0xFF14161C),
+      Accent.iYellow => (0xFFF7BE31, 0xFFF7BE31, 0xFF14161C),
+      Accent.iOrange => (0xFFFF9500, 0xFFFF9F0A, 0xFF14161C),
+      Accent.iPink => (0xFFFF2D55, 0xFFFF375F, 0xFFFFFFFF),
+      Accent.iGray => (0xFF8E8E93, 0xFF98989D, 0xFF14161C),
+      _ => (0xFF007AFF, 0xFF0A84FF, 0xFFFFFFFF),
+    };
+    return (Color(dark ? darkValue : light), onLight);
+  }
+
+  KB _with({Color? accent, Color? accentSoft, Color? onAccent, Color? glow, Color? folder}) => KB(
+        bg: bg,
+        surface: surface,
+        raised: raised,
+        line: line,
+        text: text,
+        muted: muted,
+        faint: faint,
+        accent: accent ?? this.accent,
+        accentSoft: accentSoft ?? this.accentSoft,
+        onAccent: onAccent ?? this.onAccent,
+        danger: danger,
+        success: success,
+        warning: warning,
+        glow: glow ?? this.glow,
+        folder: folder ?? this.folder,
+      );
 
   @override
   KB copyWith() => this;
@@ -162,29 +165,43 @@ class KB extends ThemeExtension<KB> {
 }
 
 /// The accent colours, as on the web (K606, K720). In this order, because the choice is stored by position:
-/// new ones only at the end. The order they are shown in is [accentsShown].
-enum Accent { blue, plum, ember, graphite, indigo, teal, green, rose, aBlue, aIndigo, aViolet, aTeal, aGreen, aOrange, aRose, aGraphite, bBlue, bIndigo, bViolet, bTeal, bGreen, bOrange, bRose, bGraphite, cBlue, cIndigo, cViolet, cTeal, cGreen, cOrange, cRose, cGraphite }
+/// new ones only at the end. The order they are shown in is [accentChoices].
+enum Accent {
+  blue, plum, ember, graphite, indigo, teal, green, rose, aBlue, aIndigo, aViolet, aTeal, aGreen, aYellow, aRose, aGraphite,
+  bBlue, bIndigo, bViolet, bTeal, bGreen, bOrange, bRose, bGraphite, cBlue, cIndigo, cViolet, cTeal, cGreen, cYellow, cRose, cGraphite,
+  iBlue, iIndigo, iPurple, iCyan, iGreen, iYellow, iOrange, iPink, iGray,
+}
 
-/// The accents as the Style page shows them (K910): three families of eight, each the owner's choice from
-/// a page made to compare them; not chosen, see [shownAccent]. The earlier seven are kept for what
-/// was stored and drawn as their nearest in the balanced family.
-const accentFamilies = <(String, List<Accent>)>[
-  ('Deep and clean', [Accent.aBlue, Accent.aIndigo, Accent.aViolet, Accent.aTeal, Accent.aGreen, Accent.aOrange, Accent.aRose, Accent.aGraphite]),
-  ('Vivid', [Accent.bBlue, Accent.bIndigo, Accent.bViolet, Accent.bTeal, Accent.bGreen, Accent.bOrange, Accent.bRose, Accent.bGraphite]),
-  ('Balanced', [Accent.cBlue, Accent.cIndigo, Accent.cViolet, Accent.cTeal, Accent.cGreen, Accent.cOrange, Accent.cRose, Accent.cGraphite]),
-];
+/// The accents as the Style page shows them: Apple's system colours, chosen by the owner from three systems
+/// side by side (2026-12-21; until then three families of eight, K910). Those and the earlier ones are kept
+/// for what was stored, drawn as their nearest: see [shownAccent].
+const accentChoices = [Accent.iBlue, Accent.iIndigo, Accent.iPurple, Accent.iCyan, Accent.iGreen, Accent.iYellow, Accent.iOrange, Accent.iPink, Accent.iGray];
 
 /// How a folder's icon is drawn (K606, K809). In this order, because the choice is stored by position.
 /// gradient goes from nearly white to the colour; shaded, quieter, from a little lighter.
-enum FolderLook { outline, soft, filled, gradient, shaded }
+enum FolderLook { outline, soft, filled, gradient, shaded, twoTone }
 
 /// [Accent.blue], the first one's place, is "not chosen": see [shownAccent].
 final accentChoice = ValueNotifier(Accent.blue);
 
-/// The accent drawn on a light or a dark ground: not chosen, the balanced blue in the light and the vivid one in
-/// the dark (2026-12-14, the owner); chosen, that one on both.
-Accent shownAccent(Accent a, {required bool dark}) => a != Accent.blue ? a : (dark ? Accent.bBlue : Accent.cBlue);
-final folderLook = ValueNotifier(FolderLook.gradient);
+/// The accent drawn: one of [accentChoices]. Not chosen, the blue; one stored from before, its nearest. The same
+/// on a light and a dark ground ([dark] is kept for the callers that ask).
+Accent shownAccent(Accent a, {required bool dark}) => switch (a) {
+      Accent.iBlue || Accent.iIndigo || Accent.iPurple || Accent.iCyan || Accent.iGreen || Accent.iYellow || Accent.iOrange || Accent.iPink || Accent.iGray => a,
+      Accent.indigo || Accent.aIndigo || Accent.bIndigo || Accent.cIndigo => Accent.iIndigo,
+      Accent.plum || Accent.aViolet || Accent.bViolet || Accent.cViolet => Accent.iPurple,
+      Accent.teal || Accent.aTeal || Accent.bTeal || Accent.cTeal => Accent.iCyan,
+      Accent.green || Accent.aGreen || Accent.bGreen || Accent.cGreen => Accent.iGreen,
+      Accent.aYellow || Accent.cYellow => Accent.iYellow,
+      Accent.ember || Accent.bOrange => Accent.iOrange,
+      Accent.rose || Accent.aRose || Accent.bRose || Accent.cRose => Accent.iPink,
+      Accent.graphite || Accent.aGraphite || Accent.bGraphite || Accent.cGraphite => Accent.iGray,
+      _ => Accent.iBlue,
+    };
+final folderLook = ValueNotifier(FolderLook.twoTone);
+
+/// The folders' colour, one of [accentChoices] and apart from the accent: yellow unless chosen (the owner, 2026-12-21).
+final folderColour = ValueNotifier(Accent.iYellow);
 
 extension KBContext on BuildContext {
   KB get kb => Theme.of(this).extension<KB>()!;
@@ -269,20 +286,27 @@ ThemeData themeOf(KB c, Brightness brightness) {
   );
   final field = OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: c.line));
   final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
+  final splash = c.text.withValues(alpha: c.isDark ? .10 : .08);
   return ThemeData(
     useMaterial3: true,
     brightness: brightness,
     fontFamily: family,
     scaffoldBackgroundColor: c.bg,
     canvasColor: c.bg,
-    splashFactory: NoSplash.splashFactory,
-    highlightColor: Colors.transparent,
+    splashFactory: InkRipple.splashFactory,
+    splashColor: splash,
+    highlightColor: c.text.withValues(alpha: c.isDark ? .06 : .05),
     colorScheme: ColorScheme.fromSeed(seedColor: c.accent, brightness: brightness).copyWith(primary: c.accent, onPrimary: c.onAccent, surface: c.surface, error: c.danger, onSurface: c.text),
     textTheme: type,
     extensions: [c],
     dividerTheme: DividerThemeData(color: c.line, thickness: 1, space: 1),
-    // Tabs change with no grey wash over their row in the light theme (K1106).
-    tabBarTheme: TabBarThemeData(overlayColor: WidgetStateProperty.all(Colors.transparent), splashFactory: NoSplash.splashFactory, dividerColor: c.line, labelColor: c.text, unselectedLabelColor: c.muted, indicatorColor: c.accent),
+    tabBarTheme: TabBarThemeData(
+      overlayColor: WidgetStateProperty.resolveWith((states) => states.contains(WidgetState.pressed) ? splash : Colors.transparent),
+      dividerColor: c.line,
+      labelColor: c.text,
+      unselectedLabelColor: c.muted,
+      indicatorColor: c.accent,
+    ),
     appBarTheme: AppBarTheme(
       backgroundColor: c.bg,
       surfaceTintColor: Colors.transparent,
@@ -309,7 +333,7 @@ ThemeData themeOf(KB c, Brightness brightness) {
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(foregroundColor: c.text, minimumSize: const Size(64, 52), shape: shape, side: BorderSide(color: c.line), textStyle: type.labelLarge),
     ),
-    textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: c.accent, textStyle: type.labelLarge, shape: shape)),
+    textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: c.ink, textStyle: type.labelLarge, shape: shape)),
     // Phones: the full width less a margin (a minimum over the room left yields to it). Tablets: 560.
     dialogTheme: DialogThemeData(insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24), constraints: const BoxConstraints(minWidth: 560, maxWidth: 560), backgroundColor: c.surface, surfaceTintColor: Colors.transparent, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Gap.radius)), titleTextStyle: type.titleLarge, contentTextStyle: type.bodyMedium),
     snackBarTheme: SnackBarThemeData(

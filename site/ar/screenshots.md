@@ -48,6 +48,10 @@ aside: false
 
 <Shot name="administration" alt="صفحة الإدارة: الأشخاص والأقراص والنسخ الاحتياطي" />
 
+## على الحاسوب {#on-the-computer}
+
+<Shot name="computer" alt="برنامج سطح المكتب أثناء مطابقة الملفات" />
+
 ## على الهاتف {#on-the-phone}
 
 <div class="phones">

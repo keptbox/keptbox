@@ -16,6 +16,7 @@ import (
 	"image/jpeg"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -39,6 +40,8 @@ import (
 var (
 	ErrUnsupported = errors.New("no preview is available for this file type")
 	ErrTooLarge    = errors.New("the image is too large to preview")
+	ErrBadEdit     = errors.New("say how to turn the picture, or which part of it stays")
+	ErrNotEditable = errors.New("only JPEG and PNG pictures can be turned and cropped")
 )
 
 // MaxPixels bounds the decoded size of an image. It covers every phone and
@@ -104,9 +107,10 @@ func ValidSize(n int) bool {
 
 // Service generates thumbnails, a few at a time, and caches them on disk.
 type Service struct {
-	dir string
-	at  *lanes // the places work is done in
-	log *slog.Logger
+	dir    string
+	at     *lanes        // the places work is done in
+	inside chan struct{} // the places for pictures taken out of files (inside.go)
+	log    *slog.Logger
 
 	// Listings holds recent archive listings: a solid archive takes as long to
 	// list as to unpack, and people go back to the same ones.
@@ -123,7 +127,7 @@ type Service struct {
 
 // New returns a service caching in dir. workers bounds concurrent decodes.
 func New(dir string, workers int, log *slog.Logger) *Service {
-	s := &Service{dir: dir, at: newLanes(max(1, workers)), log: log, Listings: newListingCache(64)}
+	s := &Service{dir: dir, at: newLanes(max(1, workers)), inside: make(chan struct{}, insideAtOnce), log: log, Listings: newListingCache(64)}
 	f := findFramers()
 	s.framers.Store(&f)
 	return s
@@ -176,21 +180,26 @@ func (s *Service) Thumbnail(ctx context.Context, key string, size int, src io.Re
 	if isFile(path) { // another request made it while we waited
 		return path, nil
 	}
-	if made, ok := s.fromLarger(key, size); ok {
+	if made, ok := s.fromLarger(ctx, key, size); ok {
 		if err := s.save(path, made); err != nil {
 			return "", err
 		}
 		return path, nil
 	}
-	data, err := render(src, size)
+	data, err := render(ctx, src, size)
 	if err != nil {
 		// A video or a PDF: the server cannot read those, and its pictures came from a phone or a
 		// browser, perhaps from before this size existed. Made from the biggest of them.
-		if made, ok := s.fromStored(key, size); ok {
-			data, err = made, nil
+		if ctx.Err() == nil {
+			if made, ok := s.fromStored(ctx, key, size); ok {
+				data, err = made, nil
+			}
 		}
 	}
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		if !errors.Is(err, ErrUnsupported) && !errors.Is(err, ErrTooLarge) {
 			s.log.Warn("thumbnail failed", "key", key, "err", err)
 			return "", ErrUnsupported
@@ -212,13 +221,13 @@ func jpegQuality(size int) int {
 }
 
 // fromStored makes a size from the biggest picture of this content that is kept.
-func (s *Service) fromStored(key string, size int) ([]byte, bool) {
+func (s *Service) fromStored(ctx context.Context, key string, size int) ([]byte, bool) {
 	for i := len(Sizes) - 1; i >= 0; i-- {
 		have, err := os.ReadFile(s.cachePath(key, Sizes[i]))
 		if err != nil {
 			continue
 		}
-		data, err := render(bytes.NewReader(have), size)
+		data, err := render(ctx, bytes.NewReader(have), size)
 		return data, err == nil
 	}
 	return nil, false
@@ -248,7 +257,7 @@ func (s *Service) StoreThumbnail(ctx context.Context, key string, data []byte) e
 	}
 	defer release()
 	for _, size := range Sizes {
-		out, err := render(bytes.NewReader(data), size)
+		out, err := render(ctx, bytes.NewReader(data), size)
 		if err != nil {
 			return ErrUnsupported
 		}
@@ -337,54 +346,99 @@ func (s *Service) Cleanup(current func(id string) (rev int64, ok bool)) {
 
 // decodeUpright decodes src within the limits and applies its EXIF orientation at the end, through
 // the returned value. Decoders are written for trusted data; a malformed file must not take the
-// server down.
-func decodeUpright(src io.ReadSeeker) (img image.Image, orientation int, err error) {
+// server down. done, never nil, is for when the picture is let go: a big one has the only place there
+// is for such, for as long as it is in memory.
+func decodeUpright(ctx context.Context, src io.ReadSeeker) (img image.Image, orientation int, done func(), err error) {
+	done = func() {}
 	defer func() {
 		if r := recover(); r != nil {
 			img, err = nil, fmt.Errorf("decoder panic: %v", r)
 		}
+		if err != nil {
+			done()
+			done = func() {}
+		}
 	}()
 	cfg, format, err := image.DecodeConfig(src)
 	if err != nil {
-		return nil, 0, ErrUnsupported
+		return nil, 0, done, ErrUnsupported
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 {
-		return nil, 0, ErrUnsupported
+		return nil, 0, done, ErrUnsupported
+	}
+	if int64(cfg.Width) > math.MaxInt64/int64(cfg.Height) {
+		return nil, 0, done, ErrTooLarge
 	}
 	px := int64(cfg.Width) * int64(cfg.Height)
-	need := px * bytesPerPixel(cfg.ColorModel)
-	big := false
-	if px > pixelLimit || need > byteLimit {
-		if format != "jpeg" || px > bigPixelLimit || need > bigByteLimit || !bigAllowed() {
-			return nil, 0, ErrTooLarge
-		}
-		big = true
+	// Refuse dimensions over the pixel cap before scanning JPEG markers, so an oversized
+	// file with no SOS cannot tie up a worker reading megabytes of padding.
+	if px > pixelLimit && (format != "jpeg" || px > bigPixelLimit || !bigAllowed()) {
+		return nil, 0, done, ErrTooLarge
 	}
+	var need int64
+	var hdr jpegHeader
 	orientation = 1
 	if format == "jpeg" {
 		if _, err := src.Seek(0, io.SeekStart); err != nil {
-			return nil, 0, err
+			return nil, 0, done, err
 		}
-		orientation = jpegOrientation(src)
+		hdr, err = scanJPEGHeader(ctx, src)
+		if err != nil {
+			return nil, 0, done, err
+		}
+		if !hdr.sawSOS {
+			return nil, 0, done, ErrUnsupported
+		}
+		orientation = hdr.orientation
+		need = hdr.decodeBytes(cfg.Width, cfg.Height)
+	}
+	if need == 0 {
+		bpp := bytesPerPixel(cfg.ColorModel)
+		if px > math.MaxInt64/bpp {
+			return nil, 0, done, ErrTooLarge
+		}
+		need = px * bpp
+	}
+	big := false
+	activeLimit := byteLimit
+	if px > pixelLimit || need > byteLimit {
+		if format != "jpeg" || px > bigPixelLimit || need > bigByteLimit || !bigAllowed() {
+			return nil, 0, done, ErrTooLarge
+		}
+		big = true
+		activeLimit = bigByteLimit
 	}
 	if _, err := src.Seek(0, io.SeekStart); err != nil {
-		return nil, 0, err
+		return nil, 0, done, err
 	}
 	if big {
-		bigLane <- struct{}{}
-		defer func() { <-bigLane }()
+		select {
+		case bigLane <- struct{}{}:
+			done = func() { <-bigLane }
+		case <-ctx.Done():
+			return nil, 0, done, ctx.Err()
+		}
 		if whileBig != nil {
 			whileBig()
 		}
 	}
-	img, _, err = image.Decode(src)
+	var decSrc io.Reader = src
+	var guard *jpegPostSOSGuard
+	if format == "jpeg" && hdr.comps == 3 && !hdr.isRGB() && need+px*4 > activeLimit {
+		guard = &jpegPostSOSGuard{r: src}
+		decSrc = guard
+	}
+	img, _, err = image.Decode(decSrc)
 	if err != nil {
-		return nil, 0, ErrUnsupported
+		if guard != nil && guard.tripped {
+			return nil, 0, done, ErrTooLarge
+		}
+		return nil, 0, done, ErrUnsupported
 	}
 	if clear, ok := img.(*image.NRGBA); ok {
 		img = multiplied(clear)
 	}
-	return img, orientation, nil
+	return img, orientation, done, nil
 }
 
 // multiplied turns a picture with transparency into the kind that is made smaller by averaging: what is clear
@@ -426,11 +480,12 @@ func encoded(img image.Image, size int) ([]byte, error) {
 }
 
 // render decodes src, scales it to fit size×size, applies the EXIF orientation and encodes a JPEG.
-func render(src io.ReadSeeker, size int) (out []byte, err error) {
-	img, orientation, err := decodeUpright(src)
+func render(ctx context.Context, src io.ReadSeeker, size int) (out []byte, err error) {
+	img, orientation, done, err := decodeUpright(ctx, src)
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	defer func() {
 		if r := recover(); r != nil {
 			out, err = nil, fmt.Errorf("decoder panic: %v", r)
@@ -471,24 +526,31 @@ func (s *Service) Prepare(ctx context.Context, key string, src io.ReadSeeker) (h
 			return nil, err
 		}
 		defer f.Close()
-		img, _, err := decodeUpright(f)
+		img, _, done, err := decodeUpright(ctx, f)
 		if err != nil {
 			return nil, err
 		}
+		defer done()
 		return Thumbhash(scaled(img, 64)), nil
 	}
-	img, orientation, err := decodeUpright(src)
+	img, orientation, done, err := decodeUpright(ctx, src)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		// A video or a PDF: from the biggest picture a client sent, if any.
 		stored, ok := s.biggestStored(key)
 		if !ok {
 			return nil, err
 		}
-		if img, orientation, err = decodeUpright(bytes.NewReader(stored)); err != nil {
+		if img, orientation, done, err = decodeUpright(ctx, bytes.NewReader(stored)); err != nil {
 			return nil, err
 		}
 	}
-	big = orient(scaled(img, 2048), orientation)
+	big = func() image.Image {
+		defer done()
+		return orient(scaled(img, 2048), orientation)
+	}()
 	img = nil
 	small := scaled(big, GridSize)
 	for _, one := range []struct {
@@ -519,7 +581,7 @@ func (s *Service) biggestStored(key string) ([]byte, bool) {
 }
 
 // fromLarger makes a size out of a larger one already made: far quicker than the original.
-func (s *Service) fromLarger(key string, size int) ([]byte, bool) {
+func (s *Service) fromLarger(ctx context.Context, key string, size int) ([]byte, bool) {
 	for i := range Sizes { // the smallest that is larger: the least to read
 		if Sizes[i] <= size {
 			continue
@@ -528,7 +590,7 @@ func (s *Service) fromLarger(key string, size int) ([]byte, bool) {
 		if err != nil {
 			continue
 		}
-		data, err := render(bytes.NewReader(have), size)
+		data, err := render(ctx, bytes.NewReader(have), size)
 		return data, err == nil
 	}
 	return nil, false

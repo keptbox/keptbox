@@ -1,0 +1,4 @@
+LIBRARY KeptBoxMarks
+EXPORTS
+	DllGetClassObject PRIVATE
+	DllCanUnloadNow PRIVATE

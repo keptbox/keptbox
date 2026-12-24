@@ -13,13 +13,17 @@ Qualquer pessoa com o link pode abri-lo, sem precisar de conta. Você pode defin
 - uma **senha**, enviada por um canal diferente do link,
 - um **limite de downloads** ou, em uma caixa de entrega, o limite do que pode ser enviado.
 
-Você pode alterar essas opções depois e o endereço continua o mesmo. Desative o link e ele para de funcionar na hora. **Links compartilhados**, no menu, mostra todos os seus links.
+Você pode alterar essas opções depois e o endereço continua o mesmo. Desative o link e ele para de funcionar na hora. **Links compartilhados**, no menu, mostra todos os seus, e quantas vezes cada um foi aberto. Suas próprias visitas não contam, e nada é guardado sobre quem veio.
+
+Quando arquivos chegam por um link **Somente envio**, o KeptBox avisa você: no topo da página na web, na tela inicial do aplicativo e em uma notificação. **Abrir** leva você até a pasta.
 
 As pessoas para quem você envia um link precisam conseguir acessar o seu servidor. Se ele estiver apenas na sua rede de casa ou no Tailscale, elas não conseguirão: veja [Acessar de fora](/start/outside).
 
 ## Com pessoas no seu servidor {#with-people-on-your-server}
 
 Digite um nome e clique em **Compartilhar**. Em um arquivo, a pessoa pode ver e baixar. Em uma pasta, você também escolhe se ela pode **adicionar**, **editar** ou **excluir**. Tudo aparece para ela em **Compartilhados comigo**. O que ela excluir vai para a sua lixeira, não para a dela, para que você possa recuperar.
+
+No aplicativo, o **+** coloca itens diretamente em uma pasta ou em um álbum que alguém compartilha com você, inclusive uma foto nova da câmera: escolha o destino no topo desse menu.
 
 ## Álbuns {#albums}
 

@@ -58,33 +58,42 @@ type Node struct {
 	Name        string  `json:"name"`
 	Kind        string  `json:"kind"` // "file" or "dir"
 	Size        int64   `json:"size"`
+	SizeOld     bool    `json:"size_old,omitempty"` // a folder's size of before the last change; the new one is being worked out
 	ContentHash *string `json:"content_hash"`
 	Mime        *string `json:"mime"`
 	Rev         int64   `json:"rev"`
 	Mtime       int64   `json:"mtime"`
+	EditedFrom  *int64  `json:"edited_from,omitempty"` // a photo edited here: how long it was as it came (ADR 0066)
 	CreatedAt   int64   `json:"created_at"`
 	TrashedAt   *int64  `json:"trashed_at"`
 	DurationMs  *int64  `json:"duration_ms,omitempty"` // videos, where lists fill it in (WithDurations)
 	TakenAt     *int64  `json:"taken_at,omitempty"`    // when it was taken, as the file says, likewise
 	Thumbhash   *string `json:"thumbhash,omitempty"`   // a very small picture of it, in base64, likewise
+	Song        *Song   `json:"song,omitempty"`        // what a music file says about itself, likewise (WithSongs)
 	Favorite    bool    `json:"favorite,omitempty"`    // for the person asking, where lists fill it in
 }
 
 func (n Node) IsDir() bool { return n.Kind == "dir" }
 
 type Drive struct {
-	sizes       sizeCache      // folder sizes until the owner's next change (K728)
-	facesCount  sync.Map       // per owner, how far the faces are, where counting takes long
-	summaries   sync.Map       // per owner, the home's totals until their next change (K1733)
-	sizeRuns    sizeRuns       // one walk for them an owner at a time
-	sizing      sync.WaitGroup // folder sizes being worked out after a listing went without them (K902)
+	sizes       sizeCache // folder sizes until the owner's next change (K728)
+	cleanMu     sync.Mutex
+	cleanFound  map[string]*cleanFound // per owner, the photos to clean up, while the list is read in parts
+	facesCount  sync.Map               // per owner, how far the faces are, where counting takes long
+	summaries   sync.Map               // per owner, the home's totals until their next change (K1733)
+	reports     sync.Map               // per owner, the storage page's
+	sizeRuns    sizeRuns               // one walk for them an owner at a time
+	sizing      sync.WaitGroup         // folder sizes being worked out after a listing went without them (K902)
 	db          *sql.DB
 	filesDir    string
 	trashDir    string
+	lockedDir   string // the locked folder's files, each under its ID (ADR 0064)
 	versionsDir string
 	uploadsDir  string
 	log         *slog.Logger
 	now         func() time.Time
+	bringing    atomic.Int32 // files an import is writing now
+	broughtAt   atomic.Int64 // when the last of them ended, in Unix nanoseconds
 
 	mu             sync.Mutex      // serialises writes
 	after          []func()        // run after the current write commits; guarded by mu
@@ -123,6 +132,7 @@ type Drive struct {
 
 	prepare   chan struct{} // something new may want its previews made
 	faces     chan struct{} // previews were made: their faces may be read (ADR 0039)
+	texts     chan struct{} // and the text in them (ADR 0071)
 	faceMatch atomic.Uint64 // the models' own FaceMatch as float64 bits, 0 for FaceMatch (K1715)
 	faceSize  atomic.Int64  // how many numbers a face is with the models in use, 0 for FaceSize (K1716)
 	postgres  bool          // on PostgreSQL, for the few queries written for each (ADR 0040)
@@ -149,6 +159,7 @@ func New(db *sql.DB, cfg config.Config, log *slog.Logger) *Drive {
 		deleting:    make(chan struct{}, 1),
 		progress:    map[string]*halves{},
 		faces:       make(chan struct{}, 1),
+		texts:       make(chan struct{}, 1),
 		disks:       disks,
 		fixedDisks:  disks,
 		diskRoots:   roots,
@@ -158,6 +169,7 @@ func New(db *sql.DB, cfg config.Config, log *slog.Logger) *Drive {
 		db:          db,
 		filesDir:    cfg.FilesDir(),
 		trashDir:    filepath.Join(cfg.StateDir(), "trash"),
+		lockedDir:   filepath.Join(cfg.StateDir(), "locked"),
 		versionsDir: filepath.Join(cfg.StateDir(), "versions"),
 		uploadsDir:  filepath.Join(cfg.StateDir(), "uploads"),
 		holds:       map[*Hold]struct{}{},
@@ -210,7 +222,7 @@ func (d *Drive) notCounted(ctx context.Context, userID string) (int64, error) {
 	}
 	var going int64
 	err = d.db.QueryRowContext(ctx, `WITH RECURSIVE gone(id, size) AS (
-			SELECT n.id, n.size FROM deletions x JOIN nodes n ON n.id = x.node_id WHERE x.owner_id = ? AND x.path = x.node_id AND n.trashed_at = 0
+			SELECT n.id, n.size FROM deletions x JOIN nodes n ON n.id = x.node_id WHERE x.owner_id = ? AND x.path IN (x.node_id, 'locked/' || x.node_id) AND n.trashed_at = 0
 			UNION ALL
 			SELECT c.id, c.size FROM nodes c JOIN gone ON c.parent_id = gone.id WHERE c.trashed_at IS NULL
 		) SELECT COALESCE(SUM(size), 0) FROM gone`, userID).Scan(&going)
@@ -262,12 +274,12 @@ type querier interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-const nodeCols = `id, owner_id, parent_id, name, kind, size, content_hash, mime, rev, mtime, created_at, trashed_at`
+const nodeCols = `id, owner_id, parent_id, name, kind, size, content_hash, mime, rev, mtime, created_at, trashed_at, edited_from`
 
 func scanNode(row interface{ Scan(...any) error }) (Node, error) {
 	var n Node
 	err := row.Scan(&n.ID, &n.OwnerID, &n.ParentID, &n.Name, &n.Kind, &n.Size, &n.ContentHash, &n.Mime,
-		&n.Rev, &n.Mtime, &n.CreatedAt, &n.TrashedAt)
+		&n.Rev, &n.Mtime, &n.CreatedAt, &n.TrashedAt, &n.EditedFrom)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Node{}, ErrNotFound
 	}
@@ -290,18 +302,21 @@ func scanNodes(rows *sql.Rows, err error) ([]Node, error) {
 	return out, rows.Err()
 }
 
+// node is one of userID's, live or in the trash. What is being deleted for good and what is in the locked folder
+// is not there for anyone who asks this way.
 func (d *Drive) node(ctx context.Context, q querier, userID, id string) (Node, error) {
-	return scanNode(q.QueryRowContext(ctx, `SELECT `+nodeCols+` FROM nodes WHERE id = ? AND owner_id = ? AND (trashed_at IS NULL OR trashed_at <> 0)`, id, userID))
+	return scanNode(q.QueryRowContext(ctx, `SELECT `+nodeCols+` FROM nodes WHERE id = ? AND owner_id = ? AND (trashed_at IS NULL OR trashed_at > 0)`, id, userID))
 }
 
 // ancestors returns the node and its ancestors, from the node up to the root. What is being deleted for good,
-// or inside something that is, is not there any more (ADR 0053).
+// or inside something that is, is not there any more (ADR 0053), and what is in the locked folder is reached
+// through locked.go only (ADR 0064).
 func (d *Drive) ancestors(ctx context.Context, q querier, id string) ([]Node, error) {
 	nodes, err := d.chain(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
-	if i := trashedAt(nodes); i >= 0 && *nodes[i].TrashedAt == 0 {
+	if i := trashedAt(nodes); i >= 0 && *nodes[i].TrashedAt <= 0 {
 		return nil, ErrNotFound
 	}
 	return nodes, nil
@@ -399,17 +414,33 @@ func (d *Drive) trashOf(ctx context.Context, q querier, anc []Node) (string, err
 // logChange appends to the journal. Only call it inside write: subscribers
 // are notified once the write commits.
 func (d *Drive) logChange(ctx context.Context, q querier, n Node, op string) error {
-	if err := d.insertChange(ctx, q, n, op); err != nil {
+	if err := d.insertChange(ctx, q, n, op, 0); err != nil {
 		return err
 	}
 	d.changed[n.OwnerID] = true
 	return nil
 }
 
-func (d *Drive) insertChange(ctx context.Context, q querier, n Node, op string) error {
+// logQuietPurge says "gone for good" to the person's devices, and nothing in the history (ADR 0064).
+func (d *Drive) logQuietPurge(ctx context.Context, q querier, n Node) error {
+	if err := d.insertChange(ctx, q, n, "purge", 1); err != nil {
+		return err
+	}
+	d.changed[n.OwnerID] = true
+	return nil
+}
+
+func (d *Drive) insertChange(ctx context.Context, q querier, n Node, op string, quiet int) error {
+	via, files := viaOf(ctx, n.OwnerID), int64(1)
+	if via != "" {
+		var err error
+		if files, err = filesIn(ctx, q, n, op); err != nil {
+			return err
+		}
+	}
 	_, err := q.ExecContext(ctx,
-		`INSERT INTO change_log (owner_id, node_id, op, rev, at) VALUES (?, ?, ?, ?, ?)`,
-		n.OwnerID, n.ID, op, n.Rev, d.now().UnixMilli())
+		`INSERT INTO change_log (owner_id, node_id, op, rev, at, quiet, via, files) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.OwnerID, n.ID, op, n.Rev, d.now().UnixMilli(), quiet, via, files)
 	return err
 }
 
@@ -440,6 +471,11 @@ func (d *Drive) freeName(ctx context.Context, q querier, parentID, parentPath, n
 		if i > 1 {
 			candidate = names.Numbered(name, i, isDir)
 		}
+		if reserved, err := d.reservedVaultName(ctx, q, parentID, candidate); err != nil {
+			return "", err
+		} else if reserved {
+			continue
+		}
 		if _, err := d.sibling(ctx, q, parentID, candidate); err == nil {
 			continue
 		} else if !errors.Is(err, ErrNotFound) {
@@ -464,7 +500,7 @@ func (d *Drive) CreateRoot(ctx context.Context, tx *sql.Tx, userID, username str
 		n.ID, userID, now, now); err != nil {
 		return Node{}, err
 	}
-	if err := d.insertChange(ctx, tx, n, "create"); err != nil {
+	if err := d.insertChange(ctx, tx, n, "create", 0); err != nil {
 		return Node{}, err
 	}
 	p := filepath.Join(d.filesDir, username)
@@ -815,12 +851,21 @@ func (d *Drive) write(ctx context.Context, fn func(tx *sql.Tx) (undo func(), err
 	defer d.mu.Unlock()
 	d.after = nil
 	d.changed = map[string]bool{}
-	tx, err := d.db.BeginTx(ctx, nil)
+	// The one who asked may go at any moment; the transaction does not end with them. Cut while it is being
+	// committed, PostgreSQL may have kept it and the driver says it failed: the disk would be put back and the
+	// database not.
+	tx, err := d.db.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	undo, err := fn(tx)
+	if err == nil && ctx.Err() != nil { // gone before the commit: nothing happened
+		if undo != nil {
+			undo()
+		}
+		return ctx.Err()
+	}
 	if err != nil {
 		return err
 	}
@@ -956,6 +1001,11 @@ func (d *Drive) updateTx(ctx context.Context, tx *sql.Tx, userID, id string, bas
 	}
 	if name == n.Name && parentID == *n.ParentID {
 		return n, nil, "", nil
+	}
+	if reserved, err := d.reservedVaultName(ctx, tx, parentID, name); err != nil {
+		return Node{}, nil, "", err
+	} else if reserved {
+		return Node{}, nil, "", ErrVaultFolder
 	}
 	if s, err := d.sibling(ctx, tx, parentID, name); err == nil && s.ID != n.ID {
 		return Node{}, nil, "", ErrConflict
@@ -1323,8 +1373,8 @@ func (d *Drive) Changes(ctx context.Context, userID string, cursor int64, limit 
 		if err := rows.Scan(append([]any{&e.Seq, &e.NodeID, &e.Op, &e.Rev}, n.dest()...)...); err != nil {
 			return nil, 0, false, err
 		}
-		if e.Node = n.node(); e.Node != nil && e.Node.TrashedAt != nil && *e.Node.TrashedAt == 0 {
-			e.Node = nil // being deleted for good: gone for everyone (ADR 0053)
+		if e.Node = n.node(); e.Node != nil && e.Node.TrashedAt != nil && *e.Node.TrashedAt <= 0 {
+			e.Node = nil // being deleted for good, or locked: gone for everyone (ADR 0053, 0064)
 		}
 		out = append(out, e)
 	}
@@ -1346,11 +1396,11 @@ type nullableNode struct {
 	id, owner, name, kind     sql.NullString
 	parent, hash, mime        sql.NullString
 	size, rev, mtime, created sql.NullInt64
-	trashed                   sql.NullInt64
+	trashed, edited           sql.NullInt64
 }
 
 func (n *nullableNode) dest() []any {
-	return []any{&n.id, &n.owner, &n.parent, &n.name, &n.kind, &n.size, &n.hash, &n.mime, &n.rev, &n.mtime, &n.created, &n.trashed}
+	return []any{&n.id, &n.owner, &n.parent, &n.name, &n.kind, &n.size, &n.hash, &n.mime, &n.rev, &n.mtime, &n.created, &n.trashed, &n.edited}
 }
 
 func (n *nullableNode) node() *Node {
@@ -1363,11 +1413,14 @@ func (n *nullableNode) node() *Node {
 		}
 		return &s.String
 	}
-	var trashed *int64
+	var trashed, edited *int64
 	if n.trashed.Valid {
 		trashed = &n.trashed.Int64
 	}
+	if n.edited.Valid {
+		edited = &n.edited.Int64
+	}
 	return &Node{ID: n.id.String, OwnerID: n.owner.String, ParentID: str(n.parent), Name: n.name.String, Kind: n.kind.String,
 		Size: n.size.Int64, ContentHash: str(n.hash), Mime: str(n.mime), Rev: n.rev.Int64, Mtime: n.mtime.Int64,
-		CreatedAt: n.created.Int64, TrashedAt: trashed}
+		CreatedAt: n.created.Int64, TrashedAt: trashed, EditedFrom: edited}
 }

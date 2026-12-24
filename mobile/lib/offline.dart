@@ -6,7 +6,10 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'api.dart';
+import 'aside.dart';
+import 'locked_phone.dart' show LockedCopy;
 import 'network_wait.dart';
+import 'photo_list.dart' show monthsFromJson, monthsToJson;
 import 'vault.dart' show safeName;
 
 /// How much a folder holds, at any depth.
@@ -22,23 +25,34 @@ Future<int> folderSize(Directory d) async {
 /// A file or folder the person asked to keep on the phone. By itself it stays up to date on Wi-Fi;
 /// without [auto], only when asked.
 class OfflineRoot {
-  OfflineRoot(this.id, this.name, this.isDir, {this.auto = true, this.checked});
-  factory OfflineRoot.fromJson(Map<String, dynamic> j) => OfflineRoot(j['id'], j['name'], j['dir'] ?? false, auto: j['auto'] ?? true, checked: j['checked']);
+  OfflineRoot(this.id, this.name, this.isDir, {this.auto = true, this.checked, this.ofOthers = false, this.sharedBy, this.album});
+  factory OfflineRoot.fromJson(Map<String, dynamic> j) => OfflineRoot(j['id'], j['name'], j['dir'] ?? false, auto: j['auto'] ?? true, checked: j['checked'], ofOthers: j['of_others'] == true, sharedBy: j['shared_by'], album: j['album']);
   final String id, name;
   final bool isDir;
+  final bool ofOthers;
+  final String? sharedBy, album;
   bool auto;
   int? checked; // when it was last brought up to date
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'dir': isDir, 'auto': auto, if (checked != null) 'checked': checked};
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'dir': isDir, 'auto': auto, if (checked != null) 'checked': checked, if (ofOthers) 'of_others': true, 'shared_by': ?sharedBy, 'album': ?album};
 }
 
 class OfflineFile {
-  OfflineFile(this.id, this.name, this.rev, this.size, this.mime, this.at, this.roots);
-  factory OfflineFile.fromJson(Map<String, dynamic> j) => OfflineFile(j['id'], j['name'], j['rev'], j['size'], j['mime'], j['at'], {...(j['roots'] as List).cast<String>()});
+  OfflineFile(this.id, this.name, this.rev, this.size, this.mime, this.at, this.roots, {this.ofOthers = false, this.sharedBy, this.album, this.date});
+  factory OfflineFile.fromJson(Map<String, dynamic> j) => OfflineFile(j['id'], j['name'], j['rev'], j['size'], j['mime'], j['at'], {...(j['roots'] as List).cast<String>()}, ofOthers: j['of_others'] == true, sharedBy: j['shared_by'], album: j['album'], date: j['date']);
   final String id, name, at; // at: its name in the folder of kept files
   final int rev, size;
+  final int? date;
   final String? mime;
+  final bool ofOthers;
+  final String? sharedBy, album;
   final Set<String> roots; // what it is kept for: a file can be in two kept folders
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'rev': rev, 'size': size, 'mime': mime, 'at': at, 'roots': roots.toList()};
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'rev': rev, 'size': size, 'mime': mime, 'at': at, 'roots': roots.toList(), 'date': ?date, if (ofOthers) 'of_others': true, 'shared_by': ?sharedBy, 'album': ?album};
+
+  Node node({int when = 0}) => Node(id, name, false, size, mime, rev, date ?? when)
+    ..ofOthers = ofOthers
+    ..sharedBy = sharedBy
+    ..album = album
+    ..ownershipUnknown = true; // older kept entries had no owner information
 }
 
 /// What is kept on this phone to use without a connection. Private to the app, unlike what is saved
@@ -50,7 +64,8 @@ class Offline extends ChangeNotifier {
   Directory? _dir;
   final roots = <OfflineRoot>[];
   final files = <String, OfflineFile>{};
-  final _saved = <String>{}; // name and size of what was saved to Downloads
+  final _saved = <String>{}; // name and size from older saves
+  final _savedRevisions = <(String, int)>{};
   bool syncing = false;
 
   /// How far each kept file or folder is, 0 to 1, while it comes.
@@ -131,14 +146,20 @@ class Offline extends ChangeNotifier {
   }
 
   /// Kept on the phone, by itself or with a folder.
-  bool isKept(Node n) => kept(n.id) || keptWith(n).isNotEmpty;
+  bool isKept(Node n) => !n.locked && (kept(n.id) || keptWith(n).isNotEmpty);
 
   /// Whether a file is on the phone, kept or saved.
-  bool onPhone(Node n) => !n.isDir && (files[n.id]?.rev == n.rev || _saved.contains(savedKey(n.name, n.size))) || kept(n.id);
+  bool onPhone(Node n) => !n.locked && (kept(n.id) || hasCopy(n));
+
+  bool hasCopy(Node n) => !n.locked && !n.isDir &&
+      (files[n.id]?.rev == n.rev || _savedRevisions.contains((n.id, n.rev)) || _saved.contains(savedKey(n.name, n.size)));
 
   static String savedKey(String name, int size) => '$name|$size';
 
-  void noteSaved(Iterable<String> keys) {
+  void noteSaved(Iterable<String> keys, {Iterable<(String, int)> revisions = const []}) {
+    _savedRevisions
+      ..clear()
+      ..addAll(revisions);
     _saved
       ..clear()
       ..addAll(keys);
@@ -147,7 +168,8 @@ class Offline extends ChangeNotifier {
 
   /// The kept copy of this very revision, if there is one.
   File? fileOf(Node n) {
-    final f = files[n.id];
+    if (n is LockedCopy) return n.file; // there without the network, too
+    final f = n.locked ? null : files[n.id];
     return f == null || f.rev != n.rev ? null : pathOf(f);
   }
 
@@ -161,7 +183,7 @@ class Offline extends ChangeNotifier {
       ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
   Future<void> keep(Api api, Node n) async {
-    if (!kept(n.id)) roots.add(OfflineRoot(n.id, n.name, n.isDir));
+    if (!kept(n.id)) roots.add(OfflineRoot(n.id, n.name, n.isDir, ofOthers: n.ofOthers, sharedBy: n.sharedBy, album: n.album));
     await _save();
     notifyListeners();
     await sync(api, only: n.id);
@@ -188,6 +210,94 @@ class Offline extends ChangeNotifier {
       await file.writeAsString(jsonEncode(items));
     } on FileSystemException {
       // No room on the phone: the list is only a convenience.
+    }
+  }
+
+  /// Takes these out of every list kept for when there is no connection: they went where nothing shows them.
+  Future<void> unlist(Set<String> ids) async {
+    final dir = _dir;
+    if (dir == null || ids.isEmpty) return;
+    unlisted++;
+    await _inTurn(() async {
+      try {
+        final lists = _listingOf('x').parent;
+        if (!await lists.exists()) return;
+        await for (final file in lists.list()) {
+          if (file is! File) continue;
+          final path = file.path;
+          await _asideWithout(path, ids, await file.length());
+        }
+      } on FileSystemException {
+        // Written anew the next time they are read from the server.
+      }
+    });
+  }
+
+  static Future<void> _asideWithout(String path, Set<String> ids, int size) => aside(size, () => _without(path, ids));
+
+  static void _without(String path, Set<String> ids) {
+    final file = File(path);
+    final text = file.readAsStringSync();
+    if (ids.length < 20 && !ids.any(text.contains)) return;
+    try {
+      final all = jsonDecode(text);
+      if (all is! List) return;
+      final left = [for (final j in all) if (j is! Map || !ids.contains(j['id'])) j];
+      if (left.length < all.length) file.writeAsStringSync(jsonEncode(left));
+    } on FormatException {
+      file.deleteSync(); // no use to anyone, and it names them
+    }
+  }
+
+  /// Goes up each time something is taken out of the kept lists: a list read before that is not to be kept after it.
+  int unlisted = 0;
+  Future<void>? _writing;
+  Future<void> _inTurn(Future<void> Function() work) async {
+    final before = _writing, mine = Completer<void>();
+    _writing = mine.future;
+    try {
+      await before;
+      await work();
+    } finally {
+      mine.complete(); // one that failed holds up none after it
+      if (identical(_writing, mine.future)) _writing = null;
+    }
+  }
+
+  /// The whole photo list by month (photo_list.dart), unless something was taken out of the lists since [read].
+  Future<void> keepMonths(String name, List<ListedMonth> months, {required int read}) => _inTurn(() async {
+        if (_dir == null || read != unlisted) return;
+        final path = _listingOf(name).path, files = months.fold(0, (a, m) => a + m.items.length);
+        try {
+          await _asideWrite(path, months, files * 300);
+        } on FileSystemException {
+          // No room on the phone: the page reads it from the server, as before.
+        }
+      });
+
+  static Future<void> _asideWrite(String path, List<ListedMonth> months, int size) => aside(size, () => _writeMonths(path, months));
+
+  static void _writeMonths(String path, List<ListedMonth> months) {
+    File(path).parent.createSync(recursive: true);
+    final part = File('$path.part')..writeAsStringSync(jsonEncode(monthsToJson(months)));
+    part.renameSync(path); // whole, or as it was
+  }
+
+  static Future<List<ListedMonth>?> _asideRead(String path, int size) => aside(size, () => monthsFromJson(jsonDecode(File(path).readAsStringSync())));
+
+  Future<List<ListedMonth>?> monthsKept(String name) async {
+    if (_dir == null) return null;
+    await _writing;
+    try {
+      final path = _listingOf(name).path, file = File(path);
+      if (!await file.exists()) return null;
+      return await _asideRead(path, await file.length());
+    } on FileSystemException {
+      return null;
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null; // not as this app writes it
     }
   }
 
@@ -263,11 +373,15 @@ class Offline extends ChangeNotifier {
     roots.clear();
     files.clear();
     _saved.clear();
+    _savedRevisions.clear();
+    unlisted++; // a list on its way in is not written any more
     final d = _dir;
-    if (d != null && await d.exists()) {
-      await d.delete(recursive: true);
-      await d.create(recursive: true);
-    }
+    await _inTurn(() async {
+      if (d != null && await d.exists()) {
+        await d.delete(recursive: true);
+        await d.create(recursive: true);
+      }
+    });
     notifyListeners();
   }
 
@@ -287,6 +401,11 @@ class Offline extends ChangeNotifier {
         final seen = <String>{};
         try {
           final found = await _reach(root.id, () async => root.isDir ? await _walk(api, root.id) : [await api.node(root.id)], patient: only != null);
+          for (final n in found) {
+            n.ofOthers |= root.ofOthers;
+            n.sharedBy ??= root.sharedBy;
+            n.album ??= root.album;
+          }
           got += await _bring(api, found, root.id, seen, patient: only != null);
         } on ApiError {
           continue;
@@ -354,7 +473,8 @@ class Offline extends ChangeNotifier {
     seen.add(n.id);
     final old = files[n.id];
     if (old != null && old.rev == n.rev && await pathOf(old).exists()) {
-      old.roots.add(root);
+      files[n.id] = OfflineFile(old.id, old.name, old.rev, old.size, old.mime, old.at, {...old.roots, root},
+        ofOthers: n.ofOthers || old.ofOthers, sharedBy: n.sharedBy ?? old.sharedBy, album: n.album ?? old.album, date: n.when.millisecondsSinceEpoch);
       return 0;
     }
     final at = '${n.id}-${safeName(n.name)}';
@@ -365,7 +485,8 @@ class Offline extends ChangeNotifier {
       return 0;
     }
     if (old != null && old.at != at) await _remove(old);
-    files[n.id] = OfflineFile(n.id, n.name, n.rev, n.size, n.mime, at, {...?old?.roots, root});
+    files[n.id] = OfflineFile(n.id, n.name, n.rev, n.size, n.mime, at, {...?old?.roots, root},
+      ofOthers: n.ofOthers || (old?.ofOthers ?? false), sharedBy: n.sharedBy ?? old?.sharedBy, album: n.album ?? old?.album, date: n.when.millisecondsSinceEpoch);
     await _save();
     notifyListeners();
     return 1;

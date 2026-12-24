@@ -39,13 +39,28 @@ async function drop(modifiers: ('Control')[] = []) {
 }
 
 const middle = async (name: string) => {
-	const b = (await row(name).boundingBox())!;
-	return { left: b.x, right: b.x + b.width, y: b.y + b.height / 2 };
+	const item = row(name);
+	const b = (await item.boundingBox())!;
+	const menu = (await item.getByRole('button', { name: /More actions for/ }).boundingBox())!;
+	// Start in the blank space beside the menu's larger target (2026-12-20, the owner).
+	return { left: b.x, right: b.x + b.width, besideMenu: menu.x - 8, y: b.y + b.height / 2 };
 };
+
+// A click on nothing: the blank space under the last row. With 60 px rows the list runs past the window, so it
+// is scrolled to first (2026-12-20, the owner).
+async function clickNothing() {
+	const a = await middle('a.txt');
+	await page.mouse.move(a.right - 100, a.y);
+	await page.mouse.wheel(0, 10000);
+	await expect.poll(async () => (await page.getByRole('row').last().boundingBox())!.y).toBeLessThan(700);
+	const last = (await page.getByRole('row').last().boundingBox())!;
+	await page.mouse.click(last.x + last.width - 100, last.y + last.height + 40);
+	await page.mouse.wheel(0, -10000);
+}
 
 test('a box drawn from beside the names selects what it touches', async () => {
 	const b = await middle('b.txt'), d = await middle('d.txt');
-	await drag({ x: b.right - 60, y: b.y }, { x: b.right - 200, y: d.y });
+	await drag({ x: b.besideMenu, y: b.y }, { x: b.right - 200, y: d.y });
 	await expect(page.getByTestId('selection-box')).toBeVisible();
 	await drop();
 	await expect(page.getByTestId('selection-box')).toHaveCount(0);
@@ -58,12 +73,11 @@ test('a box drawn from beside the names selects what it touches', async () => {
 
 test('with Ctrl a box adds, and a click on nothing lets go', async () => {
 	const a = await middle('a.txt');
-	await drag({ x: a.right - 60, y: a.y - 8 }, { x: a.right - 200, y: a.y + 8 }, ['Control']);
+	await drag({ x: a.besideMenu, y: a.y - 8 }, { x: a.right - 200, y: a.y + 8 }, ['Control']);
 	await drop(['Control']);
 	await expect(chosen()).toHaveCount(4);
 
-	const e = await middle('e.txt');
-	await page.mouse.click(e.right - 100, e.y + 150);
+	await clickNothing();
 	await expect(chosen()).toHaveCount(0);
 });
 
@@ -75,14 +89,13 @@ test('Shift-click chooses everything between, on the row or on its checkbox (K11
 	// Its checkbox too: from the last one chosen down to e.
 	await row('e.txt').getByRole('checkbox').click({ modifiers: ['Shift'] });
 	await expect(chosen()).toHaveCount(5);
-	const e = await middle('e.txt');
-	await page.mouse.click(e.right - 100, e.y + 150);
+	await clickNothing();
 	await expect(chosen()).toHaveCount(0);
 });
 
 test('Escape puts the selection back', async () => {
 	const b = await middle('b.txt'), d = await middle('d.txt');
-	await drag({ x: b.right - 60, y: b.y }, { x: b.right - 200, y: d.y });
+	await drag({ x: b.besideMenu, y: b.y }, { x: b.right - 200, y: d.y });
 	await expect(chosen()).toHaveCount(3);
 	await page.keyboard.press('Escape');
 	await expect(page.getByTestId('selection-box')).toHaveCount(0);

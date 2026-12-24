@@ -33,3 +33,14 @@ Alles kann es nicht:
 ::: warning Keine Sicherung
 All das liegt auf derselben Festplatte wie deine Dateien. Gegen eine defekte Festplatte oder einen gestohlenen Server brauchst du eine [Sicherung](/run/backups).
 :::
+
+## Wenn viele Dateien auf einmal wechseln {#when-many-files-change-at-once}
+
+Wenn ein Programm in kurzer Zeit viele Dateien ändert oder löscht, sagt KeptBox das oben auf jeder Seite und in der App. Ein Programm ist hier
+der Desktop-Client auf einem Computer, etwas, das über WebDAV verbunden ist, ein öffentlicher Link, ein Mitglied eines geteilten Ordners oder etwas, das
+auf der Festplatte selbst arbeitet. Was du selbst im Browser oder in der App tust, zählt nicht.
+
+- **Das war ich** nimmt die Warnung weg.
+- **Sie zurückholen** sagt zuerst, wie viele Dateien zurückkämen, und macht es dann. Nur die Dateien, von denen die Warnung spricht, werden angefasst.
+
+Wenn du es nicht warst, stoppe zuerst, was es verursacht hat: Schalte diesen Computer aus oder melde ihn unter *Einstellungen → Geräte* ab.

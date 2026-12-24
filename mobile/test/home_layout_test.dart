@@ -6,21 +6,48 @@ void main() {
   const defaults = [('a', true), ('b', true), ('c', false)];
 
   test('what was saved keeps its order; what it did not know comes in where its default puts it', () {
-    expect(HomeLayout.readForTest('[{"id":"b","on":false},{"id":"a","on":true}]', defaults), [('b', false), ('a', true), ('c', false)]);
-    expect(HomeLayout.readForTest('[{"id":"c","on":true}]', defaults), [('a', true), ('b', true), ('c', true)]);
+    expect(readParts('[{"id":"b","on":false},{"id":"a","on":true}]', defaults), [('b', false), ('a', true), ('c', false)]);
+    expect(readParts('[{"id":"c","on":true}]', defaults), [('a', true), ('b', true), ('c', true)]);
   });
 
   test('unknown, twice-said or unreadable is left out, never a crash', () {
-    expect(HomeLayout.readForTest('[{"id":"z","on":true},{"id":"a","on":false},{"id":"a","on":true}]', defaults), [('a', false), ('b', true), ('c', false)]);
-    expect(HomeLayout.readForTest('not json', defaults), defaults);
-    expect(HomeLayout.readForTest(null, defaults), defaults);
+    expect(readParts('[{"id":"z","on":true},{"id":"a","on":false},{"id":"a","on":true}]', defaults), [('a', false), ('b', true), ('c', false)]);
+    expect(readParts('not json', defaults), defaults);
+    expect(readParts(null, defaults), defaults);
+  });
+
+  // The owner, 2026-12-22: the search bar is a part like the others, to be dragged above or below any of them.
+  test('the search bar is a part of Home, first to start with, and what was chosen for it before stays', () async {
+    final layout = HomeLayout.instance;
+    Future<List<String>> after(Map<String, Object> saved) async {
+      SharedPreferences.setMockInitialValues(saved);
+      await layout.load();
+      return layout.shownParts.toList();
+    }
+
+    expect((await after({})).first, 'search');
+    expect((await after({'home-search': 'top', 'home-parts': '[{"id":"mine","on":true},{"id":"space","on":true}]'})).first, 'search');
+    var shown = await after({'home-search': 'mine'});
+    expect(shown[shown.indexOf('search') + 1], 'mine');
+    expect(shown.first, isNot('search'));
+    expect((await after({'home-search': 'mine', 'home-parts': '[{"id":"space","on":true},{"id":"mine","on":false}]'})).first, 'search', reason: 'it stood at the top without Mine');
+    expect(await after({'home-search': 'hidden'}), isNot(contains('search')));
+    expect(layout.parts.map((p) => p.$1), contains('search'), reason: 'it can be switched on again');
+
+    // Asked once only: what is done with it from now on counts.
+    await after({'home-search': 'mine'});
+    await layout.movePart(layout.parts.indexWhere((p) => p.$1 == 'search'), layout.parts.length - 1);
+    await layout.load();
+    expect(layout.parts.last, ('search', true));
+    await layout.reset();
+    expect(layout.parts.first, ('search', true));
   });
 
   test('moved, turned, kept and reset', () async {
     SharedPreferences.setMockInitialValues({});
     final l = HomeLayout.instance;
     await l.load();
-    expect(l.shownParts.first, 'space');
+    expect(l.shownParts.take(2), ['search', 'space']);
     await l.movePart(l.parts.indexWhere((p) => p.$1 == 'server'), 0);
     await l.turnPart('photos', false);
     await l.turnTile('map', true);

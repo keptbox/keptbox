@@ -1,0 +1,6 @@
+"NSPhotoLibraryUsageDescription" = "O KeptBox faz backup das suas fotos e vídeos no seu próprio servidor.";
+"NSPhotoLibraryAddUsageDescription" = "O KeptBox salva fotos e vídeos do seu servidor neste iPhone quando você pede.";
+"NSCameraUsageDescription" = "O KeptBox tira uma foto ou um vídeo para colocá-lo no seu servidor.";
+"NSMicrophoneUsageDescription" = "O KeptBox grava o som de um vídeo que você grava.";
+"NSFaceIDUsageDescription" = "O KeptBox abre o seu cofre com Face ID.";
+"NSLocalNetworkUsageDescription" = "O KeptBox acessa o seu servidor em casa.";

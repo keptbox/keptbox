@@ -18,7 +18,7 @@ import (
 // SQLite writes out a little later (synchronous NORMAL). The database then says a file is where it no longer
 // is, and the scanner, finding nothing there, would forget it, although KeptBox itself moved it and knows
 // where to. So what is missing is looked for in those places before it counts as removed: the trash, the
-// stored versions, and the name a replaced file waits under.
+// locked folder, the stored versions, and the name a replaced file waits under.
 
 // asideOf is the name the current content waits under while it is replaced by one whose blob is there already.
 func asideOf(path, id string) string { return path + asideMark + id }
@@ -136,6 +136,9 @@ func (d *Drive) movedTo(ctx context.Context, q querier, m planItem, seen orphans
 		return "", false, nil
 	}
 	if !disk {
+		if p := filepath.Join(d.lockedDir, m.node.ID); d.is(p, false) { // to the locked folder likewise
+			return p, false, nil
+		}
 		if p := asideOf(m.path, m.node.ID); d.isStill(p, m.node) {
 			return p, false, nil
 		}
@@ -247,7 +250,7 @@ func trackedNode(ctx context.Context, q querier, id string) (tracked, error) {
 	n := &t.Node
 	err := q.QueryRowContext(ctx, `SELECT `+nodeCols+`, disk_ino, disk_mtime FROM nodes WHERE id = ? AND trashed_at IS NULL`, id).
 		Scan(&n.ID, &n.OwnerID, &n.ParentID, &n.Name, &n.Kind, &n.Size, &n.ContentHash, &n.Mime,
-			&n.Rev, &n.Mtime, &n.CreatedAt, &n.TrashedAt, &t.ino, &t.mtime)
+			&n.Rev, &n.Mtime, &n.CreatedAt, &n.TrashedAt, &n.EditedFrom, &t.ino, &t.mtime)
 	return t, err
 }
 

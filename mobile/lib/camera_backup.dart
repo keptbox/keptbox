@@ -1,11 +1,15 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'api.dart';
 import 'data_limit.dart';
-import 'names.dart';
+import 'native_cipher.dart';
+import 'photo_news.dart';
 import 'pool.dart';
+import 'shared_place.dart';
+import 'waits.dart' show stopWord;
 
 /// A photo or video on the phone. [version] changes when it is edited.
 class MediaItem {
@@ -18,12 +22,15 @@ class MediaItem {
 }
 
 class Album {
-  Album(this.id, this.name, this.media, {this.count = 0, this.isCamera = false, this.cover});
+  Album(this.id, this.name, this.media, {this.count = 0, this.isCamera = false, this.madeByPhone = false, this.cover, this.ids, this.some});
   final String id, name;
   final Future<List<MediaItem>> Function() media;
+  final Future<List<MediaItem>> Function(Set<String> ids)? some; // only these of it, without a look through the rest
   final Future<Uint8List?> Function()? cover; // a small picture of what is in it
+  final Future<List<({String id, bool isVideo})>> Function()? ids; // what is in it, without names or files: quick
   final int count;
   final bool isCamera; // where the phone's camera saves
+  final bool madeByPhone; // a list the phone makes by itself (iPhone): no album on KeptBox comes of it
 }
 
 /// What the rest of the phone gives camera backup; separate so it can be tested.
@@ -40,6 +47,16 @@ abstract class Phone {
   Future<Set<String>> sent();
   Future<void> markSent(Set<String> ids);
 
+  /// What was put into the locked folder (ADR 0064) and may still be in the gallery: no backup is to send it to where
+  /// everyone sees it. With each the version of it that was put there: edited since, it is another photo.
+  Future<Map<String, String>> locked(Api api);
+
+  /// Whether this one was put there by now: a run can be hours old.
+  Future<bool> isLocked(String asset);
+
+  /// How long each of these is, as the phone's list says, without opening any. One left out is not known.
+  Future<Map<String, int>> sizes(List<String> ids);
+
   /// The id of each folder things were sent to, by its path: to tell one that was deleted from one that was moved.
   Future<Map<String, String>> placeIds();
   Future<void> savePlaceIds(Map<String, String> ids);
@@ -54,17 +71,26 @@ abstract class Phone {
 
 class BackupResult {
   int sent = 0, failed = 0;
+  int already = 0; // on the server before, wherever it is there: not sent again
   int waiting = 0; // left for Wi-Fi
   int over = 0; // files not started, as they would go over the limit on mobile data (K7207)
   final overIn = <String>{}; // the folders those are in, by their uri
   int left = 0; // found and not sent, whatever the reason: only with none left is it all backed up
   int? newest; // when the newest photo sent was taken, in milliseconds, to tell how long it took
   bool elsewhere = false; // another run has it: nothing was done here
+  bool whole = false; // looking at what changed was not enough: all are to be looked at
   bool taken = false; // another run took over in the middle: what it does is what counts
   bool offline = false; // stopped for the connection: it goes on when that is back
-  String? stopped; // why it stopped early: 'permission', 'wifi', 'data' (the limit on mobile data), or the server's message
+  String? stopped; // why it stopped early: 'permission', 'wifi', 'data' (the limit on mobile data), 'unshared' ([ended]), or the server's message
+  /// The photos that did not go, by album: they are looked at the next time too, though nothing changed in them.
+  final missed = <String, Set<String>>{};
+
   // Albums the phone would not list, with why: skipped, the rest going on (K1745). The run says so.
   final unread = <String>[];
+
+  /// Folders shared with this person that things go into, and that are not there for them any more (ADR 0080): what was
+  /// for them waits, and goes nowhere else.
+  final ended = <String>{}, endedIn = <String>{}; // their names, and the phone's folders that go there, by their uri
 }
 
 /// What may go over which network. Out of the house the photos can go, and the videos wait for
@@ -143,7 +169,7 @@ class PhotoState {
 /// Stopped for something that Wi-Fi ends: there was none, or the limit on mobile data was reached.
 bool waitsForWifi(String? stopped) => stopped == 'wifi' || stopped == 'data';
 
-/// With nothing else saying so, the photos are looked through this often.
+/// How long Stop, and what waits for Wi-Fi, hold with nothing else saying so.
 const photosAtLeast = Duration(hours: 6);
 
 /// Whether a job Android started should go through the photos. Asked every 15 minutes, so most answers
@@ -157,15 +183,15 @@ bool photosWanted({required bool cameraOn, BackupTiming? timing, DateTime? ranAt
   if (newPhoto || state == null) return true;
   final waited = now.difference(state.at);
   if (waitsForWifi(state.stopped)) return wifi || waited >= photosAtLeast;
-  if (state.left > 0 || (state.stopped != null && state.stopped != 'paused')) return true;
-  if (state.failed > 0) return waited >= const Duration(hours: 1); // not every 15 minutes over one bad file
-  return waited >= photosAtLeast;
+  if (state.left > 0 || (state.stopped != null && state.stopped != 'paused' && state.stopped != 'unshared')) return true;
+  // Nothing left and nothing new: there is nothing to look for (ADR 0089).
+  return state.failed > 0 && waited >= const Duration(hours: 1); // not every 15 minutes over one bad file
 }
 
 /// Whether a run through the photos left something a check should start another for, without a new
 /// photo. Not what waits for Wi-Fi or for the person: other things start those.
 bool photosLeft(PhotoState state) {
-  if (state.paused || waitsForWifi(state.stopped) || state.stopped == 'permission') return false;
+  if (state.paused || waitsForWifi(state.stopped) || state.stopped == 'permission' || state.stopped == 'unshared') return false;
   return state.open || state.left > 0 || state.failed > 0 || state.stopped != null;
 }
 
@@ -205,29 +231,99 @@ class LiveFile {
 
 const cameraFolder = 'Camera';
 
-/// What the Camera folder holds. A file counts as already there if its name and size
-/// match, also under the name the server gave it when the name was taken: "a (2).jpg".
-class FolderIndex {
-  FolderIndex(Iterable<Node> files) {
-    for (final f in files) {
-      if (!f.isDir) add(f.name, f.size);
+/// What keeps the phone's processor and storage busy, however many files go at once: two photos are read for their
+/// sums, or one video for its picture. With eight at once the phone stood still.
+final _heavy = MemoryBudget(2);
+
+/// One photo being looked at or sent, and its sum: worked out once at most, and only when someone asks.
+class InHand {
+  InHand(this._work);
+  final Future<String> Function() _work;
+  late final Future<String> sum = _work();
+
+  /// The server's file with these bytes as soon as it is known; null when this one ended without: it failed, was
+  /// skipped, or the run is over.
+  final node = Completer<String?>();
+}
+
+/// What the account has already, told by what is in a photo: not by its name, nor by where it is. A library that came
+/// from another program, or from another phone, stood in other folders and was sent once more, all of it (the owner,
+/// 2026-12-22).
+///
+/// Asked cheaply: first which lengths the server has at all, hundreds at a time. A photo of a length it has none of is
+/// new, and costs no reading; only the others are hashed, and the server says which file holds the same bytes.
+class AlreadyThere {
+  AlreadyThere(this.api, this._sum);
+  final Api api;
+  final Future<String> Function(File) _sum;
+  Future<String> sum(File file) async {
+    await _heavy.take(1);
+    try {
+      return await _sum(file);
+    } finally {
+      _heavy.give(1);
     }
   }
-  final _bySize = <int, Set<String>>{};
-  static final _number = RegExp(r' \(\d+\)(\.[^.]*)?$');
 
-  static String _plain(String name) => name.toLowerCase().replaceFirstMapped(_number, (m) => m[1] ?? '');
+  final _asked = <int>{}, _there = <int>{};
+  bool _old = false; // a server from before 0.9.0: it knows sums only, on its own disk
 
-  void add(String name, int size) => (_bySize[size] ??= {}).add(_plain(name));
-  void forget(String name, int size) => _bySize[size]?.remove(_plain(name));
-  bool has(String name, int size) => _bySize[size]?.contains(_plain(name)) ?? false;
+  static const _most = 500; // the server's most at once
+
+  Future<void> look(Iterable<int> sizes) async {
+    final all = {for (final s in sizes) if (s > 0 && !_asked.contains(s)) s}.toList();
+    for (var i = 0; i < all.length && !_old; i += _most) {
+      final part = all.skip(i).take(_most).toList();
+      try {
+        _there.addAll(await api.haveSizes(part));
+        _asked.addAll(part);
+      } on ApiError catch (e) {
+        if (e.status == 404 || e.status == 405) {
+          _old = true;
+        } else if (hopeless(e)) {
+          rethrow;
+        } // otherwise nothing is known of these lengths: each is looked at closer
+      }
+    }
+  }
+
+  /// The server's file with these very bytes, or null: then it is to be sent.
+  Future<String?> find(InHand file, int size) async {
+    if (size <= 0 || (_asked.contains(size) && !_there.contains(size))) return null;
+    final s = await file.sum;
+    return (await holding([(sha256: s, size: size)]))[s];
+  }
+
+  /// Whether the server said it has a file of this length.
+  bool has(int size) => _there.contains(size);
+
+  /// Whether it said anything about lengths: one that is older, or in trouble, did not.
+  bool get told => _asked.isNotEmpty;
+
+  /// The server's files with these very bytes, by their sums.
+  Future<Map<String, String>> holding(List<({String sha256, int size})> wanted) async {
+    final sizes = {for (final w in wanted) w.sha256: w.size};
+    return {for (final c in await api.verifyContents(wanted, known: _old, backup: !_old)) if (sizes[c.sha256] == c.size) c.sha256: c.id};
+  }
+
+  /// Sent in this run: another photo of the phone may hold the same.
+  void arrived(int size) => _there.add(size);
 }
 
 /// The server cannot read a video, and the phone has a picture of it anyway. A backup never fails
 /// over a picture.
+/// A photo the server cannot read, an iPhone's own kind: the phone that has it can, and gives its picture.
+bool unreadThere(String name) => RegExp(r'\.(heic|heif|avif)$', caseSensitive: false).hasMatch(name);
+
 Future<void> _sendPoster(Api api, MediaItem m, String node) async {
   try {
-    final picture = await m.poster?.call();
+    await _heavy.take(2); // a decoder of its own: one at a time
+    final Uint8List? picture;
+    try {
+      picture = await m.poster?.call();
+    } finally {
+      _heavy.give(2);
+    }
     if (picture != null) await api.putThumbnail(node, picture);
   } on Exception {
     // The grid shows an icon, as it did.
@@ -238,16 +334,22 @@ Future<void> _sendPoster(Api api, MediaItem m, String node) async {
 /// A disk that is away, or a limit reached there (ADR 0044), waits for the next run as a full disk does.
 bool hopeless(ApiError e) => e.status == 0 || e.status == 401 || e.status == 503 || e.code == 'quota_exceeded' || e.code == 'disk_full' || e.code == 'disk_away' || e.code == 'disk_limit';
 
+/// The id kept for a place whose photos were all on the server already, elsewhere: it has no folder there yet, which is
+/// not the same as one that was deleted.
+const _noFolder = '';
+
 /// Whether a folder things were sent to is gone: deleted, in the trash, or inside something that is.
 /// One moved or renamed is not gone. Nor is one the server could not say anything about: a bad
 /// connection must not send everything again.
 Future<({bool gone, String? id})> findPlace(Api api, String rootId, String path, String? known) async {
   try {
-    var id = rootId;
-    for (final part in path.split('/').where((p) => p.isNotEmpty)) {
+    final shared = SharedPlace.of(path);
+    var id = shared?.id ?? rootId;
+    for (final part in shared?.below ?? path.split('/').where((p) => p.isNotEmpty)) {
       final next = (await api.children(id)).where((n) => n.isDir && n.name.toLowerCase() == part.toLowerCase()).firstOrNull;
       if (next == null) {
         if (known == null) return (gone: true, id: null);
+        if (known == _noFolder) return (gone: false, id: known);
         try {
           await api.node(known); // answers only for what is alive, wherever it is now
           return (gone: false, id: known);
@@ -269,45 +371,48 @@ const _tooBigTries = 20;
 
 /// Sends what is new from the chosen albums.
 ///
-/// The phone's list of what it sent is a shortcut; the folder itself decides. So after
-/// a reinstall, or a run that was cut off, nothing is sent twice. Two different photos
-/// with the same name both arrive, the second as "name (2)". An upload cut off halfway
+/// The phone's list of what it sent is a shortcut; the bytes on the server decide ([AlreadyThere]), in whatever
+/// folder. So after a reinstall, a run that was cut off or a library brought in from elsewhere, nothing is sent twice.
+/// Two different photos with the same name both arrive, the second as "name (2)". An upload cut off halfway
 /// goes on from where it stopped: Android ends background work after about ten minutes.
 ///
 /// A photo deleted on the server is not sent again: that was someone's choice. A whole folder
 /// deleted there is, with everything that went to it.
 ///
 /// [onProgress] is told how it goes; [onSent] each file that arrived. [stop] ends the run after
-/// the file in hand. [albumsToo] is given, at the end of a run not stopped, each album with what was found
+/// the file in hand. [onThere] is told of each that was on the server already, and as which file. [albumsToo] is given, at the end of a run not stopped, each album with what was found
 /// in it and where it goes, and the folders' ids: the albums made on the server (K1713). [data] counts what
 /// goes over mobile data, and holds back what would go over its limit.
 Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
-    {required MediaRules rules, MobileData? data, int width = 1, void Function(BackupProgress)? onProgress, void Function(String name, int size, String? id, String node)? onSent, void Function(String name)? onFailed, bool Function()? stop, bool Function(String key)? skip,
-    Future<void> Function(List<(Album, List<MediaItem>, String)> found, Map<String, String> places)? albumsToo}) async {
+    {required MediaRules rules, MobileData? data, int width = 1, Future<void> Function(List<String>)? onQueue, void Function(BackupProgress)? onProgress, FutureOr<void> Function(String name, int size, String? id, String node)? onSent, FutureOr<void> Function(int size, String id, String node)? onThere, void Function(String name)? onFailed, bool Function()? stop, bool Function(String key)? skip, Map<String, Set<String>>? changed,
+    Future<void> Function(List<(Album, List<MediaItem>, String)> found, Map<String, String> places)? albumsToo,
+    Future<String> Function(File) sum = nativeSha256}) async {
   final res = BackupResult();
   final now = BackupProgress();
   onProgress?.call(now);
   if (!await phone.hasPermission()) return res..stopped = 'permission';
+  final locked = await phone.locked(api);
   final sent = await phone.sent(), chosen = await phone.chosenAlbums(), dests = await phone.albumDestinations(), seen = <String>{};
-  final todo = <(MediaItem, String)>[];
+  final todo = <(MediaItem, String)>[], albumOf = <String, String>{};
   final found = <(Album, List<MediaItem>, String)>[];
-  final ids = await phone.placeIds(), looked = <String, bool>{};
+  final ids = await phone.placeIds(), looked = <String, bool>{}, ended = <String, bool>{};
   // The albums on the server follow once the files are there; never in the way of a backup.
   Future<BackupResult> albumsThen(BackupResult r) async {
     if (albumsToo != null && !(stop?.call() ?? false)) {
       try {
-        await albumsToo(found, ids);
+        await albumsToo(found, {for (final e in ids.entries) if (e.value != _noFolder) e.key: e.value});
       } catch (_) {}
     }
     return r;
   }
 
-  final albums = [for (final a in await phone.albums()) if (chosen == null || chosen.contains(a.id)) a];
+  // [changed]: only these are looked at (ADR 0089), and an album with none of them not at all.
+  final albums = changed?.isEmpty ?? false ? const <Album>[] : [for (final a in await phone.albums()) if ((chosen == null || chosen.contains(a.id)) && (changed == null || changedIn(changed, a.id).isNotEmpty)) a];
   // Said as it goes, which album and how far (K1701): a big library takes minutes, and a turning ring alone
   // looked frozen.
   now
     ..steps = albums.length
-    ..expected = albums.fold(0, (a, b) => a + b.count);
+    ..expected = changed == null ? albums.fold(0, (a, b) => a + b.count) : 0;
   for (final album in albums) {
     // Looking through a big library takes minutes: Stop is heard between albums too, not only once
     // files go (K1601: it went on "looking for new photos" after Stop).
@@ -318,11 +423,18 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
     onProgress?.call(now);
     // Albums chosen before each had its own place went to Camera, and still do.
     final dest = dests[album.id] ?? cameraFolder;
+    final shared = SharedPlace.of(dest);
+    if (shared != null && (ended[shared.id] ??= await shareEnded(api, shared))) {
+      res.ended.add(shared.label);
+      continue;
+    }
     // One the phone will not list is left for now, not the whole run: the other albums and the folders
     // still go (K1745: on Android 9 every run stopped here, and the folders never had their turn).
     final List<MediaItem> media;
     try {
-      media = await album.media();
+      final ids = changed == null ? null : changedIn(changed, album.id);
+      final all = ids == null ? await album.media() : [for (final m in await (album.some?.call(ids) ?? album.media())) if (ids.contains(m.id)) m];
+      media = [for (final m in all) if (!locked.containsKey(m.id) || (locked[m.id]!.isNotEmpty && locked[m.id] != m.version)) m];
     } on Object catch (e) {
       res.unread.add('${album.name}: ${'$e'.split('\n').first}');
       continue;
@@ -333,8 +445,14 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
       looked[dest] = found.gone;
       found.id == null ? ids.remove(dest) : ids[dest] = found.id!;
     }
+    // The folder on the server is gone: all that was sent to it goes again, not only what is new.
+    if (changed != null && (looked[dest] ?? false)) return res..whole = true;
     if (looked[dest] ?? false) sent.removeAll(media.map((m) => m.id));
-    todo.addAll([for (final m in media) if (rules.wanted(m) && !sent.contains(m.id) && seen.add(m.id)) (m, dest)]);
+    for (final m in media) {
+      if (!rules.wanted(m) || sent.contains(m.id) || !seen.add(m.id)) continue;
+      todo.add((m, dest));
+      albumOf[m.id] = album.id;
+    }
     now
       ..checked += media.length
       ..found = todo.length;
@@ -346,6 +464,7 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
     ..looking = false
     ..total = todo.length
     ..where = null;
+  await onQueue?.call([for (final item in todo) item.$1.id]);
   onProgress?.call(now);
   if (todo.isEmpty) return albumsThen(res);
   final wifi = await phone.onWifi();
@@ -364,13 +483,32 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
   }
 
   // Each place once, also when several files ask for it at the same moment.
-  final places = <String, Future<(String, FolderIndex)>>{};
-  Future<(String, FolderIndex)> place(String path) => places[path] ??= () async {
+  final places = <String, Future<String>>{};
+  Future<String> place(String path) => places[path] ??= () async {
         final id = await folderAt(api, rootId, path);
         ids[path] = id;
         await phone.savePlaceIds(ids);
-        return (id, FolderIndex(await api.children(id)));
+        return id;
       }();
+  final there = AlreadyThere(api, sum), inShared = InShared(api);
+  // The photos being looked at or sent now, by length: the same photo kept in two albums of the phone goes once, the
+  // second waits until the first is on the server, and takes its place there. Two different ones of one length do not
+  // wait.
+  final inHand = <int, List<InHand>>{};
+  Future<String?> atItsTwin(InHand mine, List<InHand> before) async {
+    for (final other in before) {
+      bool same;
+      try {
+        same = await other.sum == await mine.sum;
+      } on Exception {
+        await other.node.future; // one of the two cannot be read (any more): the server is asked, once the other is done
+        continue;
+      }
+      if (!same) continue;
+      if (await other.node.future case final node?) return node;
+    }
+    return null;
+  }
 
   final going = <String, int>{}; // bytes sent so far of each file under way
   var finished = 0, unsaved = 0;
@@ -382,14 +520,16 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
     onProgress?.call(now);
   }
 
-  void failed(String name) {
+  void failed(MediaItem m) {
     res.failed++;
-    onFailed?.call(name);
+    (res.missed[albumOf[m.id]!] ??= {}).add(m.id);
+    onFailed?.call(m.name);
     now
       ..failed = res.failed
       ..done += 1;
   }
 
+  bool halted() => (stop?.call() ?? false) || fatal != null;
   final tooBig = {true: 0, false: 0}; // videos and photos that did not fit, each on their own
   void noWifi() {
     res
@@ -409,26 +549,55 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
 
   Future<void> one((MediaItem, String) item) async {
     final (m, dest) = item;
+    final shared = SharedPlace.of(dest) != null; // somebody else is to see it: a copy among my own files is not enough
     final wifi = await phone.onWifi();
     if (!rules.allows(m, wifi: wifi)) return noWifi();
     if (!wifi && data != null && (data.full || tooBig[m.isVideo]! >= _tooBigTries)) return tooMuch(m);
+    // Into the locked folder since this run began.
+    Future<bool> movedIn() async => !locked.containsKey(m.id) && await phone.isLocked(m.id);
+    if (await movedIn()) {
+      now.done += 1;
+      return;
+    }
     final key = '${m.id}@${m.version}';
     now.where = dest;
     tell(m.name);
     var size = 0;
+    InHand? mine;
     try {
       final file = await m.open();
-      if (file == null) return failed(m.name);
+      if (file == null) return failed(m);
       size = await file.length();
-      final (folder, there) = await place(dest);
-      final named = serverName(m.name); // as the server has it (K1703)
-      if (!there.has(named, size)) {
-        there.add(named, size); // claimed now: another lane must not send it too
+      mine = InHand(() => there.sum(file));
+      final String? twin;
+      if (shared) {
+        twin = await inShared.find(await place(dest), m.name, size, () => mine!.sum);
+      } else {
+        final alike = inHand[size] ??= [], before = [...alike];
+        alike.add(mine); // before the first wait: of two, only the later one waits
+        twin = await atItsTwin(mine, before);
+      }
+      if (halted()) return; // it waited, and the run is over meanwhile
+      // Only the same bytes count: two different photos can share a name and a length (two cameras, an edit).
+      if (twin ?? (shared ? null : await there.find(mine, size)) case final node?) {
+        mine.node.complete(node);
+        await onThere?.call(size, m.id, node);
+        res.already++;
+        if (!ids.containsKey(dest)) {
+          ids[dest] = _noFolder;
+          await phone.savePlaceIds(ids);
+        }
+      } else {
+        final folder = await place(dest);
         going[key] = 0;
         final live = now.files[key] = LiveFile(key, m.name, size);
         final net = FileNetwork(phone.onWifi, onData: rules.allows(m, wifi: false), data: data);
         final String node;
         try {
+          // Asked once more now that it is said to be on its way: a move that began before this is seen here, and one
+          // that begins after it finds this one, and has it let go ([LockedMover.letGo]).
+          tell(m.name);
+          if (await movedIn()) throw const Cancelled();
           node = await api.upload(file, folder, name: m.name, mtime: m.taken, resume: await phone.upload(key), started: (at) => phone.saveUpload(key, at), before: net.before,
               // Stop is at once (K704): the file in flight ends at its next chunk and is kept on the server
               // to go on from there next time; skipped, it is dropped.
@@ -438,34 +607,44 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
             tell(m.name);
           });
           await phone.saveUpload(key, null);
-          if (m.isVideo) await _sendPoster(api, m, node);
-        } catch (_) {
-          there.forget(named, size);
-          rethrow;
+          // Through before it could be stopped: this copy goes in too, or it would show.
+          if (await movedIn()) {
+            final n = await api.node(node);
+            shared ? await api.trash(n) : await api.lockMany([n]); // what is in their folder cannot be locked
+            throw const Cancelled();
+          }
+          if (m.isVideo || unreadThere(m.name)) await _sendPoster(api, m, node);
         } finally {
           net.end();
           going.remove(key);
           now.files.remove(key);
         }
+        if (!shared) there.arrived(size);
+        mine.node.complete(node);
+        await onSent?.call(m.name, size, m.id, node);
         finished += size;
         res.sent++;
         if (m.taken case final taken?) res.newest = max(res.newest ?? 0, taken);
         now.sent = res.sent;
-        onSent?.call(m.name, size, m.id, node);
       }
     } on ApiError catch (e) {
       if (hopeless(e)) {
-        fatal ??= e.message;
+        fatal ??= stopWord(e);
         res.offline = res.offline || e.status == 0 || e.status == 503;
         return;
       }
-      return failed(m.name);
+      return failed(m);
     } on FileSystemException {
-      return failed(m.name);
+      return failed(m);
     } on NeedsWifi catch (e) {
       return e.why == 'data' ? tooMuch(m) : noWifi(); // what went of it stays there, and it goes on from that
     } on Cancelled {
       return; // skipped by the person: it is left for the next run
+    } finally {
+      if (mine != null) {
+        inHand[size]?.remove(mine);
+        if (!mine.node.isCompleted) mine.node.complete(null);
+      }
     }
     sent.add(m.id);
     now
@@ -482,8 +661,8 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
 
   // A few at a time, in batches: between them the phone's copies of what went are let go, which
   // cannot happen while another file is still being read.
-  bool halted() => (stop?.call() ?? false) || fatal != null;
   try {
+    await there.look((await phone.sizes([for (final (m, _) in todo) m.id])).values);
     for (var i = 0; i < todo.length && (i == 0 || !halted()); i += width * 4) { // the lanes ask before each file
       try {
         await eachAtOnce(todo.skip(i).take(width * 4), width, one, stop: halted);
@@ -492,7 +671,8 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
       }
     }
   } on ApiError catch (e) {
-    fatal ??= e.message; // the place could not be made
+    fatal ??= stopWord(e); // the place could not be made, or the server went away
+    res.offline = res.offline || e.status == 0 || e.status == 503;
   } finally {
     if (stop?.call() ?? false) {
       res
@@ -509,9 +689,56 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
 
 /// The id of the folder at a path below the root ("Camera", "Phone/Signal"), made if missing.
 Future<String> folderAt(Api api, String rootId, String path) async {
-  var id = rootId;
-  for (final part in path.split('/').where((p) => p.isNotEmpty)) {
+  final shared = SharedPlace.of(path);
+  var id = shared?.id ?? rootId;
+  for (final part in shared?.below ?? path.split('/').where((p) => p.isNotEmpty)) {
     id = (await api.mkdir(id, part, existOk: true)).id;
   }
   return id;
+}
+
+/// The phone as a backup run sees it, with only [assets] in it, from their albums ([albums]) whether those are
+/// chosen for backup or not: photos sent by hand from the viewer (the owner, 2026-12-20). What was sent, where
+/// unfinished uploads are and where each album goes are the phone's own, so a later run knows these went.
+class OnlyThese implements Phone {
+  OnlyThese(this.phone, this.assets, this.albumIds);
+  final Phone phone;
+  final Set<String> assets, albumIds;
+
+  @override
+  Future<List<Album>> albums() async => [
+    for (final a in await phone.albums())
+      if (albumIds.contains(a.id))
+        Album(a.id, a.name, () async => [for (final m in await a.media()) if (assets.contains(m.id)) m], count: assets.length, isCamera: a.isCamera),
+  ];
+  @override
+  Future<Set<String>?> chosenAlbums() async => null; // every album here: only theirs are
+  @override
+  Future<bool> hasPermission() => phone.hasPermission();
+  @override
+  Future<bool> onWifi() => phone.onWifi();
+  @override
+  Future<Map<String, String>> albumDestinations() => phone.albumDestinations();
+  @override
+  Future<bool> isLocked(String asset) async => false;
+  @override
+  Future<Map<String, String>> locked(Api api) async => const {}; // asked for by name
+  @override
+  Future<Map<String, int>> sizes(List<String> ids) => phone.sizes(ids);
+  // One that went before, and is on the server no more, was asked for again. The list itself loses none by that.
+  Set<String> _had = const {};
+  @override
+  Future<Set<String>> sent() async => (_had = await phone.sent()).difference(assets);
+  @override
+  Future<void> markSent(Set<String> ids) => phone.markSent({..._had, ...ids});
+  @override
+  Future<Map<String, String>> placeIds() => phone.placeIds();
+  @override
+  Future<void> savePlaceIds(Map<String, String> ids) => phone.savePlaceIds(ids);
+  @override
+  Future<String?> upload(String key) => phone.upload(key);
+  @override
+  Future<void> saveUpload(String key, String? location) => phone.saveUpload(key, location);
+  @override
+  Future<void> release() => phone.release();
 }

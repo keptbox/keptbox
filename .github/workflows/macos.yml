@@ -1,0 +1,39 @@
+# The desktop program for macOS (ADR 0087), built and tried on a Mac of GitHub's: with each change, and by hand for a release
+# (Actions -> this -> Run workflow, with the release's number). What comes out goes to tools/publish.sh --mac.
+name: The desktop program for macOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The release's number, such as 0.9.0"
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - run: tools/desktop-macos.sh "$VERSION" dist/macos
+        env:
+          VERSION: ${{ inputs.version }}
+      - run: tools/desktop-macos_test.sh dist/macos
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos
+          path: |
+            dist/macos/KeptBox.dmg
+            dist/macos/KeptBox.dmg.txt

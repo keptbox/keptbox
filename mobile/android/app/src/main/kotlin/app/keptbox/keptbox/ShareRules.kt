@@ -14,6 +14,9 @@ object ShareRules {
         return name.isNotEmpty() && !name.equals(ownPackage, ignoreCase = true) && !name.startsWith("$ownPackage.", ignoreCase = true)
     }
 
+    /** What a shortcut may ask to begin with: any app can send one, so only these words. */
+    fun todo(what: String?): String? = what?.takeIf { it in setOf("upload", "search", "text", "backup") }
+
     /** Whether this can be the id of a file or a folder in KeptBox. */
     fun nodeId(id: String?): String? = id?.takeIf { Regex("[A-Za-z0-9_-]{1,64}").matches(it) }
 }

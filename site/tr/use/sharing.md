@@ -15,7 +15,9 @@ Bağlantıya sahip olan herkes hesap olmadan içeriği açabilir. İsterseniz k�
 - bir **indirme sınırı** veya bırakma kutusu için ne kadar yükleme yapılabileceğine dair bir sınır.
 
 Bunları sonradan değiştirseniz bile adres aynı kalır. Bağlantıyı kapattığınızda hemen çalışmayı durdurur. Menüdeki
-**Paylaşılan bağlantılar** tüm bağlantılarınızı gösterir.
+**Paylaşılan bağlantılar** tüm bağlantılarınızı ve her birinin kaç kez açıldığını gösterir. Kendi ziyaretleriniz sayılmaz ve kimin geldiğine dair hiçbir şey tutulmaz.
+
+**Yalnızca yükleme** bağlantısından dosyalar geldiğinde KeptBox bunu size web sayfasının üstünde, uygulamada Ana sayfada ve bir bildirimde bildirir. **Aç** sizi klasöre götürür.
 
 Bağlantı gönderdiğiniz kişilerin sunucunuza ulaşabilmesi gerekir. Sunucunuz yalnızca ev ağınızda veya Tailscale içindeyse
 erişemezler: bkz. [Dışarıdan erişim](/start/outside).
@@ -25,6 +27,8 @@ erişemezler: bkz. [Dışarıdan erişim](/start/outside).
 Bir ad yazın ve **Paylaş** düğmesine basın. Paylaşılan bir dosyayı görüntüleyebilir ve indirebilirler. Bir klasörde ise
 **ekleme**, **düzenleme** veya **silme** yapıp yapamayacaklarını da seçebilirsiniz. Paylaştıklarınızı **Benimle paylaşılanlar**
 altında bulurlar. Sildikleri dosyalar onların değil sizin çöp kutunuza gider, böylece geri getirebilirsiniz.
+
+Uygulamada **+**, birinin sizinle paylaştığı bir klasöre veya albüme doğrudan bir şeyler ekler; kameradan yeni bir fotoğrafı da ekler: nereye gideceğini menünün en üstünden seçin.
 
 ## Albümler {#albums}
 

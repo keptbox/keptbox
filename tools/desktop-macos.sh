@@ -1,0 +1,51 @@
+#!/bin/bash
+# The desktop program for macOS (ADR 0087): KeptBox.app for Apple and Intel processors in one, in KeptBox.dmg. Runs on a Mac with
+# Xcode's command line tools and Go; Apple's tools run nowhere else. Not signed with an Apple account: macOS asks before the first start.
+#
+#   tools/desktop-macos.sh VERSION FOLDER      into FOLDER, from the files as they are now
+#
+# UPDATE_KEYS as in the Makefile. tools/desktop-macos_test.sh tries what came out.
+set -euo pipefail
+[ "$(uname)" = Darwin ] || { echo "only on a Mac" >&2; exit 2; }
+ROOT=$(cd "$(dirname "$0")/.." && pwd); HERE=$ROOT/desktop/macos
+V=${1:?VERSION}; mkdir -p "${2:?FOLDER}"; OUT=$(cd "$2" && pwd)
+[[ $V =~ ^[0-9A-Za-z.-]+$ ]] || { echo "$V is not a version" >&2; exit 2; }
+N=0.0.0; [[ $V =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-.*)?$ ]] && N=${BASH_REMATCH[1]}
+OLDEST=13.0 # what Go's own programs need
+P=github.com/keptbox/keptbox/server/internal
+LD="-s -w -X $P/version.Version=$V -X $P/version.Commit=${COMMIT:-$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)}${UPDATE_KEYS:+ -X $P/update.PublicKeys=$UPDATE_KEYS}"
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+export CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=$OLDEST
+one() { # GOARCH, and Apple's name for it
+  (cd "$ROOT/server" && GOARCH=$1 CC="clang -arch $2" CXX="clang++ -arch $2" go build -trimpath -ldflags "$LD" -o "$work/$1" ./cmd/keptbox-desktop)
+}
+one arm64 arm64 2> "$work/arm64.log" & a=$!
+one amd64 x86_64 2> "$work/amd64.log" & b=$!
+ok=1; wait $a || ok=0; wait $b || ok=0
+[ $ok = 1 ] || { cat "$work"/*.log >&2; exit 1; }
+
+APP=$work/dmg/KeptBox.app; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+lipo -create "$work/arm64" "$work/amd64" -output "$APP/Contents/MacOS/KeptBox"
+! grep -qaF "$HOME/" "$APP/Contents/MacOS/KeptBox" || { echo "the program names whoever built it" >&2; exit 1; }
+# Only what every Mac has.
+extra=$(otool -L "$APP/Contents/MacOS/KeptBox" | awk '/^\t/{print $1}' | grep -vE '^(/usr/lib/|/System/Library/)' || true)
+[ -z "$extra" ] || { echo "the program needs files a Mac may lack: $extra" >&2; exit 1; }
+sed -e "s/@VERSION@/$V/" -e "s/@NUMBERS@/$N/" -e "s/@OLDEST@/$OLDEST/" "$HERE/Info.plist.in" > "$APP/Contents/Info.plist"
+plutil -lint -s "$APP/Contents/Info.plist"
+plutil -lint -s "$HERE"/*.lproj/InfoPlist.strings
+cp -R "$HERE/KeptBox.icns" "$HERE"/*.lproj "$APP/Contents/Resources/"; cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE.txt"
+# What marks the files in the Finder (ADR 0091), a small program of its own inside: the Finder starts it, the person allows it.
+EXT=$APP/Contents/PlugIns/KeptBoxFinder.appex; mkdir -p "$EXT/Contents/MacOS"
+clang -arch arm64 -arch x86_64 -mmacosx-version-min=$OLDEST -Os -fobjc-arc -fapplication-extension -Wall -Werror -framework Cocoa -framework FinderSync \
+  -e _NSExtensionMain -o "$EXT/Contents/MacOS/KeptBoxFinder" "$HERE/finder/KeptBoxFinder.m"
+sed -e "s/@NUMBERS@/$N/" -e "s/@OLDEST@/$OLDEST/" "$HERE/finder/Info.plist.in" > "$EXT/Contents/Info.plist"
+plutil -lint -s "$EXT/Contents/Info.plist"
+xattr -cr "$APP"
+codesign --force --sign - --identifier app.keptbox.desktop.finder --entitlements "$HERE/finder/box.entitlements" "$EXT" 2>/dev/null # from the inside out
+codesign --force --sign - --identifier app.keptbox.desktop "$APP" 2>/dev/null # by nobody, but Apple's processors start nothing without
+codesign --verify --strict "$APP"
+rm -rf "$OUT/KeptBox.app" "$OUT/KeptBox.dmg"; cp -R "$APP" "$OUT/"
+ln -s /Applications "$work/dmg/Applications"
+hdiutil create -quiet -volname KeptBox -srcfolder "$work/dmg" -fs APFS -format ULFO "$OUT/KeptBox.dmg"
+echo "$V $(shasum -a 256 < "$OUT/KeptBox.dmg" | cut -d' ' -f1)" > "$OUT/KeptBox.dmg.txt" # for tools/publish.sh
+ls -la "$OUT"

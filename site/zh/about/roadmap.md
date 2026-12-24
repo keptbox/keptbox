@@ -1,5 +1,5 @@
 ---
-description: KeptBox 接下来会做什么：Windows、macOS 和 Linux 版程序，Google Play，iPhone 应用，笔记，以及一次外部安全审计。
+description: KeptBox 接下来会做什么：Windows 上的按需文件，Google Play，iPhone 应用，笔记，以及一次外部安全审计。
 ---
 
 # 路线图
@@ -14,6 +14,7 @@ KeptBox 现在能做什么、接下来会做什么，以及你可以怎样参与
 - 网页应用和 Android 应用，支持十种语言
 - 从手机备份照片和文件夹，还有相册、地图和照片里的人物
 - 可以分享给他人或用链接分享，还有保险库、旧版本和 Rewind
+- [电脑端程序](/use/computer)，支持 Windows、macOS 和 Linux：电脑和服务器上的文件夹保持一致；Linux 上还支持按需文件
 - 每晚备份到另一块磁盘或另一个地方，更新时 KeptBox 会通知你
 
 </div>
@@ -22,9 +23,9 @@ KeptBox 现在能做什么、接下来会做什么，以及你可以怎样参与
 
 <div class="road next">
 
-- **电脑端程序**，先支持 Linux，再支持 Windows 和 macOS。你选定的文件夹，在电脑和服务器上会保持一致。
-- **更多安装方式**：CasaOS、Umbrel、Runtipi 和 Unraid 的应用商店。
-- **Google Play**，和本站下载一起提供。
+- <strong>Windows 上的按需文件</strong>，和 Linux 上一样。
+- <strong>更多安装方式</strong>：CasaOS、Umbrel、Runtipi 和 Unraid 的应用商店。
+- <strong>Google Play</strong>，和本站下载一起提供。
 
 </div>
 
@@ -32,11 +33,10 @@ KeptBox 现在能做什么、接下来会做什么，以及你可以怎样参与
 
 <div class="road later">
 
-- **按需文件**：服务器上的内容在电脑上都能看到，打开时才下载。
-- **iPhone 和 iPad 应用。**
-- **KeptNotes**：笔记就是你自己的文件夹里的纯 Markdown 文件，这样搜索、分享、备份和保险库也都能用在这些笔记上。
-- **由外部公司做一次安全审计。**
-- **在浏览器里编辑 Office 文档**，供有需要的人使用。
+- <strong>iPhone 和 iPad 应用。</strong>
+- <strong>KeptNotes</strong>：笔记就是你自己的文件夹里的纯 Markdown 文件，这样搜索、分享、备份和保险库也都能用在这些笔记上。
+- <strong>由外部公司做一次安全审计。</strong>
+- <strong>在浏览器里编辑 Office 文档</strong>，供有需要的人使用。
 
 </div>
 

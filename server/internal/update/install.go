@@ -211,6 +211,8 @@ type Installer struct {
 	Keys     []ed25519.PublicKey
 	Client   *http.Client
 	Platform string
+	// KeepNone: nothing is kept of the one replaced, for a program with no database to go back with.
+	KeepNone bool
 }
 
 // Check says whether the manifest offers something newer that is signed.
@@ -274,8 +276,10 @@ func (in Installer) Install(ctx context.Context, m Manifest) error {
 		return fmt.Errorf("the new build does not run here, nothing was changed: %w", err)
 	}
 
-	if err := in.keepPrevious(); err != nil {
-		return err
+	if !in.KeepNone {
+		if err := in.keepPrevious(); err != nil {
+			return err
+		}
 	}
 	if err := os.Rename(tmp.Name(), in.Exe); err != nil {
 		return err
@@ -302,10 +306,12 @@ func runs(ctx context.Context, path, version string) error {
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(string(out), strings.TrimPrefix(version, "v")) {
-		return fmt.Errorf("it says it is %q", strings.TrimSpace(string(out)))
+	for _, word := range strings.Fields(string(out)) { // whole: 11.1.0 is not 1.1.0
+		if strings.TrimPrefix(word, "v") == strings.TrimPrefix(version, "v") {
+			return nil
+		}
 	}
-	return nil
+	return fmt.Errorf("it says it is %q", strings.TrimSpace(string(out)))
 }
 
 func (in Installer) keepPrevious() error {

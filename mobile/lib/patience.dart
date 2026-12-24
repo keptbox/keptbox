@@ -15,7 +15,10 @@ import 'api.dart' show Cancelled;
 /// It is held for all the work started inside [held], so that no request of a backup is forgotten. Requests of
 /// the screens are outside it, as they were.
 class Patience {
-  Patience({this.stop, Duration? answer}) : answer = answer ?? usual;
+  Patience({this.stop, Duration? answer, this.away}) : answer = answer ?? usual;
+
+  /// Told true when something did not get through and is tried again after a while, false once something does.
+  final void Function(bool)? away;
 
   /// Ends what is under way at once, with a [Cancelled].
   final bool Function()? stop;

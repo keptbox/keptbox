@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { languages, locale, t, type Language } from '#lib/i18n/index.svelte.ts';
-	import { FolderInput, ChevronRight, CloudUpload, Fingerprint, HardDriveDownload, History, KeyRound, MonitorSmartphone, PackageOpen, ShieldCheck, Smartphone } from '@lucide/svelte';
+	import { Check, FolderInput, ChevronRight, CloudUpload, Fingerprint, HardDriveDownload, History, KeyRound, MonitorSmartphone, PackageOpen, ShieldCheck, Smartphone } from '@lucide/svelte';
 	import type { Component } from 'svelte';
 	import { api } from '#lib/api.ts';
 	import { chooseMapTiles, mapTilesChosen } from '#lib/maptiles.ts';
 	import { session } from '#lib/session.svelte.ts';
-	import { accentFamilies, accents, theme } from '#lib/theme.svelte.ts';
+	import { accents, theme, type Accent } from '#lib/theme.svelte.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { fileView, folderLooks } from '#lib/view.svelte.ts';
 	import FileIcon from '#lib/components/FileIcon.svelte';
@@ -17,6 +17,7 @@
 	import ImportFiles from '#lib/components/ImportFiles.svelte';
 	import ExcludedFolders from '#lib/components/ExcludedFolders.svelte';
 	import Passkeys from '#lib/components/Passkeys.svelte';
+	import PhotoReading from '#lib/components/PhotoReading.svelte';
 	import RollbackDialog from '#lib/components/RollbackDialog.svelte';
 	import TwoFactor from '#lib/components/TwoFactor.svelte';
 	import { providePane } from '#lib/settingsPane.ts';
@@ -63,7 +64,7 @@
 		}
 	});
 	let mapTiles = $state(mapTilesChosen());
-	const lookNames = $derived({ soft: t('Soft fill'), outline: t('Outline'), filled: t('Filled'), gradient: t('Gradient') });
+	const lookNames = $derived({ 'two-tone': t('Two-tone'), soft: t('Soft fill'), outline: t('Outline'), filled: t('Filled'), gradient: t('Gradient') });
 
 	async function exportAll() {
 		const ok = await confirm({
@@ -78,6 +79,8 @@
 		a.click();
 	}
 
+	// The tick reads on its dot: dark on the light colours, as app.css has --kc-accent-fg.
+	const darkTick = new Set<Accent>(['i-cyan', 'i-green', 'i-yellow', 'i-orange', 'i-gray']);
 	const control = 'h-9 min-w-0 rounded-md border border-line bg-bg px-2 text-muted [@media(pointer:coarse)]:h-11';
 	const row = 'flex w-full items-center gap-3 px-3 py-2.5 text-start hover:bg-hover';
 </script>
@@ -101,6 +104,31 @@
 			{/if}
 		</button>
 	</li>
+{/snippet}
+
+<!-- Apple's system colours (the owner, 2026-12-21), as on the app's Style page: a dot, its name under it. -->
+{#snippet swatches(title: string, chosen: Accent, choose: (a: Accent) => void)}
+	<div class="@container px-3 py-2.5" role="radiogroup" aria-label={title}>
+		<span class="mb-3 block font-medium" aria-hidden="true">{title}</span>
+		<div class="grid grid-cols-5 gap-y-3 @lg:grid-cols-9">
+			{#each accents as a (a.id)}
+				<label class="group flex min-w-0 cursor-pointer flex-col items-center gap-1.5" data-folders={a.id}>
+					<span class="relative grid size-10 place-items-center">
+						<input
+							type="radio"
+							name={title}
+							value={a.id}
+							checked={chosen === a.id}
+							onchange={() => choose(a.id)}
+							class="absolute inset-0 cursor-pointer appearance-none rounded-full bg-(--kc-type-folder) ring-offset-2 ring-offset-bg group-hover:ring-2 group-hover:ring-line-strong checked:ring-2 checked:ring-fg group-hover:checked:ring-fg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
+						/>
+						{#if chosen === a.id}<Check size={20} strokeWidth={2.5} class="pointer-events-none relative" style="color: light-dark({darkTick.has(a.id) ? '#14161c' : '#fff'}, #14161c)" />{/if}
+					</span>
+					<span class={['w-full truncate text-center text-xs', chosen === a.id ? 'font-medium text-fg' : 'text-muted']}>{t(a.label)}</span>
+				</label>
+			{/each}
+		</div>
+	</div>
 {/snippet}
 
 <div class="flex h-14 shrink-0 items-center px-4 md:px-6">
@@ -173,17 +201,9 @@
 					<option value="system">{t('Same as this device')}</option>
 				</select>
 			</label>
-			<label class="flex items-center gap-3 px-3 py-2.5">
-				<span class="me-auto font-medium">{t('Accent colour')}</span>
-				<select class={control} value={theme.accent} onchange={(e) => theme.setAccent(e.currentTarget.value as typeof theme.accent)}>
-					<!-- Three families of eight (K910). -->
-					{#each accentFamilies as fam (fam.label)}
-						<optgroup label={t(fam.label)}>
-							{#each fam.accents as id (id)}<option value={id}>{t(accents.find((a) => a.id === id)?.label ?? id)}</option>{/each}
-						</optgroup>
-					{/each}
-				</select>
-			</label>
+			<!-- Side by side, chosen by sight (the owner, 2026-12-23), each apart from the other (2026-12-21). -->
+			{@render swatches(t('Accent colour'), theme.accent, (a) => theme.setAccent(a))}
+			{@render swatches(t('Folder colour'), theme.folders, (a) => theme.setFolders(a))}
 			<!-- Each look drawn as it is: chosen by sight, not by name (K606). -->
 			<div class="flex flex-wrap items-center gap-3 px-3 py-2.5" role="radiogroup" aria-label={t('Folder icons')}>
 				<span class="me-auto font-medium">{t('Folder icons')}</span>
@@ -222,6 +242,7 @@
 				</span>
 				<ChevronRight size={18} class="shrink-0 text-muted" />
 			</button>
+			<PhotoReading />
 			<label class="flex items-center gap-3 px-3 py-2.5">
 				<span class="min-w-0 flex-1">
 					<span class="block font-medium">{t('Map pictures from OpenStreetMap')}</span>

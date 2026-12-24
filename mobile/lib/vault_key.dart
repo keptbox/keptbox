@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'folder_backup.dart' show dropperKey;
 import 'i18n.dart';
+import 'phone_words.dart';
 import 'share_in.dart' show platform;
 import 'vault.dart' show Dropper;
 
@@ -42,7 +43,7 @@ class VaultKeyStore {
   String get _name => 'vault-finger-$account';
 
   // Only a fingerprint opens it (review F4); the way out is the vault password, said so (K710).
-  Map<String, String> get _texts => {'title': t('Open the vault'), 'subtitle': t('Use your fingerprint.'), 'cancel': t('Use the vault password')};
+  Map<String, String> get _texts => {'title': t('Open the vault'), 'subtitle': phoneWords.askFinger, 'cancel': t('Use the vault password')};
 
   Future<bool> available() async {
     try {

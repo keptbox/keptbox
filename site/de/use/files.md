@@ -35,12 +35,14 @@ Auf einem Mac verwendest du ⌘ statt Strg.
 Bilder, Videos, Musik, PDF-, Text- und Zip-Dateien sowie Word-, Excel- und PowerPoint-Dateien öffnen sich direkt im Browser. Sie werden dort nur angezeigt,
 nicht bearbeitet: Um ein Dokument zu ändern, lade es herunter oder öffne es über [WebDAV](/use/webdav).
 
+Eine Markdown-Notiz (`.md`), auch eine in Obsidian geschriebene, wird formatiert angezeigt: Ihre Bilder, Tabellen, Hinweisboxen und Links zu anderen Notizen funktionieren.
+
 ## Dateien finden {#finding-them}
 
 <Shot name="search" alt="Suchergebnisse nach Namen und innerhalb von Dateien" />
 
-Die Suche schaut auf Dateinamen sowie in Textdateien, Word- und OpenDocument-Dateien und in PDFs, die Text enthalten. Eine gescannte Seite ist
-ein Bild, ihre Wörter werden daher nicht gefunden. Akzente spielen keine Rolle: `cicek` findet `çiçek`. Dateien im
+Die Suche schaut auf Dateinamen sowie in Textdateien, Word- und OpenDocument-Dateien und in PDFs, die Text enthalten. Eine gescannte Seite oder
+ein Foto ist ein Bild: Seine Wörter werden gefunden, sobald der Administrator [das Lesen von Text auf Fotos](/run/faces#text-in-photos) eingeschaltet hat. Akzente spielen keine Rolle: `cicek` findet `çiçek`. Dateien im
 [Tresor](/use/vault) werden vom Server nie durchsucht, weil er sie nicht lesen kann.
 
 ## Wo der Speicherplatz bleibt {#where-the-room-goes}

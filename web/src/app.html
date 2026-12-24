@@ -12,7 +12,12 @@
 				const t = localStorage.getItem('kept-theme');
 				if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
 				const a = localStorage.getItem('kept-accent');
-				if (a && a !== 'blue') document.documentElement.dataset.accent = a; // none: the ground's own blue
+				// none: the ground's own blue. One stored from before as its nearest, as nearestAccent in theme.svelte.ts.
+				const m = a && a !== 'blue' && /^(?:[abc]-)?(blue|indigo|violet|plum|teal|green|orange|ember|rose|graphite)$/.exec(a);
+				const near = a === 'blue' ? '' : !m ? a : a === 'a-orange' || a === 'c-orange' ? 'i-yellow' : { blue: 'i-blue', indigo: 'i-indigo', violet: 'i-purple', plum: 'i-purple', teal: 'i-cyan', green: 'i-green', orange: 'i-orange', ember: 'i-orange', rose: 'i-pink', graphite: 'i-gray' }[m[1]];
+				if (near) document.documentElement.dataset.accent = near;
+				const f = localStorage.getItem('kept-folder-colour');
+				if (f) document.documentElement.dataset.folders = f;
 			} catch {}
 		</script>
 		%sveltekit.head%

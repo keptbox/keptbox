@@ -99,8 +99,8 @@ Não usa Docker, ou quer acessar de fora de casa? **[A documentação](https://k
 | | |
 |---|---|
 | **Arquivos** | Envios de qualquer tamanho com retomada automática, busca por nome e dentro de documentos, favoritos. PDF, Word, Excel, PowerPoint, vídeos, músicas e arquivos compactados abrem direto no navegador. |
-| **Fotos** | Por data, em um mapa, em álbuns e pelas pessoas que aparecem nelas. O reconhecimento facial roda no seu próprio servidor, se você ativar (isso exige mais memória). |
-| **Celular** | Backup automático, arquivos salvos para uso offline, cofre e compartilhamento no app Android. |
+| **Fotos** | Por data, em um mapa, em álbuns e pelas pessoas que aparecem nelas. A pesquisa encontra palavras escritas em uma foto. Rostos e palavras são lidos no seu próprio servidor, se você ativar (isso exige mais memória). |
+| **Celular** | Backup automático, arquivos salvos para uso offline, uma pasta bloqueada, o cofre, música e compartilhamento no app Android. |
 | **Compartilhamento** | Links com senha e data de validade, pastas e álbuns compartilhados com outras pessoas e links para que outros enviem arquivos. |
 | **Operação** | Vários discos, backup criptografado para um segundo disco, atualizações assinadas, WebDAV para o seu gerenciador de arquivos e rclone. SQLite embutido, ou PostgreSQL se preferir. |
 
@@ -110,7 +110,10 @@ Não usa Docker, ou quer acessar de fora de casa? **[A documentação](https://k
 |---|---|
 | **Web** | Tudo, em qualquer navegador. Já vem com o servidor. |
 | **Android** | O APK está na página de [Releases](https://github.com/keptbox/keptbox/releases/latest), e o Obtainium mantém o app atualizado. F-Droid e Google Play estão a caminho. |
-| **Desktop, iOS** | Em andamento. Até lá: o app web e WebDAV no Windows, macOS e Linux. |
+| **Linux** | Mantém as pastas iguais no seu computador, com arquivos sob demanda: AppImage, .deb, .rpm e Arch, na página de [Releases](https://github.com/keptbox/keptbox/releases/latest). [Como instalar](https://keptbox.github.io/keptbox/use/computer) |
+| **Windows** | O programa de sincronização para Windows 10 ou mais recente, com ícones de status nos seus arquivos: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
+| **macOS** | O programa de sincronização para macOS 13 ou mais recente, Apple e Intel: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
+| **iOS** | Em andamento. Até lá: o app web. |
 
 <p>
   <a href="https://github.com/keptbox/keptbox/releases/latest"><img src="https://img.shields.io/badge/Get%20it%20on-GitHub-181717?style=for-the-badge&logo=github" alt="Baixe no GitHub" height="40"></a>
@@ -141,14 +144,12 @@ Algo não está funcionando ou está faltando? [Relate um problema](https://gith
 
 ## O que vem por aí
 
-Sincronização para desktop no Linux, depois Windows e macOS · app para iOS · F-Droid e Google Play · uma auditoria externa de segurança ·
+Arquivos sob demanda no Windows · app para iOS · F-Droid e Google Play · uma auditoria externa de segurança ·
 notas salvas como arquivos comuns. Em ordem, e como dar sua opinião: [o roadmap](https://keptbox.github.io/keptbox/pt/about/roadmap).
 
 ## Quem faz o KeptBox
 
-Um engenheiro de software sênior e o Claude, uma IA, trabalhando em equipe. O engenheiro decide o que o KeptBox é e como deve funcionar na prática, usa o sistema todos os dias em
-um servidor doméstico real e em celulares reais, e devolve o que não estiver bom o bastante. O Claude escreve a maior parte do código. Toda alteração, seja quem for que a
-tenha escrito, passa pelos mesmos testes e revisões — e tudo está aqui para ler e executar.
+Um engenheiro de software sênior decide o que o KeptBox é e como deve funcionar na prática, e usa o sistema todos os dias em um servidor doméstico real e em celulares reais. Toda alteração passa pelos mesmos testes e revisões — e tudo está aqui para ler e executar.
 
 Quer compilar por conta própria? Com Go 1.27+, Node.js 24+ e pnpm, `make build` gera `./bin/kept`. Para contribuir com mudanças: [CONTRIBUTING.md](../../CONTRIBUTING.md).
 

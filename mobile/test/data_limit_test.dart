@@ -86,6 +86,7 @@ void main() {
   });
 
   Api api() => Api('https://k', token: 't', client: MockClient((r) async {
+        if (nothingThere(r.url) case final said?) return http.Response(said, 200);
         final path = r.url.path;
         if (path.endsWith('/children') && r.method == 'GET') return http.Response('{"items":[]}', 200);
         if (path.endsWith('/children')) return http.Response(jsonEncode({'id': 'd-${jsonDecode(r.body)['name']}', 'name': jsonDecode(r.body)['name'], 'kind': 'dir'}), 201);
@@ -113,7 +114,7 @@ void main() {
 
   MediaItem item(String id, int size, {bool video = false, List<String>? opened}) => MediaItem(id, '$id.${video ? 'mp4' : 'jpg'}', () async {
         opened?.add(id);
-        return File('${dir.path}/$id')..writeAsBytesSync(List.filled(size, 1));
+        return File('${dir.path}/$id')..writeAsBytesSync(List.generate(size, (i) => id.codeUnitAt(i % id.length)));
       }, isVideo: video);
 
   Future<BackupResult> photos(FakePhone phone, MobileData data, {int width = 1}) => runCameraBackup(api(), phone, 'root', rules: anyNetwork, data: data, width: width);

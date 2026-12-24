@@ -1039,3 +1039,155 @@ func TestLinkForSeveralRefuses(t *testing.T) {
 	owner.expect(owner.do("POST", "/api/v1/nodes/"+tr.inside+"/links", `{"items":["`+tr.secret+`"],"allow_download":true}`), 400)
 	bob.expect(bob.do("POST", "/api/v1/links", `{"items":["`+tr.inside+`","`+tr.secret+`"],"allow_download":true}`), 404)
 }
+
+// Finding 1: saving a shared subfolder named "KeptBox Vault" into My files must not put another
+// account's files into the recipient's vault folder or hide them from My files.
+func TestSaveSharedVaultNamedFolderDoesNotEnterVault(t *testing.T) {
+	owner := newClient(t)
+	root := owner.setup()
+	sub := owner.mkdir(root, "Shared")
+	named := owner.mkdir(sub.ID, "KeptBox Vault")
+	owner.tusUpload(named.ID, "notes.txt", "from another account")
+	l := owner.link(named.ID, `{"allow_download":true}`)
+
+	_, bob, bobRoot := owner.addUser("bob", "")
+	var saved struct{ Items []node }
+	bob.expect(bob.do("POST", pub(l.Token, "/save"), `{}`), 201).json(&saved)
+	if len(saved.Items) != 1 {
+		t.Fatalf("saved: %+v", saved.Items)
+	}
+	if saved.Items[0].Name == "KeptBox Vault" {
+		t.Fatalf("saved folder took the vault folder name at root: %+v", saved.Items[0])
+	}
+	var mine struct{ Items []node }
+	bob.expect(bob.do("GET", "/api/v1/nodes/"+bobRoot+"/children", ""), 200).json(&mine)
+	if len(mine.Items) != 1 || mine.Items[0].ID != saved.Items[0].ID {
+		t.Fatalf("saved folder missing from bob's My files: %+v", mine.Items)
+	}
+	// Starting bob's vault over must not touch the saved folder or its file.
+	bob.expect(bob.do("PUT", "/api/v1/me/vault", `{"header":"h1","revision":0}`), 200)
+	bob.expect(bob.do("POST", "/api/v1/me/vault/delete", `{"password":"another good password"}`), 204)
+	bob.expect(bob.do("GET", "/api/v1/nodes/"+saved.Items[0].ID, ""), 200)
+	// Renaming a folder at the top of My files to "KeptBox Vault" is refused with 403 vault_folder.
+	hand := bob.mkdir(bobRoot, "Ordinary")
+	bob.expect(bob.do("PATCH", "/api/v1/nodes/"+hand.ID, `{"name":"KeptBox Vault"}`, "If-Match", fmt.Sprint(hand.Rev)), 403)
+}
+
+// Finding 4: a big preview the server cannot make (AVIF, damaged image, invalid size) must not
+// consume a download from the link's limit, so falling back to the file itself still works.
+func TestFailedPublicPreviewDoesNotCountDownload(t *testing.T) {
+	owner := newClient(t)
+	root := owner.setup()
+	avif := owner.tusUpload(root, "holiday.avif", "not-a-supported-decoder-format")
+	l := owner.link(avif, `{"allow_download":true,"max_downloads":1}`)
+
+	a := owner.anon()
+	// Invalid size: 400 and counts nothing.
+	a.expect(a.do("GET", pub(l.Token, "/nodes/"+avif+"/thumbnail?size=9999"), ""), 400)
+	// Unsupported image (AVIF): 415 and counts nothing.
+	a.expect(a.do("GET", pub(l.Token, "/nodes/"+avif+"/thumbnail?size=2048"), ""), 415)
+	// Falling back to the file itself must succeed and use the single allowed download.
+	if got := string(a.expect(a.do("GET", pub(l.Token, "/nodes/"+avif+"/content"), ""), 200).body); got != "not-a-supported-decoder-format" {
+		t.Fatalf("fallback content: %q", got)
+	}
+	// Now the link is exhausted: a fresh visitor gets 410 on both content and preview (not 415).
+	b := owner.anon()
+	b.expect(b.do("GET", pub(l.Token, "/nodes/"+avif+"/content"), ""), 410)
+	b.expect(b.do("GET", pub(l.Token, "/nodes/"+avif+"/thumbnail?size=2048"), ""), 410)
+}
+
+// The owner sees how often a link was opened: once for a visit however often its page is loaded, not before the
+// password, not by the owner, and not for a link that has ended. Nobody else learns the number.
+func TestLinkOpensAreCounted(t *testing.T) {
+	owner := newClient(t)
+	tr := makeTree(owner)
+	l := owner.link(tr.shared, `{"allow_download":true,"password":"open sesame"}`)
+	type opens struct {
+		ID       string `json:"id"`
+		Count    int64  `json:"open_count"`
+		OpenedAt *int64 `json:"opened_at"`
+	}
+	seen := func() opens {
+		t.Helper()
+		var list struct{ Items []opens }
+		owner.expect(owner.do("GET", "/api/v1/nodes/"+tr.shared+"/links", ""), 200).json(&list)
+		if len(list.Items) != 1 {
+			t.Fatalf("links %+v", list.Items)
+		}
+		return list.Items[0]
+	}
+	if s := seen(); s.Count != 0 || s.OpenedAt != nil {
+		t.Fatalf("a new link: %+v", s)
+	}
+	visit := func(c *client) {
+		t.Helper()
+		c.expect(c.do("GET", pub(l.Token, ""), ""), 401)
+		c.expect(c.do("POST", pub(l.Token, "/unlock"), `{"password":"open sesame"}`), 204)
+		for range 3 {
+			r := c.expect(c.do("GET", pub(l.Token, ""), ""), 200)
+			if strings.Contains(string(r.body), "open") {
+				t.Fatalf("the public side tells about opens: %s", r.body)
+			}
+		}
+		c.expect(c.do("GET", pub(l.Token, "/nodes/"+tr.inside+"/content"), ""), 200)
+	}
+	a := owner.anon()
+	a.expect(a.do("GET", pub(l.Token, ""), ""), 401)
+	if s := seen(); s.Count != 0 {
+		t.Fatalf("counted before the password: %+v", s)
+	}
+	visit(owner.anon())
+	if s := seen(); s.Count != 1 || s.OpenedAt == nil || *s.OpenedAt == 0 {
+		t.Fatalf("one visit: %+v", s)
+	}
+	visit(owner.anon())
+	visit(owner) // to look at it oneself is no visit
+	if s := seen(); s.Count != 2 {
+		t.Fatalf("two visits and the owner's: %+v", s)
+	}
+	// Used up: nothing is shown, so nothing is counted.
+	owner.expect(owner.do("PATCH", "/api/v1/links/"+l.ID, `{"max_downloads":1}`), 200)
+	b := owner.anon()
+	if r := b.do("GET", pub(l.Token, ""), ""); r.StatusCode == 200 {
+		t.Fatal("a used up link opened")
+	}
+	if s := seen(); s.Count != 2 {
+		t.Fatalf("a used up link was counted: %+v", s)
+	}
+}
+
+// The film inside a motion photo goes to whoever may have the photo, and to nobody else; through a link it is a
+// download like the photo.
+func TestTheFilmInAMotionPhoto(t *testing.T) {
+	owner := newClient(t)
+	root := owner.setup()
+	film := "\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + strings.Repeat("f", 600)
+	xmp := "http://ns.adobe.com/xap/1.0/\x00" + fmt.Sprintf(`GCamera:MicroVideoOffset="%d"`, len(film))
+	photo := owner.tusUpload(root, "moving.jpg", "\xff\xd8\xff\xe1\x00"+string(rune(len(xmp)+2))+xmp+"\xff\xd9"+film)
+	still := owner.tusUpload(root, "still.jpg", "\xff\xd8\xff\xd9"+strings.Repeat("s", 600))
+	at := "/api/v1/nodes/" + photo
+	// The apps ask whether there is one without fetching it.
+	if r := owner.expect(owner.do("HEAD", at+"/content?motion=1", ""), 200); r.Header.Get("Content-Type") != "video/mp4" || len(r.body) > 0 {
+		t.Fatalf("asked only: %d bytes of %s", len(r.body), r.Header.Get("Content-Type"))
+	}
+	owner.expect(owner.do("HEAD", "/api/v1/nodes/"+still+"/content?motion=1", ""), 404)
+	r := owner.expect(owner.do("GET", at+"/content?motion=1", ""), 200)
+	if string(r.body) != film || r.Header.Get("Content-Type") != "video/mp4" {
+		t.Fatalf("%d bytes of %s", len(r.body), r.Header.Get("Content-Type"))
+	}
+	if r := owner.expect(owner.do("GET", at+"/content?motion=1", "", "Range", "bytes=4-7"), 206); string(r.body) != "ftyp" {
+		t.Fatalf("a part of it: %q", r.body)
+	}
+	owner.expect(owner.do("GET", "/api/v1/nodes/"+still+"/content?motion=1", ""), 404)
+	a := owner.anon()
+	a.expect(a.do("GET", at+"/content?motion=1", ""), 401)
+	l := owner.link(photo, `{"allow_download":true,"max_downloads":1}`)
+	for range 3 { // asking uses up no download
+		a.expect(a.do("HEAD", pub(l.Token, "/nodes/"+photo+"/content?motion=1"), ""), 200)
+	}
+	a.expect(a.do("GET", pub(l.Token, "/nodes/"+photo+"/content?motion=1"), ""), 200)
+	b := owner.anon()
+	if r := b.do("GET", pub(l.Token, "/nodes/"+photo+"/content?motion=1"), ""); r.StatusCode == 200 {
+		t.Fatal("the link's one download was used, and the film still came")
+	}
+}

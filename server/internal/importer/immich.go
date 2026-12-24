@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/keptbox/keptbox/server/internal/drive"
 	"github.com/keptbox/keptbox/server/internal/names"
@@ -35,7 +36,16 @@ var (
 	ErrImmichNothing = errors.New("choose the photos, the videos or both")
 )
 
-const immichFolder = "From Immich"
+const (
+	immichFolder      = "From Immich"
+	maxPeoplePerAsset = 512
+	maxJSONDepth      = 64
+)
+
+var (
+	maxAssetBytes = 64 << 20 // total asset metadata kept across an Immich listing
+	maxAlbumBytes = 4 << 20  // total album metadata kept across an Immich listing
+)
 
 type immich struct {
 	client *http.Client
@@ -57,16 +67,27 @@ type immichAsset struct {
 	Exif             *struct {
 		Size int64 `json:"fileSizeInByte"`
 	} `json:"exifInfo"`
-	People few[immichPerson] `json:"people"`
+	People []immichPerson `json:"people"`
+
+	// Live photo moving clip linked by another asset's livePhotoVideoId: kept in the
+	// same year folder as its photo and controlled by NoPhotos rather than NoVideos.
+	livePhoto     bool
+	livePhotoYear string
+	livePhotoWhen int64
 }
 
-// sane is whether its texts are as long as such texts are. They are kept for the whole run, a million of them.
-func (a immichAsset) sane() bool {
-	n := len(a.ID) + len(a.OriginalFileName) + len(a.FileCreatedAt) + len(a.LocalDateTime) + len(a.Type) + len(a.LivePhotoVideoID) + len(a.Visibility)
+// memSize approximates the heap memory kept for an asset across the import run.
+func (a immichAsset) memSize() int {
+	n := 256 + len(a.ID) + len(a.OriginalFileName) + len(a.FileCreatedAt) + len(a.LocalDateTime) + len(a.Type) + len(a.LivePhotoVideoID) + len(a.Visibility)
 	for _, p := range a.People {
 		n += 64 + len(p.ID) + len(p.Name)
 	}
-	return n <= 32<<10
+	return n
+}
+
+// sane is whether its texts are as long as such texts are. They are kept for the whole run.
+func (a immichAsset) sane() bool {
+	return a.memSize() <= (32<<10)+256
 }
 
 type immichPerson struct {
@@ -111,11 +132,14 @@ func (a immichAsset) when() int64 {
 			return t.UnixMilli()
 		}
 	}
-	return 0
+	return a.livePhotoWhen
 }
 
 // year is the folder it goes in: the year on the clock where it was taken, as Immich's timeline has it.
 func (a immichAsset) year() string {
+	if a.livePhotoYear != "" {
+		return a.livePhotoYear
+	}
 	for _, s := range []string{a.LocalDateTime, a.FileCreatedAt} {
 		if t, err := time.Parse(time.RFC3339, s); err == nil && t.Year() > 1800 && t.Year() < 10000 {
 			return fmt.Sprintf("%04d", t.Year())
@@ -136,6 +160,17 @@ func (a immichAsset) name() string {
 type immichAlbum struct {
 	ID   string `json:"id"`
 	Name string `json:"albumName"`
+}
+
+func (a immichAlbum) memSize() int {
+	return 64 + len(a.ID) + len(a.Name)
+}
+
+// sane matches drive's album name limit (at most 200 characters) and bounds ID length.
+func (a immichAlbum) sane() bool {
+	name := strings.TrimSpace(a.Name)
+	return len(a.ID) > 0 && len(a.ID) <= 256 && name != "" &&
+		utf8.RuneCountInString(name) <= 200 && !strings.ContainsAny(name, "\x00\r\n")
 }
 
 // immichBase is where its API is, from what a person pastes: the address they open Immich at, with or
@@ -160,7 +195,11 @@ type ImmichWhat struct {
 }
 
 // wants is whether an asset of Immich's is one to bring: by its type, a photo when it says no other.
+// A live photo's moving clip goes with its photo rather than with standalone videos.
 func (w ImmichWhat) wants(a immichAsset) bool {
+	if a.livePhoto {
+		return !w.NoPhotos
+	}
 	if strings.EqualFold(a.Type, "VIDEO") {
 		return !w.NoVideos
 	}
@@ -217,12 +256,14 @@ func (m *Manager) immichRun(ctx context.Context, c *immich, userID, rootID strin
 	if err != nil {
 		return err
 	}
-	var assets []immichAsset
+	n := 0
 	for _, a := range all {
 		if what.wants(a) {
-			assets = append(assets, a)
+			all[n] = a
+			n++
 		}
 	}
+	assets := all[:n]
 	var albums []immichAlbum
 	if what.Albums {
 		if albums, err = c.albums(ctx); err != nil {
@@ -300,8 +341,9 @@ func (m *Manager) immichRun(ctx context.Context, c *immich, userID, rootID strin
 }
 
 // atOnce is how many originals come at a time: one request each, so that many small photos do not wait for
-// Immich one by one (the owner, 2026-12-09: "let it come fast"); a few, not to swamp a small server.
-const atOnce = 4
+// Immich one by one (the owner, 2026-12-09: "let it come fast"). Each waits mostly for a disk to say it has it, and a
+// disk says so for several at once; not more, not to swamp a small server.
+const atOnce = 8
 
 // immichYear is a year's folder, and what is in it already: by name without a " (2)" that a second of the
 // same name was given, and size, the IDs of those of that name and size.
@@ -525,7 +567,7 @@ func facesNamed(faces []immichFace) []drive.FaceHint {
 // few is a list in an answer, with an end: of nothing but empty items, one takes a hundred times its size.
 type few[T any] []T
 
-const mostInAnswer = 100_000
+const mostInAnswer = 2_000
 
 func (l *few[T]) UnmarshalJSON(b []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -548,8 +590,252 @@ func (l *few[T]) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// do asks Immich's API, with the key, and reads its answer, of at most that many bytes, into out.
-func (c *immich) do(asked context.Context, method, at string, body, out any, most int64) error {
+func skipJSONValue(dec *json.Decoder, depth int) error {
+	if depth > maxJSONDepth {
+		return ErrTooMany
+	}
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	d, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch d {
+	case '{':
+		for dec.More() {
+			if _, err := dec.Token(); err != nil {
+				return err
+			}
+			if err := skipJSONValue(dec, depth+1); err != nil {
+				return err
+			}
+		}
+		_, err := dec.Token()
+		return err
+	case '[':
+		for dec.More() {
+			if err := skipJSONValue(dec, depth+1); err != nil {
+				return err
+			}
+		}
+		_, err := dec.Token()
+		return err
+	}
+	return errors.New("unexpected json delimiter")
+}
+
+func decodeImmichPerson(dec *json.Decoder) (immichPerson, error) {
+	var p immichPerson
+	tok, err := dec.Token()
+	if err != nil {
+		return p, err
+	}
+	if tok == nil {
+		return p, nil
+	}
+	if tok != json.Delim('{') {
+		return p, errors.New("person is not an object")
+	}
+	for dec.More() {
+		kt, err := dec.Token()
+		if err != nil {
+			return p, err
+		}
+		key, ok := kt.(string)
+		if !ok {
+			return p, errors.New("expected object key")
+		}
+		switch key {
+		case "id":
+			v, err := dec.Token()
+			if err != nil {
+				return p, err
+			}
+			if s, ok := v.(string); ok {
+				p.ID = s
+			} else if v != nil {
+				return p, errors.New("bad person id")
+			}
+		case "name":
+			v, err := dec.Token()
+			if err != nil {
+				return p, err
+			}
+			if s, ok := v.(string); ok {
+				p.Name = s
+			} else if v != nil {
+				return p, errors.New("bad person name")
+			}
+		case "isHidden":
+			v, err := dec.Token()
+			if err != nil {
+				return p, err
+			}
+			if b, ok := v.(bool); ok {
+				p.IsHidden = b
+			} else if v != nil {
+				return p, errors.New("bad person isHidden")
+			}
+		default:
+			if err := skipJSONValue(dec, 2); err != nil {
+				return p, err
+			}
+		}
+	}
+	if _, err := dec.Token(); err != nil { // '}'
+		return p, err
+	}
+	return p, nil
+}
+
+func decodeImmichAsset(dec *json.Decoder) (immichAsset, error) {
+	var a immichAsset
+	tok, err := dec.Token()
+	if err != nil {
+		return a, err
+	}
+	if tok == nil {
+		return a, nil
+	}
+	if tok != json.Delim('{') {
+		return a, errors.New("asset is not an object")
+	}
+	readStr := func(dst *string) error {
+		v, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if s, ok := v.(string); ok {
+			*dst = s
+			return nil
+		}
+		if v == nil {
+			return nil
+		}
+		return errors.New("expected string")
+	}
+	readBool := func(dst *bool) error {
+		v, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if b, ok := v.(bool); ok {
+			*dst = b
+			return nil
+		}
+		if v == nil {
+			return nil
+		}
+		return errors.New("expected bool")
+	}
+	for dec.More() {
+		kt, err := dec.Token()
+		if err != nil {
+			return a, err
+		}
+		key, ok := kt.(string)
+		if !ok {
+			return a, errors.New("expected object key")
+		}
+		switch key {
+		case "id":
+			err = readStr(&a.ID)
+		case "originalFileName":
+			err = readStr(&a.OriginalFileName)
+		case "fileCreatedAt":
+			err = readStr(&a.FileCreatedAt)
+		case "localDateTime":
+			err = readStr(&a.LocalDateTime)
+		case "type":
+			err = readStr(&a.Type)
+		case "livePhotoVideoId":
+			err = readStr(&a.LivePhotoVideoID)
+		case "visibility":
+			err = readStr(&a.Visibility)
+		case "isFavorite":
+			err = readBool(&a.IsFavorite)
+		case "isTrashed":
+			err = readBool(&a.IsTrashed)
+		case "isOffline":
+			err = readBool(&a.IsOffline)
+		case "exifInfo":
+			v, terr := dec.Token()
+			if terr != nil {
+				return a, terr
+			}
+			if v == nil {
+				continue
+			}
+			if v != json.Delim('{') {
+				return a, errors.New("exifInfo is not an object")
+			}
+			for dec.More() {
+				ek, terr := dec.Token()
+				if terr != nil {
+					return a, terr
+				}
+				ekey, ok := ek.(string)
+				if !ok {
+					return a, errors.New("expected exif key")
+				}
+				if ekey == "fileSizeInByte" {
+					ev, terr := dec.Token()
+					if terr != nil {
+						return a, terr
+					}
+					if num, ok := ev.(json.Number); ok {
+						if sz, perr := num.Int64(); perr == nil {
+							a.Exif = &struct {
+								Size int64 `json:"fileSizeInByte"`
+							}{Size: sz}
+						}
+					} else if ev != nil {
+						return a, errors.New("bad fileSizeInByte")
+					}
+				} else if terr := skipJSONValue(dec, 2); terr != nil {
+					return a, terr
+				}
+			}
+			_, err = dec.Token() // '}'
+		case "people":
+			v, terr := dec.Token()
+			if terr != nil {
+				return a, terr
+			}
+			if v == nil {
+				continue
+			}
+			if v != json.Delim('[') {
+				return a, errors.New("people is not a list")
+			}
+			for dec.More() {
+				if len(a.People) >= maxPeoplePerAsset {
+					return a, ErrTooMany
+				}
+				p, perr := decodeImmichPerson(dec)
+				if perr != nil {
+					return a, perr
+				}
+				a.People = append(a.People, p)
+			}
+			_, err = dec.Token() // ']'
+		default:
+			err = skipJSONValue(dec, 1)
+		}
+		if err != nil {
+			return a, err
+		}
+	}
+	if _, err := dec.Token(); err != nil { // '}'
+		return a, err
+	}
+	return a, nil
+}
+
+// doStream asks Immich's API, with the key, and streams its answer (up to most bytes) to parse.
+func (c *immich) doStream(asked context.Context, method, at string, body any, most int64, parse func(*json.Decoder) error) error {
 	ctx, cancel := context.WithTimeout(asked, answerWithin)
 	defer cancel()
 	var r io.Reader
@@ -586,13 +872,25 @@ func (c *immich) do(asked context.Context, method, at string, body, out any, mos
 	case res.StatusCode != http.StatusOK && res.StatusCode != http.StatusCreated:
 		return fmt.Errorf("%w (%s %s: %d)", ErrNotImmich, method, at, res.StatusCode)
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, most)).Decode(out); err != nil {
+	dec := json.NewDecoder(io.LimitReader(res.Body, most))
+	dec.UseNumber()
+	if err := parse(dec); err != nil {
+		if errors.Is(err, ErrTooMany) {
+			return ErrTooMany
+		}
 		if asked.Err() != nil {
 			return asked.Err()
 		}
 		return fmt.Errorf("%w: %v", ErrNotImmich, err)
 	}
 	return nil
+}
+
+// do asks Immich's API, with the key, and reads its answer, of at most that many bytes, into out.
+func (c *immich) do(asked context.Context, method, at string, body, out any, most int64) error {
+	return c.doStream(asked, method, at, body, most, func(dec *json.Decoder) error {
+		return dec.Decode(out)
+	})
 }
 
 // check is whether Immich answers there and takes the key: who it belongs to.
@@ -609,15 +907,20 @@ func (c *immich) check(ctx context.Context) error {
 	return nil
 }
 
-// assets is all the person's photos and videos: the timeline's and the archived, not the trashed, not the
-// locked folder's, and not a live photo's moving part, which comes with its photo in Immich and is a
-// file of its own here only by itself.
+// assets is all the person's photos and videos: the timeline's and the archived, not the trashed and not
+// the locked folder's. A live photo's moving clip is kept beside its photo in the same year folder and
+// follows NoPhotos rather than NoVideos.
 func (c *immich) assets(ctx context.Context) ([]immichAsset, error) {
 	var all []immichAsset
 	seen := map[string]bool{}
-	motion := map[string]bool{}
+	type liveLink struct {
+		year string
+		when int64
+	}
+	motion := map[string]liveLink{}
+	budget := maxAssetBytes
 	for _, visibility := range []string{"", "archive"} {
-		got, err := c.search(ctx, map[string]any{"withExif": true, "withPeople": true, "withDeleted": false}, visibility)
+		got, err := c.search(ctx, map[string]any{"withExif": true, "withPeople": true, "withDeleted": false}, visibility, &budget)
 		if err != nil {
 			return nil, err
 		}
@@ -630,23 +933,28 @@ func (c *immich) assets(ctx context.Context) ([]immichAsset, error) {
 			}
 			seen[a.ID] = true
 			if a.LivePhotoVideoID != "" {
-				motion[a.LivePhotoVideoID] = true
+				motion[a.LivePhotoVideoID] = liveLink{year: a.year(), when: a.when()}
 			}
 			all = append(all, a)
+			if len(all) > maxItems {
+				return nil, ErrTooMany
+			}
 		}
 	}
-	out := all[:0]
-	for _, a := range all {
-		if !motion[a.ID] {
-			out = append(out, a)
+	for i := range all {
+		if link, ok := motion[all[i].ID]; ok {
+			all[i].livePhoto = true
+			all[i].livePhotoYear = link.year
+			all[i].livePhotoWhen = link.when
 		}
 	}
-	return out, nil
+	return all, nil
 }
 
 // search pages through POST /search/metadata: by page number, as every Immich answers, or by the cursor
-// newer ones give instead.
-func (c *immich) search(ctx context.Context, body map[string]any, visibility string) ([]immichAsset, error) {
+// newer ones give instead. Assets are streamed one by one so sane(), maxPeoplePerAsset and budget
+// apply before a page can accumulate in memory.
+func (c *immich) search(ctx context.Context, body map[string]any, visibility string, budget *int) ([]immichAsset, error) {
 	var all []immichAsset
 	page := 1
 	ask := map[string]any{"size": 1000, "page": page}
@@ -660,31 +968,129 @@ func (c *immich) search(ctx context.Context, body map[string]any, visibility str
 		if pages > maxItems/1000+1 {
 			return nil, ErrTooMany
 		}
-		var res struct {
-			Assets struct {
-				Items      few[immichAsset] `json:"items"`
-				NextPage   *string          `json:"nextPage"`
-				NextCursor *string          `json:"nextCursor"`
-			} `json:"assets"`
-		}
-		if err := c.do(ctx, http.MethodPost, "/search/metadata", ask, &res, 64<<20); err != nil {
+		var nextPage, nextCursor string
+		err := c.doStream(ctx, http.MethodPost, "/search/metadata", ask, 64<<20, func(dec *json.Decoder) error {
+			tok, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if tok != json.Delim('{') {
+				return errors.New("search response is not an object")
+			}
+			for dec.More() {
+				kt, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				key, ok := kt.(string)
+				if !ok {
+					return errors.New("expected key")
+				}
+				if key != "assets" {
+					if err := skipJSONValue(dec, 1); err != nil {
+						return err
+					}
+					continue
+				}
+				at, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				if at == nil {
+					continue
+				}
+				if at != json.Delim('{') {
+					return errors.New("assets is not an object")
+				}
+				for dec.More() {
+					akt, err := dec.Token()
+					if err != nil {
+						return err
+					}
+					akey, ok := akt.(string)
+					if !ok {
+						return errors.New("expected assets key")
+					}
+					switch akey {
+					case "items":
+						it, err := dec.Token()
+						if err != nil {
+							return err
+						}
+						if it == nil {
+							continue
+						}
+						if it != json.Delim('[') {
+							return errors.New("items is not a list")
+						}
+						for dec.More() {
+							a, err := decodeImmichAsset(dec)
+							if err != nil {
+								return err
+							}
+							if !a.sane() {
+								continue
+							}
+							sz := a.memSize()
+							if budget != nil && sz > *budget {
+								return ErrTooMany
+							}
+							if budget != nil {
+								*budget -= sz
+							}
+							all = append(all, a)
+							if len(all) > maxItems {
+								return ErrTooMany
+							}
+						}
+						if _, err := dec.Token(); err != nil { // ']'
+							return err
+						}
+					case "nextPage":
+						v, err := dec.Token()
+						if err != nil {
+							return err
+						}
+						if s, ok := v.(string); ok {
+							nextPage = s
+						} else if num, ok := v.(json.Number); ok {
+							nextPage = num.String()
+						} else if v != nil {
+							return errors.New("bad nextPage")
+						}
+					case "nextCursor":
+						v, err := dec.Token()
+						if err != nil {
+							return err
+						}
+						if s, ok := v.(string); ok {
+							nextCursor = s
+						} else if v != nil {
+							return errors.New("bad nextCursor")
+						}
+					default:
+						if err := skipJSONValue(dec, 2); err != nil {
+							return err
+						}
+					}
+				}
+				if _, err := dec.Token(); err != nil { // '}'
+					return err
+				}
+			}
+			_, err = dec.Token() // '}'
+			return err
+		})
+		if err != nil {
 			return nil, err
 		}
-		for _, a := range res.Assets.Items {
-			if a.sane() {
-				all = append(all, a)
-			}
-		}
-		if len(all) > maxItems {
-			return nil, ErrTooMany
-		}
 		switch {
-		case res.Assets.NextCursor != nil && *res.Assets.NextCursor != "":
+		case nextCursor != "":
 			delete(ask, "page")
-			ask["cursor"] = *res.Assets.NextCursor
-		case res.Assets.NextPage != nil && *res.Assets.NextPage != "":
+			ask["cursor"] = nextCursor
+		case nextPage != "":
 			var n int
-			if _, err := fmt.Sscan(*res.Assets.NextPage, &n); err != nil || n <= page || ask["cursor"] != nil {
+			if _, err := fmt.Sscan(nextPage, &n); err != nil || n <= page || ask["cursor"] != nil {
 				return all, nil // not a page after this one: taken as the end, never a loop
 			}
 			page = n
@@ -696,8 +1102,35 @@ func (c *immich) search(ctx context.Context, body map[string]any, visibility str
 }
 
 func (c *immich) albums(ctx context.Context) ([]immichAlbum, error) {
-	var out few[immichAlbum]
-	if err := c.do(ctx, http.MethodGet, "/albums", nil, &out, 64<<20); err != nil {
+	var out []immichAlbum
+	kept := 0
+	err := c.doStream(ctx, http.MethodGet, "/albums", nil, 64<<20, func(dec *json.Decoder) error {
+		tok, err := dec.Token()
+		if err != nil || tok == nil {
+			return err
+		}
+		if tok != json.Delim('[') {
+			return errors.New("albums is not a list")
+		}
+		for dec.More() {
+			var al immichAlbum
+			if err := dec.Decode(&al); err != nil {
+				return err
+			}
+			if !al.sane() {
+				continue
+			}
+			sz := al.memSize()
+			if kept+sz > maxAlbumBytes {
+				return ErrTooMany
+			}
+			kept += sz
+			out = append(out, al)
+		}
+		_, err = dec.Token() // ']'
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -705,7 +1138,8 @@ func (c *immich) albums(ctx context.Context) ([]immichAlbum, error) {
 
 // albumAssets is which of the person's photos are in an album, by Immich's ids.
 func (c *immich) albumAssets(ctx context.Context, albumID string) ([]string, error) {
-	got, err := c.search(ctx, map[string]any{"albumIds": []string{albumID}, "withDeleted": false}, "")
+	budget := maxAssetBytes
+	got, err := c.search(ctx, map[string]any{"albumIds": []string{albumID}, "withDeleted": false}, "", &budget)
 	if err != nil {
 		return nil, err
 	}

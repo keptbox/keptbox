@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -11,26 +12,37 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
 import 'api.dart';
+import 'text_drafts.dart';
+import 'alarm.dart' show AlarmWatch;
+import 'arrivals.dart' show ArrivalWatch;
 import 'audio.dart';
+import 'songs.dart';
 import 'backup_monitor.dart';
 import 'data_limit.dart';
 import 'disks.dart';
 import 'favorites.dart';
 import 'backup_log.dart';
+import 'by_hand.dart';
 import 'camera_backup.dart';
 import 'connection.dart';
 import 'folder_backup.dart';
 import 'free_up_core.dart' show FreeUpFinder, sumsName;
+import 'long_lists.dart';
 import 'i18n.dart';
+import 'locked.dart' show LockedAssets, LockedMoves;
 import 'media_exclusions.dart';
 import 'session.dart';
 import 'offline.dart';
 import 'phone_copies.dart';
+import 'phone_match.dart';
+import 'phone_media.dart' show PhoneLibrary, PhonePhoto;
 import 'share_in.dart' show lastPlaceKey, platform;
 import 'transfers.dart' show SavedFiles, Transfers;
+import 'week.dart';
+import 'waits.dart';
 
 const albumsKey = 'camera-albums';
-const _placesKey = 'camera-places', _sentKey = 'camera-sent', _lastKey = 'camera-last', _uploadKey = 'camera-upload-';
+const _placesKey = 'camera-places', _sentKey = 'camera-sent', _lastKey = 'camera-last';
 const cameraTimingKey = 'camera-timing', photosRanKey = 'camera-photos-ran';
 const enabledKey = 'camera-enabled', wifiKey = 'camera-wifi-only', albumDestKey = 'album-destinations', chargingKey = 'backup-charging-only';
 
@@ -48,6 +60,12 @@ Future<bool> chargingNow() async {
 }
 const _photosDataKey = 'camera-photos-data', _videosKey = 'camera-videos', _videosDataKey = 'camera-videos-data';
 const taskName = 'keptbox-camera-backup';
+
+/// The one task iOS runs for backups, as Info.plist and AppDelegate name it (ADR 0088).
+const iosBackupTask = 'app.keptbox.keptbox.backup';
+
+/// Whether this is iOS, where backups are started differently (ADR 0088). Tests set it.
+bool onIOS = Platform.isIOS;
 const _accountKey = 'account';
 
 Future<Directory?> _cache() async {
@@ -85,7 +103,9 @@ Future<void> forgetPhone() async {
   MediaExclusions.instance.clear();
   Favorites.instance.clear();
   await Disks.instance.forget();
+  SleepTimer.instance.off();
   await Music.instance.forget();
+  SongLibrary.instance.forget();
   await BackupMonitor.instance.end();
   try {
     await Folders.forgetAll(); // the folders and places Android lets this app into
@@ -98,11 +118,17 @@ Future<void> forgetPhone() async {
   for (final key in prefs.getKeys().where((k) => k.startsWith('camera-')).toList()) {
     await prefs.remove(key);
   }
+  await TextDraft.forgetAll(prefs);
   await prefs.remove(_accountKey);
   await SavedFiles.forgetAll();
+  Transfers.instance.end();
   await prefs.remove(lastPlaceKey);
   await BackupLog.clear();
+  await AlarmWatch.instance.forget();
+  await ArrivalWatch.instance.forget();
+  await PhoneMatch.instance.forget(); // before what it writes down
   await PhoneCopies.instance.forget();
+  await forgetLongLists();
   try {
     await platform.invokeMethod('clearCrash');
     await _remove(File('${(await getApplicationSupportDirectory()).path}/$sumsName'));
@@ -117,11 +143,11 @@ Future<void> forgetPhone() async {
   } on Exception {
     // Not on a phone.
   }
-  for (final key in prefs.getKeys().where((k) => k.startsWith('connection-') || k.startsWith('vault-finger-') || k == 'app-lock').toList()) {
+  for (final key in prefs.getKeys().where((k) => k.startsWith('connection-') || k.startsWith('vault-finger-') || k.startsWith('locked-') || k == 'app-lock').toList()) {
     await prefs.remove(key);
   }
   try {
-    await Workmanager().cancelByUniqueName(taskName);
+    await Workmanager().cancelByUniqueName(onIOS ? iosBackupTask : taskName);
     await Folders.disarm();
   } on MissingPluginException {
     // Not on a phone.
@@ -151,6 +177,21 @@ Future<void> useAccount(String account) async {
 // are read, and the backup would quietly lose it.
 const _access = PermissionRequestOption(androidPermission: AndroidPermission(type: RequestType.common, mediaLocation: true));
 
+/// A photo or video of the phone as KeptBox keeps it, to read. On Android its file. On an iPhone a photo can be several,
+/// and this is the one of them all (ADR 0088). With [whole] it is null when the phone's has more in it than this: what is
+/// asked before that one is deleted.
+Future<File?> phoneFile(String asset, {bool whole = false}) async {
+  if (!onIOS) return (await AssetEntity.fromId(asset))?.originFile;
+  final path = await Folders.photoFile(asset, whole: whole);
+  return path == null ? null : File(path);
+}
+
+/// The copies made for reading are let go.
+Future<void> forgetPhoneFiles() async {
+  await PhotoManager.clearFileCache();
+  if (onIOS) await Folders.forgetPhotoFiles();
+}
+
 class RealPhone implements Phone {
   /// [ask] shows Android's permission question, which needs the app on screen.
   RealPhone({this.ask = false});
@@ -164,12 +205,48 @@ class RealPhone implements Phone {
 
   @override
   Future<List<Album>> albums() async {
+    if (onIOS) return _iosAlbums();
     // In an order said outright: without one, photo_manager asks Android 9 and older for "ORDER BY LIMIT
     // 200", which is no query at all, and every photo run failed there (the owner's GM 8, 2026-11-23).
     final found = await PhotoManager.getAssetPathList(type: RequestType.common, hasAll: false, filterOption: newestFirst);
     return [
       for (final a in found)
-        Album(a.id, a.name, () => _media(a), cover: () => _cover(a), count: await a.assetCountAsync, isCamera: RegExp(r'^(camera|dcim|kamera)$', caseSensitive: false).hasMatch(a.name)),
+        Album(a.id, a.name, () => _media(a), cover: () => _cover(a), ids: () => _ids(a), some: (ids) => _some(a, ids), count: await a.assetCountAsync, isCamera: RegExp(r'^(camera|dcim|kamera)$', caseSensitive: false).hasMatch(a.name)),
+    ];
+  }
+
+  // Named, measured and read as the Photos page does it, so that both say the same of one photo. The first is all of them.
+  Future<List<Album>> _iosAlbums() async {
+    final phone = PhoneLibrary.instance;
+    Future<List<PhonePhoto>> all(String album) async {
+      final out = <PhonePhoto>[];
+      for (final video in [false, true]) {
+        for (PhonePhoto? last;;) {
+          final page = await phone.page(video, album, last, 500);
+          if (page.isEmpty) break;
+          out.addAll(page);
+          last = page.last;
+        }
+      }
+      return out..sort((a, b) => b.mtime.compareTo(a.mtime));
+    }
+
+    MediaItem item(PhonePhoto a) =>
+        MediaItem(a.asset, a.name, () => phoneFile(a.asset), version: '${a.rev}', taken: a.mtime, isVideo: a.video, poster: () => phone.picture(a.asset, a.video ? 640 : 2048));
+
+    return [
+      for (final (i, f) in (await phone.folders()).indexed)
+        Album(f.id, f.name, () async => [for (final a in await all(f.id)) item(a)], some: (ids) async => ids.length > 500
+            ? [for (final a in await all(f.id)) item(a)]
+            : [for (final video in [false, true]) for (final a in await phone.some(video, f.id, [...ids])) item(a)], cover: () => phone.thumbnail(f.covers.first.asset, f.covers.first.video), ids: () async => [for (final a in await all(f.id)) (id: a.asset, isVideo: a.video)], count: f.count, isCamera: i == 0, madeByPhone: f.madeByPhone),
+    ];
+  }
+
+  Future<List<({String id, bool isVideo})>> _ids(AssetPathEntity album) async {
+    final total = await album.assetCountAsync;
+    return [
+      for (var page = 0; page * 1000 < total; page++)
+        for (final a in await album.getAssetListPaged(page: page, size: 1000)) (id: a.id, isVideo: a.type == AssetType.video),
     ];
   }
 
@@ -190,16 +267,28 @@ class RealPhone implements Phone {
   // 24 days: the plugin reads the milliseconds as a 32-bit number, and fails with more.
   static const _any = FilterOption(sizeConstraint: SizeConstraint(ignoreSize: true), durationConstraint: DurationConstraint(max: Duration(days: 24), allowNullable: true));
 
+  // A few of an album, each asked for by itself. Many are quicker by the page.
+  Future<List<MediaItem>> _some(AssetPathEntity album, Set<String> ids) async {
+    if (ids.length > 100) return _media(album);
+    return [
+      for (final id in ids)
+        if (await AssetEntity.fromId(id) case final a?) await _item(a),
+    ];
+  }
+
   Future<List<MediaItem>> _media(AssetPathEntity album) async {
     final total = await album.assetCountAsync;
     final out = <MediaItem>[];
     for (var page = 0; page * 200 < total; page++) {
       for (final a in await album.getAssetListPaged(page: page, size: 200)) {
-        out.add(MediaItem(a.id, await a.titleAsync, () => a.originFile, version: '${a.modifiedDateSecond}', taken: a.createDateTime.millisecondsSinceEpoch, isVideo: a.type == AssetType.video, poster: () => a.thumbnailDataWithSize(const ThumbnailSize(640, 640), format: ThumbnailFormat.jpeg)));
+        out.add(await _item(a));
       }
     }
     return out;
   }
+
+  Future<MediaItem> _item(AssetEntity a) async =>
+      MediaItem(a.id, await a.titleAsync, () => a.originFile, version: '${a.modifiedDateSecond}', taken: a.createDateTime.millisecondsSinceEpoch, isVideo: a.type == AssetType.video, poster: () => a.thumbnailDataWithSize(a.type == AssetType.video ? const ThumbnailSize(640, 640) : const ThumbnailSize(2048, 2048), format: ThumbnailFormat.jpeg));
 
   Future<SharedPreferences> get _prefs async {
     final p = await SharedPreferences.getInstance();
@@ -223,13 +312,34 @@ class RealPhone implements Phone {
     await (await _prefs).setString(albumDestKey, jsonEncode(all));
   }
 
-  Future<void> choose(Set<String> ids) async => (await _prefs).setStringList(albumsKey, ids.toList());
+  /// Chooses the albums. With a new one among them the last run says nothing any more: it did not look there.
+  Future<void> choose(Set<String> ids) async {
+    final p = await _prefs, before = p.getStringList(albumsKey) ?? const <String>[];
+    await p.setStringList(albumsKey, ids.toList());
+    if (ids.any((id) => !before.contains(id))) await p.remove(_photoStateKey);
+  }
 
   @override
-  Future<Set<String>> sent() async => ((await _prefs).getStringList(_sentKey) ?? []).toSet();
+  Future<Set<String>> sent() => _sent.read();
+  final _sent = LongList('camera-sent', oldKey: _sentKey);
 
   @override
-  Future<void> markSent(Set<String> ids) async => (await _prefs).setStringList(_sentKey, ids.toList());
+  Future<Map<String, String>> locked(Api api) => LockedAssets.still(api);
+
+  @override
+  Future<bool> isLocked(String asset) => LockedMoves.keeps(asset);
+
+  @override
+  Future<void> markSent(Set<String> ids) => _sent.write(ids);
+
+  @override
+  Future<Map<String, int>> sizes(List<String> ids) async {
+    try {
+      return await Folders.photoSizes(ids);
+    } on Exception {
+      return const {}; // then each is looked at closer
+    }
+  }
 
   @override
   Future<Map<String, String>> placeIds() async => (jsonDecode((await _prefs).getString(_placesKey) ?? '{}') as Map).cast<String, String>();
@@ -238,16 +348,13 @@ class RealPhone implements Phone {
   Future<void> savePlaceIds(Map<String, String> ids) async => (await _prefs).setString(_placesKey, jsonEncode(ids));
 
   @override
-  Future<String?> upload(String key) async => (await _prefs).getString('$_uploadKey$key');
+  Future<String?> upload(String key) => uploadsGoing.at(key);
 
   @override
-  Future<void> saveUpload(String key, String? location) async {
-    final p = await _prefs;
-    await (location == null ? p.remove('$_uploadKey$key') : p.setString('$_uploadKey$key', location));
-  }
+  Future<void> saveUpload(String key, String? location) => uploadsGoing.save(key, location);
 
   @override
-  Future<void> release() => PhotoManager.clearFileCache();
+  Future<void> release() => forgetPhoneFiles();
 }
 
 /// When photos go by themselves. Null is as they come, soon after they are taken.
@@ -298,6 +405,16 @@ Future<PhotoState?> loadPhotoState() async {
 /// the phone lets it run at all.
 Future<void> noteJobRan(DateTime at, String what) async => (await SharedPreferences.getInstance()).setString(_jobKey, jsonEncode({'at': at.millisecondsSinceEpoch, 'what': what}));
 
+/// When Android's job last ran, and what it wrote down.
+Future<(DateTime, String)?> jobNote() async {
+  final p = await SharedPreferences.getInstance();
+  await p.reload();
+  final saved = p.getString(_jobKey);
+  if (saved == null) return null;
+  final j = jsonDecode(saved) as Map;
+  return (DateTime.fromMillisecondsSinceEpoch(j['at']), '${j['what']}');
+}
+
 Future<DateTime?> jobLastRan() async {
   final p = await SharedPreferences.getInstance();
   await p.reload();
@@ -307,7 +424,7 @@ Future<DateTime?> jobLastRan() async {
 
 /// What the last run did, also when it ran by itself.
 Future<void> saveLast(BackupResult r) async =>
-    (await SharedPreferences.getInstance()).setString(_lastKey, jsonEncode({'at': DateTime.now().millisecondsSinceEpoch, 'sent': r.sent, 'failed': r.failed, 'stopped': r.stopped}));
+    (await SharedPreferences.getInstance()).setString(_lastKey, jsonEncode({'at': DateTime.now().millisecondsSinceEpoch, 'sent': r.sent, 'already': r.already, 'failed': r.failed, 'stopped': r.stopped}));
 
 Future<(DateTime, BackupResult)?> loadLast() async {
   final p = await SharedPreferences.getInstance();
@@ -319,6 +436,7 @@ Future<(DateTime, BackupResult)?> loadLast() async {
     DateTime.fromMillisecondsSinceEpoch(j['at']),
     BackupResult()
       ..sent = j['sent']
+      ..already = j['already'] ?? 0
       ..failed = j['failed']
       ..stopped = j['stopped'],
   );
@@ -363,10 +481,20 @@ const mediaTask = 'keptbox-new-media';
 const instantKey = 'backup-instant', _waitsWifiKey = 'backup-waits-wifi';
 
 /// What started a run, in a word. The regular check has none.
-String sourceOf(String task) => task == mediaTask ? 'photo' : (task.startsWith('$sendTask:') ? task.substring(sendTask.length + 1) : 'check');
+String sourceOf(String task) => task == mediaTask ? 'photo' : task == iosBackupTask ? 'ios' : (task.startsWith('$sendTask:') ? task.substring(sendTask.length + 1) : 'check');
 
-/// Whether what started it says the photos are worth looking through whatever was last found.
-bool sourceLooks(String source) => const {'photo', 'charger', 'wifi', 'restart', 'cool', 'continue'}.contains(source);
+/// Whether what started it says the photos are worth looking through whatever was last found. iOS has nothing that hears a
+/// new photo, and its runs are few: each of them looks.
+bool sourceLooks(String source) => const {'photo', 'found', 'week', 'charger', 'wifi', 'restart', 'cool', 'continue', 'ios'}.contains(source);
+
+/// Only the server is asked, for what it has to tell (a backup of its own that failed, files that came through a link): the
+/// photos are left alone. Android starts this when nothing else has for six hours.
+const asksServer = 'server';
+
+Future<void> _tellWeek() async {
+  final on = (await SharedPreferences.getInstance()).getBool(enabledKey) ?? false, folders = [for (final f in await watchedFolders()) if (!f.paused) f];
+  if (on || folders.isNotEmpty) await BackupWeek.tell(waits: BackupWeek.waits(photosOn: on, photos: on ? await loadPhotoState() : null, folders: folders));
+}
 
 /// A run begins: Android is told, so that it goes on with it should the app end in the middle, and knows
 /// which photos are new after this. [onScreen]: the app's own run, which has nothing else to keep it alive.
@@ -404,6 +532,21 @@ Future<String> phoneStateLine() async {
   }
 }
 
+Future<void> _handGoesOn() async {
+  try {
+    final api = await Session().restore();
+    if (api == null) return;
+    await PhotoManager.setIgnorePermissionCheck(true); // as below
+    if ((await Connection.load(api, patient: true)).unreachable) {
+      if (!RunLock.held(await lockFile())) await runEnds(null, soon: true);
+      return;
+    }
+    await goOnByHand(api, (await api.me()).rootId, waits: false);
+  } on Exception catch (e) {
+    await BackupLog.error('photos sent by hand', e);
+  }
+}
+
 /// Android runs this by itself. It always reports success: the next one is the retry, and it goes on
 /// where this one stopped.
 @pragma('vm:entry-point')
@@ -413,6 +556,8 @@ void backgroundTask() {
     await prefs.reload();
     final cameraOn = prefs.getBool(enabledKey) ?? false;
     final folders = await watchedFolders();
+    // Sent by hand, and the app was closed in the middle. Whatever else is due comes after.
+    if ((await ByHand.instance.photos()).isNotEmpty && !RunLock.held(await lockFile())) await _handGoesOn();
     if (!cameraOn && folders.isEmpty) return true;
     final source = sourceOf(task);
     final timing = await loadCameraTiming();
@@ -434,7 +579,8 @@ void backgroundTask() {
     final foldersDue = asked.only != null || asked.all || folders.any((f) => f.dueNow(now, charging: charging, wifi: wifi));
     // The regular check says nothing unless it does something: it comes every 15 minutes.
     if (source != 'check' || photos || foldersDue) await BackupLog.add('run by $source: charger $charging, wifi $wifi, ${await phoneStateLine()}');
-    if (!photos && !foldersDue) {
+    final asks = source == asksServer;
+    if (!photos && !foldersDue && !asks) {
       await noteJobRan(now, 'nothing due');
       if (source != 'check') await BackupLog.add('nothing due');
       await armBackup();
@@ -442,20 +588,26 @@ void backgroundTask() {
     }
     // The photos may wait for a charger; the folders that are due now do not wait with them.
     final photosNow = asked.only == null && cameraOn && (asked.all || (photos && !await waitsForCharger()));
-    if (!photosNow && !foldersDue) {
-      await noteJobRan(now, 'waits for the charger');
+    final only = asks && !photosNow && !foldersDue;
+    if (!photosNow && !foldersDue && !only) {
+      await noteJobRan(now, jobWaitsCharger);
       await BackupLog.add('waits for the charger');
       await armBackup();
       return true;
     }
     // Nearly empty, a backup can wait for the charger, which starts one by itself. The button still works.
-    if (!charging && await _lowBattery()) {
-      await noteJobRan(now, 'waits: battery low');
-      await BackupLog.add('waits: battery low');
-      await armBackup();
-      return true;
+    // So it does while the phone's own battery saver is on.
+    if (!charging && !asked.all && asked.only == null) {
+      final rests = await phoneRests();
+      if (rests != null) {
+        final word = rests == 'saver' ? jobWaitsSaver : jobWaitsBattery;
+        await noteJobRan(now, word);
+        await BackupLog.add(word);
+        await armBackup();
+        return true;
+      }
     }
-    await noteJobRan(now, photos ? 'photos' : 'folders');
+    await noteJobRan(now, only ? 'nothing due' : photos ? 'photos' : 'folders');
     final api = await Session().restore();
     if (api == null) {
       await BackupLog.add('not signed in');
@@ -470,22 +622,29 @@ void backgroundTask() {
       }
       if (connection.unreachable) {
         // Not in place of what the app's own run says, which gets through.
-        if (!RunLock.held(await lockFile())) await saveLast(BackupResult()..stopped = 'unreachable');
+        if (!only && !RunLock.held(await lockFile())) await saveLast(BackupResult()..stopped = 'unreachable');
         await BackupLog.add('the server cannot be reached');
-        if (!RunLock.held(await lockFile())) await runEnds(null, soon: true);
+        if (!only && !RunLock.held(await lockFile())) await runEnds(null, soon: true);
         await armBackup();
         return true;
       }
       final me = await api.me();
+      await AlarmWatch.instance.look(api, tell: true);
+      await ArrivalWatch.instance.look(api, tell: true);
+      if (only) {
+        await armBackup();
+        return true;
+      }
       await BackupMonitor.asked(take: true);
       // What came during a run goes with it, not after the next one has been noticed.
       for (var round = 0; round < 5; round++) {
         final r = await BackupMonitor.runHere(api, RealPhone(), me.rootId, photos: photosNow, allFolders: asked.all && round == 0, only: round == 0 ? asked.only : null, since: began);
-        await BackupLog.add('sent ${r.sent}, failed ${r.failed}, left ${r.left}, waiting ${r.waiting}${r.stopped == null ? '' : ', stopped: ${r.stopped}'}${r.elsewhere ? ', another run is going on' : ''}${r.taken ? ', another run took over' : ''}${r.newest == null ? '' : ', newest photo taken ${now.difference(DateTime.fromMillisecondsSinceEpoch(r.newest!)).inSeconds} s before this run'}');
+        await BackupLog.add('sent ${r.sent}, on the server already ${r.already}, failed ${r.failed}, left ${r.left}, waiting ${r.waiting}${r.stopped == null ? '' : ', stopped: ${r.stopped}'}${r.elsewhere ? ', another run is going on' : ''}${r.taken ? ', another run took over' : ''}${r.newest == null ? '' : ', newest photo taken ${now.difference(DateTime.fromMillisecondsSinceEpoch(r.newest!)).inSeconds} s before this run'}');
         if (r.sent == 0 || r.stopped != null || r.elsewhere || r.taken || asked.only != null) break;
       }
+      await _tellWeek();
     } on ApiError catch (e) {
-      await saveLast(BackupResult()..stopped = e.message);
+      await saveLast(BackupResult()..stopped = stopWord(e));
       await BackupLog.error('backup', '${e.status} ${e.code} ${e.message}');
     } catch (e, stack) {
       await saveLast(BackupResult()..stopped = '$e'); // said on the Backup screen, not lost here
@@ -496,15 +655,21 @@ void backgroundTask() {
   });
 }
 
-const lowBatteryPercent = 15;
-
-Future<bool> _lowBattery() async {
+/// What the phone says of its charger, its Wi-Fi and its battery. Unknown counts as nothing to wait for.
+Future<PhoneNow> phoneNow() async {
+  var charging = true, wifi = true, saver = false, battery = -1;
   try {
-    final level = (await Folders.phoneState())['battery'];
-    return level is int && level >= 0 && level <= lowBatteryPercent;
+    charging = await chargingNow();
+    wifi = await RealPhone().onWifi();
+    final state = await Folders.phoneState();
+    if (state['battery'] case final int level) battery = level;
+    saver = state['saver'] == true;
   } on Exception {
-    return false;
+    // As far as it got.
+  } on Error {
+    // Not on a phone.
   }
+  return PhoneNow(charging: charging, wifi: wifi, battery: battery, saver: saver);
 }
 
 /// When the next set time is, of the photos' and the folders'.
@@ -520,14 +685,43 @@ DateTime? nextSetTime(BackupTiming? photos, DateTime? photosRan, List<WatchedFol
   return first;
 }
 
+/// What iOS is asked for (ADR 0088): its one processing task, or null when nothing is to be backed up.
+/// At once when photos come as they are taken (nothing on iOS hears a new one, so each run looks) or
+/// something was left; at the next set time otherwise. On a charger only when all that is set waits for
+/// one. iOS still decides when, and mostly runs it at night, charging, on Wi-Fi.
+({Duration delay, bool charger})? iosRequest({required bool cameraOn, required BackupTiming? timing, required DateTime? photosRan, required PhotoState? state, required List<WatchedFolder> folders, required bool chargerPref, required DateTime now}) {
+  if (!cameraOn && folders.isEmpty) return null;
+  final next = nextSetTime(cameraOn ? timing : null, photosRan, folders, now);
+  final due = (cameraOn && timing != null && timing.due(now, photosRan)) || folders.any((f) => !f.paused && f.timing.due(now, f.lastRun));
+  final soon = due || (cameraOn && timing == null) || (state != null && photosLeft(state)) || next == null || !next.isAfter(now);
+  return (delay: soon ? Duration.zero : next.difference(now), charger: (!cameraOn || chargerPref) && folders.every((f) => f.chargerOnly || f.paused));
+}
+
+/// On iOS, while a backup goes, leaving the app gives it the half minute iOS allows to finish the part in
+/// hand (Android needs nothing: its run is a job of its own).
+void keepRunningOnIOS(bool on) {
+  if (!onIOS) return;
+  unawaited(platform.invokeMethod('keepWorking', {'on': on, 'for': 'backup'}).catchError((_) => null));
+}
+
 /// Tells Android what should start a backup, as things stand now. [title] and [text] are for the quiet
 /// notification, in the person's language: the background task has none, and leaves them as they are.
-Future<void> armBackup({String? title, String? text, String? hint, String? sending, String? progressName, String? readyName}) async {
+Future<void> armBackup({String? title, String? text, String? hint, String? sending, String? progressName, String? readyName, String? tileName}) async {
   try {
     final p = await SharedPreferences.getInstance();
     await p.reload();
     final cameraOn = p.getBool(enabledKey) ?? false;
     final folders = await watchedFolders();
+    if (onIOS) {
+      final ran = p.getInt(photosRanKey);
+      final r = iosRequest(cameraOn: cameraOn, timing: await loadCameraTiming(), photosRan: ran == null ? null : DateTime.fromMillisecondsSinceEpoch(ran), state: await loadPhotoState(), folders: folders, chargerPref: p.getBool(chargingKey) ?? false, now: DateTime.now());
+      if (r == null) {
+        await Workmanager().cancelByUniqueName(iosBackupTask);
+      } else {
+        await Workmanager().registerProcessingTask(iosBackupTask, iosBackupTask, initialDelay: r.delay, constraints: Constraints(networkType: NetworkType.connected, requiresCharging: r.charger));
+      }
+      return;
+    }
     if (!cameraOn && folders.isEmpty) {
       await Folders.disarm();
       return;
@@ -554,12 +748,14 @@ Future<void> armBackup({String? title, String? text, String? hint, String? sendi
       // A net under the rest, which looks at a few numbers on Android's side without waking Flutter. With
       // the service hearing everything, once an hour is enough.
       checkMinutes: instant ? 60 : 15,
+      albums: p.getStringList(albumsKey),
       title: title,
       text: text,
       hint: hint,
       sending: sending,
       progressName: progressName,
       readyName: readyName,
+      tileName: tileName,
     );
   } on MissingPluginException {
     // Not on a phone.
@@ -575,6 +771,7 @@ Future<void> scheduleBackup() async {
   final cameraOn = p.getBool(enabledKey) ?? false;
   final folders = await watchedFolders();
   await Workmanager().initialize(backgroundTask);
+  if (onIOS) return armBackup(); // iOS's task, or none; no Android task, triggers or notification
   if (!cameraOn && folders.isEmpty) {
     await Workmanager().cancelByUniqueName(taskName);
     await Folders.disarm();
@@ -582,7 +779,7 @@ Future<void> scheduleBackup() async {
   }
   await Workmanager().cancelByUniqueName(taskName); // from when the regular check woke Flutter
   // Photos off, it is the folders that it waits for (K1702: 'new photos' with photos off).
-  await armBackup(title: 'KeptBox', text: cameraOn ? t('Ready to back up new photos') : t('Ready to back up your folders'), hint: t('Keeps backups instant on this phone. Tap to hide this line; backups go on.'), sending: t('Getting the backup ready'), progressName: t('Backups and transfers'), readyName: t('Ready to back up'));
+  await armBackup(title: 'KeptBox', text: cameraOn ? t('Ready to back up new photos') : t('Ready to back up your folders'), hint: t('Keeps backups instant on this phone. Tap to hide this line; backups go on.'), sending: t('Getting the backup ready'), progressName: t('Backups and transfers'), readyName: t('Ready to back up'), tileName: t('Back up now'));
 }
 
 /// Whether Android leaves background work alone.

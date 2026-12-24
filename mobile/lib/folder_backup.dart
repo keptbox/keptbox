@@ -10,12 +10,15 @@ import 'names.dart';
 import 'backup_log.dart';
 import 'camera_backup.dart';
 import 'data_limit.dart';
+import 'long_lists.dart';
 import 'pool.dart';
+import 'shared_place.dart';
 import 'vault.dart' show Dropper, Vault, chunkSize, sealDropped, sealForDrop, vaultFolder;
 import 'share_in.dart' show noteError;
+import 'waits.dart' show stopWord;
 
 const backupsFolder = 'Backups';
-const _placesKey = 'folder-places', _foldersKey = 'camera-folders', _seenKey = 'camera-folder-seen', _uploadKey = 'camera-upload-';
+const _placesKey = 'folder-places', _foldersKey = 'camera-folders', _seenKey = 'camera-folder-seen';
 
 /// A folder on the phone that is kept on the server, such as where Signal writes its backups.
 class WatchedFolder {
@@ -258,7 +261,7 @@ Future<BackupResult> runDroppedFolders(Api api, FolderPhone phone, String rootId
       onSent?.call('', e.size, null, null, where); // sealed: only the vault opens it, in this folder
     } on ApiError catch (err) {
       await noteError('vault drop: ${err.status} ${err.code} ${err.message}');
-      if (hopeless(err)) return res..stopped = err.message..offline = err.status == 0 || err.status == 503;
+      if (hopeless(err)) return res..stopped = stopWord(err)..offline = err.status == 0 || err.status == 503;
       res.failed++;
       onFailed?.call('');
     } on PlatformException catch (err) {
@@ -303,6 +306,11 @@ Future<BackupResult> runFolderBackup(Api api, FolderPhone phone, String rootId, 
   final ids = await phone.placeIds();
   var dropped = false;
   for (final f in allowed) {
+    if (SharedPlace.of(f.place) case final shared? when await shareEnded(api, shared)) {
+      res.ended.add(shared.label);
+      res.endedIn.add(f.uri);
+      continue;
+    }
     final prefix = '${f.uri}|';
     if (!seen.keys.any((k) => k.startsWith(prefix))) continue;
     final found = await findPlace(api, rootId, f.place, ids[f.place]);
@@ -312,6 +320,7 @@ Future<BackupResult> runFolderBackup(Api api, FolderPhone phone, String rootId, 
       dropped = true;
     }
   }
+  allowed.removeWhere((f) => res.endedIn.contains(f.uri));
   await phone.savePlaceIds(ids);
   if (dropped) await phone.saveSeen(seen);
   final todo = <(WatchedFolder, FolderEntry)>[];
@@ -364,6 +373,9 @@ Future<BackupResult> runFolderBackup(Api api, FolderPhone phone, String rootId, 
   final there = <String, Future<Map<String, int>>>{}; // folder id: what is in it
   Future<String> dir(String path) => dirs[path] ??= () async {
         final cut = path.lastIndexOf('/');
+        if (cut < 0) {
+          if (SharedPlace.of(path) case final shared?) return shared.id;
+        }
         final parent = cut < 0 ? rootId : await dir(path.substring(0, cut));
         final id = (await api.mkdir(parent, path.substring(cut + 1), existOk: true)).id;
         if (allowed.any((f) => f.place == path)) {
@@ -375,6 +387,7 @@ Future<BackupResult> runFolderBackup(Api api, FolderPhone phone, String rootId, 
 
   final going = <String, int>{};
   var finished = 0, unsaved = 0;
+  final written = Stopwatch()..start();
   String? fatal;
   void tell(String name) {
     now
@@ -457,7 +470,7 @@ Future<BackupResult> runFolderBackup(Api api, FolderPhone phone, String rootId, 
     } on ApiError catch (err) {
       if (hopeless(err)) {
         await noteError('folder backup: ${e.path}: ${err.status} ${err.code} ${err.message}');
-        fatal ??= err.message;
+        fatal ??= stopWord(err);
         res.offline = res.offline || err.status == 0 || err.status == 503;
         return;
       }
@@ -478,8 +491,11 @@ Future<BackupResult> runFolderBackup(Api api, FolderPhone phone, String rootId, 
       ..done += 1
       ..bytesDone += e.size; // sent, or there already
     tell(name);
-    if (++unsaved >= 25) {
+    // All of it is written each time: with thousands of small files not after every few. What a sudden end loses here
+    // is found on the server by name and size.
+    if (++unsaved >= 25 && written.elapsedMilliseconds >= 5000) {
       unsaved = 0;
+      written.reset();
       await phone.saveSeen(seen);
     }
   }
@@ -526,10 +542,18 @@ class RealFolders implements FolderPhone {
   }
 
   @override
-  Future<Map<String, String>> seen() async => ((jsonDecode((await _prefs).getString(_seenKey) ?? '{}') as Map).cast<String, String>());
+  Future<Map<String, String>> seen() async {
+    final p = await _prefs, old = p.getString(_seenKey);
+    if (old == null) return (await folderSeen.read() ?? <String, dynamic>{}).cast<String, String>();
+    final all = (jsonDecode(old) as Map).cast<String, String>(); // among the settings until 0.9.0
+    if (await folderSeen.write(all)) await p.remove(_seenKey);
+    return all;
+  }
 
   @override
-  Future<void> saveSeen(Map<String, String> seen) async => (await _prefs).setString(_seenKey, jsonEncode(seen));
+  Future<void> saveSeen(Map<String, String> seen) async {
+    if (!await folderSeen.write(seen)) await (await _prefs).setString(_seenKey, jsonEncode(seen));
+  }
 
   @override
   Future<Map<String, String>> placeIds() async => (jsonDecode((await _prefs).getString(_placesKey) ?? '{}') as Map).cast<String, String>();
@@ -538,13 +562,10 @@ class RealFolders implements FolderPhone {
   Future<void> savePlaceIds(Map<String, String> ids) async => (await _prefs).setString(_placesKey, jsonEncode(ids));
 
   @override
-  Future<String?> upload(String key) async => (await _prefs).getString('$_uploadKey$key');
+  Future<String?> upload(String key) => uploadsGoing.at(key);
 
   @override
-  Future<void> saveUpload(String key, String? location) async {
-    final p = await _prefs;
-    await (location == null ? p.remove('$_uploadKey$key') : p.setString('$_uploadKey$key', location));
-  }
+  Future<void> saveUpload(String key, String? location) => uploadsGoing.save(key, location);
 }
 
 Future<List<WatchedFolder>> watchedFolders() async {

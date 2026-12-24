@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"strconv"
@@ -55,7 +56,7 @@ func (s *server) publicWith(h http.HandlerFunc, receipts bool) http.Handler {
 				return
 			}
 		}
-		h(w, r.WithContext(context.WithValue(r.Context(), linkKey{}, l)))
+		h(w, r.WithContext(context.WithValue(drive.Through(r.Context(), "link"), linkKey{}, l)))
 	})
 }
 
@@ -181,8 +182,31 @@ func (s *server) publicInfo(w http.ResponseWriter, r *http.Request) {
 			left := *l.MaxDownloads - l.DownloadCount
 			info.DownloadsLeft = &left
 		}
+		s.countOpen(w, r, l)
 		writeJSON(w, http.StatusOK, info)
 	}).ServeHTTP(w, r)
+}
+
+const seenCookie = "kept_seen"
+
+// countOpen counts a visit for the link's owner: once an hour in one browser, and never the owner's own. The mark is the
+// browser's to keep or to throw away: the number says about how often, and nothing is kept of who it was. What goes
+// wrong with it keeps nobody from seeing the link.
+func (s *server) countOpen(w http.ResponseWriter, r *http.Request, l share.Link) {
+	if _, err := r.Cookie(seenCookie); err == nil || r.Method == http.MethodHead {
+		return
+	}
+	if u, err := s.Auth.Authenticate(r.Context(), s.cookieToken(r)); err == nil && u.ID == l.OwnerID {
+		return
+	}
+	if err := s.Share.Opened(r.Context(), l); err != nil {
+		slog.Warn("could not count a link's opening", "err", err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: seenCookie, Value: "1", Path: "/api/v1/public/" + r.PathValue("token"),
+		MaxAge: 3600, HttpOnly: true, Secure: s.isHTTPS(r), SameSite: http.SameSiteLaxMode,
+	})
 }
 
 func (s *server) publicUnlock(w http.ResponseWriter, r *http.Request) {
@@ -270,27 +294,22 @@ func (s *server) hasReceipt(r *http.Request, l share.Link) bool {
 const bigPreview = 1024
 
 // publicThumbnail is a preview through a link; a big one counts against the link's downloads, as the
-// file would, with the same receipt so that looking again does not count again.
+// file would, with the same receipt so that looking again does not count again. Counting happens only
+// once a preview is ready to send, so an unsupported or unreadable file never uses up a download.
 func (s *server) publicThumbnail(w http.ResponseWriter, r *http.Request) {
-	if size, err := strconv.Atoi(r.URL.Query().Get("size")); err == nil && size >= bigPreview {
-		l := linkFrom(r.Context())
-		if !l.AllowDownload {
-			s.fail(w, r, share.ErrNotAllowed)
-			return
-		}
-		if _, _, err := s.linkGet(r, l, r.PathValue("id")); err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		if err := s.countDownload(w, r); err != nil {
-			s.fail(w, r, err)
-			return
-		}
-	} else if s.exhausted(r) {
-		s.fail(w, r, share.ErrExhausted) // a small one only while the link has downloads left
+	if !linkFrom(r.Context()).AllowDownload {
+		s.fail(w, r, share.ErrNotAllowed)
 		return
 	}
-	s.thumbnail(s.linkOpen, s.linkNode)(w, r)
+	if s.exhausted(r) {
+		s.fail(w, r, share.ErrExhausted) // also before decoding, so exhausted links do no work
+		return
+	}
+	count := noCount
+	if size, err := strconv.Atoi(r.URL.Query().Get("size")); err == nil && size >= bigPreview {
+		count = s.countDownload
+	}
+	s.serveThumbnail(w, r, s.linkOpen, s.linkNode, count)
 }
 
 // exhausted says whether the link's downloads are used up: publicContent lets such a link through

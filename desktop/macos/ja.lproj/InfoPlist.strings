@@ -1,0 +1,6 @@
+"NSDesktopFolderUsageDescription" = "選択したフォルダをサーバー上のフォルダと同じ状態に保つため。";
+"NSDocumentsFolderUsageDescription" = "選択したフォルダをサーバー上のフォルダと同じ状態に保つため。";
+"NSDownloadsFolderUsageDescription" = "選択したフォルダをサーバー上のフォルダと同じ状態に保つため。";
+"NSRemovableVolumesUsageDescription" = "選択したフォルダをサーバー上のフォルダと同じ状態に保つため。";
+"NSNetworkVolumesUsageDescription" = "選択したフォルダをサーバー上のフォルダと同じ状態に保つため。";
+"NSLocalNetworkUsageDescription" = "自宅の KeptBox サーバーに接続するため。";

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -51,7 +52,7 @@ func TestTheClientSyncsOnItsOwn(t *testing.T) {
 	if err := w.db.QueryRowContext(w.ctx, `SELECT user_agent, app FROM sessions ORDER BY created_at DESC LIMIT 1`).Scan(&agent, &app); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(agent, "KeptBox-Desktop (") || !strings.HasSuffix(agent, "; Linux)") || app {
+	if !strings.HasPrefix(agent, "KeptBox-Desktop (") || !strings.HasSuffix(agent, "; "+map[string]string{"linux": "Linux", "darwin": "macOS"}[runtime.GOOS]+")") || app {
 		t.Fatalf("the session is %q, the app's: %v", agent, app)
 	}
 	if fi, err := os.Stat(settings); err != nil || fi.Mode().Perm() != 0o600 {

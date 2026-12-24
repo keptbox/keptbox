@@ -1,6 +1,9 @@
 package app.keptbox.keptbox
 
 import android.app.PictureInPictureParams
+import android.content.ClipData
+import android.content.ComponentName
+import android.graphics.Canvas
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -93,28 +96,46 @@ class MainActivity : AudioServiceFragmentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (!isInPictureInPictureMode) pipLeftAt = android.os.SystemClock.elapsedRealtime()
+        guardScreen(isInPictureInPictureMode)
         channel?.invokeMethod("pipChanged", isInPictureInPictureMode)
+    }
+
+    // What is in the locked folder and the vault is kept out of screenshots and the recent apps list. Some phones
+    // draw a window kept out of screenshots black as soon as it is small (the owner, 2026-12-23): the small window of
+    // a film, which was chosen, goes without that; the recent apps list still shows nothing of it.
+    private var secret = false
+    private var hiddenInRecents = false // the app's lock
+
+    private fun guardScreen(small: Boolean) {
+        if (secret && !small) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!secret && !hiddenInRecents)
     }
 
     // The small window closed with its X (K1105): it leaves the small window and the app stops at once; made
     // big again, the app comes back instead. The film stops then, rather than going on unheard behind.
     private var pipLeftAt = 0L
 
+    // Before the app is told that it is away: a film would hand its sound on then, and go on unheard behind.
     override fun onStop() {
-        super.onStop()
         if (pipLeftAt != 0L && android.os.SystemClock.elapsedRealtime() - pipLeftAt < 1500) channel?.invokeMethod("pipClosed", null)
         pipLeftAt = 0L
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         collect(intent)
-        channel?.invokeMethod(if (intent.action == OPEN_NODE) "openNode" else if (intent.action == Intent.ACTION_VIEW) "signInLink" else "shared", null)
+        channel?.invokeMethod(if (intent.action == OPEN_NODE || intent.action == DO) "openNode" else if (intent.action == Intent.ACTION_VIEW) "signInLink" else "shared", null)
     }
 
     // What another app sends must never be able to take this app down: whatever goes wrong
     // while reading it, it counts as nothing usable, and is written down.
     private fun collect(intent: Intent) {
+        if (intent.action == DO) {
+            openNode = ShareRules.todo(intent.getStringExtra("do"))?.let { mapOf("do" to it) }
+            return
+        }
         if (intent.action == OPEN_NODE) {
             // What it opens, with its name and kind: a folder's shortcut needs no server to open (K1305).
             openNode = ShareRules.nodeId(intent.getStringExtra("node"))?.let { mapOf("id" to it, "name" to intent.getStringExtra("name"), "dir" to (if (intent.hasExtra("dir")) intent.getBooleanExtra("dir", false) else null)) }
@@ -148,12 +169,64 @@ class MainActivity : AudioServiceFragmentActivity() {
         (if (Build.VERSION.SDK_INT >= 34) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
         else @Suppress("DEPRECATION") intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)) ?: emptyList()
 
+    private val tailnet by lazy { Tailnet(this) }
+
+    override fun onPause() {
+        tailnet.stop()
+        super.onPause()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        tailnet.attach(MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "keptbox/tailnet"))
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "keptbox/platform").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "mediaAccess" -> result.success(PhoneLibrary(this@MainActivity).hasAccess())
+                    "mediaThumb" -> PhoneLibrary.thumbnails.execute {
+                        try {
+                            val picture = PhoneLibrary(this@MainActivity).thumbnail(call)
+                            runOnUiThread { result.success(picture) }
+                        } catch (e: Exception) {
+                            runOnUiThread { result.error("media", "Cannot load this thumbnail", null) }
+                        }
+                    }
+                    "mediaDetails" -> thread {
+                        try {
+                            val details = PhoneLibrary(this@MainActivity).details(call)
+                            runOnUiThread { result.success(details) }
+                        } catch (e: Exception) {
+                            runOnUiThread { result.error("media", "Cannot read photo details", null) }
+                        }
+                    }
+                    "mediaPage", "mediaFolders", "mediaFolderCounts", "mediaPresent" -> thread {
+                        try {
+                            val rows = PhoneLibrary(this@MainActivity).read(call)
+                            runOnUiThread { result.success(rows) }
+                        } catch (e: Exception) {
+                            runOnUiThread { result.error("media", "Cannot read the media library", null) }
+                        }
+                    }
+                    "mediaDated" -> thread {
+                        val done = PhoneLibrary(this@MainActivity).dated(call.argument<String>("asset")!!, call.argument<Number>("mtime")!!.toLong())
+                        runOnUiThread { result.success(done) }
+                    }
+                    "mediaSynced" -> thread {
+                        val done = PhoneLibrary(this@MainActivity).synced(call.argument<String>("asset")!!, call.argument<Boolean>("video") == true)
+                        runOnUiThread { result.success(done) }
+                    }
                     "takeShared" -> takeShared(result)
+                    "launcherActions" -> launcherActions(call.arguments<Map<String, String>>() ?: emptyMap(), result)
+                    // A film, a slideshow: nobody touches the phone meanwhile.
+                    "keepAwake" -> {
+                        if (call.arguments == true) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        result.success(null)
+                    }
+                    // As dark as the screen goes, or as the phone has it.
+                    "dim" -> {
+                        window.attributes = window.attributes.apply { screenBrightness = if (call.arguments == true) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+                        result.success(null)
+                    }
                     "takeOpenNode" -> {
                         result.success(openNode)
                         openNode = null
@@ -167,15 +240,15 @@ class MainActivity : AudioServiceFragmentActivity() {
                         result.success(null)
                     }
                     "secureScreen" -> {
-                        // Keeps vault file names out of screenshots and the recent apps list.
-                        if (call.arguments == true) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        secret = call.arguments == true
+                        guardScreen(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode)
                         result.success(null)
                     }
                     "hideInRecents" -> {
                         // The app's lock: what was open does not show in the list of recent apps. Before Android 13
                         // only FLAG_SECURE could do that, which takes every screenshot away too.
-                        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(call.arguments != true)
+                        hiddenInRecents = call.arguments == true
+                        guardScreen(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode)
                         result.success(null)
                     }
                     "takeSignInLink" -> {
@@ -203,7 +276,7 @@ class MainActivity : AudioServiceFragmentActivity() {
                     "sha256File" -> thread {
                         try {
                             val digest = java.security.MessageDigest.getInstance("SHA-256")
-                            java.io.FileInputStream(call.argument<String>("path")!!).use { input ->
+                            File(call.argument<String>("path")!!).inputStream().use { input ->
                                 val buffer = ByteArray(1 shl 20)
                                 while (true) {
                                     val n = input.read(buffer)
@@ -213,6 +286,14 @@ class MainActivity : AudioServiceFragmentActivity() {
                             }
                             val hex = digest.digest().joinToString("") { "%02x".format(it) }
                             runOnUiThread { result.success(hex) }
+                        } catch (e: Exception) {
+                            runOnUiThread { result.error(e.javaClass.simpleName, null, null) }
+                        }
+                    }
+                    "copySavedForShare" -> thread {
+                        try {
+                            val hash = copySavedForShare(call)
+                            runOnUiThread { result.success(hash) }
                         } catch (e: Exception) {
                             runOnUiThread { result.error(e.javaClass.simpleName, null, null) }
                         }
@@ -285,10 +366,31 @@ class MainActivity : AudioServiceFragmentActivity() {
                         lock.forget()
                         result.success(null)
                     }
-                    "savedThumbnail" -> savedThumbnail(call.argument("at")!!, result)
-                    "shareFiles" -> {
-                        shareFiles(call.argument<List<String>>("items")!!, call.argument("mime"))
+                    "hasScreenLock" -> result.success(locked.hasScreenLock())
+                    "openLockSettings" -> {
+                        runCatching { startActivity(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)) }
                         result.success(null)
+                    }
+                    "lockedSeal" -> guarded(result) {
+                        locked.seal(call.argument("key")!!, texts(call), { result.success(it) }, { result.error("lock", it, null) })
+                    }
+                    "lockedOpen" -> guarded(result) {
+                        locked.open(call.argument("iv")!!, call.argument("sealed")!!, call.argument<Boolean>("passed") == true, texts(call), { result.success(it) }, { result.error("lock", it, null) })
+                    }
+                    "savedThumbnail" -> savedThumbnail(call.argument("at")!!, result)
+                    "shareTargets" -> thread {
+                        try {
+                            val targets = shareTargets(shareIntent(call))
+                            runOnUiThread { result.success(targets) }
+                        } catch (e: Exception) {
+                            runOnUiThread { result.error("targets", "Could not list apps", null) }
+                        }
+                    }
+                    "shareFiles" -> try {
+                        shareFiles(call)
+                        result.success(null)
+                    } catch (e: Exception) {
+                        result.error("share", "Could not open app", null)
                     }
                     "openSaved" -> result.success(openSaved(call.argument("at")!!, call.argument("mime")))
                     "savedFile" -> savedFile(call.argument("at")!!, result)
@@ -362,7 +464,10 @@ class MainActivity : AudioServiceFragmentActivity() {
                             try {
                                 val target = android.provider.DocumentsContract.createDocument(contentResolver, documentOf(folder), FileType.toSave(call.argument("mime")), call.argument<String>("name")!!)
                                 contentResolver.openOutputStream(target!!)!!.use { out -> File(path).inputStream().use { it.copyTo(out, 1 shl 20) } }
-                                runOnUiThread { result.success(null) }
+                                val address = if (android.provider.DocumentsContract.isTreeUri(folder))
+                                    android.provider.DocumentsContract.buildDocumentUriUsingTree(folder, android.provider.DocumentsContract.getDocumentId(target))
+                                else target
+                                runOnUiThread { result.success(address.toString()) }
                             } catch (e: Exception) {
                                 runOnUiThread { result.error("save", e.javaClass.simpleName, null) }
                             }
@@ -392,6 +497,7 @@ class MainActivity : AudioServiceFragmentActivity() {
     }
 
     private val lock by lazy { VaultLock(this) }
+    private val locked by lazy { LockedLock(this, lock) }
 
     private fun texts(call: MethodCall) = VaultLock.Texts(call.argument("title")!!, call.argument("subtitle")!!, call.argument("cancel")!!)
 
@@ -462,6 +568,21 @@ class MainActivity : AudioServiceFragmentActivity() {
             .build()
         ShortcutManagerCompat.requestPinShortcut(this, shortcut, null)
         result.success(true)
+    }
+
+    // What a long press on the app's icon offers, in the language of the app.
+    private fun launcherActions(names: Map<String, String>, result: MethodChannel.Result) {
+        val icons = mapOf("upload" to R.drawable.ic_do_upload, "search" to R.drawable.ic_do_search, "text" to R.drawable.ic_do_text)
+        val list = names.entries.filter { it.key in icons }.mapIndexed { i, (what, name) ->
+            ShortcutInfoCompat.Builder(this, "do-$what")
+                .setShortLabel(name)
+                .setIcon(IconCompat.createWithResource(this, icons.getValue(what)))
+                .setIntent(Intent(this, MainActivity::class.java).setAction(DO).putExtra("do", what))
+                .setRank(i)
+                .build()
+        }
+        ShortcutManagerCompat.setDynamicShortcuts(this, list)
+        result.success(null)
     }
 
     // Android's own print screen, with no library: it takes a PDF, so a picture becomes one page first.
@@ -628,6 +749,33 @@ class MainActivity : AudioServiceFragmentActivity() {
     private fun savedUri(at: String): Uri = if (at.startsWith("content:")) Uri.parse(at) else
         FileProvider.getUriForFile(this, "$packageName.saved", File(at))
 
+    private fun copySavedForShare(call: MethodCall): String {
+        val at = call.argument<String>("at")!!
+        val target = File(call.argument<String>("path")!!).canonicalFile
+        val root = File(cacheDir, "share-out").canonicalPath
+        require(target.path.startsWith(root + File.separator) && target.name.endsWith(".part"))
+        var left = call.argument<Number>("size")!!.toLong()
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val source = if (at.startsWith("content:")) {
+            requireNotNull(contentResolver.openInputStream(Uri.parse(at)))
+        } else File(at).inputStream()
+        source.use { input ->
+            target.outputStream().use { output ->
+                val buffer = ByteArray(1 shl 20)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    left -= n
+                    require(left >= 0)
+                    output.write(buffer, 0, n)
+                    digest.update(buffer, 0, n)
+                }
+                require(left == 0L)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     // A picture of a file in Downloads, by what Android knows. Null where it knows nothing.
     private fun savedThumbnail(at: String, result: MethodChannel.Result) {
         thread {
@@ -647,12 +795,62 @@ class MainActivity : AudioServiceFragmentActivity() {
 
     private fun typeByEnding(ending: String): String? = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ending)
 
-    // Files of this phone to another app: those in Downloads, and kept ones through their own provider.
-    private fun shareFiles(items: List<String>, mime: String?) {
-        val uris = ArrayList(items.map { at -> if (at.startsWith("content:")) Uri.parse(at) else FileProvider.getUriForFile(this, "$packageName.saved", File(at)) })
-        val type = if (items.size == 1) FileType.toOpen(mime, items[0], ::typeByEnding) else "*/*"
-        val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0]) else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-        startActivity(Intent.createChooser(send.setType(type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+    private fun shareIntent(call: MethodCall): Intent {
+        val names = call.argument<List<String>>("names")!!
+        val types = call.argument<List<String?>>("types")!!
+        val mimes = names.mapIndexed { i, name -> FileType.toOpen(types[i], name, ::typeByEnding) }
+        return Intent(if (names.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).setType(FileType.common(mimes))
+    }
+
+    private fun matching(send: Intent) =
+        packageManager.queryIntentActivities(send, PackageManager.MATCH_DEFAULT_ONLY)
+            .filter { it.activityInfo.exported && it.activityInfo.packageName != packageName }
+            .distinctBy { ComponentName(it.activityInfo.packageName, it.activityInfo.name) }
+
+    // Each app's icon drawn once while the app runs: drawing them all took most of a second (2026-12-20).
+    private val shareIcons = HashMap<String, ByteArray>()
+
+    private fun shareTargets(send: Intent) = matching(send).mapNotNull { info ->
+        val activity = info.activityInfo
+        val label = try {
+            info.loadLabel(packageManager).toString()
+        } catch (e: Exception) {
+            return@mapNotNull null
+        }
+        val key = ComponentName(activity.packageName, activity.name).flattenToString()
+        val icon = synchronized(shareIcons) { shareIcons[key] } ?: runCatching {
+            val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+            info.loadIcon(packageManager).apply {
+                setBounds(0, 0, 96, 96)
+                draw(Canvas(bitmap))
+            }
+            ByteArrayOutputStream().apply { bitmap.compress(Bitmap.CompressFormat.PNG, 100, this) }.toByteArray()
+        }.getOrNull()?.also { synchronized(shareIcons) { shareIcons[key] = it } }
+        mapOf(
+            "label" to label,
+            "target" to ComponentName(activity.packageName, activity.name).flattenToString(),
+            "icon" to icon
+        )
+    }
+
+    private fun shareFiles(call: MethodCall) {
+        val send = shareIntent(call)
+        val items = call.argument<List<String>>("items")!!
+        require(items.size == call.argument<List<String>>("names")!!.size)
+        val target = call.argument<String>("target")
+        if (target != null) {
+            val component = requireNotNull(ComponentName.unflattenFromString(target))
+            require(matching(send).any { it.activityInfo.packageName == component.packageName && it.activityInfo.name == component.className })
+            send.component = component
+        }
+        val uris = ArrayList(items.map(::savedUri))
+        if (uris.size == 1) send.putExtra(Intent.EXTRA_STREAM, uris.first())
+        else send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+        send.clipData = ClipData.newRawUri(null, uris.first()).apply {
+            for (uri in uris.drop(1)) addItem(ClipData.Item(uri))
+        }
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(if (target == null) Intent.createChooser(send, null) else send)
     }
 
     /**
@@ -717,23 +915,28 @@ class MainActivity : AudioServiceFragmentActivity() {
                     at.takeIf { File(it).canRead() }
                 } else {
                     val uri = Uri.parse(at)
-                    val found = contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                        if (c.moveToFirst()) Pair(c.getString(0), c.getString(1)) else null
-                    }
-                    val own = found?.first
-                    if (found == null) {
-                        null
-                    } else if (own != null && File(own).canRead()) {
+                    // A document provider can supply bytes, but only MediaStore supplies local paths.
+                    val own = if (uri.authority == MediaStore.AUTHORITY) {
+                        contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { c ->
+                            if (c.moveToFirst()) c.getString(0) else null
+                        }
+                    } else null
+                    if (own != null && File(own).canRead()) {
                         own
                     } else {
-                        val dir = File(cacheDir, "opened").apply { mkdirs() }
-                        val old = System.currentTimeMillis() - 24 * 3600 * 1000L
-                        dir.listFiles()?.forEach { if (it.lastModified() < old) it.delete() }
-                        // Only its last part: a name is never a way out of the folder.
-                        val name = File(found.second ?: "file").name.takeUnless { it.isEmpty() || it == "." || it == ".." } ?: "file"
-                        val copy = File(dir, name)
-                        contentResolver.openInputStream(uri)!!.use { from -> copy.outputStream().use { from.copyTo(it) } }
-                        copy.path
+                        contentResolver.openInputStream(uri)?.use { from ->
+                            val dir = File(cacheDir, "opened").apply { mkdirs() }
+                            val old = System.currentTimeMillis() - 24 * 3600 * 1000L
+                            dir.listFiles()?.forEach { if (it.lastModified() < old) it.delete() }
+                            val copy = File.createTempFile("saved-", null, dir)
+                            try {
+                                copy.outputStream().use { from.copyTo(it) }
+                                copy.path
+                            } catch (e: Exception) {
+                                copy.delete()
+                                throw e
+                            }
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -829,3 +1032,4 @@ class MainActivity : AudioServiceFragmentActivity() {
 }
 
 private const val OPEN_NODE = "app.keptbox.keptbox.OPEN_NODE"
+private const val DO = "app.keptbox.keptbox.DO" // a word of what to begin with; the quick settings tile sends it too

@@ -1,6 +1,6 @@
 ---
 aside: false
-description: "Lade KeptBox herunter: die Android-App (APK), den Server für Linux und Raspberry Pi und das Docker-Image. Kostenlos und Open Source."
+description: "Lade KeptBox herunter: die Android-App (APK), das Desktop-Programm für Windows, macOS und Linux, den Server für Linux und Raspberry Pi und das Docker-Image. Kostenlos und Open Source."
 ---
 
 # Download
@@ -32,6 +32,33 @@ Am Computer? Scanne den Code mit deinem Handy. [Obtainium](https://github.com/Im
 
 Jede Version mit Prüfsummen und Neuerungen: [Releases](https://github.com/keptbox/keptbox/releases).
 
-## Am Computer oder auf dem iPhone {#on-a-computer-or-an-iphone}
+## Das Programm für deinen Computer {#the-program-for-your-computer}
 
-Nutze die Web-App: Öffne die Adresse deines Servers im Browser. Am Computer kannst du deine Dateien auch als [Netzlaufwerk](/use/webdav) einbinden. Programme für Computer und eine iOS-App sind [in Arbeit](/about/roadmap).
+Hält die Ordner auf deinem Computer und auf deinem Server gleich.
+
+**Windows** 10 und neuer:
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe">KeptBox-Setup.exe</a>
+</p>
+
+**macOS** 13 und neuer, Apple und Intel:
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg">KeptBox.dmg</a>
+</p>
+
+**Linux:**
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.AppImage">AppImage</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-amd64.deb">.deb</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.rpm">.rpm</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.pkg.tar.zst">Arch</a>
+</p>
+
+Das AppImage läuft auf jedem Linux. [Welches Paket für dich passt und wie du es installierst](/use/computer)
+
+## Auf dem iPhone {#on-an-iphone}
+
+Nutze die Web-App: Öffne die Adresse deines Servers im Browser. Eine iOS-App ist [in Arbeit](/about/roadmap).

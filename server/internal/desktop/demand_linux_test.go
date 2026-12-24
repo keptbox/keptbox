@@ -324,7 +324,7 @@ func TestDemandMenuAndSwitch(t *testing.T) {
 	if n, size := c.Kept(); n != 2 || size != 9 {
 		t.Fatalf("kept %d %d", n, size)
 	}
-	sock := filepath.Join(t.TempDir(), "kb", "sock")
+	sock := shortSocket(t)
 	l, err := desktop.Listen(sock)
 	if err != nil {
 		t.Fatal(err)

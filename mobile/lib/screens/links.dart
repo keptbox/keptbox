@@ -7,8 +7,8 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'actions.dart' show linkReady;
 import 'people_filter.dart';
-import 'share_sheet.dart' show shareSheet;
-import 'albums.dart' show AlbumScreen;
+import 'share_sheet.dart' show linkPage;
+import 'albums.dart' show AlbumCover, AlbumScreen;
 import 'shell.dart' show App, guard, say, Notice;
 
 /// The links this account has given out (K602): what each opens, and, per link, its name, what it
@@ -132,7 +132,7 @@ class _LinksScreenState extends State<LinksScreen> {
           onTap: node == null
               ? null
               : () async {
-                  await shareSheet(context, widget.api, Node.fromJson(node));
+                  await linkPage(context, widget.api, [Node.fromJson(node)]);
                   await _load();
                 },
         ),
@@ -159,12 +159,7 @@ class _LinksScreenState extends State<LinksScreen> {
             picture: SizedBox(
               width: 44,
               height: 44,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: album.coverId == null
-                    ? Icon(LucideIcons.images, size: 26, color: c.kb.icon)
-                    : Image(image: NetworkImage(album.coverUrl(widget.api), headers: widget.api.auth), fit: BoxFit.cover, errorBuilder: (_, _, _) => Icon(LucideIcons.images, size: 26, color: c.kb.icon)),
-              ),
+              child: AlbumCover.server(api: widget.api, album: album, radius: 8, emptySize: 26, size: 256),
             ),
             title: album.name,
             below: RightsLine(person: withPerson ? names[username] : null, add: m['can_add'] == true),

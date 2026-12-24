@@ -6,9 +6,10 @@ Nothing about you or your files goes to the project: no telemetry, no account, n
 
 | What | Whom | Turn it off |
 |---|---|---|
-| Whether a new version is out, once a day | GitHub | *Administration → Updates*, or `KEPT_UPDATE_URL=off` |
+| Whether a new version is out, once a day | GitHub | *Administration → Server → Updates*, or `KEPT_UPDATE_URL=off` |
 | The programs for faces, videos and PDFs, once (not with Docker) | GitHub and PyPI | `KEPT_HELPERS=off` |
 | The face models, once | GitHub | `KEPT_FACES=off` |
+| The models that read text in photos, once, only if you turn that on | Hugging Face | Leave it off: *Administration → Photos and search* |
 | Backups to a cloud, or bringing files in | The service you choose | Do not set it up |
 
 Your browser or phone fetches the pictures of the [map](/use/photos#the-map) from OpenStreetMap, and satellite pictures from Esri, after

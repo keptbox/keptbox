@@ -36,11 +36,27 @@ func (s *server) favorites(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		items, err = s.Drive.WithDurations(r.Context(), items)
 	}
+	items, err = s.withSongs(r, items, err)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// withSongs says of a list's music what the files say. Not where they lie: whoever a single file is shared with is not
+// told the name of its folder.
+func (s *server) withSongs(r *http.Request, items []drive.Node, err error) ([]drive.Node, error) {
+	if err != nil {
+		return items, err
+	}
+	items, err = s.Drive.WithSongs(r.Context(), items)
+	for _, n := range items {
+		if n.Song != nil {
+			n.Song.Folder = ""
+		}
+	}
+	return items, err
 }
 
 // withFavorites marks a list for whoever is really asking.

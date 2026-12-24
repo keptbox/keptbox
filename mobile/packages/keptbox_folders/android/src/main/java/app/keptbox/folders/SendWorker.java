@@ -23,6 +23,10 @@ public class SendWorker extends ListenableWorker {
     /** The same one the app updates with how far it is, so there is one notification, not two. */
     static final int NOTIFICATION = 1;
 
+    /** Asked for while the server was out of reach: it shows itself only once its run has begun. */
+    static final String QUIET = "quiet";
+    private static volatile SendWorker going; // the one of this process, for [begun]
+
     private final ListenableWorker inner;
 
     public SendWorker(@NonNull Context context, @NonNull WorkerParameters params) {
@@ -79,19 +83,37 @@ public class SendWorker extends ListenableWorker {
         boolean free = c.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(c.getPackageName());
         String task = getInputData().getString("dev.fluttercommunity.workmanager.DART_TASK");
         boolean check = task != null && BackupTriggers.isCheck(task.substring(task.indexOf(':') + 1));
-        if (!check && (Build.VERSION.SDK_INT < 31 || free)) {
-            try {
-                setForegroundAsync(info());
-            } catch (Throwable e) {
-                BackupTriggers.note(c, "no foreground: " + e.getClass().getSimpleName());
-            }
-        }
+        going = this;
+        if (SendRules.showsAtOnce(check, quiet(), Build.VERSION.SDK_INT, free)) show();
         return inner.startWork();
+    }
+
+    private boolean quiet() {
+        return getInputData().getBoolean(QUIET, false);
+    }
+
+    private void show() {
+        try {
+            setForegroundAsync(info());
+        } catch (Throwable e) {
+            BackupTriggers.note(getApplicationContext(), "no foreground: " + e.getClass().getSimpleName());
+        }
+    }
+
+    /** Its run has begun, so the server answered: a quiet one shows itself now. */
+    static void begun(Context c) {
+        SendWorker worker = going;
+        if (worker == null || worker.isStopped()) return;
+        boolean free = c.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(c.getPackageName());
+        if (SendRules.showsWhenItBegins(worker.quiet(), Build.VERSION.SDK_INT, free)) worker.show();
     }
 
     @Override
     public void onStopped() {
         BackupTriggers.note(getApplicationContext(), "Android stopped the sending" + (Build.VERSION.SDK_INT >= 31 ? ", reason " + getStopReason() : ""));
         inner.onStopped();
+        if (going == this) going = null;
+        // Its notification goes with it, unless the app's own run has it now: a stopped send has nothing to say.
+        if (!BackupRun.keep.ownRun()) getApplicationContext().getSystemService(NotificationManager.class).cancel(NOTIFICATION);
     }
 }

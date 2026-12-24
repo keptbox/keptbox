@@ -16,7 +16,7 @@ Dosyalar ve fotoğraflar için evet. KeptBox ücretsizdir, açık kaynaktır ve 
 ## Nextcloud size daha çok uyar, eğer {#nextcloud-suits-you-better-if}
 
 - Takvim, kişiler, sohbet, görüntülü arama veya birlikte belge düzenleme istiyorsanız. KeptBox'ta bunların hiçbiri yok.
-- Bugün bir iPhone uygulamasına ya da Windows ve macOS'ta dosyaları eşitleyen programlara ihtiyacınız varsa. KeptBox'ın bir web uygulaması ve bir Android uygulaması var; ayrıca bir [ağ sürücüsü](/use/webdav) olarak çalışır. Diğerleri [yolda](/about/roadmap).
+- Bugün bir iPhone uygulamasına ihtiyacınız varsa. KeptBox'ın bir web uygulaması, bir Android uygulaması ve [bilgisayarlar için bir programı](/use/computer) var; iPhone için olanı [yolda](/about/roadmap).
 - Onu yüzlerce kişilik bir kuruluş için çalıştırıyorsunuz ya da destek satın almak istiyorsanız.
 
 Nextcloud, yıllardır geliştirilen iyi bir projedir. Denerken ikisini yan yana da çalıştırabilirsiniz.

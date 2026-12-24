@@ -28,7 +28,8 @@ class Favorites extends ChangeNotifier {
       return found;
     } on ApiError catch (e) {
       if (e.status != 0) rethrow;
-      return onThePhone(await Offline.instance.listing(_listing) ?? const <Node>[]);
+      final cached = await Offline.instance.listing(_listing) ?? const <Node>[];
+      return onThePhone([for (final n in cached) n..ownershipUnknown = true]);
     }
   }
 

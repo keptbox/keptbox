@@ -92,7 +92,7 @@ Si le disque a réapparu sous un autre chemin, indiquez où se trouvent désorma
 
 ## Changer de base de données {#change-the-database}
 
-Le plus simple passe par *Administration → Base de données* dans l'application web. À la main, serveur arrêté :
+Le plus simple passe par *Administration → Serveur → Base de données* dans l'application web. À la main, serveur arrêté :
 
 ```sh
 sudo -u kept kept database copy --data-dir /srv/kept --to postgres://kept:password@localhost/kept

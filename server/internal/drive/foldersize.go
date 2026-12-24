@@ -30,6 +30,14 @@ func (c *sizeCache) get(owner string, seq int64, id string) (int64, bool) {
 	return v, ok
 }
 
+// last is what a folder's size was when it was last worked out, before the owner's latest changes maybe.
+func (c *sizeCache) last(id string) (int64, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.size[id]
+	return v, ok
+}
+
 func (c *sizeCache) put(owner string, seq int64, sizes map[string]int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -37,7 +45,7 @@ func (c *sizeCache) put(owner string, seq int64, sizes map[string]int64) {
 		c.seq, c.size = map[string]int64{}, map[string]int64{}
 	}
 	if c.seq[owner] != seq {
-		c.seq[owner] = seq // what was kept for this owner is older: its entries are never read again
+		c.seq[owner] = seq // what was kept for this owner is older: only last still reads it
 	}
 	for id, v := range sizes {
 		c.size[id] = v
@@ -193,8 +201,8 @@ func (d *Drive) sumFolders(ctx context.Context, ownerID string, ids []string) (m
 const SizeLater = -1
 
 // WithFolderSizesIn is WithFolderSizes within a time budget (K902): what is known by then is filled in, and
-// the other folders say SizeLater while the work goes on in the background, landing in the cache for the
-// call that asks for them. A big tree on a slow disk took the listing seconds.
+// the other folders say the size they had before, marked SizeOld, or SizeLater where none is known, while the
+// work goes on in the background, landing in the cache for the call that asks for them. A big tree on a slow disk took the listing seconds.
 func (d *Drive) WithFolderSizesIn(ctx context.Context, ownerID string, items []Node, budget time.Duration) ([]Node, error) {
 	quick, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
@@ -206,7 +214,12 @@ func (d *Drive) WithFolderSizesIn(ctx context.Context, ownerID string, items []N
 		return items, err
 	}
 	for i, n := range items {
-		if n.IsDir() {
+		if !n.IsDir() {
+			continue
+		}
+		if v, ok := d.sizes.last(n.ID); ok {
+			items[i].Size, items[i].SizeOld = v, true
+		} else {
 			items[i].Size = SizeLater
 		}
 	}

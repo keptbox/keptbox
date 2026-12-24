@@ -17,6 +17,8 @@ Verlierst du sowohl das Passwort als auch den Wiederherstellungsschlüssel, sind
 ## Den Tresor nutzen {#use-it}
 
 - Der Tresor öffnet sich mit seinem Passwort – oder mit einem Passkey oder deinem Fingerabdruck, sobald du das eingeschaltet hast.
+- Fotos und Filme öffnen sich im selben Betrachter wie überall sonst. In der App läuft ein Film auch in einem kleinen Fenster oder im
+  Hintergrund, und das Telefon sagt dann nur, dass etwas aus dem Tresor läuft, nicht was.
 - **Was du dort löschst, ist weg.** Es landet nicht im Papierkorb, wo es niemand öffnen könnte.
 - Wenn du eine Datei hineinverschiebst, wird sie verschlüsselt, und das Original samt seiner Versionen wird gelöscht. Ältere Kopien, etwa in einer Sicherung, bleiben wie sie
   waren: Die Datei ist ab jetzt geschützt, nicht rückwirkend.

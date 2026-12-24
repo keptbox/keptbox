@@ -10,6 +10,7 @@ import '../disks.dart';
 import '../phone_delete.dart';
 import '../favorites.dart';
 import '../i18n.dart';
+import '../locked.dart' show LockedMoves;
 import '../local_copy.dart';
 import '../offline.dart';
 import '../transfers.dart';
@@ -169,15 +170,16 @@ class SortOrder extends ChangeNotifier {
   }
 }
 
-/// Sorted by [key], after what [SortFirsts] puts first (folders, unless that is turned off).
-List<Node> sorted(List<Node> items, String key, bool descending) {
+/// Sorted by [key], after what [SortFirsts] puts first (folders, unless that is turned off). [sizes] go before a
+/// file's own, by its id: the ones the list was put in order with.
+List<Node> sorted(List<Node> items, String key, bool descending, {Map<String, int> sizes = const {}}) {
   final out = [...items];
   final first = SortFirsts.instance;
   out.sort((a, b) {
     final f = first.compare(a, b);
     if (f != 0) return f;
     final c = switch (key) {
-      'size' => a.size.compareTo(b.size),
+      'size' => (sizes[a.id] ?? a.size).compareTo(sizes[b.id] ?? b.size),
       'date' => a.mtime.compareTo(b.mtime),
       'type' => byType(a.name, b.name),
       _ => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
@@ -221,7 +223,7 @@ String shortDate(BuildContext context, int ms) => MaterialLocalizations.of(conte
 final sharedChanged = ValueNotifier(0);
 
 class FilesScreen extends StatefulWidget {
-  const FilesScreen({super.key, required this.api, required this.folderId, required this.title, this.app, this.load, this.parts, this.startGrid = false, this.show, this.startSort, this.empty, this.reloadOn, this.startDescending = false, this.inShared = false, this.rights = Rights.all, this.extra, this.below, this.onSwipe, this.hideDisks = false, this.diskName, this.trail, this.climbs = false});
+  const FilesScreen({super.key, required this.api, required this.folderId, required this.title, this.app, this.load, this.parts, this.startGrid = false, this.show, this.startSort, this.empty, this.reloadOn, this.startDescending = false, this.inShared = false, this.ownershipUnknown = false, this.rights = Rights.all, this.extra, this.below, this.onSwipe, this.hideDisks = false, this.diskName, this.trail, this.climbs = false});
   final Api api;
   final String folderId, title;
   final App? app;
@@ -246,6 +248,7 @@ class FilesScreen extends StatefulWidget {
 
   /// In a folder someone shared with me: people, links and the vault are its owner's business.
   final bool inShared;
+  final bool ownershipUnknown;
 
   /// What I may do there besides looking (K712): only that is offered (K713).
   final Rights rights;
@@ -321,6 +324,7 @@ class _FilesScreenState extends State<FilesScreen> {
   // In My files, the shared folders kept there are among my own, sorted with them (K908); still theirs.
   List<Node> get list {
     var own = items ?? <Node>[];
+    if (!LockedMoves.instance.isEmpty) own = [for (final n in own) if (!LockedMoves.instance.hides(n)) n]; // on their way into the locked folder
     // In a folder, the hidden ones only when asked for; one to be shown (a search's) is there all the same.
     if (_folder && !HiddenFiles.instance.shown) own = [for (final n in own) if (!HiddenFiles.isHidden(n) || n.id == shown) n];
     if (widget.hideDisks && Disks.instance.many) {
@@ -332,7 +336,38 @@ class _FilesScreenState extends State<FilesScreen> {
         if (!own.any((n) => n.id == f['node']['id'])) Node.fromJson(Map<String, dynamic>.from(f['node']))..sharedBy = f['shared_by'] as String?,
     ];
     if (widget.parts != null) return own; // already in the order chosen, from the server
-    return sorted(kept.isEmpty ? own : [...own, ...kept], sortKey, descending);
+    return sorted(kept.isEmpty ? own : [...own, ...kept], sortKey, descending, sizes: _placedBy);
+  }
+
+  // Folders change their size all day, and a new one comes a moment after the list: it is written in its row, but no
+  // row changes its place before the eyes (the owner, 2026-12-23). The order is made anew on opening, on pulling
+  // down, by choosing one, and on coming back after a while.
+  final _placedBy = <String, int>{};
+  DateTime _placedAt = DateTime.now();
+
+  void _placeAnew() {
+    _placedBy.clear();
+    _placedAt = DateTime.now();
+    _place(items ?? const []);
+  }
+
+  void _place(List<Node> found) {
+    for (final n in found) {
+      if (n.isDir && n.size >= 0) _placedBy.putIfAbsent(n.id, () => n.size);
+    }
+  }
+
+  /// What came, over what is shown: a folder whose size is not known yet keeps the one it had, and while parts are
+  /// still to come the rows of before stay.
+  static List<Node> _over(List<Node> found, List<Node> before, {required bool whole}) {
+    final sizes = {for (final n in before) if (n.isDir && n.size >= 0) n.id: n.size};
+    final ids = whole ? const <String>{} : {for (final n in found) n.id};
+    return [
+      for (final n in found) n.isDir && n.size < 0 && sizes[n.id] != null ? n.sized(sizes[n.id]!) : n,
+      if (!whole)
+        for (final n in before)
+          if (!ids.contains(n.id)) n,
+    ];
   }
 
   void _nearEnd() {
@@ -354,6 +389,7 @@ class _FilesScreenState extends State<FilesScreen> {
   void initState() {
     super.initState();
     Transfers.instance.arrived.addListener(_load);
+    LockedMoves.instance.addListener(_resort);
     justMade.addListener(_madeHere);
     sharedChanged.addListener(_sharedChanged);
     SortFirsts.instance.addListener(_resort);
@@ -384,12 +420,13 @@ class _FilesScreenState extends State<FilesScreen> {
       _load(); // another order: from the start, in that order
       return;
     }
-    setState(() {});
+    setState(_placeAnew);
   }
 
   @override
   void dispose() {
     Transfers.instance.arrived.removeListener(_load);
+    LockedMoves.instance.removeListener(_resort);
     justMade.removeListener(_madeHere);
     sharedChanged.removeListener(_sharedChanged);
     SortFirsts.instance.removeListener(_resort);
@@ -405,6 +442,13 @@ class _FilesScreenState extends State<FilesScreen> {
 
   void _sharedChanged() {
     if (_top) _countShared(); // kept or left elsewhere: My files follows at once (K713)
+  }
+
+  void _markOwnership(List<Node> nodes) {
+    for (final n in nodes) {
+      n.ofOthers |= widget.inShared;
+      n.ownershipUnknown |= widget.ownershipUnknown;
+    }
   }
 
   // My files itself: what others shared has one entry at the top, not mixed in with one's own.
@@ -426,15 +470,28 @@ class _FilesScreenState extends State<FilesScreen> {
     } catch (_) {} // without the server it waits for the next visit
   }
 
+  Future<void> _pulled() {
+    setState(_placeAnew);
+    return _load();
+  }
+
   Future<void> _load() async {
     if (_top) unawaited(_countShared());
+    if (DateTime.now().difference(_placedAt) > const Duration(minutes: 10)) _placeAnew();
     final folder = widget.load == null ? widget.folderId : null;
     // What was here last time, at once; what is there now follows and takes its place.
     final Future<void>? remembered = folder != null && items == null
         ? Offline.instance.listing(folder).then((known) {
-            if (known != null && mounted && items == null) setState(() => items = known);
+            if (known == null || !mounted) return;
+            _markOwnership(known);
+            // The server may have been faster than the phone's own disk: then only what it could not say yet.
+            final shown = items == null ? known : _over(items!, known, whole: arriving == null);
+            _place(shown);
+            setState(() => items = shown);
           })
         : null;
+    // Written only once what was kept has been read: the server may be faster than the phone's own disk.
+    void keep(List<Node> list) => unawaited((remembered ?? Future<void>.value()).then((_) => Offline.instance.saveListing(folder!, _over(list, items ?? const [], whole: true))));
     try {
       var found = <Node>[];
       if (widget.parts case final parts?) {
@@ -466,22 +523,31 @@ class _FilesScreenState extends State<FilesScreen> {
         // The first part at once, the rest as it comes, without waiting for a scroll (K819).
         await for (final (soFar, total) in api.childrenInParts(widget.folderId)) {
           if (!mounted) return;
+          _markOwnership(soFar);
           found = soFar;
+          final shown = _over(soFar, items ?? const [], whole: soFar.length >= total);
+          _place(shown);
           setState(() {
-            items = soFar;
+            items = shown;
             arriving = soFar.length < total ? (soFar.length, total) : null;
           });
         }
       }
-      if (folder != null) unawaited(Offline.instance.saveListing(folder, found));
       // Folders whose size the server had no time for: filled in as it comes (K902).
-      if (folder != null && found.any((n) => n.isDir && n.size < 0)) {
+      final later = folder != null && found.any((n) => n.isDir && (n.size < 0 || n.sizeOld));
+      if (folder != null) {
+        found = _over(found, items ?? const [], whole: true);
+        keep(found);
+      }
+      if (later) {
         unawaited(api.folderSizes(folder).then((sizes) {
-          final sized = [for (final n in found) n.isDir && sizes[n.id] != null ? Node.fromJson({...n.toJson(), 'size': sizes[n.id]}) : n];
+          List<Node> withThem(List<Node> list) => [for (final n in list) n.isDir && sizes[n.id] != null ? n.sized(sizes[n.id]!) : n];
           // Kept with the sizes, so an offline look shows them too, not "…" (K1603).
-          unawaited(Offline.instance.saveListing(folder, sized));
+          keep(withThem(found));
           if (!mounted || items == null) return;
-          setState(() => items = [for (final n in items!) n.isDir && sizes[n.id] != null ? Node.fromJson({...n.toJson(), 'size': sizes[n.id]}) : n]);
+          final shown = withThem(items!);
+          _place(shown); // only those that had none
+          setState(() => items = shown);
         }, onError: (_) {}));
       }
       if (!mounted) return;
@@ -519,7 +585,7 @@ class _FilesScreenState extends State<FilesScreen> {
     final (id, name) = trail[i];
     Navigator.pushReplacement(
       context,
-      _UpRoute(FilesScreen(api: api, folderId: id, title: name, app: widget.app, diskName: widget.diskName, trail: trail.sublist(0, i), climbs: true, show: i == trail.length - 1 ? widget.folderId : trail[i + 1].$1)),
+      _UpRoute(FilesScreen(api: api, folderId: id, title: name, app: widget.app, inShared: widget.inShared, ownershipUnknown: widget.ownershipUnknown, diskName: widget.diskName, trail: trail.sublist(0, i), climbs: true, show: i == trail.length - 1 ? widget.folderId : trail[i + 1].$1)),
     );
   }
 
@@ -529,7 +595,7 @@ class _FilesScreenState extends State<FilesScreen> {
       return _load();
     }
     if (n.isDir) {
-      await Navigator.push(context, MaterialPageRoute(builder: (_) => FilesScreen(api: api, folderId: n.id, title: n.name, app: widget.app, inShared: widget.inShared, rights: widget.rights, diskName: widget.diskName, trail: _trailBelow, climbs: widget.climbs)));
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => FilesScreen(api: api, folderId: n.id, title: n.name, app: widget.app, inShared: widget.inShared, ownershipUnknown: n.ownershipUnknown || !n.canOwnLink, rights: widget.rights, diskName: widget.diskName, trail: _trailBelow, climbs: widget.climbs)));
       if (widget.inShared) {
         widget.app?.sharedHere = widget.folderId;
       } else {
@@ -666,7 +732,7 @@ class _FilesScreenState extends State<FilesScreen> {
     await _load();
   }
 
-  Future<void> _menu(Node n) => _keptOf(n) != null ? _keptMenu(n) : showFileSheet(context, api, n, app: widget.app, inShared: widget.inShared, rights: widget.rights, changed: _after, here: widget.app == null ? null : _here, trash: () => _trash([n]), reveal: widget.load != null ? _reveal : null);
+  Future<void> _menu(Node n, {Set<String> onBar = const {}}) => _keptOf(n) != null ? _keptMenu(n) : showFileSheet(context, api, n, onBar: onBar, app: widget.app, inShared: widget.inShared, rights: widget.rights, changed: _after, here: widget.app == null ? null : _here, trash: () => _trash([n]), reveal: widget.load != null ? _reveal : null);
 
   void _options() => showSortMenu(context, firsts: true, () => (sortKey, descending), (key, down) {
         // For every list that has no order of its own, those open behind too.
@@ -677,8 +743,11 @@ class _FilesScreenState extends State<FilesScreen> {
         setState(() {
           _ownKey = key;
           _ownDown = down;
+          _placeAnew();
         });
       });
+
+  void _search() => showSearch(context: context, delegate: FileSearch(api, _open, (n) => revealInFolder(context, api, widget.app, n, climbs: false)));
 
   PreferredSizeWidget _bar() {
     final isRoot = !Navigator.canPop(context);
@@ -712,20 +781,20 @@ class _FilesScreenState extends State<FilesScreen> {
       automaticallyImplyLeading: !isRoot,
       leading: isRoot ? null : IconButton(icon: const Icon(LucideIcons.chevronLeft), onPressed: () => Navigator.maybePop(context)),
       titleSpacing: isRoot ? Gap.screen : 0,
-      bottom: widget.below ?? ((widget.trail?.isNotEmpty ?? false) ? _PathBar(trail: widget.trail!, here: widget.title, onUp: _upTo) : null),
+      bottom: widget.below ?? ((widget.trail?.isNotEmpty ?? false) ? PathBar(trail: widget.trail!, here: widget.title, onUp: _upTo) : null),
       title: widget.diskName != null && !isRoot
           // In a folder of a disk, which disk it is (ADR 0044).
           ? Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
               Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.titleLarge),
               Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(LucideIcons.hardDrive, size: 12, color: context.kb.accent),
+                Icon(LucideIcons.hardDrive, size: 12, color: context.kb.ink),
                 const SizedBox(width: 4),
-                Flexible(child: Text(widget.diskName!, key: const ValueKey('folder-disk'), maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.labelSmall?.copyWith(color: context.kb.accent))),
+                Flexible(child: Text(widget.diskName!, key: const ValueKey('folder-disk'), maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.labelSmall?.copyWith(color: context.kb.ink))),
               ]),
             ])
           : Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: isRoot ? context.type.headlineMedium : context.type.titleLarge),
       actions: [
-        IconButton(tooltip: t('Search in KeptBox'), icon: const Icon(LucideIcons.search, size: 21), onPressed: () => showSearch(context: context, delegate: FileSearch(api, _open, (n) => revealInFolder(context, api, widget.app, n, climbs: false)))),
+        IconButton(tooltip: t('Search in KeptBox'), icon: const Icon(LucideIcons.search, size: 21), onPressed: _search),
         ViewMenu(view: view),
         IconButton(tooltip: t('Sort by'), icon: const Icon(LucideIcons.arrowDownUp, size: 21), onPressed: _options),
         ?widget.extra,
@@ -776,7 +845,7 @@ class _FilesScreenState extends State<FilesScreen> {
                   width: 44,
                   height: 44,
                   decoration: BoxDecoration(color: context.kb.accentSoft, borderRadius: BorderRadius.circular(12)),
-                  child: Icon(LucideIcons.users, size: 21, color: context.kb.accent),
+                  child: Icon(LucideIcons.users, size: 21, color: context.kb.ink),
                 ),
                 const SizedBox(width: 14),
                 Expanded(child: Text(t('Shared with me'), style: context.type.bodyLarge)),
@@ -871,7 +940,7 @@ class _FilesScreenState extends State<FilesScreen> {
           prototypeItem: FileTile(api: api, node: all.first, large: large, onTap: () {}),
           delegate: SliverChildBuilderDelegate(
             childCount: all.length,
-            (_, i) => _movable(all[i], FileTile(api: api, node: all[i], large: large, selected: selected.contains(all[i].id), marked: shown == all[i].id, selecting: selected.isNotEmpty, onTap: () => _tap(all[i], i), onHold: selected.contains(all[i].id) ? null : () => _hold(i), onMenu: () => _menu(all[i]))),
+            (_, i) => _movable(all[i], FileTile(api: api, node: all[i], large: large, divideAfter: i < all.length - 1, selected: selected.contains(all[i].id), marked: shown == all[i].id, selecting: selected.isNotEmpty, onTap: () => _tap(all[i], i), onHold: selected.contains(all[i].id) ? null : () => _hold(i), onMenu: () => _menu(all[i]))),
           ),
         ),
       ),
@@ -938,7 +1007,7 @@ class _FilesScreenState extends State<FilesScreen> {
                           widget.onSwipe!(_across < 0 ? 1 : -1);
                         }
                       },
-                child: PinchColumns(columns: columns, most: 5, onChange: view.setColumns, child: RefreshIndicator(onRefresh: _load, child: _body())),
+                child: PinchColumns(columns: columns, most: 5, onChange: view.setColumns, child: RefreshIndicator(onRefresh: _pulled, child: _body())),
               ),
             ),
             ]),
@@ -952,6 +1021,7 @@ class _FilesScreenState extends State<FilesScreen> {
   // move, copy, trash, and the rest in a sheet of what works on many.
   Widget _selectionBar() {
     final app = widget.app, many = chosen;
+    final here = {'share', 'trash', if (app != null) ...['move', 'copy']}; // on this bar, so not in its sheet
     Widget act(String tip, IconData icon, VoidCallback? onTap, {Color? color}) => IconButton(tooltip: tip, onPressed: onTap, icon: Icon(icon, size: 21, color: onTap == null ? context.kb.faint : (color ?? context.kb.text)));
     return Material(
       color: context.kb.raised,
@@ -963,7 +1033,7 @@ class _FilesScreenState extends State<FilesScreen> {
         // The count is in the bar at the top; here only what can be done, evenly spread.
         child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
           // A link for all of them, or the files sent to an app: asked first, nothing downloaded before (K813).
-          act(t('Share'), LucideIcons.share2, widget.inShared ? null : () => shareChosen(context, api, many)),
+          act(t('Share'), LucideIcons.share2, widget.inShared && many.every((n) => n.isDir) ? null : () => shareChosen(context, api, many, canLink: !widget.inShared)),
           if (app != null) ...[
             act(t('Move to…'), LucideIcons.folderInput, widget.rights.change ? () => moveNodes(context, app, many, _after) : null),
             act(t('Copy to…'), LucideIcons.copy, () => copyNodes(context, app, many, _after)),
@@ -972,7 +1042,7 @@ class _FilesScreenState extends State<FilesScreen> {
           act(
             t('More actions'),
             LucideIcons.ellipsisVertical,
-            many.length == 1 ? () => _menu(many.first) : (app == null ? null : () => selectionActions(context, app, many, _here, _after)),
+            many.length == 1 ? () => _menu(many.first, onBar: here) : (app == null ? null : () => selectionActions(context, app, many, _here, _after, onBar: here)),
           ),
         ]),
       ),
@@ -993,11 +1063,12 @@ Future<void> revealInFolder(BuildContext context, Api api, App? app, Node n, {bo
   } on ApiError catch (e) {
     if (e.status == 0) rethrow;
   }
-  final folder = path?.last ?? await api.node(parent);
+  final folder = path?.lastOrNull ?? await api.node(parent);
   if (!context.mounted) return;
   String named(Node f) => f.parentId == null ? t('My files') : f.name;
   final trail = path == null ? null : [for (final f in path.take(path.length - 1)) (f.id, named(f))];
-  await Navigator.push(context, MaterialPageRoute(builder: (_) => FilesScreen(api: api, folderId: parent, title: named(folder), app: app, show: n.id, trail: trail, climbs: climbs && trail != null)));
+  final uncertain = path?.firstOrNull == null || path!.first.parentId != null;
+  await Navigator.push(context, MaterialPageRoute(builder: (_) => FilesScreen(api: api, folderId: parent, title: named(folder), app: app, ownershipUnknown: uncertain, show: n.id, trail: trail, climbs: climbs && trail != null)));
 }
 
 /// Opens a folder from anywhere, with the folders above it for back to climb.
@@ -1012,7 +1083,8 @@ Future<void> openFolder(BuildContext context, Api api, App? app, Node n, {bool i
   }
   if (!context.mounted) return;
   final trail = path == null ? null : [for (final f in path.take(path.length - 1)) (f.id, f.parentId == null ? t('My files') : f.name)];
-  await Navigator.push(context, MaterialPageRoute(builder: (_) => FilesScreen(api: api, folderId: n.id, title: n.name, app: app, inShared: inShared, rights: rights, trail: trail, climbs: trail != null)));
+  final uncertain = path?.firstOrNull == null || path!.first.parentId != null;
+  await Navigator.push(context, MaterialPageRoute(builder: (_) => FilesScreen(api: api, folderId: n.id, title: n.name, app: app, inShared: inShared, ownershipUnknown: uncertain, rights: rights, trail: trail, climbs: trail != null)));
 }
 
 /// Back up a folder: the page comes in from the left, as going back does.
@@ -1027,8 +1099,8 @@ class _UpRoute extends PageRouteBuilder<void> {
 
 /// Where a folder is: the folders above it, each a tap away, and it, as a computer's file manager shows
 /// it. Scrolled to its end, where this folder is.
-class _PathBar extends StatelessWidget implements PreferredSizeWidget {
-  const _PathBar({required this.trail, required this.here, required this.onUp});
+class PathBar extends StatelessWidget implements PreferredSizeWidget {
+  const PathBar({super.key, required this.trail, required this.here, required this.onUp});
   final List<(String, String)> trail;
   final String here;
   final void Function(int i) onUp;
@@ -1045,7 +1117,7 @@ class _PathBar extends StatelessWidget implements PreferredSizeWidget {
           key: ValueKey('trail-$i'),
           borderRadius: BorderRadius.circular(6),
           onTap: () => onUp(i),
-          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6), child: Text(trail[i].$2, style: style?.copyWith(color: kb.accent))),
+          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6), child: Text(trail[i].$2, style: style?.copyWith(color: kb.ink))),
         ),
         Icon(LucideIcons.chevronRight, size: 14, color: kb.faint),
       ],
@@ -1100,8 +1172,23 @@ class _NoServerBannerState extends State<NoServerBanner> {
     if (widget.stillAway()) say(context, t('Still no connection to your server.'), kind: Notice.error);
   }
 
+  // While the app is still finding the server it is too soon to call it offline.
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) {
+    final line = App.current?.connection;
+    return line == null ? _banner(context) : ListenableBuilder(listenable: line, builder: (context, _) => line.connecting ? _coming(context) : _banner(context));
+  }
+
+  Widget _coming(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Gap.screen, vertical: 12),
+        child: Row(children: [
+          const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+          const SizedBox(width: 12),
+          Expanded(child: Text(t('Connecting…'), style: context.type.bodySmall)),
+        ]),
+      );
+
+  Widget _banner(BuildContext context) => Container(
         color: context.kb.raised,
         padding: const EdgeInsets.fromLTRB(Gap.screen, 4, 6, 4),
         child: Row(children: [
@@ -1167,7 +1254,7 @@ class ViewMenu extends StatelessWidget {
         onSelected: view.set,
         itemBuilder: (_) => [
           for (final (how, label, icon, on) in [('list', t('List'), LucideIcons.list, !view.grid && !view.large), ('large', t('Large list'), LucideIcons.rows3, view.large), ('grid', t('Grid'), LucideIcons.layoutGrid, view.grid)])
-            PopupMenuItem(value: how, child: Row(children: [Icon(icon, size: 19, color: on ? context.kb.accent : null), const SizedBox(width: 12), Text(label, style: on ? TextStyle(color: context.kb.accent) : null)])),
+            PopupMenuItem(value: how, child: Row(children: [Icon(icon, size: 19, color: on ? context.kb.accent : null), const SizedBox(width: 12), Text(label, style: on ? TextStyle(color: context.kb.ink) : null)])),
         ],
       );
 }
@@ -1243,13 +1330,16 @@ class FileCard extends StatelessWidget {
   static const under = 50.0;
 
   @override
-  Widget build(BuildContext context) => Tap(
-        onTap: onTap,
-        onLongPress: onHold,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Expanded(
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Expanded(
+          child: Tap(
+            onTap: onTap,
+            onLongPress: onHold,
+            label: node.name,
+            inkOnTop: true,
+            borderRadius: BorderRadius.circular(filePictureRadius),
             child: Stack(fit: StackFit.expand, children: [
-              picture != null ? ClipRRect(borderRadius: BorderRadius.circular(5.5), child: picture) : api != null ? Preview(api: api!, node: node, fill: true, radius: 5.5) : Glyph(kindOf(node), size: 44, name: node.name),
+              picture != null ? ClipRRect(borderRadius: BorderRadius.circular(filePictureRadius), child: picture) : api != null ? Preview(api: api!, node: node, fill: true, radius: filePictureRadius) : Glyph(kindOf(node), size: 44, name: node.name),
               if (selected) Container(decoration: BoxDecoration(color: context.kb.accent.withValues(alpha: .35), borderRadius: BorderRadius.circular(5.5), border: Border.all(color: context.kb.accent, width: 2.5))),
               if (selected) Positioned(top: 7, left: 7, child: Icon(LucideIcons.circleCheck, size: 20, color: context.kb.onAccent)),
               IgnorePointer(child: AnimatedOpacity(opacity: marked ? 1 : 0, duration: const Duration(milliseconds: 180), child: Container(decoration: BoxDecoration(color: context.kb.accent.withValues(alpha: .35), borderRadius: BorderRadius.circular(5.5))))),
@@ -1260,8 +1350,12 @@ class FileCard extends StatelessWidget {
               if (marks && !selected) Positioned(left: 6, top: 6, child: FavoriteMark(node: node)),
             ]),
           ),
-          SizedBox(
-            height: under,
+        ),
+        SizedBox(
+          height: under,
+          child: Tap(
+            onTap: onTap,
+            onLongPress: onHold,
             child: LayoutBuilder(
               // A narrow tile (five to a row) has no room for the button: a long press opens the menu.
               builder: (context, box) => Row(children: [
@@ -1270,7 +1364,8 @@ class FileCard extends StatelessWidget {
                     padding: const EdgeInsets.only(left: 2, top: 4),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
                       // Good at two to a row, too big at three.
-                      FileName(node.name, style: (box.maxWidth < 140 ? context.type.labelMedium?.copyWith(fontSize: 12) : context.type.labelLarge)?.copyWith(color: context.kb.text)),
+                      // Semibold in every column count: three across had read thin (2026-12-20, the owner).
+                      FileName(node.name, style: (box.maxWidth < 140 ? context.type.labelMedium?.copyWith(fontSize: 12) : context.type.labelLarge)?.copyWith(color: context.kb.text, fontWeight: FontWeight.w600)),
                       if (!node.isDir || node.size > 0) Text(formatSize(node.size), maxLines: 1, style: context.type.labelSmall?.copyWith(color: context.kb.muted)),
                     ]),
                   ),
@@ -1278,13 +1373,13 @@ class FileCard extends StatelessWidget {
                 if (onMenu != null && box.maxWidth >= 96)
                   SizedBox(
                     width: 30,
-                    child: IconButton(tooltip: t('More actions'), padding: EdgeInsets.zero, visualDensity: VisualDensity.compact, icon: Icon(LucideIcons.ellipsisVertical, size: 18, color: context.kb.accent), onPressed: onMenu),
+                    child: IconButton(tooltip: t('More actions'), padding: EdgeInsets.zero, visualDensity: VisualDensity.compact, icon: Icon(LucideIcons.ellipsisVertical, size: 18, color: context.kb.ink), onPressed: onMenu),
                   ),
               ]),
             ),
           ),
-        ]),
-      );
+        ),
+      ]);
 }
 
 /// Someone else's folder kept among mine (K908): people in the folder's middle, a little below it, where
@@ -1298,7 +1393,7 @@ class SharedMark extends StatelessWidget {
     // Light: on a pale disc, which the owner liked. Dark: a black disc and a blue mark looked wrong
     // (K1011), so no disc; on a solid folder the mark is cut in its colour, on an outlined one it is blue.
     final kb = context.kb, dark = Theme.of(context).brightness == Brightness.dark;
-    final solid = folderLook.value == FolderLook.filled || folderLook.value == FolderLook.gradient;
+    final solid = solidFolder(folderLook.value);
     return IgnorePointer(
       child: Align(
         alignment: const Alignment(0, .18),
@@ -1314,13 +1409,16 @@ class SharedMark extends StatelessWidget {
 }
 
 class FileTile extends StatelessWidget {
-  const FileTile({super.key, required this.api, required this.node, required this.onTap, this.onHold, this.onMenu, this.action, this.dense = false, this.detail, this.selected = false, this.selecting = false, this.large = false, this.marked = false, this.picture, this.marks = true});
+  const FileTile({super.key, required this.api, required this.node, required this.onTap, this.onHold, this.onMenu, this.action, this.dense = false, this.detail, this.selected = false, this.selecting = false, this.large = false, this.divideAfter = false, this.marked = false, this.picture, this.marks = true});
   final Widget? picture; // its own, as for FileCard: the vault's, the phone's
   final bool marks;
   final bool marked; // brought into view: fades in and out
   final bool large; // the big list: pictures you can make out, in rows
   final bool dense; // a few rows on a page with much else on it
-  double get _picture => large ? 50 : (dense ? 38 : 36);
+  final bool divideAfter;
+  bool get _small => !large && !dense;
+  bool get _lined => !dense; // a hairline under every row but the last, in both lists (2026-12-20, the owner)
+  double get _picture => large ? 50 : (dense ? 38 : 40); // small 40 and a 15 px name: 36 and 14 read as cramped (the owner, 2026-12-20)
   final String? detail; // in place of the size and date
   final Api? api;
   final Node node;
@@ -1330,22 +1428,24 @@ class FileTile extends StatelessWidget {
   final bool selected, selecting;
 
   @override
-  Widget build(BuildContext context) => Tap(
+  Widget build(BuildContext context) {
+    // The small list as it was, 48 px, its names semibold; the large list (70 px) the roomy one, with the
+    // larger names (2026-12-20, the owner: the larger type crowded the small list).
+    final row = AnimatedContainer(
+      duration: const Duration(milliseconds: 140),
+      color: selected || marked ? context.kb.accentSoft : Colors.transparent,
+      child: Tap(
         onTap: onTap,
         onLongPress: onHold,
-        scale: .985,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          color: selected || marked ? context.kb.accentSoft : Colors.transparent,
-          // The small list 48 px a row, the large one 70, as on the web (K810); a dense row on a busy page.
+        child: Padding(
           padding: EdgeInsetsDirectional.only(start: Gap.screen, end: 8, top: large ? 10 : (dense ? 4 : 6), bottom: large ? 10 : (dense ? 4 : 6)),
           child: Row(children: [
             // The mark sits on the picture's corner, where it is the same in every view.
             Stack(clipBehavior: Clip.none, children: [
               if (picture case final own?)
-                ClipRRect(borderRadius: BorderRadius.circular(large ? 10 : 7), child: SizedBox.square(dimension: _picture, child: own))
+                ClipRRect(borderRadius: BorderRadius.circular(filePictureRadius), child: SizedBox.square(dimension: _picture, child: own))
               else if (api case final api?)
-                Preview(api: api, node: node, size: _picture, radius: large ? 10 : 7)
+                Preview(api: api, node: node, size: _picture, radius: filePictureRadius)
               else
                 Glyph(kindOf(node), size: _picture, name: node.name),
               if (marks) Positioned(right: -3, bottom: -3, child: OnPhoneMark(node: node, boxed: true, small: true)),
@@ -1355,10 +1455,12 @@ class FileTile extends StatelessWidget {
             SizedBox(width: large ? 14 : 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                FileName(node.name, style: (large ? context.type.bodyLarge : context.type.bodyMedium)?.copyWith(fontWeight: FontWeight.w500)),
+                FileName(node.name, style: large
+                    ? context.type.titleMedium?.copyWith(fontSize: 16, fontWeight: FontWeight.w600)
+                    : context.type.bodyMedium?.copyWith(fontSize: _small ? 15 : null, fontWeight: _small ? FontWeight.w600 : FontWeight.w500)),
                 SizedBox(height: large ? 2 : 0),
                 // A folder's size is what is in it (K728); not known yet, or offline, the date alone (K1603).
-                Text(detail ?? (node.size < 0 ? shortDate(context, node.mtime) : '${formatSize(node.size)} · ${shortDate(context, node.mtime)}'), style: context.type.bodySmall),
+                Text(detail ?? (node.size < 0 ? shortDate(context, node.mtime) : '${formatSize(node.size)} · ${shortDate(context, node.mtime)}'), maxLines: _lined ? 1 : null, overflow: _lined ? TextOverflow.ellipsis : null, style: large ? context.type.bodySmall?.copyWith(fontSize: 13, color: context.kb.muted) : context.type.bodySmall),
               ]),
             ),
             if (selecting)
@@ -1366,11 +1468,37 @@ class FileTile extends StatelessWidget {
             else if (action != null)
               action!
             else if (onMenu != null)
-              IconButton(tooltip: t('More actions'), icon: Icon(LucideIcons.ellipsisVertical, size: 19, color: context.kb.faint), onPressed: onMenu),
+              IconButton(
+                tooltip: t('More actions'),
+                constraints: large ? const BoxConstraints(minWidth: 48, minHeight: 48) : null,
+                visualDensity: large ? VisualDensity.standard : null,
+                icon: Icon(LucideIcons.ellipsisVertical, size: 19, color: _lined ? context.kb.icon : context.kb.faint),
+                onPressed: onMenu,
+              ),
           ]),
         ),
-      );
+      ),
+    );
+    if (!_lined || !divideAfter) return row;
+    return Stack(children: [
+      row,
+      Positioned(
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height: 1 / MediaQuery.devicePixelRatioOf(context),
+        child: IgnorePointer(child: ColoredBox(color: context.kb.line)),
+      ),
+    ]);
+  }
 }
+
+/// Search in everything, wherever it is begun from.
+FileSearch fileSearch(BuildContext context, App app, {VoidCallback? changed}) => FileSearch(
+      app.api,
+      (n) => n.isDir ? openFolder(context, app.api, app, n) : openFile(context, app.api, [n], n, onChanged: changed),
+      (n) => revealInFolder(context, app.api, app, n, climbs: false),
+    );
 
 class FileSearch extends SearchDelegate<void> {
   FileSearch(this.api, this.open, this.reveal) : super(searchFieldLabel: t('Search in KeptBox'));
@@ -1469,30 +1597,42 @@ class FileSearch extends SearchDelegate<void> {
         ]),
       );
 
-  Widget _found(BuildContext context, SearchFilters f) => FutureBuilder<List<Node>>(
+  Widget _found(BuildContext context, SearchFilters f) => FutureBuilder(
         future: api.search(query.trim(), f.params),
         builder: (_, s) {
           if (s.hasError) return Center(child: Text('${s.error}'));
           if (!s.hasData) return const Center(child: CircularProgressIndicator());
-          if (s.data!.isEmpty) return Empty(icon: LucideIcons.searchX, title: t('Nothing found'));
-          return ListView(children: [
-            for (final n in s.data!)
-              FileTile(
-                api: api,
-                node: n,
-                onTap: () => kindOf(n) == Kind.audio && n.parentId != null ? _song(context, n) : open(n),
-                action: n.parentId == null
-                    ? null
-                    : IconButton(
-                        tooltip: t('Show in folder'),
-                        icon: Icon(LucideIcons.folderOpen, size: 19, color: context.kb.faint),
-                        // Over the search, not in its place: back comes to it, its words and what it found
-                        // (the owner, 2026-12-09).
-                        onPressed: () => reveal(n),
-                      ),
-              ),
-          ]);
+          final (:named, :inside) = s.data!;
+          if (named.isEmpty && inside.isEmpty) return Empty(icon: LucideIcons.searchX, title: t('Nothing found'));
+          return ListView.builder(
+            itemCount: named.length + (inside.isEmpty ? 0 : inside.length + 1),
+            itemBuilder: (context, i) {
+              if (i < named.length) return _hit(context, named[i], last: i == named.length - 1);
+              final k = i - named.length - 1;
+              if (k < 0) return Padding(padding: const EdgeInsets.fromLTRB(Gap.screen, 18, Gap.screen, 6), child: Text(t('Inside files'), style: context.type.titleSmall));
+              // Larger, and with the words around: a photo is known by its picture, not its name.
+              return _hit(context, inside[k].node, around: inside[k].around, last: k == inside.length - 1);
+            },
+          );
         },
+      );
+
+  Widget _hit(BuildContext context, Node n, {String? around, required bool last}) => FileTile(
+        divideAfter: !last,
+        api: api,
+        node: n,
+        large: around != null,
+        detail: around,
+        onTap: () => kindOf(n) == Kind.audio && n.parentId != null ? _song(context, n) : open(n),
+        action: n.parentId == null
+            ? null
+            : IconButton(
+                tooltip: t('Show in folder'),
+                icon: Icon(LucideIcons.folderOpen, size: 19, color: context.kb.faint),
+                // Over the search, not in its place: back comes to it, its words and what it found
+                // (the owner, 2026-12-09).
+                onPressed: () => reveal(n),
+              ),
       );
 }
 
@@ -1530,17 +1670,18 @@ class FavoriteMark extends StatelessWidget {
 
 /// Says a file is on this phone: kept or saved, so it opens without a connection.
 class OnPhoneMark extends StatelessWidget {
-  const OnPhoneMark({super.key, required this.node, this.boxed = false, this.small = false});
+  const OnPhoneMark({super.key, required this.node, this.boxed = false, this.small = false, this.copyOnly = false});
   final Node node;
   final bool boxed; // over a picture
   final bool small; // over the small picture of a row
+  final bool copyOnly;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Offline.instance,
         builder: (c, _) {
           final coming = Offline.instance.progress[node.id];
           if (coming != null) return Semantics(label: t('Coming to this phone'), child: SizedBox.square(dimension: small ? 13 : 15, child: CircularProgressIndicator(strokeWidth: 2, value: coming, color: boxed ? Colors.white : c.kb.accent, backgroundColor: boxed ? Colors.white24 : c.kb.raised)));
-          if (!Offline.instance.onPhone(node)) return const SizedBox();
+          if (!(copyOnly ? Offline.instance.hasCopy(node) : Offline.instance.onPhone(node))) return const SizedBox();
           // Small, in a corner: the picture is what the row is for.
           final mark = Semantics(label: t('On this phone'), child: Icon(LucideIcons.smartphone, size: small ? 9 : 12, color: boxed ? (small ? c.kb.onAccent : Colors.white) : c.kb.accent));
           return boxed ? Container(padding: EdgeInsets.all(small ? 2.5 : 3.5), decoration: BoxDecoration(color: small ? c.kb.accent : Colors.black54, shape: BoxShape.circle), child: mark) : mark;

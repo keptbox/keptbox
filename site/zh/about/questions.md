@@ -6,7 +6,7 @@
 
 ### 有 iPhone 应用或电脑客户端吗？ {#is-there-an-app-for-iphone-for-my-computer}
 
-目前还没有。在 iPhone 上可以在浏览器里使用网页应用；在电脑上可以使用网页应用，或者把文件挂载为[网络驱动器](/use/webdav)。桌面程序和 iOS 应用已经列入[开发路线图](/about/roadmap)。
+Windows、macOS 和 Linux 上都有[能让文件夹保持一致的电脑端程序](/use/computer)。在 iPhone 上，可以在浏览器里使用网页应用；应用已列入[开发路线图](/about/roadmap)。
 
 ### 我还能用其他程序操作这个文件夹吗？ {#can-i-keep-using-the-folder-with-other-programs}
 
@@ -30,6 +30,6 @@
 
 ### 是谁开发的？ {#who-makes-it}
 
-由一名资深软件工程师和人工智能 Claude 协作完成。工程师决定 KeptBox 的产品定位和使用体验，每天都在真实的家庭服务器和真机上使用它，亲自测试每一个版本，把不够好的地方打回重做；Claude 负责编写大部分代码。KeptBox 正是这样历经数百轮打磨才诞生的。
+由一名资深软件工程师和人工智能 Claude 协作完成。工程师决定 KeptBox 的产品定位和使用体验，每天都在真实的家庭服务器和真机上使用它，亲自测试每一个版本，把不够好的地方打回重做。KeptBox 正是这样历经数百轮打磨才诞生的。
 
 每一次改动都必须通过全部测试，每一项决策也都[记录了背后的原因](https://github.com/keptbox/keptbox/tree/main/docs/adr)，你可以自己判断它的品质。

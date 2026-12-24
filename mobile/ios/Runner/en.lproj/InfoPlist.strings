@@ -1,0 +1,6 @@
+"NSPhotoLibraryUsageDescription" = "KeptBox backs up your photos and videos to your own server.";
+"NSPhotoLibraryAddUsageDescription" = "KeptBox saves photos and videos from your server to this iPhone when you ask.";
+"NSCameraUsageDescription" = "KeptBox takes a photo or a video to put on your server.";
+"NSMicrophoneUsageDescription" = "KeptBox records the sound of a video you take.";
+"NSFaceIDUsageDescription" = "KeptBox opens your vault with Face ID.";
+"NSLocalNetworkUsageDescription" = "KeptBox reaches your server at home.";

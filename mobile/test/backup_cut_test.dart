@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:keptbox/album_state.dart';
 import 'package:keptbox/api.dart';
 import 'package:keptbox/backup_monitor.dart';
 import 'package:keptbox/camera_backup.dart';
@@ -16,6 +18,8 @@ import 'package:keptbox/phone.dart';
 import 'package:keptbox_folders/keptbox_folders.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'fake_phone.dart' show nothingThere;
+
 /// A backup that is cut off or stands still (the owner, 2026-12-07): the app closed in the middle, a
 /// connection that ended without a word. It must never seem to go on, never hold up the next, and go on by itself.
 class _Phone implements Phone {
@@ -23,16 +27,24 @@ class _Phone implements Phone {
   List<MediaItem> items;
   Set<String> done = {};
   final uploads = <String, String>{};
+  int looked = 0; // how often it was looked through
+  bool lineGoes = false;
   @override
   Future<bool> hasPermission() async => true;
   @override
   Future<bool> onWifi() async => true;
   @override
-  Future<List<Album>> albums() async => [Album('cam', 'Camera', () async => items, count: items.length)];
+  Future<List<Album>> albums() async => [(looked++, Album('cam', 'Camera', () async => items, count: items.length)).$2];
   @override
   Future<Set<String>?> chosenAlbums() async => null;
   @override
   Future<Map<String, String>> albumDestinations() async => {};
+  @override
+  Future<Map<String, String>> locked(Api api) async => lineGoes ? throw ApiError(0, 'network', 'gone') : const {};
+  @override
+  Future<bool> isLocked(String asset) async => false;
+  @override
+  Future<Map<String, int>> sizes(List<String> ids) async => const {};
   @override
   Future<Set<String>> sent() async => {...done};
   @override
@@ -108,7 +120,7 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  MediaItem photo(String id, [int size = 5]) => MediaItem(id, '$id.jpg', () async => File('${dir.path}/$id')..writeAsBytesSync(List.filled(size, 7)));
+  MediaItem photo(String id, [int size = 5]) => MediaItem(id, '$id.jpg', () async => File('${dir.path}/$id')..writeAsBytesSync(List.generate(size, (i) => id.codeUnitAt(i % id.length))));
 
   /// What a run of an app that was killed leaves.
   Future<void> killed({bool asked = false}) async {
@@ -120,6 +132,7 @@ void main() {
   }
 
   Api quick([List<String>? sent]) => Api('https://k', token: 't', client: MockClient((r) async {
+        if (nothingThere(r.url) case final said?) return http.Response(said, 200);
         if (r.url.path.endsWith('/children') && r.method == 'POST') return http.Response(jsonEncode({'id': 'cam', 'name': 'Camera', 'kind': 'dir', 'rev': 1}), 200);
         if (r.url.path.endsWith('/children')) return http.Response(jsonEncode({'items': []}), 200);
         if (r.method == 'POST' && r.url.path.endsWith('/uploads')) {
@@ -159,6 +172,25 @@ void main() {
     });
   });
 
+  // What it still wrote down after the lists were forgotten counted as sent for whoever signed in next: those photos
+  // would never have been backed up.
+  test('signing out waits for a run of the background task too, and leaves behind one that does not end', () async {
+    final m = BackupMonitor.instance, other = RunLock(lock())..take();
+    expect((m.running, m.live), (false, null), reason: 'this side knows nothing of it');
+    var ended = false;
+    unawaited(m.end().then((_) => ended = true));
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(ended, false);
+    expect(File('${lock().path}.stop').existsSync(), true, reason: 'and it is told to stop');
+    other.release();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(ended, true);
+
+    final deaf = RunLock(lock())..take();
+    await m.end();
+    expect(deaf.mine, false, reason: 'when it wakes it is not its turn any more');
+  });
+
   test('a run that died with the app is not shown as going on', () async {
     await killed();
     final m = BackupMonitor();
@@ -174,6 +206,19 @@ void main() {
     expect(sent.length, 2);
     expect((await loadPhotoState())!.finished, true);
     expect(lock().existsSync(), false);
+  });
+
+  test('the pages are drawn a few times a second, not for every part of every file, and see how far it is', () async {
+    final phone = _Phone([for (var i = 0; i < 80; i++) photo('p$i')]), m = BackupMonitor();
+    var drawn = 0;
+    m.addListener(() => drawn++);
+    final watch = Stopwatch()..start();
+    await m.run(quick([]), 'root', allFolders: true, phone: phone);
+    expect(phone.done, hasLength(80));
+    expect(drawn, lessThan(20 + watch.elapsedMilliseconds ~/ 250));
+    final after = drawn;
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(drawn, after, reason: 'nothing is left over to draw a run that is over');
   });
 
   test('one that someone asked for and that died is asked for again', () async {
@@ -268,6 +313,160 @@ void main() {
     expect(sent.length, 1);
   });
 
+  // The owner, 2026-12-20: "Getting the backup ready" stayed. A run whose lock was taken ended without telling
+  // Android, which kept the app alive, and its notification, for it.
+  test('a run whose lock was taken still tells Android it ended', () async {
+    final calls = <MethodCall>[];
+    const channel = MethodChannel('keptbox/folders');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (c) async {
+      calls.add(c);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final api = Api('https://k', token: 't', client: MockClient((r) async {
+      if (nothingThere(r.url) case final said?) return http.Response(said, 200);
+      if (r.url.path.endsWith('/children') && r.method == 'POST') return http.Response(jsonEncode({'id': 'cam', 'name': 'Camera', 'kind': 'dir', 'rev': 1}), 200);
+      if (r.url.path.endsWith('/children')) return http.Response(jsonEncode({'items': []}), 200);
+      if (r.method == 'POST' && r.url.path.endsWith('/uploads')) {
+        RunLock.takeAway(lock()); // another run takes over in the middle
+        expect(RunLock(lock()).take(), true);
+        return http.Response('', 201, headers: {'kept-node-id': 'n'});
+      }
+      return http.Response('{}', 200);
+    }));
+    final r = await BackupMonitor.runHere(api, _Phone([photo('a')]), 'root', allFolders: true);
+    expect(r.taken, true);
+    final begun = calls.where((c) => c.method == 'runBegins').toList();
+    expect(begun, hasLength(1));
+    final token = (begun.single.arguments as Map)['token'];
+    expect([for (final c in calls) if (c.method == 'runEnds' && (c.arguments as Map)['token'] == token) 1], [1]); // the run of the test before may end during this one
+  });
+
+  test('asked to look at all again: what the server lost is sent once more, and the week counts it', () async {
+    SharedPreferences.setMockInitialValues({enabledKey: true, checkAgainKey: true});
+    final phone = _Phone([photo('a'), photo('b')])..done = {'a', 'b'}; // sent by an older build: the server's id is not known
+    await BackupMonitor.runHere(quick(), phone, 'root', allFolders: true);
+    final p = await SharedPreferences.getInstance();
+    expect(phone.done, {'a', 'b'});
+    expect(p.getBool(checkAgainKey), isNull, reason: 'once');
+    expect((jsonDecode(p.getString('camera-week')!) as Map)['sent'], 2);
+  });
+
+  group('away from the server (the owner, 2026-12-14 and 21)', () {
+    late List<MethodCall> calls;
+    void Function(MethodCall)? onCall;
+    setUp(() {
+      calls = [];
+      onCall = null;
+      const channel = MethodChannel('keptbox/folders');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (c) async {
+        calls.add(c);
+        onCall?.call(c);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    });
+    List<MethodCall> of(String method) => [for (final c in calls) if (c.method == method) c];
+
+    test('nothing is looked through and no notification is asked for; there again, it goes', () async {
+      final phone = _Phone([photo('a'), photo('b')]), sent = <String>[], m = BackupMonitor(), api = quick(sent);
+      var there = false;
+      m.reaches = () async => there;
+      await m.run(api, 'root', phone: phone, allFolders: true);
+      expect((phone.looked, m.running, lock().existsSync(), of('runBegins').length), (0, false, false, 0), reason: 'no run, no lock, no notification');
+      expect(((await loadLast())!.$2.stopped, await BackupMonitor.askedBefore()), ('unreachable', true), reason: 'said, and still asked for');
+      expect((of('runEnds').single.arguments as Map)['soon'], true, reason: 'Android looks again by itself, should the app be closed');
+      m.reached();
+      for (var i = 0; i < 40 && sent.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(sent, isEmpty, reason: 'still away: it waits on');
+      there = true;
+      m.reached();
+      for (var i = 0; i < 40 && (sent.length < 2 || m.running); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect((sent.length, await BackupMonitor.askedBefore(), (await loadLast())!.$2.stopped), (2, false, null));
+      m.reached();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(phone.looked, 1, reason: 'once'); // by this phone: a run an earlier test left waiting may begin here too
+    });
+
+    test('Stop meanwhile holds: it does not begin when the server is there again', () async {
+      final sent = <String>[], m = BackupMonitor()..reaches = () async => false;
+      await m.run(quick(sent), 'root', phone: _Phone([photo('a')]), allFolders: true);
+      await m.pause();
+      m
+        ..reaches = (() async => true)
+        ..reached();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect((sent.length, await BackupMonitor.askedBefore()), (0, false));
+      expect((of('runEnds').last.arguments as Map)['soon'], isNot(true), reason: 'nor does Android try it again');
+    });
+
+    // Stop at any moment of it: while the server is asked, and at each step of writing down that it did not answer.
+    for (final at in ['asked', 'said', 'told']) {
+      test('Stop when the server is $at: at once, and for good', () async {
+        final sent = <String>[], m = BackupMonitor(), asking = Completer<void>(), answer = Completer<bool>();
+        Future<void>? stop;
+        m.reaches = () {
+          asking.complete();
+          return answer.future;
+        };
+        if (at == 'told') onCall = (c) => c.method == 'runEnds' ? stop ??= m.pause() : null;
+        final run = m.run(quick(sent), 'root', phone: _Phone([photo('a')]), allFolders: true);
+        await asking.future;
+        expect(await BackupMonitor.askedBefore(), true, reason: 'the app may be ended now: it is still written down');
+        if (at == 'asked') stop = m.pause(); // no answer ever comes
+        if (at != 'asked') answer.complete(false);
+        if (at == 'said') {
+          await Future<void>.delayed(Duration.zero);
+          stop = m.pause();
+        }
+        await run.timeout(const Duration(seconds: 3));
+        await stop;
+        onCall = null;
+        expect((of('runEnds').last.arguments as Map)['soon'], isNot(true), reason: 'Android does not try it again');
+        m
+          ..reaches = (() async => true)
+          ..reached();
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect((sent.length, m.running, await BackupMonitor.askedBefore()), (0, false, false));
+      });
+    }
+
+    test('another press while the server is asked is not lost', () async {
+      final sent = <String>[], m = BackupMonitor(), asking = Completer<void>(), api = quick(sent), phone = _Phone([photo('a')]);
+      m.reaches = () {
+        if (asking.isCompleted) return Future.value(true);
+        asking.complete();
+        return Completer<bool>().future;
+      };
+      final run = m.run(api, 'root', phone: phone, allFolders: true);
+      await asking.future;
+      await m.run(api, 'root', phone: phone, allFolders: true);
+      await run.timeout(const Duration(seconds: 3));
+      for (var i = 0; i < 40 && (sent.isEmpty || m.running); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect((sent.length, await BackupMonitor.askedBefore()), (1, false));
+    });
+
+    test('the line goes while it looks: its notification goes too, and it is tried again', () async {
+      final gone = <int>[];
+      Notify.cleared = gone.add;
+      addTearDown(() => Notify.cleared = null);
+      final phone = _Phone([photo('a')])..lineGoes = true;
+      await expectLater(BackupMonitor.runHere(quick(), phone, 'root', allFolders: true), throwsA(isA<ApiError>()));
+      expect(of('runBegins'), hasLength(1));
+      expect((of('runEnds').single.arguments as Map)['soon'], true);
+      expect(gone, [1]);
+      expect(await BackupMonitor.askedBefore(), true, reason: 'what was asked for by hand stays asked for');
+    });
+  });
+
   test('one in the background that has said nothing yet counts too', () async {
     RunLock(lock()).take();
     final m = BackupMonitor();
@@ -278,17 +477,19 @@ void main() {
   group('a connection that says nothing', () {
     late HttpServer server;
     late bool hangs, listHangs;
-    late int parts;
+    late int parts, broken;
     final held = <HttpRequest>[];
     setUp(() async {
       hangs = true;
       listHangs = false;
-      parts = 0;
+      parts = broken = 0;
       held.clear();
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((r) async {
         final path = r.uri.path, res = r.response;
-        if (path.endsWith('/children')) {
+        if (nothingThere(r.uri) case final said?) {
+          res.write(said);
+        } else if (path.endsWith('/children')) {
           if (listHangs) return held.add(r);
           res.write(jsonEncode(r.method == 'POST' ? {'id': 'cam', 'name': 'Camera', 'kind': 'dir', 'rev': 1} : {'items': []}));
         } else if (r.method == 'POST') {
@@ -302,6 +503,11 @@ void main() {
           parts++;
           if (hangs) return held.add(r); // no answer, ever
           await r.drain<void>();
+          if (broken-- > 0) {
+            res.statusCode = 502;
+            await res.close();
+            return;
+          }
           res.statusCode = 204;
           res.headers
             ..set('upload-offset', '5')
@@ -312,6 +518,19 @@ void main() {
     });
     tearDown(() => server.close(force: true));
     Api api() => Api('http://127.0.0.1:${server.port}', token: 't')..wait = (_) async {};
+
+    test('while the server is away the run says so, shows no speed, and does not count that time as slow', () async {
+      hangs = false;
+      broken = 2;
+      final said = <LiveBackup>[];
+      final r = await BackupMonitor.runHere(api()..wait = (_) => Future.delayed(const Duration(milliseconds: 700)), _Phone([photo('a')]), 'root', onLive: (l) => said.add(LiveBackup.fromJson(jsonDecode(jsonEncode(l)))));
+      expect((r.sent, r.stopped, parts), (1, null, 3));
+      final states = [for (final l in said) l.away], from = states.indexOf(true);
+      expect(from, isNot(-1), reason: 'said while it waits');
+      expect(said[from].speed, 0);
+      expect(states.last, false, reason: 'and no longer once it goes on');
+      expect([for (final l in said.skip(from)) l.speed], everyElement(0), reason: 'less than a second of sending: the wait is not in it');
+    });
 
     test('Stop ends it at once, not after the part that never ends', () async {
       final m = BackupMonitor(), phone = _Phone([photo('a')]);
@@ -397,6 +616,7 @@ void main() {
       final seen = <String>[], good = quick(seen);
       return (
         Api('https://k', token: 't', client: MockClient((r) async {
+          if (nothingThere(r.url) case final said?) return http.Response(said, 200);
           if (which(r) && lost-- > 0) throw http.ClientException('lost');
           if (r.url.path.endsWith('/uploads')) return http.Response('', 201, headers: {'kept-node-id': 'n'}).also(() => seen.add('up'));
           if (r.url.path.endsWith('/children') && r.method == 'POST') return http.Response(jsonEncode({'id': 'cam', 'name': 'Camera', 'kind': 'dir', 'rev': 1}), 200);
@@ -413,8 +633,10 @@ void main() {
         (r) => r.url.path.endsWith('/uploads'),
       ]) {
         final (api, sent) = shaky(2, which);
-        final r = await BackupMonitor.runHere(api, _Phone([photo('a')]), 'root');
+        final away = <bool>[];
+        final r = await BackupMonitor.runHere(api, _Phone([photo('a')]), 'root', onLive: (l) => away.add(l.away));
         expect((r.sent, r.stopped, sent.length), (1, null, 1));
+        expect((away.contains(true), away.last), (true, false), reason: 'said while it was asked again (ADR 0067)');
       }
     });
 
@@ -434,6 +656,7 @@ void main() {
     test('outside a backup the person hears at once', () async {
       var asked = 0;
       final api = Api('https://k', token: 't', client: MockClient((r) async {
+        if (nothingThere(r.url) case final said?) return http.Response(said, 200);
         asked++;
         throw http.ClientException('lost');
       }));
@@ -446,6 +669,7 @@ void main() {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((r) {
         r.response.statusCode = ++asked < 3 ? 500 : 200;
+        r.response.write('{"status":"ok"}');
         r.response.close();
       });
       final api = Api('http://127.0.0.1:${server.port}', token: 't');
@@ -459,6 +683,7 @@ void main() {
   test('a file the server still holds for the run before is waited for, not counted as failed', () async {
     var held = 3;
     final api = Api('https://k', token: 't', client: MockClient((r) async {
+      if (nothingThere(r.url) case final said?) return http.Response(said, 200);
       if (r.url.path.endsWith('/children') && r.method == 'POST') return http.Response(jsonEncode({'id': 'cam', 'name': 'Camera', 'kind': 'dir', 'rev': 1}), 200);
       if (r.url.path.endsWith('/children')) return http.Response(jsonEncode({'items': []}), 200);
       if (r.method == 'HEAD') return http.Response('', 200, headers: {'upload-offset': '0', 'upload-length': '5'});

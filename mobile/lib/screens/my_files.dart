@@ -132,7 +132,7 @@ class DiskTabs extends StatelessWidget implements PreferredSizeWidget {
           leading: Icon(LucideIcons.hardDrive, color: away ? kb.faint : (disks.current == id ? kb.accent : kb.muted)),
           title: Text(name, style: away ? TextStyle(color: kb.muted) : null),
           subtitle: Text(detail),
-          trailing: disks.current == id ? Icon(LucideIcons.check, color: kb.accent) : null,
+          trailing: disks.current == id ? Icon(LucideIcons.check, color: kb.ink) : null,
           onTap: () {
             Navigator.pop(c);
             onChoose(id);

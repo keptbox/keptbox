@@ -14,9 +14,15 @@ looks in `~/.local/opt` and `~/Android/Sdk`, and is the place to name others.
 | `postgres.sh` | Starts the PostgreSQL container the `postgres` check runs every Go test on again (ADR 0040) |
 | `managed-postgres.sh` | KeptBox's own PostgreSQL tested for real: its tests built here and run in PostgreSQL's container, where its programs are (ADR 0048). Part of the `postgres` check |
 | `dolphin.sh [--look D]` | Dolphin's plugin built in a container and tried against the desktop program's socket; `--look` draws Dolphin with it into D (ADR 0046). Not in the gate: run by hand when `desktop/dolphin` or the socket changes |
+| `desktop-packages.sh VERSION FOLDER` | The desktop program for Linux as an AppImage, .deb, .rpm and Arch's package, built in containers (ADR 0083). Only podman is needed |
+| `desktop-packages_test.sh FOLDER [name…]` | Installs them on eight systems in containers, starts them there, and removes them. Not in the gate: `publish.sh` runs it |
 | `release.sh` | The server and the release APKs of the commit checked out |
 | `app-key.sh` | Makes the Android app's own signing key, once; `publish.sh` refuses to release the app without it |
-| `publish.sh` | A release for GitHub: the server (amd64 and arm64) and the app with its number, `keptbox.json` signed with the release key, in `dist/VERSION` (ADR 0049) |
+| `desktop-windows.sh VERSION FOLDER` | The desktop program for Windows and its installer, built in a container (ADR 0086). Only podman is needed |
+| `desktop-windows_test.sh FOLDER [files\|program]` | Tries them in Wine: the sync engine against a real server, then installing, updating and removing. Not in the gate: `publish.sh` runs it |
+| `desktop-macos.sh VERSION FOLDER` | The desktop program for macOS, for Apple and Intel processors, in `KeptBox.dmg` (ADR 0087). Only on a Mac with Xcode's command line tools and Go; GitHub's Macs do it too (`.github/workflows/macos.yml`) |
+| `desktop-macos_test.sh FOLDER [files\|program]` | Tries it on this Mac: the sync engine against a real server, then the disk image, starting, a second start and ending |
+| `publish.sh` | A release for GitHub: the server (amd64 and arm64), the app and the desktop program for Linux, Windows and (`--mac FILE`) macOS with its number, `keptbox.json` signed with the release key, in `dist/VERSION` (ADR 0049) |
 | `i18n/texts.py` | Brings the lists of texts and the app's copies up to date, and says what each language does not have |
 | `i18n/site.py` | Puts translated pages into the documentation site, and says which changed in English since |
 | `emu/demo-server.sh` | A fresh demo server on port 18080 with a few files. Never try things on real data |

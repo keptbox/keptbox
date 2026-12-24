@@ -44,6 +44,40 @@ void main() {
     expect(newestFirst([(items: photos, more: true), (items: <Node>[], more: true)]), isEmpty);
   });
 
+  // The room left under the photos is a hair more than nothing on many screens: 866.29 less 866.29 is not always 0.
+  testWidgets('with more to come and nothing moving, Photos is not drawn again, on any screen', (tester) async {
+    SharedPreferences.setMockInitialValues({'memories': false});
+    thumbnailOf = (api, node, size) => MemoryImage(_pixel);
+    final never = Completer<void>(), now = DateTime.now().millisecondsSinceEpoch;
+    final api = Api('https://k', token: 't', client: MockClient((r) async {
+      if (!r.url.path.endsWith('/files')) return http.Response('{"items":[]}', 200);
+      if (r.url.queryParameters['type'] == 'videos') return http.Response('{"items":[],"more":false}', 200);
+      final offset = int.parse(r.url.queryParameters['offset']!);
+      if (offset > 0) await never.future;
+      return http.Response(jsonEncode({'items': [for (var i = offset; i < offset + 300; i++) _item('p$i', now - i * 1000)], 'more': true}), 200);
+    }));
+    final app = App(api: api, me: Me('robin', 'root'), connection: Connection(api, remote: api.base), signOut: () async {});
+    addTearDown(tester.view.reset);
+    final restless = <String>[];
+    for (final (size, ratio) in const [(Size(1080, 2400), 2.625), (Size(1080, 2340), 2.75), (Size(1440, 3120), 3.5), (Size(720, 1600), 2.0), (Size(1220, 2712), 2.8125)]) {
+      tester.view
+        ..physicalSize = size
+        ..devicePixelRatio = ratio;
+      await tester.pumpWidget(MaterialApp(key: ValueKey(size), theme: themeOf(KB.dark, Brightness.dark), home: PhotosScreen(app: app)));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      final list = tester.state<ScrollableState>(find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first).position;
+      for (var at = 0.0; at < list.maxScrollExtent - 400; at += 61.7) {
+        list.jumpTo(at);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 3));
+        if (find.byKey(const ValueKey('more-coming'), skipOffstage: false).evaluate().isNotEmpty) restless.add('$size at $at');
+      }
+    }
+    expect(restless, isEmpty);
+  });
+
   testWidgets('Photos shows the first ones while the rest comes, and says that it does', (tester) async {
     SharedPreferences.setMockInitialValues({'memories': false});
     thumbnailOf = (api, node, size) => MemoryImage(_pixel);
@@ -61,6 +95,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
     expect(find.byType(Preview), findsWidgets);
+    // A ring turning far below, where nobody sees it, had the whole page drawn forty times a second for as long as it
+    // was open (the emulator, 2026-12-22).
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byKey(const ValueKey('more-coming'), skipOffstage: false), findsNothing);
+    expect(tester.binding.transientCallbackCount, 0, reason: 'nothing moves, so nothing is drawn');
     final list = tester.state<ScrollableState>(find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first).position;
     final before = list.maxScrollExtent;
     list.jumpTo(before);

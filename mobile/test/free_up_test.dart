@@ -34,6 +34,17 @@ class _Phone implements FreeUpPhone {
   }
 
   @override
+  Future<Map<String, int>> stamps(List<PhoneFile> files) async {
+    looks++;
+    if (looks == 2) beforeLastLook?.call();
+    return {for (final f in files) if (content[f.key] case final c? when looks > 1 || !unsaid.contains(f.key)) f.key: c.$2};
+  }
+
+  int looks = 0;
+  final unsaid = <String>{}; // the phone does not know at first how long these are
+  void Function()? beforeLastLook;
+
+  @override
   Future<Set<String>> delete(List<PhoneFile> files) async {
     asked++;
     beforeDelete?.call();
@@ -55,6 +66,19 @@ String hash(String letter) => letter * 64;
 
 void main() {
   // It goes on when the page is left, and was shown to whoever signed in next (the review, 13 #1).
+  // With thousands, minutes pass between reading the first and deleting all of them, and it is for good.
+  test('one edited while the others were being read stays', () async {
+    final phone = _Phone({'a': (hash('a'), 10), 'b': (hash('b'), 10)});
+    phone
+      ..unsaid.add('b')
+      ..beforeLastLook = () => phone.content['a'] = ('edited', 12);
+    final f = FreeUp(Api('https://k', token: 't', client: MockClient((r) async => http.Response(jsonEncode({'items': [for (final i in jsonDecode(r.body)['items'] as List) {...i as Map, 'id': 'n'}]}), 200))), phone);
+    final all = await phone.files();
+    final r = await f.delete([SafeFile(all[0], hash('a'), 'n'), SafeFile(all[1], hash('b'), 'n')]);
+    expect(phone.deleted, ['b']);
+    expect((r.deleted, r.kept), (1, 1));
+  });
+
   test('a look through the phone is shown to the one who began it, and to no other', () async {
     Api signedIn(String token) => Api('https://k', token: token, client: MockClient((r) async => http.Response(jsonEncode({'items': [for (final i in jsonDecode(r.body)['items'] as List) {...i as Map, 'id': 'n'}]}), 200)));
     final robin = signedIn('robin'), phone = _Keeper({'a': (hash('a'), 5)});

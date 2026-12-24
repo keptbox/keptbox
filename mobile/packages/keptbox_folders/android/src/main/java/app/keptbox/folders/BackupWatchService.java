@@ -138,8 +138,7 @@ public class BackupWatchService extends Service {
         Long before = last.get(source);
         if (before != null && now - before < AT_MOST_EVERY_MS && !source.equals("photo")) return;
         last.put(source, now);
-        if (source.equals("photo")) BackupTriggers.send(this, source);
-        else BackupTriggers.sendIfWaiting(this, source);
+        BackupTriggers.sendIfWaiting(this, source);
     }
 
     @Override

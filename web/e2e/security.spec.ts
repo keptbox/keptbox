@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { expect, test } from '@playwright/test';
+import { safeNext } from '../src/lib/safeNext.ts';
 
 // The server allows inline script only by the hashes of index.html's own
 // scripts (server/internal/api appCSP). If the app ever injects another
@@ -138,7 +139,7 @@ test('administrators are told about a new version, and update', async ({ page })
 	await expect(page.getByRole('link', { name: 'My files' })).toBeVisible();
 	await expect(strip).toHaveCount(0);
 	// The admin page still tells, with the setting.
-	await page.goto('/admin');
+	await page.goto('/admin#updates');
 	const card = page.getByRole('region', { name: 'Updates' });
 	await expect(card).toContainText('KeptBox 9.9.9 fixes a security flaw.');
 	await expect(card.getByRole('checkbox', { name: /Tell me when a new version is out/ })).toBeChecked();
@@ -209,4 +210,32 @@ test('Help and feedback opens the project\'s page, which does not hear where thi
 	await expect(help).toHaveTitle('Help');
 	expect(asked).toEqual([{ url: 'https://keptbox.github.io/keptbox/about/help', referer: undefined }]);
 	expect(await help.evaluate(() => [document.referrer, window.opener])).toEqual(['', null]);
+});
+
+// check-a finding 3: a next path a browser reads as another server's address is not followed after sign-in.
+test('signing in never leaves for another server through next', async ({ page, baseURL }) => {
+	await page.request.post('/api/v1/setup', { data: { username: 'alice', email: 'alice@example.com', password: 'correct horse battery' } });
+	const home = new URL(baseURL!).origin;
+	// Each try signs in once, and sign-in is limited: the rest are checked without the browser below.
+	for (const next of ['/%5Cevil.example', '/%09/evil.example', '//evil.example', '/..//evil.example']) {
+		await page.context().clearCookies();
+		await page.goto(`/login?next=${next}`);
+		await page.locator('input[autocomplete="username"]').fill('alice');
+		await page.locator('input[autocomplete="current-password"]').fill('correct horse battery');
+		await page.locator('button[type="submit"]').click();
+		await expect(page).not.toHaveURL(/\/login/);
+		expect(new URL(page.url()).origin, next).toBe(home);
+	}
+});
+
+// The same rule without signing in each time (sign-in is limited): every spelling a browser could read as another
+// server's address goes to the start page, and a path on this server is kept.
+test('the next path after sign-in stays on this server, however it is written', () => {
+	const origin = 'http://127.0.0.1:18090';
+	// The login page reads next from its address, decoded, as the browser hands it over.
+	for (const next of ['/%5Cevil.example', '/%5C%5Cevil.example', '/%09/evil.example', '//evil.example', '/..//evil.example', '/a/%2e%2e//evil.example', '/.//evil.example', 'https://evil.example/', 'javascript:alert(1)']) {
+		expect(safeNext(new URLSearchParams(`next=${next}`).get('next'), origin), next).toBe('/');
+	}
+	expect(safeNext('/folder/abc?x=1#y', origin)).toBe('/folder/abc?x=1#y');
+	expect(safeNext(null, origin)).toBe('/');
 });

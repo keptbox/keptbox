@@ -16,7 +16,7 @@ description: ファイルと写真に使える、無料で自分で動かせるN
 ## Nextcloudが向いているのはこんな人 {#nextcloud-suits-you-better-if}
 
 - カレンダー、連絡先、チャット、ビデオ通話、文書の共同編集が欲しい。KeptBoxにはどれもありません。
-- 今すぐiPhoneアプリや、WindowsやmacOSと同期するプログラムが必要。KeptBoxにはWebアプリとAndroidアプリがあり、[ネットワークドライブ](/use/webdav)としても使えます。そのほかは[準備中](/about/roadmap)です。
+- 今すぐiPhoneアプリが必要。KeptBoxにはWebアプリ、Androidアプリ、[コンピューター向けプログラム](/use/computer)があります。iPhone向けは[準備中](/about/roadmap)です。
 - 数百人規模の組織で使う、または有償サポートを買いたい。
 
 Nextcloudは長年の実績がある優れたプロジェクトです。試している間は、両方を同時に動かすこともできます。

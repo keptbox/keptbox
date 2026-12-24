@@ -13,6 +13,7 @@ import (
 	"github.com/keptbox/keptbox/server/internal/auth"
 	"github.com/keptbox/keptbox/server/internal/config"
 	"github.com/keptbox/keptbox/server/internal/disks"
+	"github.com/keptbox/keptbox/server/internal/drive"
 )
 
 const sessionCookie = "kept_session"
@@ -104,6 +105,10 @@ func (s *server) authed(h http.HandlerFunc) http.Handler {
 		}
 		ctx := context.WithValue(context.WithValue(r.Context(), ctxKey{}, u), appKey{}, app && !viaCookie)
 		ctx = context.WithValue(ctx, tokenKey{}, token)
+		if name, ok := strings.CutPrefix(r.UserAgent(), "KeptBox-Desktop ("); ok { // it syncs: nobody does that by hand (ADR 0070)
+			name, _, _ = strings.Cut(name, ";")
+			ctx = drive.Through(ctx, "desktop:"+strings.ToValidUTF8(name[:min(len(name), 60)], ""))
+		}
 		h(w, r.WithContext(ctx))
 	})
 }

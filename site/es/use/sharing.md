@@ -15,7 +15,10 @@ Cualquiera que tenga el enlace puede abrirlo, sin necesidad de cuenta. Puedes li
 - un **límite de descargas**, o en un buzón, un límite de cuánto se puede subir.
 
 Si cambias estas opciones más adelante, la dirección sigue siendo la misma. Si desactivas el enlace, deja de funcionar al momento. **Enlaces compartidos**,
-en el menú, muestra todos los tuyos.
+en el menú, muestra todos los tuyos, y cuántas veces se abrió cada uno. Tus propias visitas no cuentan, y no se guarda nada de quién
+vino.
+
+Cuando llegan archivos por un enlace **Solo subida**, KeptBox te avisa: en la parte superior de la página en la web, en Inicio de la aplicación y en una notificación. **Abrir** te lleva a la carpeta.
 
 Las personas a las que envíes un enlace tienen que poder acceder a tu servidor. Si solo está en tu red de casa o en Tailscale,
 no podrán: consulta [Acceder desde fuera](/start/outside).
@@ -25,6 +28,8 @@ no podrán: consulta [Acceder desde fuera](/start/outside).
 Escribe un nombre y pulsa **Compartir**. Si es un archivo, podrán verlo y descargarlo. En una carpeta también eliges si pueden
 **añadir**, **editar** o **eliminar**. Lo encontrarán en **Compartido conmigo**. Lo que eliminen va a tu papelera, no a la suya,
 así que puedes recuperarlo.
+
+En la aplicación, **+** coloca las cosas directamente en una carpeta o un álbum que alguien comparte contigo, también una foto nueva de la cámara: elige adónde va en la parte superior de su menú.
 
 ## Álbumes {#albums}
 

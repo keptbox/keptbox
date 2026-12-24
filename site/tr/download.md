@@ -1,6 +1,6 @@
 ---
 aside: false
-description: "KeptBox'ı indirin: Android uygulaması (APK), Linux ve Raspberry Pi için sunucu ve Docker imajı. Ücretsiz ve açık kaynak."
+description: "KeptBox'ı indirin: Android uygulaması (APK), Windows, macOS ve Linux için masaüstü programı, Linux ve Raspberry Pi için sunucu ve Docker imajı. Ücretsiz ve açık kaynak."
 ---
 
 # İndir
@@ -32,6 +32,33 @@ Bilgisayarda mısınız? Karekodu telefonunuzla okutun. [Obtainium](https://gith
 
 Bütün sürümler, sağlama toplamları ve yenilikleriyle birlikte: [Sürümler](https://github.com/keptbox/keptbox/releases).
 
-## Bilgisayarda veya iPhone'da {#on-a-computer-or-an-iphone}
+## Bilgisayarınız için program {#the-program-for-your-computer}
 
-Web uygulamasını kullanın: sunucunuzun adresini bir tarayıcıda açın. Bilgisayarda dosyalarınızı [ağ sürücüsü](/use/webdav) olarak da kullanabilirsiniz. Bilgisayar programları ve bir iOS uygulaması [yolda](/about/roadmap).
+Bilgisayarınızdaki klasörleri sunucunuzdakiyle aynı tutar.
+
+**Windows** 10 ve sonrası:
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe">KeptBox-Setup.exe</a>
+</p>
+
+**macOS** 13 ve sonrası, Apple ve Intel:
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg">KeptBox.dmg</a>
+</p>
+
+**Linux:**
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.AppImage">AppImage</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-amd64.deb">.deb</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.rpm">.rpm</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.pkg.tar.zst">Arch</a>
+</p>
+
+AppImage her Linux'ta çalışır. [Hangisi size uygun, nasıl kurulur](/use/computer)
+
+## iPhone'da {#on-an-iphone}
+
+Web uygulamasını kullanın: sunucunuzun adresini bir tarayıcıda açın. Bir iOS uygulaması [yolda](/about/roadmap).

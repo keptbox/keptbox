@@ -13,12 +13,35 @@ import android.os.PowerManager;
  * and while it is handed over to Android when the app is closed. Its notification is the backup's own.
  */
 public class BackupRunService extends Service {
-    private static boolean wanted;
+    private static boolean wanted, handed;
+    private static Context app;
     private static BackupRunService on;
     private PowerManager.WakeLock awake;
 
-    static void keep(Context c) {
+    static void keep(Context c, boolean byHand) {
         wanted = true;
+        app = c.getApplicationContext();
+        begin(c);
+        if (byHand) BackupJob.ask(c);
+    }
+
+    static boolean wanted() {
+        return wanted;
+    }
+
+    /** Android's own job shows the same notification and keeps the phone awake from now on. */
+    static void handOver() {
+        handed = true;
+        if (on != null) on.leave();
+    }
+
+    private void leave() {
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_DETACH);
+        stopSelf();
+    }
+
+    static void begin(Context c) {
+        handed = false;
         try {
             Intent i = new Intent(c, BackupRunService.class);
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
@@ -32,6 +55,7 @@ public class BackupRunService extends Service {
     static void done() {
         wanted = false;
         if (on != null) on.stopSelf();
+        if (app != null) BackupJob.end(app);
     }
 
     @Override
@@ -47,6 +71,10 @@ public class BackupRunService extends Service {
         on = this;
         if (!wanted) {
             stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (handed) {
+            leave();
             return START_NOT_STICKY;
         }
         if (awake == null) {

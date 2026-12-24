@@ -1,14 +1,22 @@
+<script module lang="ts">
+	import type { StorageReport as Kept } from '#lib/api.ts';
+	// As it was the last time, there at once while it is asked again; only for who saw it.
+	let last: { user: string; report: Kept } | null = null;
+</script>
+
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
-	import { ArrowDownWideNarrow, File, HardDrive, History, Trash2 } from '@lucide/svelte';
+	import Loading from '#lib/components/Loading.svelte';
+	import { ArrowDownWideNarrow, File, HardDrive, History, FolderLock, Trash2 } from '@lucide/svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import { api, type FileFilter, type Node, type StorageReport } from '#lib/api.ts';
 	import { onFilesChanged } from '#lib/events.ts';
-	import { fileTypes } from '#lib/nav.ts';
+	import { fileKinds, fileTypes } from '#lib/nav.ts';
 	import { appendNew } from '#lib/pages.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { sayRefused } from '#lib/photoActions.svelte.ts';
+	import CleanPhotos from '#lib/components/CleanPhotos.svelte';
 	import DuplicateFiles from '#lib/components/DuplicateFiles.svelte';
 	import FileIcon from '#lib/components/FileIcon.svelte';
 	import Deleting, { deletingNow } from '#lib/components/Deleting.svelte';
@@ -18,7 +26,8 @@
 	import Viewer from '#lib/components/Viewer.svelte';
 	import { confirm } from '#lib/components/Dialog.svelte';
 
-	let report = $state<StorageReport | null>(null);
+	const user = untrack(() => session.me?.user.id ?? '');
+	let report = $state<StorageReport | null>(last?.user === user ? last.report : null);
 	let selected = $state(new Set<string>());
 	let viewerId = $state<string | null>(null);
 	let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
@@ -26,6 +35,7 @@
 	async function load() {
 		try {
 			report = await api.storage();
+			last = { user, report };
 		} catch (e) {
 			toasts.error(e);
 		}
@@ -42,6 +52,7 @@
 			return { ...c, label: t(type?.label ?? 'Everything else'), icon: type?.icon ?? File, href: type ? `/type/${type.kind}` : null, other: false };
 		});
 		const all = [...named, { category: 'trash', label: t('Trash'), icon: Trash2, files: -1, bytes: report.trash_bytes, href: '/trash' as string | null, other: false }];
+		if (report.locked_bytes) all.push({ category: 'locked', label: t('Locked folder'), icon: FolderLock, files: -1, bytes: report.locked_bytes, href: '/locked', other: false });
 		// What else fills the disk (other accounts, other programs), for whoever the disk is the limit
 		// of: an account without a quota, administrators too. Last and grey: it is not theirs to clean
 		// here. With a quota the total is the share, no disk, and the rest of it is no one else's.
@@ -55,6 +66,7 @@
 
 	// The clean-up list: filtered on the server, so it finds any file, not only the largest few.
 	let files = $state<Node[]>([]);
+	let listed = $state(false); // the list, or why it is not there, has come
 	let filter = $state<FileFilter>({ sort: 'size' });
 	let seq = 0;
 	let more = $state(false), fetching = $state(false);
@@ -69,6 +81,8 @@
 			selected = new Set([...selected].filter((id) => list.some((n) => n.id === id)));
 		} catch (e) {
 			toasts.error(e);
+		} finally {
+			if (mine === seq) listed = true;
 		}
 	}
 	// The next part, when the end of what is shown comes near (ADR 0052).
@@ -126,10 +140,10 @@
 </div>
 
 <Deleting ondone={() => load()} />
-{#if report}
 	<div class="px-4 pb-8 md:px-6 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:items-start xl:gap-10">
 	<div class="min-w-0 space-y-8">
 		<section aria-label={t('By type')}>
+		{#if report}
 			<p class="mb-3 text-muted">
 				{session.me?.user.quota_bytes != null ? t('{size} of {size2} used.', { size: formatSize(session.me.used_bytes), size2: formatSize(session.me.user.quota_bytes) }) : t('{size} used.', { size: formatSize(session.me?.used_bytes ?? 0) })}
 				{t('Items in the trash still count until they are deleted for good.')}
@@ -150,9 +164,14 @@
 					</li>
 				{/each}
 			</ul>
+		{:else}
+			<!-- As much room as the sentence and the seven kinds take, so that what is below stays where it is. -->
+			<div class="mb-3 h-5"></div>
+			<Loading kind="bars" count={7} inset={false} />
+		{/if}
 		</section>
 
-		{#if report.largest_folders.length}
+		{#if report?.largest_folders.length}
 			<section aria-label={t('Largest folders')}>
 				<h2 class="mb-2 font-semibold">{t('Largest folders')}</h2>
 				<ul class="max-w-2xl">
@@ -191,7 +210,7 @@
 			<div class="mb-3 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
 				<select aria-label={t('Type')} class={control} bind:value={filter.type}>
 					<option value={undefined}>{t('All types')}</option>
-					{#each fileTypes as f (f.kind)}<option value={f.kind}>{t(f.label)}</option>{/each}
+					{#each fileKinds as f (f.kind)}<option value={f.kind}>{t(f.label)}</option>{/each}
 					<option value="other">{t('Everything else')}</option>
 				</select>
 				<select aria-label={t('Minimum size')} class={control} bind:value={filter.min_size}>
@@ -220,7 +239,9 @@
 				</SelectionBar>
 				<p class="px-1 py-2 text-muted">{t('{size} selected. The space comes back when they leave the trash.', { size: formatSize(chosenBytes) })}</p>
 			{/if}
-			{#if files.length}
+			{#if !listed}
+				<Loading inset={false} />
+			{:else if files.length}
 				<!-- Here a click chooses, so that what goes is picked one by one; looking at a file is in its menu. -->
 				{#if selected.size === 0}<p class="px-1 pb-2 text-sm text-muted" data-cleanup-hint>{t('Click files to choose what goes; Select all, then click to leave some out.')}</p>{/if}
 				<FileList entries={files} bind:selected onmenu={(n, x, y) => (menu = { x, y, items: [{ label: t('Open'), action: () => (viewerId = n.id) }] })} onend={more ? loadMore : undefined} />
@@ -230,11 +251,11 @@
 			{/if}
 		</section>
 	</div>
-	<div class="mt-8 min-w-0 xl:mt-0">
+	<div class="mt-8 min-w-0 space-y-8 xl:mt-0">
+		<CleanPhotos />
 		<DuplicateFiles onchanged={() => { load(); loadFiles(); }} />
 	</div>
 	</div>
-{/if}
 
 {#if menu}
 	<Menu {...menu} onclose={() => (menu = null)} />

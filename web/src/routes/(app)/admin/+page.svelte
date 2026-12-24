@@ -14,7 +14,30 @@
 	import QuotaPicker from '#lib/components/QuotaPicker.svelte';
 	import StoragePlaces from '#lib/components/StoragePlaces.svelte';
 	import FacesChoice from '#lib/components/FacesChoice.svelte';
+	import PhotoTextCard from '#lib/components/PhotoTextCard.svelte';
+	import ServerWork from '#lib/components/ServerWork.svelte';
+	import { replaceState } from '$app/navigation';
 
+	// A subject a tab, as in Settings (the owner, 2026-12-23: all of it in one long page was a jumble, and the text in
+	// photos was not found). The tab is in the address; #updates leads to that card.
+	type Tab = 'overview' | 'people' | 'storage' | 'photos' | 'server';
+	const tabs = $derived<{ id: Tab; label: string }[]>([
+		{ id: 'overview', label: t('Overview') },
+		{ id: 'people', label: t('People') },
+		{ id: 'storage', label: t('Storage and backup') },
+		{ id: 'photos', label: t('Photos and search') },
+		{ id: 'server', label: t('Server') }
+	]);
+	let tab = $state<Tab>('overview');
+	function fromAddress() {
+		const hash = location.hash.slice(1);
+		tab = hash === 'updates' ? 'server' : (tabs.find((x) => x.id === hash)?.id ?? 'overview');
+		if (hash === 'updates') requestAnimationFrame(() => document.getElementById('updates')?.scrollIntoView({ block: 'start' }));
+	}
+	function choose(next: Tab) {
+		tab = next;
+		replaceState(`#${next}`, {});
+	}
 	let overview = $state<Overview | null>(null);
 	let customCss = $state('');
 	let faces = $state<AdminFaces | null>(null);
@@ -139,6 +162,7 @@
 		}
 	}
 	onMount(() => {
+		fromAddress();
 		load();
 		api.customCss().then((css) => (customCss = css), () => {});
 		api.adminFaces().then(
@@ -215,12 +239,8 @@
 			danger: true
 		});
 		if (!sure) return;
-		const typed = await prompt({ title: t('Confirm deletion'), label: t('Type {username} to delete this account', { username: u.username }), confirm: t('Delete forever') });
+		const typed = await prompt({ title: t('Confirm deletion'), label: t('Type {username} to delete this account', { username: u.username }), confirm: t('Delete forever'), exactly: u.username });
 		if (typed === null) return;
-		if (typed !== u.username) {
-			toasts.warning(t('The name did not match. Nothing was deleted.'));
-			return;
-		}
 		const working = toasts.show(t('Deleting {username}…', { username: u.username }), 'info', 0); // a while, with many files
 		try {
 			await api.deleteUser(u.id, typed);
@@ -235,15 +255,23 @@
 </script>
 
 <svelte:head><title>{t('Administration')} · KeptBox</title></svelte:head>
+<svelte:window onhashchange={fromAddress} />
 
 {#if !session.me?.user.is_admin}
 	<div class="m-auto text-center text-muted">{t('Only administrators can open this page.')}</div>
 {:else}
 	<div class="flex h-14 shrink-0 items-center px-4 md:px-6">
 		<h1 class="me-auto text-lg font-semibold tracking-tight">{t('Administration')}</h1>
-		<button type="button" class="flex h-9 items-center gap-2 rounded-md bg-accent px-4 font-medium text-accent-fg hover:bg-accent-hover" onclick={() => open('new')}>
-			<UserPlus size={16} /> {t('Add person')}
-		</button>
+		{#if tab === 'people'}
+			<button type="button" class="flex h-9 items-center gap-2 rounded-md bg-accent px-4 font-medium text-accent-fg hover:bg-accent-hover" onclick={() => open('new')}>
+				<UserPlus size={16} /> {t('Add person')}
+			</button>
+		{/if}
+	</div>
+	<div class="mb-6 flex shrink-0 gap-1 overflow-x-auto border-b border-line px-4 md:px-6" role="tablist" aria-label={t('Administration')}>
+		{#each tabs as x (x.id)}
+			<button type="button" role="tab" aria-selected={tab === x.id} class={['-mb-px h-10 shrink-0 border-b-2 px-3 font-medium', tab === x.id ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg']} onclick={() => choose(x.id)}>{x.label}</button>
+		{/each}
 	</div>
 
 	{#if overview?.crash}
@@ -257,7 +285,7 @@
 			<details class="mt-1"><summary class="cursor-pointer text-sm text-muted">{t('What happened')}</summary><pre class="mt-2 max-h-64 overflow-auto rounded bg-subtle p-2 text-xs">{overview.crash}</pre></details>
 		</section>
 	{/if}
-	{#if overview}
+	{#if tab === 'overview' && overview}
 		<section class="grid shrink-0 gap-3 px-4 pb-6 sm:grid-cols-3 md:px-6" aria-label={t('Overview')}>
 			<div class="rounded-lg border border-line p-4">
 				<div class="flex items-center gap-2 text-muted"><Users size={16} /> {t('People')}</div>
@@ -285,6 +313,9 @@
 		</section>
 	{/if}
 
+	{#if tab === 'overview'}
+		<ServerWork onopen={() => choose('photos')} />
+	{:else if tab === 'people'}
 	<div class="shrink-0 overflow-x-auto border-y border-line">
 		<table class="w-full min-w-[40rem] text-start">
 			<thead class="text-xs text-muted">
@@ -334,13 +365,13 @@
 			</tbody>
 		</table>
 	</div>
-{/if}
-
-{#if session.me?.user.is_admin}
+	{:else if tab === 'storage'}
 	<StoragePlaces {users} />
-	<!-- The rest as cards on the whole width, two side by side on a wide screen (K1739): not one narrow
-	     column on the left with the right side empty. -->
-	<div class="grid shrink-0 gap-4 px-4 pt-8 pb-8 md:px-6 lg:grid-cols-2 lg:items-start" data-admin-cards>
+	{:else}
+	<!-- Cards on the whole width, two side by side on a wide screen (K1739): not one narrow column on the left with
+	     the right side empty. -->
+	<div class="grid shrink-0 gap-4 px-4 pb-8 md:px-6 lg:grid-cols-2 lg:items-start" data-admin-cards>
+		{#if tab === 'photos'}
 		{#if faces}
 			<section class="rounded-xl border border-line p-4" aria-label={t('Faces in photos')}>
 				<h2 class="mb-1 font-semibold">{t('Faces in photos')}</h2>
@@ -367,6 +398,8 @@
 				<p class="mt-2 text-sm text-muted">{t('The memory is given back 5 minutes after the last new photo, and taken again when the next one comes.')}</p>
 			</section>
 		{/if}
+		<PhotoTextCard />
+		{:else}
 		{#if database}
 			<section class="rounded-xl border border-line p-4" aria-label={t('Database')}>
 				<h2 class="mb-1 font-semibold">{t('Database')}</h2>
@@ -391,12 +424,6 @@
 				{/if}
 			</section>
 		{/if}
-		<section class="rounded-xl border border-line p-4" aria-label={t('Appearance')}>
-			<h2 class="mb-1 font-semibold">{t('Custom CSS')}</h2>
-			<p class="mb-2 text-sm text-muted">{t('For everyone on this server. Override tokens such as {token}; empty goes back.', { token: '--kc-accent' })}</p>
-			<textarea aria-label={t('Custom CSS')} bind:value={customCss} spellcheck="false" rows="6" class="w-full rounded-md border border-line-strong bg-bg p-2.5 font-mono text-[13px] focus:border-accent focus:outline-none"></textarea>
-			<div class="mt-2 flex justify-end"><button type="button" class="h-9 rounded-md bg-accent px-4 font-medium text-accent-fg hover:bg-accent-hover" onclick={saveCss}>{t('Save and reload')}</button></div>
-		</section>
 		<!-- New versions (ADR 0049): asked about once a day unless turned off; how this server is updated. -->
 		<section id="updates" class="scroll-mt-4 rounded-xl border border-line p-4" aria-label={t('Updates')}>
 			<h2 class="mb-1 font-semibold">{t('Updates')}</h2>
@@ -437,8 +464,15 @@
 				{/if}
 			{/if}
 		</section>
+		<section class="rounded-xl border border-line p-4" aria-label={t('Appearance')}>
+			<h2 class="mb-1 font-semibold">{t('Custom CSS')}</h2>
+			<p class="mb-2 text-sm text-muted">{t('For everyone on this server. Override tokens such as {token}; empty goes back.', { token: '--kc-accent' })}</p>
+			<textarea aria-label={t('Custom CSS')} bind:value={customCss} spellcheck="false" rows="6" class="w-full rounded-md border border-line-strong bg-bg p-2.5 font-mono text-[13px] focus:border-accent focus:outline-none"></textarea>
+			<div class="mt-2 flex justify-end"><button type="button" class="h-9 rounded-md bg-accent px-4 font-medium text-accent-fg hover:bg-accent-hover" onclick={saveCss}>{t('Save and reload')}</button></div>
+		</section>
+		{/if}
 	</div>
-
+	{/if}
 {/if}
 
 {#if editing}

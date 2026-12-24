@@ -6,14 +6,15 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -75,12 +76,14 @@ type Remote struct {
 	base  string // https://host[:port], without the trailing slash
 	token string // the session, as the kept_session cookie carries it
 	http  *http.Client
+	up    limit // what is sent, all files together
+	down  limit // what is brought
 }
 
 // Agent is how the program names itself to the server, for the person's list of devices: "KeptBox-Desktop
 // (laptop; Linux)". Not "KeptBox " and a space, which is the phone app's, whose sessions may do more.
 var Agent = func() string {
-	host, _ := os.Hostname()
+	host := hostname()
 	system := map[string]string{"linux": "Linux", "darwin": "macOS", "windows": "Windows"}[runtime.GOOS]
 	if system == "" {
 		system = runtime.GOOS
@@ -144,21 +147,10 @@ func moving(ctx context.Context) (_ context.Context, moved, done func()) {
 
 var errStill = errors.New("the server stopped answering in the middle of a file; the next pass goes on")
 
-// piecewise tells of each piece read.
-type piecewise struct {
-	io.Reader
-	moved func()
-}
-
-func (p piecewise) Read(b []byte) (int, error) {
-	n, err := p.Reader.Read(b)
-	if n > 0 {
-		p.moved()
-	}
-	return n, err
-}
-
 func (r *Remote) do(ctx context.Context, method, path string, body io.Reader, headers map[string]string) (*http.Response, error) {
+	if r == nil { // signed out while a window was still asking
+		return nil, errors.New("not signed in")
+	}
 	req, err := http.NewRequestWithContext(ctx, method, r.base+path, body)
 	if err != nil {
 		return nil, err
@@ -269,7 +261,7 @@ func (r *Remote) Download(ctx context.Context, id string, w io.Writer) error {
 		return err
 	}
 	defer res.Body.Close()
-	if _, err = io.Copy(w, piecewise{res.Body, moved}); err != nil && context.Cause(ctx) != nil {
+	if _, err = io.Copy(w, r.metered(ctx, res.Body, &r.down, 0, moved)); err != nil && context.Cause(ctx) != nil {
 		return context.Cause(ctx)
 	}
 	return err
@@ -279,6 +271,12 @@ func (r *Remote) Download(ctx context.Context, id string, w io.Writer) error {
 // when a base is supplied (the server keeps the one replaced as an older version), else numbered beside it.
 // It answers the node it became.
 func (r *Remote) Upload(ctx context.Context, parent, name string, content io.Reader, size int64, mtime time.Time, was *Entry) (string, error) {
+	return r.upload(ctx, parent, name, content, size, mtime, was, "", func(string) {})
+}
+
+// upload is Upload going on at a place on the server where it was cut off (loc, "" for none). began hears
+// the place of one begun anew; "" that the place it had is of no use any more.
+func (r *Remote) upload(ctx context.Context, parent, name string, content io.Reader, size int64, mtime time.Time, was *Entry, loc string, began func(string)) (string, error) {
 	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 	onConflict := "rename"
 	if was != nil {
@@ -289,33 +287,55 @@ func (r *Remote) Upload(ctx context.Context, parent, name string, content io.Rea
 	defer done()
 	headers := map[string]string{
 		"Tus-Resumable": "1.0.0", "Upload-Length": strconv.FormatInt(size, 10), "Upload-Metadata": meta}
-	if was != nil {
+	if was == nil { // this very file may be there by the time it ends: sent before, and cut off
+		headers["Upload-Metadata"] += ",once " + b64("1")
+	} else {
 		headers["If-Match"] = fmt.Sprintf(`"%d"`, was.Rev)
 		headers["Upload-Metadata"] += ",replaces " + b64(was.NodeID)
 	}
-	res, err := r.do(ctx, http.MethodPost, "/api/v1/uploads", nil, headers)
-	if err != nil {
-		return "", err
+	seeker, canSeek := content.(io.Seeker)
+	var offset int64
+	if loc != "" {
+		at, err := r.arrived(ctx, loc, size)
+		switch {
+		case err == nil && canSeek:
+			if _, err := seeker.Seek(at, io.SeekStart); err != nil {
+				return "", err
+			}
+			offset = at
+		case err != nil && !isGone(err):
+			return "", err // not known: the place is asked for again in the next pass
+		default:
+			began("")
+			loc = ""
+		}
 	}
-	res.Body.Close()
-	loc := res.Header.Get("Location")
+	var res *http.Response
+	var err error
 	if loc == "" {
-		return "", errors.New("the server gave no place for the upload")
-	}
-	if u, err := url.Parse(loc); err == nil && u.IsAbs() {
-		loc = u.RequestURI()
-	}
-	if id := res.Header.Get("Kept-Node-Id"); id != "" && size == 0 {
-		return id, nil // an empty file is there at once
+		res, err = r.do(ctx, http.MethodPost, "/api/v1/uploads", nil, headers)
+		if err != nil {
+			return "", err
+		}
+		res.Body.Close()
+		loc = res.Header.Get("Location")
+		if loc == "" {
+			return "", errors.New("the server gave no place for the upload")
+		}
+		if u, err := url.Parse(loc); err == nil && u.IsAbs() {
+			loc = u.RequestURI()
+		}
+		if id := res.Header.Get("Kept-Node-Id"); id != "" && size == 0 {
+			return id, nil // an empty file is there at once
+		}
+		began(loc)
 	}
 	// The whole file in one request, the server taking it in as it comes. Cut off (the network, the laptop
 	// closed), it goes on from where the server got to, a few times (K1806). The server may still be taking
 	// in what came before the cut (busy then, or further on than it said): a moment later, it asks again.
-	seeker, canSeek := content.(io.Seeker)
-	var offset int64
 	for try := 0; ; try++ {
 		moved()
-		res, err = r.do(ctx, http.MethodPatch, loc, piecewise{content, moved}, map[string]string{
+		res, err = r.do(ctx, http.MethodPatch, loc, r.metered(ctx, content, &r.up, offset, moved), map[string]string{
 			"Tus-Resumable": "1.0.0", "Upload-Offset": strconv.FormatInt(offset, 10), "Content-Type": "application/offset+octet-stream"})
 		if err == nil {
 			res.Body.Close()
@@ -327,21 +347,25 @@ func (r *Remote) Upload(ctx context.Context, parent, name string, content io.Rea
 		}
 		var refused *APIError
 		again := !errors.As(err, &refused) || refused.Status == http.StatusConflict || refused.Status == http.StatusLocked
-		if !again || !canSeek || try >= 6 || ctx.Err() != nil {
-			return "", err // refused for good, or nothing to go back to
+		if !again {
+			if refused.Status != http.StatusUnauthorized && refused.Status != http.StatusTooManyRequests && refused.Status < 500 {
+				began("") // refused for good: the same again would be refused too
+			}
+			return "", err
+		}
+		if !canSeek || try >= 6 || ctx.Err() != nil {
+			return "", err // nothing to go back to, or enough tries: the next pass goes on
 		}
 		select {
 		case <-time.After(time.Duration(100<<try) * time.Millisecond): // 0.1 s, then twice as long each time
 		case <-ctx.Done():
 			return "", ctx.Err()
 		}
-		head, herr := r.do(ctx, http.MethodHead, loc, nil, map[string]string{"Tus-Resumable": "1.0.0"})
+		got, herr := r.arrived(ctx, loc, size)
 		if herr != nil {
-			return "", err
-		}
-		head.Body.Close()
-		got, perr := strconv.ParseInt(head.Header.Get("Upload-Offset"), 10, 64)
-		if perr != nil || got < 0 || got > size {
+			if isGone(herr) {
+				began("")
+			}
 			return "", err
 		}
 		if _, serr := seeker.Seek(got, io.SeekStart); serr != nil {
@@ -432,4 +456,79 @@ func (r *Remote) restore(ctx context.Context, id string) error {
 // Do not trash a folder if a new child has arrived since the listing.
 func (r *Remote) trashEmpty(ctx context.Context, id string, rev int64) error {
 	return r.json(ctx, http.MethodDelete, "/api/v1/nodes/"+url.PathEscape(id)+"?empty_only=true", nil, nil, map[string]string{"If-Match": fmt.Sprintf(`"%d"`, rev)})
+}
+
+// verifyCopy asks for a fresh disk read. An earlier sum cannot rule out damage.
+func (r *Remote) verifyCopy(ctx context.Context, n Node, sum string) error {
+	id, err := r.verifiedID(ctx, n.Size, sum, false)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("Kept here. The server could not finish checking the file in 2 minutes. Large files can take longer. %w", err)
+		}
+		return err
+	}
+	if id != n.ID {
+		// Another eligible copy is safe, but the view will reopen this node.
+		// Check that it too can still serve the exact bytes.
+		err := r.readsAs(ctx, n, sum)
+		if err != nil && !errors.Is(err, errReadsOther) {
+			return fmt.Errorf("Kept here. The server found a duplicate, but the download of this file failed. %w", err)
+		}
+		return err
+	}
+	return nil
+}
+
+var errUnverified = errors.New("Kept here. The server could not verify the contents. It checks at most 16 files of the same size.")
+
+var errReadsOther = errors.New("Kept here. The server found a duplicate, but this file downloaded with different contents.")
+
+// readsAs downloads n, keeping nothing, and says whether its bytes are those with this SHA-256.
+func (r *Remote) readsAs(ctx context.Context, n Node, sum string) error {
+	h := sha256.New()
+	w := &downloadWriter{h, n.Size}
+	if err := r.Download(ctx, n.ID, w); err != nil {
+		return err
+	}
+	if w.left != 0 || hex.EncodeToString(h.Sum(nil)) != sum {
+		return errReadsOther
+	}
+	return nil
+}
+
+// verifyExact asks whether the server's trash copy n is whole on its disk now. A server older than this
+// question refuses it or answers about live files only: never with n's ID, so nothing is removed on its word.
+func (r *Remote) verifyExact(ctx context.Context, n Node, sum string) error {
+	id, err := r.verifiedID(ctx, n.Size, sum, true)
+	if err == nil && id != n.ID {
+		return errUnverified
+	}
+	return err
+}
+
+func (r *Remote) verifiedID(ctx context.Context, size int64, sum string, trashed bool) (string, error) {
+	type content struct {
+		SHA256 string `json:"sha256"`
+		Size   int64  `json:"size"`
+		ID     string `json:"id,omitempty"`
+	}
+	var reply struct {
+		Items []content `json:"items"`
+	}
+	request := map[string]any{"items": []content{{SHA256: sum, Size: size}}}
+	if trashed {
+		request["trashed"] = true
+	}
+	if err := r.json(ctx, http.MethodPost, "/api/v1/files/verify", request, &reply, nil); err != nil {
+		return "", err
+	}
+
+	if len(reply.Items) != 1 {
+		return "", errUnverified
+	}
+	got := reply.Items[0]
+	if got.SHA256 != sum || got.Size != size || got.ID == "" {
+		return "", errUnverified
+	}
+	return got.ID, nil
 }

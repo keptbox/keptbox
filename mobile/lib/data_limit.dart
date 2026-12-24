@@ -118,10 +118,20 @@ Future<MobileData> loadMobileData() async {
 
 // One after another: two files that end together must both be counted.
 Future<void> _writing = Future.value();
-Future<void> _keep(int bytes) => _writing = _writing.then((_) async {
-      final p = await _prefs;
-      await p.setString(_usedKey, '${_month()} ${_usedIn(p) + bytes}');
-    }).catchError((_) {});
+// What comes while one is being written goes together in the next, not in a queue of its own.
+var _unkept = 0, _next = false;
+Future<void> _keep(int bytes) {
+  _unkept += bytes;
+  if (_next) return _writing;
+  _next = true;
+  return _writing = _writing.then((_) async {
+    _next = false;
+    final all = _unkept;
+    _unkept = 0;
+    final p = await _prefs;
+    await p.setString(_usedKey, '${_month()} ${_usedIn(p) + all}');
+  }).catchError((_) {});
+}
 
 Future<void> saveDataLimit(int? bytes) async {
   final p = await _prefs;

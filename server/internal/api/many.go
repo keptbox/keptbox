@@ -248,35 +248,71 @@ func (s *server) cleanDuplicates(w http.ResponseWriter, r *http.Request) {
 		return // the client went away before its turn
 	}
 	defer release()
-	// It reads every copy through, which takes long on big files: what was asked for still happens.
+	// One clean-up at a time: Stop on the background run must stop all that moves this person's copies.
+	endSingle, ok := s.dupClean.beginSingle(userFrom(r.Context()).ID)
+	if !ok {
+		s.fail(w, r, errCleanRunning)
+		return
+	}
+	defer endSingle()
+	if hook := onSingleClean; hook != nil {
+		hook()
+	}
+	// It reads every copy through once per group, which takes long on big files: what was asked for still happens.
 	ctx, user := context.WithoutCancel(r.Context()), userFrom(r.Context())
 	refused := []drive.TrashRefusal{}
-	var going []drive.TrashItem
+	var groups []drive.DuplicateTrashGroup
+	kept := map[string]bool{}
+	for _, g := range in.Groups {
+		if g.Keep != "" {
+			kept[g.Keep] = true
+		}
+	}
 	seen := map[string]bool{} // one file named a thousand times is read once
 	for _, g := range in.Groups {
+		var ids []string
+		revs := map[string]int64{}
 		for _, it := range g.Remove {
 			if seen[it.ID] {
 				continue
 			}
 			seen[it.ID] = true
-			n, err := s.Drive.SameAs(ctx, user.ID, g.Keep, it.ID)
-			if err == nil && n.Rev != it.Rev {
-				err = drive.ErrStale
-			}
-			if err != nil {
-				refused = append(refused, drive.TrashRefusal{ID: it.ID, Err: err})
+			if it.ID == g.Keep || kept[it.ID] {
+				refused = append(refused, drive.TrashRefusal{ID: it.ID, Err: drive.ErrNotSame})
 				continue
 			}
-			going = append(going, it)
+			ids = append(ids, it.ID)
+			revs[it.ID] = it.Rev
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		group, sameRefused, err := s.Drive.SameGroup(ctx, user.ID, g.Keep, ids)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		refused = append(refused, sameRefused...)
+		items := group.Items[:0]
+		for _, it := range group.Items {
+			if it.Node.Rev != revs[it.Node.ID] {
+				refused = append(refused, drive.TrashRefusal{ID: it.Node.ID, Err: drive.ErrStale})
+				continue
+			}
+			items = append(items, it)
+		}
+		if group.Items = items; len(items) > 0 {
+			groups = append(groups, group)
 		}
 	}
-	trashed, left, err := s.Drive.TrashMany(ctx, user.ID, going)
+	trashedNodes, left, err := s.Drive.TrashDuplicateGroups(ctx, user.ID, groups)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	if trashed == nil {
-		trashed = []string{}
+	trashed := make([]string, len(trashedNodes))
+	for i, n := range trashedNodes {
+		trashed[i] = n.ID
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"trashed": trashed, "refused": s.said(r, append(refused, left...))})
 }

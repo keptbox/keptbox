@@ -1,0 +1,6 @@
+"NSDesktopFolderUsageDescription" = "Pour que les dossiers que vous choisissez restent identiques à ceux de votre serveur.";
+"NSDocumentsFolderUsageDescription" = "Pour que les dossiers que vous choisissez restent identiques à ceux de votre serveur.";
+"NSDownloadsFolderUsageDescription" = "Pour que les dossiers que vous choisissez restent identiques à ceux de votre serveur.";
+"NSRemovableVolumesUsageDescription" = "Pour que les dossiers que vous choisissez restent identiques à ceux de votre serveur.";
+"NSNetworkVolumesUsageDescription" = "Pour que les dossiers que vous choisissez restent identiques à ceux de votre serveur.";
+"NSLocalNetworkUsageDescription" = "Pour accéder à votre serveur KeptBox à la maison.";

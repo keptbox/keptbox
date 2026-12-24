@@ -38,9 +38,10 @@
 	// Short enough to recognise: "Firefox on Windows".
 	function describe(ua: string): string {
 		// The app names the phone: "KeptBox Android (Xiaomi 21081111RG; Android 11)".
-		const phone = /^KeptBox Android \((.+); (Android [^)]+)\)$/.exec(ua);
+		const phone = /^KeptBox (?:Android|iOS) \((.+); ((?:Android|iOS) [^)]+)\)$/.exec(ua);
 		if (phone) return `${phone[1]} · ${phone[2]}`;
 		if (ua === 'KeptBox Android') return t('KeptBox app on Android');
+		if (ua === 'KeptBox iOS') return t('KeptBox app on iOS');
 		// The desktop program names the computer: "KeptBox-Desktop (ada-laptop; Linux)".
 		const desk = /^KeptBox-Desktop \((.+); ([^)]+)\)$/.exec(ua);
 		if (desk) return `${desk[1]} · KeptBox · ${desk[2]}`;

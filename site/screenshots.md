@@ -49,6 +49,10 @@ photos are from [Unsplash](https://unsplash.com).
 
 <Shot name="administration" alt="The Administration page: people, disks and backups" />
 
+## On the computer
+
+<Shot name="computer" alt="The desktop program while it keeps files the same" />
+
 ## On the phone
 
 <div class="phones">

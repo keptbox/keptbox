@@ -10,8 +10,8 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
 /// Home's disks (ADR 0044), as the owner liked the one disk's space: its free room large, "free of" its size,
-/// and the thin bar of what takes the room, with the disk's name above. The other disks lie under it as thin
-/// edges, a deck. A tap, or a pull down that starts on it, lays them all out as rows of the same look;
+/// and the thin bar of what takes the room, with the disk's name above, which one of how many it
+/// is and an arrow. A tap, or a pull down that starts on it, lays them all out as rows of the same look;
 /// choosing one, or pushing up, puts it in front. The drag belongs to the deck only: anywhere else Home
 /// scrolls and refreshes.
 class DiskDeck extends StatefulWidget {
@@ -103,15 +103,15 @@ class _DiskDeckState extends State<DiskDeck> {
               },
               child: Tap(
                 key: ValueKey('disk-card-${front.id ?? 'keptbox'}'),
-                scale: .99,
                 onTap: () => setState(() => open = true),
                 label: t('{name}, change the disk', {'name': front.name}),
+                borderRadius: BorderRadius.circular(14),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   // Which disk this is, and that there are more: one line, above the look there was.
                   Padding(
                     padding: const EdgeInsets.fromLTRB(Gap.screen, 14, Gap.screen, 0),
                     child: Row(children: [
-                      Icon(LucideIcons.hardDrive, size: 16, color: kb.accent),
+                      Icon(LucideIcons.hardDrive, size: 16, color: kb.ink),
                       const SizedBox(width: 8),
                       Expanded(child: Text(front.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.titleSmall)),
                       Text(t('{n} of {all} disks', {'n': at, 'all': cards.length}), style: context.type.labelSmall?.copyWith(color: kb.muted)),
@@ -139,12 +139,6 @@ class _DiskDeckState extends State<DiskDeck> {
                     widget.space(report)
                   else
                     const Padding(padding: EdgeInsets.fromLTRB(Gap.screen, 18, Gap.screen, 6), child: Skeleton(height: 56, radius: 6)),
-                  // The others under it, as the edges of a deck.
-                  for (var i = 1; i < cards.length && i < 3; i++)
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(Gap.screen + 14.0 * i, 3, Gap.screen + 14.0 * i, 0),
-                      child: Container(height: 3, decoration: BoxDecoration(color: kb.line, borderRadius: BorderRadius.circular(2))),
-                    ),
                 ]),
               ),
             ),
@@ -175,7 +169,7 @@ class _DiskDeckState extends State<DiskDeck> {
                 TextSpan(text: formatSize(c.free!), style: context.type.titleMedium),
                 TextSpan(text: ' ${t('free of {size}', {'size': formatSize(c.total ?? 0)})}', style: context.type.bodySmall?.copyWith(color: kb.muted)),
               ])),
-            if (chosen) ...[const SizedBox(width: 8), Icon(LucideIcons.check, size: 16, color: kb.accent)],
+            if (chosen) ...[const SizedBox(width: 8), Icon(LucideIcons.check, size: 16, color: kb.ink)],
           ]),
           if (used != null && c.online) ...[
             const SizedBox(height: 8),

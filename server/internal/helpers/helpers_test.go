@@ -229,3 +229,30 @@ func TestTheRealSet(t *testing.T) {
 		t.Fatalf("ffmpeg: %v %s", err, out)
 	}
 }
+
+// Interrupted downloads leave fetched/.part-* files behind; Ensure sweeps them at start without touching unrelated files.
+func TestEnsureSweepsLeftoverDownloads(t *testing.T) {
+	dir := t.TempDir()
+	fetchedDir := filepath.Join(dir, "fetched")
+	if err := os.MkdirAll(fetchedDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	leftover := filepath.Join(fetchedDir, ".part-98765")
+	keep := filepath.Join(fetchedDir, "notes.txt")
+	if err := os.WriteFile(leftover, bytes.Repeat([]byte("x"), 1024), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keep, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	k := &Kit{dir: dir, fetch: func(ctx context.Context, url string) (io.ReadCloser, error) {
+		return nil, errors.New("offline")
+	}}
+	_ = k.Ensure(context.Background())
+	if _, err := os.Stat(leftover); !os.IsNotExist(err) {
+		t.Fatalf("leftover %s was not removed: %v", leftover, err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("unrelated file was removed: %v", err)
+	}
+}

@@ -1,6 +1,6 @@
 ---
 aside: false
-description: "Téléchargez KeptBox : l'application Android (APK), le serveur pour Linux et Raspberry Pi, et l'image Docker. Gratuit et open source."
+description: "Téléchargez KeptBox : l'application Android (APK), le programme de bureau pour Windows, macOS et Linux, le serveur pour Linux et Raspberry Pi, et l'image Docker. Gratuit et open source."
 ---
 
 # Télécharger
@@ -32,7 +32,33 @@ Vous êtes sur un ordinateur ? Scannez le code avec votre téléphone. [Obtainiu
 
 Toutes les versions, avec leurs sommes de contrôle et leurs nouveautés : [Versions publiées](https://github.com/keptbox/keptbox/releases).
 
-## Sur un ordinateur ou un iPhone {#on-a-computer-or-an-iphone}
+## Le programme pour votre ordinateur {#the-program-for-your-computer}
 
-Passez par l'application web : ouvrez l'adresse de votre serveur dans un navigateur. Sur un ordinateur, vous pouvez aussi passer par un [lecteur réseau](/use/webdav) pour accéder à vos fichiers. Des programmes
-pour ordinateur et une application iOS sont [en préparation](/about/roadmap).
+Garde vos dossiers identiques sur votre ordinateur et sur votre serveur.
+
+**Windows** 10 et plus récent :
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe">KeptBox-Setup.exe</a>
+</p>
+
+**macOS** 13 et plus récent, Apple et Intel :
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg">KeptBox.dmg</a>
+</p>
+
+**Linux :**
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.AppImage">AppImage</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-amd64.deb">.deb</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.rpm">.rpm</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.pkg.tar.zst">Arch</a>
+</p>
+
+L'AppImage fonctionne sur n'importe quel Linux. [Lequel choisir et comment l'installer](/use/computer)
+
+## Sur un iPhone {#on-an-iphone}
+
+Passez par l'application web : ouvrez l'adresse de votre serveur dans un navigateur. Une application iOS est [en préparation](/about/roadmap).

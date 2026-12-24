@@ -24,6 +24,14 @@ tools). They must also run on a Raspberry Pi with 1 GB of RAM.
   - *2026-11-12:* phones now take 108-megapixel photos. A JPEG up to 120 megapixels (400 MB decoded) is
     decoded too, but only one at a time and only on a machine with at least 2 GB of memory
     (`/proc/meminfo`); other formats, and smaller machines, keep the limit above.
+  - *2026-12-19:* progressive JPEGs (`SOF2`) hold DCT coefficient buffers (`[64]int32` per 8×8 block per
+    component) alongside the decoded image (15 B/px for 4:4:4, 7.5 B/px for 4:2:0, 5 B/px for grayscale,
+    24 B/px for CMYK), Go 1.27 flex-mode subsampling allocates 4:4:4 (3 B/px), and RGB/CMYK JPEGs
+    (including non-JFIF Adobe `APP14` transform 0 and `'R','G','B'` component IDs) allocate a 4 B/px
+    conversion buffer alongside them. Pixel limits are checked before inspecting JPEG headers (capped at
+    4 MiB before `SOS` and watching `ctx`), post-`SOS` `APP0`/`APP14` markers are refused when they could
+    push a 3-component JPEG over the memory limit, and waiting for the big-photo lane stops when the
+    request context ends.
   - Concurrency: `KEPT_PREVIEW_WORKERS` (default min(2, CPUs); since 2026-11-07 half the CPUs, 2 to 4: two at a time made a grid of new photos fill slowly) slots shared by
     thumbnails and archive reading. Requests wait for a slot and give up when the client
     disconnects. A slow download of a file from inside an archive does not hold a slot.

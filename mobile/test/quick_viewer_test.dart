@@ -13,14 +13,26 @@ import 'package:keptbox/offline.dart';
 import 'package:keptbox/phone_copies.dart';
 import 'package:keptbox/screens/gallery.dart';
 import 'package:keptbox/screens/map.dart';
-import 'package:keptbox/screens/vault.dart';
 import 'package:keptbox/screens/viewer.dart';
 import 'package:keptbox/ui/theme.dart';
 import 'package:keptbox/ui/widgets.dart';
-import 'package:keptbox/vault.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 final _pixel = base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+
+/// The vault's side of the viewer, with nothing to do but show.
+SealedView sealedOf(Future<File?> Function(Node) file) => SealedView(
+      file: file,
+      film: (_) => throw UnimplementedError(),
+      small: (_) async => null,
+      details: (_) async {},
+      menu: (_) async {},
+      share: (_) async {},
+      takeOut: (_) async => false,
+      delete: (_) async => false,
+      plays: () {},
+      work: ValueNotifier((false, null)),
+    );
 
 /// A picture that never arrives.
 class _Never extends ImageProvider<_Never> {
@@ -119,7 +131,8 @@ void main() {
       await finger.moveBy(const Offset(0, 50));
       await finger.moveBy(const Offset(0, -50));
       await finger.up();
-      await tester.pump(_ms * 400);
+      await tester.pump(_ms * 400); // the picture, pulled a little, is back in its place by then,
+      await tester.pump(_ms * 110); // and the bars, which went a little with it, are whole again
       expect(modes, hasLength(before));
       expect(bars(tester), 1);
     });
@@ -225,9 +238,9 @@ void main() {
 
   testWidgets('the vault\'s pictures answer the same way, and show no ring once they are open', (tester) async {
     final file = File('${dir.path}/v.jpg')..writeAsBytesSync(_pixel);
-    final all = [for (final n in ['a', 'b', 'c']) VaultFile(n, 1, 1, {'name': '$n.jpg', 'size': 1, 'file_id': n})];
+    final all = [for (final n in ['a', 'b', 'c']) Node(n, '$n.jpg', false, 1, 'image/jpeg', 1, 0)];
     // Each ask is a new future, as after a failure: what is open already stays.
-    await show(tester, VaultPictures(all: all, start: 0, load: (_) async => file, touched: () {}));
+    await show(tester, ImageScreen(api: Api('https://k', client: MockClient((r) async => fail('asked the server: ${r.url}'))), images: all, sealed: sealedOf((_) async => file)));
     await tester.tapAt(middle);
     await tester.pump();
     await tester.pump(_ms * 110);

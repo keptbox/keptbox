@@ -16,6 +16,7 @@ import (
 	"hash"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -42,6 +43,7 @@ import (
 	"github.com/keptbox/keptbox/server/internal/helpers"
 	"github.com/keptbox/keptbox/server/internal/migrate"
 	"github.com/keptbox/keptbox/server/internal/pgrun"
+	"github.com/keptbox/keptbox/server/internal/phototext"
 	"github.com/keptbox/keptbox/server/internal/preview"
 	"github.com/keptbox/keptbox/server/internal/share"
 	"github.com/keptbox/keptbox/server/internal/update"
@@ -243,9 +245,11 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 	inBackground(func() { drv.DeleteLoop(ctx) })
 	inBackground(func() { drv.NewScanner(cfg.ScanInterval, cfg.Watch).Run(ctx) })
 	inBackground(func() { prepareLoop(ctx, log, drv, prev) })
+	inBackground(func() { looksLoop(ctx, log, drv, prev) })
 	// Faces in photos, where python3 with OpenCV is (ADR 0039): the server's own, fetched (K1717), or the
 	// system's.
 	facesOn, facesOpenCV, facesStatus := new(atomic.Bool), new(atomic.Pointer[string]), new(faces.Status)
+	textsStatus := new(faces.Status)
 	startFaces := func(fetched string) {
 		python, opencv, ok := faces.Available(ctx, fetched)
 		if !ok {
@@ -262,6 +266,10 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 		}
 		log.Info("faces: on", "python", python, "opencv", opencv)
 		inBackground(func() { facesLoop(ctx, log, drv, prev, newFinder) })
+		// The text in photos (ADR 0071), with the same Python.
+		reader := phototext.New(filepath.Join(cfg.StateDir(), "models"), python, log)
+		reader.Report(textsStatus)
+		inBackground(func() { textsLoop(ctx, log, drv, prev, reader, textsStatus) })
 		facesOpenCV.Store(&opencv)
 		facesOn.Store(true)
 	}
@@ -308,7 +316,7 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 	})
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           api.New(api.Deps{Restart: askRestart, DB: database, Config: cfg, Log: log, Backup: backups, Updates: updates, InstallUpdate: installUpdate, UpdateHow: updateHow, Auth: authSvc, Drive: drv, Preview: prev, Share: links, FacesOn: facesOn, FacesOpenCV: facesOpenCV, FacesStatus: facesStatus}),
+		Handler:           api.New(api.Deps{Restart: askRestart, DB: database, Config: cfg, Log: log, Backup: backups, Updates: updates, InstallUpdate: installUpdate, UpdateHow: updateHow, Auth: authSvc, Drive: drv, Preview: prev, Share: links, FacesOn: facesOn, FacesOpenCV: facesOpenCV, FacesStatus: facesStatus, TextsStatus: textsStatus}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		// No Read/WriteTimeout: large uploads and downloads must not be cut off.
@@ -316,8 +324,13 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 
 	errc := make(chan error, 1)
 	go func() {
-		log.Info("listening", "addr", cfg.Listen)
-		errc <- srv.ListenAndServe()
+		l, err := net.Listen("tcp", cfg.Listen)
+		if err != nil {
+			errc <- err
+			return
+		}
+		log.Info("listening", "addr", l.Addr().String()) // said once it is true, with the port the system chose for ":0"
+		errc <- srv.Serve(l)
 	}()
 
 	select {

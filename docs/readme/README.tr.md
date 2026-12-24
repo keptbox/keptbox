@@ -99,8 +99,8 @@ Docker kullanmıyor musunuz veya evinizin dışından erişmek mi istiyorsunuz? 
 | | |
 |---|---|
 | **Dosyalar** | Kaldığı yerden devam eden her boyutta yükleme, ada ve belge içeriğine göre arama, favoriler. PDF, Word, Excel, PowerPoint, video, müzik ve arşivler doğrudan tarayıcıda açılır. |
-| **Fotoğraflar** | Tarihe göre, haritada, albümlerde ve içindeki kişilere göre. Açarsanız yüzler kendi sunucunuzda tanınır (bu özellik daha fazla bellek gerektirir). |
-| **Telefon** | Android uygulamasında otomatik yedekleme, çevrimdışı kullanım için saklanan dosyalar, kasa ve paylaşım. |
+| **Fotoğraflar** | Tarihe göre, haritada, albümlerde ve içindeki kişilere göre. Arama, bir fotoğrafın içine yazılmış sözcükleri bulur. Açarsanız yüzler ve sözcükler kendi sunucunuzda okunur (bu özellik daha fazla bellek gerektirir). |
+| **Telefon** | Android uygulamasında otomatik yedekleme, çevrimdışı kullanım için saklanan dosyalar, kilitli klasör, kasa, müzik ve paylaşım. |
 | **Paylaşım** | Parolalı ve son kullanma tarihli bağlantılar, başkalarıyla paylaşılan klasörler ve albümler, ayrıca başkalarının dosya yükleyebileceği bağlantılar. |
 | **Çalıştırma** | Birden fazla disk, ikinci bir diske şifreli yedekleme, imzalı güncellemeler, dosya yöneticiniz ve rclone için WebDAV. Dahili SQLite veya isterseniz PostgreSQL. |
 
@@ -110,7 +110,10 @@ Docker kullanmıyor musunuz veya evinizin dışından erişmek mi istiyorsunuz? 
 |---|---|
 | **Web** | Her şey, herhangi bir tarayıcıda. Sunucuyla birlikte gelir. |
 | **Android** | APK dosyası [Sürümler](https://github.com/keptbox/keptbox/releases/latest) sayfasındadır ve Obtainium onu güncel tutar. F-Droid ve Google Play yakında geliyor. |
-| **Masaüstü, iOS** | Geliştirme aşamasında. O zamana kadar: web uygulaması ve Windows, macOS ile Linux'ta WebDAV. |
+| **Linux** | Klasörleri bilgisayarınızda aynı tutar, dosyalar istendiğinde indirilir: AppImage, .deb, .rpm ve Arch, [Sürümler](https://github.com/keptbox/keptbox/releases/latest) sayfasında. [Nasıl kurulur](https://keptbox.github.io/keptbox/use/computer) |
+| **Windows** | Windows 10 ve sonrası için eşitleme programı, dosyalarınızda durum simgeleriyle: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
+| **macOS** | macOS 13 ve sonrası, Apple ve Intel için eşitleme programı: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
+| **iOS** | Geliştirme aşamasında. O zamana kadar: web uygulaması. |
 
 <p>
   <a href="https://github.com/keptbox/keptbox/releases/latest"><img src="https://img.shields.io/badge/Get%20it%20on-GitHub-181717?style=for-the-badge&logo=github" alt="GitHub'dan edinin" height="40"></a>
@@ -140,14 +143,12 @@ Bir şey çalışmıyor ya da eksik mi? [Sorun bildirin](https://github.com/kept
 
 ## Sırada ne var
 
-Linux için masaüstü senkronizasyonu, ardından Windows ve macOS · bir iOS uygulaması · F-Droid ve Google Play · dışarıdan bir güvenlik denetimi ·
+Windows'ta istendiğinde indirilen dosyalar · bir iOS uygulaması · F-Droid ve Google Play · dışarıdan bir güvenlik denetimi ·
 düz dosya olarak saklanan notlar. Sıralama ve söz sahibi olmanın yolu için: [yol haritası](https://keptbox.github.io/keptbox/tr/about/roadmap).
 
 ## Kim geliştiriyor
 
-Bir kıdemli yazılım mühendisi ve bir yapay zeka olan Claude, birlikte bir ekip olarak. Mühendis KeptBox'ın ne olacağına ve nasıl hissettireceğine karar verir,
-onu her gün gerçek bir ev sunucusunda ve gerçek telefonlarda kullanır ve yeterince iyi olmayan kısımları geri gönderir. Kodun çoğunu Claude yazar. Kim yazmış olursa olsun
-her değişiklik aynı testlerden ve incelemelerden geçer ve bunların tamamı burada okunabilir ve çalıştırılabilir.
+KeptBox'ın ne olacağına ve nasıl hissettireceğine karar veren bir kıdemli yazılım mühendisi, onu her gün gerçek bir ev sunucusunda ve gerçek telefonlarda kullanır. Her değişiklik aynı testlerden ve incelemelerden geçer ve bunların tamamı burada okunabilir ve çalıştırılabilir.
 
 Kendiniz mi derlemek istiyorsunuz? Go 1.27+, Node.js 24+ ve pnpm ile `make build` komutu `./bin/kept` dosyasını oluşturur. Değişiklik yapmak için: [CONTRIBUTING.md](../../CONTRIBUTING.md).
 

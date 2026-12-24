@@ -4,9 +4,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:math';
+import 'dart:ui' show Rect;
 
 import 'package:http/http.dart' as http;
 
+import 'aside.dart';
+import 'chores.dart';
 import 'i18n.dart';
 import 'names.dart';
 import 'patience.dart';
@@ -68,6 +71,37 @@ class PhotoPlace {
   final double lat, lon;
 }
 
+class PhotoDetails {
+  const PhotoDetails({
+    this.takenAt, this.width, this.height, this.make, this.model, this.lens,
+    this.iso, this.fNumber, this.exposureTime, this.focalLength, this.focalLength35mm,
+    this.lat, this.lon, this.durationMs, this.text,
+  });
+
+  factory PhotoDetails.fromJson(Map<String, dynamic> j) => PhotoDetails(
+    takenAt: j['taken_at'] as int?,
+    width: j['width'] as int?,
+    height: j['height'] as int?,
+    make: j['make'] as String?,
+    model: j['model'] as String?,
+    lens: j['lens'] as String?,
+    iso: j['iso'] as int?,
+    fNumber: (j['f_number'] as num?)?.toDouble(),
+    exposureTime: (j['exposure_time'] as num?)?.toDouble(),
+    focalLength: (j['focal_length'] as num?)?.toDouble(),
+    focalLength35mm: j['focal_length_35mm'] as int?,
+    lat: (j['lat'] as num?)?.toDouble(),
+    lon: (j['lon'] as num?)?.toDouble(),
+    durationMs: j['duration_ms'] as int?,
+    text: j['text'] as String?,
+  );
+
+  final int? takenAt, width, height, iso, focalLength35mm, durationMs;
+  final String? make, model, lens;
+  final String? text; // read in the picture on the server (ADR 0071)
+  final double? fNumber, exposureTime, focalLength, lat, lon;
+}
+
 /// A person found in one's photos (ADR 0039).
 class FacePerson {
   FacePerson(this.id, this.name, {this.faces = 0, this.photos = 0, this.cover = '', this.hidden = false});
@@ -80,17 +114,20 @@ class FacePerson {
 
 /// An album as the server says it (ADR 0034).
 class ServerAlbum {
-  ServerAlbum(this.id, this.name, this.owner, {this.mine = false, this.canAdd = false, this.count = 0, this.coverId, this.members = 0, this.updatedAt = 0});
+  ServerAlbum(this.id, this.name, this.owner, {this.mine = false, this.canAdd = false, this.count = 0, this.coverId, this.covers, this.members = 0, this.updatedAt = 0});
   factory ServerAlbum.fromJson(Map<String, dynamic> j) => ServerAlbum(j['id'], j['name'], AlbumMember.fromJson(j['owner']),
-      mine: j['mine'] == true, canAdd: j['can_add'] == true, count: j['count'] ?? 0, coverId: j['cover_id'], members: j['members'] ?? 0, updatedAt: j['updated_at'] ?? 0);
+      mine: j['mine'] == true, canAdd: j['can_add'] == true, count: j['count'] ?? 0, coverId: j['cover_id'], covers: (j['covers'] as List?)?.cast<String>(), members: j['members'] ?? 0, updatedAt: j['updated_at'] ?? 0);
   final String id, name;
   final AlbumMember owner;
   final bool mine, canAdd;
   final int count, members, updatedAt;
   final String? coverId;
+  final List<String>? covers;
 
-  /// Its cover, through the album: it may be someone else's photo.
-  String coverUrl(Api api, {int size = 512}) => '${api.base}/api/v1/albums/$id/items/$coverId/thumbnail?size=$size&v=$updatedAt';
+  List<String> get coverItems => covers ?? [?coverId];
+
+  /// The album's thumbnail route also works for covers belonging to other members.
+  String coverUrl(Api api, String item, {int size = 512}) => '${api.base}/api/v1/albums/$id/items/$item/thumbnail?size=$size&v=$updatedAt';
 }
 
 class AlbumMember {
@@ -107,11 +144,17 @@ class Person {
 }
 
 class Node {
-  Node(this.id, this.name, this.isDir, this.size, this.mime, this.rev, this.mtime, {this.parentId, this.trashedAt, this.durationMs, this.takenAt, this.thumbhash, this.favorite = false});
+  Node(this.id, this.name, this.isDir, this.size, this.mime, this.rev, this.mtime, {this.parentId, this.trashedAt, this.durationMs, this.takenAt, this.thumbhash, this.editedFrom, this.favorite = false});
   factory Node.fromJson(Map<String, dynamic> j) =>
-      Node(j['id'], j['name'], j['kind'] == 'dir', j['size'] ?? 0, j['mime'], j['rev'] ?? 0, j['mtime'] ?? 0, parentId: j['parent_id'], trashedAt: j['trashed_at'], durationMs: j['duration_ms'], takenAt: j['taken_at'], favorite: j['favorite'] == true, thumbhash: j['thumbhash']);
+      Node(j['id'], j['name'], j['kind'] == 'dir', j['size'] ?? 0, j['mime'], j['rev'] ?? 0, j['mtime'] ?? 0, parentId: j['parent_id'], trashedAt: j['trashed_at'], durationMs: j['duration_ms'], takenAt: j['taken_at'], favorite: j['favorite'] == true, thumbhash: j['thumbhash'], editedFrom: j['edited_from'])
+        ..sizeOld = j['size_old'] == true
+        ..ofOthers = j['of_others'] == true
+        ..sharedBy = j['shared_by']
+        ..album = j['album']
+        ..song = j['song'] is Map ? SongInfo.fromJson(Map<String, dynamic>.from(j['song'] as Map)) : null
+        ..ownershipUnknown = j['ownership_unknown'] == true;
   /// As the server says it, so that a list can be kept and read back.
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'kind': isDir ? 'dir' : 'file', 'size': size, 'mime': mime, 'rev': rev, 'mtime': mtime, 'parent_id': parentId, 'trashed_at': trashedAt, 'duration_ms': durationMs, 'taken_at': takenAt, if (favorite) 'favorite': true, if (thumbhash != null) 'thumbhash': thumbhash};
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'kind': isDir ? 'dir' : 'file', 'size': size, 'mime': mime, 'rev': rev, 'mtime': mtime, 'parent_id': parentId, 'trashed_at': trashedAt, 'duration_ms': durationMs, 'taken_at': takenAt, if (favorite) 'favorite': true, if (thumbhash != null) 'thumbhash': thumbhash, 'edited_from': ?editedFrom, if (ofOthers) 'of_others': true, 'shared_by': ?sharedBy, 'album': ?album, if (ownershipUnknown) 'ownership_unknown': true, 'song': ?song?.toJson()};
   final String id, name;
   final bool isDir;
   final int size, rev, mtime;
@@ -125,8 +168,20 @@ class Node {
   /// When it was taken, as the file says; EXIF has no time zone, so it is read as written.
   final int? takenAt;
 
+  /// Of a photo edited on the server: how long it was as it came (ADR 0066).
+  final int? editedFrom;
+
+  /// Whether the phone's file of [bytes] can be this one, as it is or as it came: an edit leaves the phone's copy as it was.
+  bool isOf(int bytes) => bytes == size || bytes == editedFrom;
+
   /// A very small picture of it, to draw at once while the preview comes.
   final String? thumbhash;
+
+  /// A folder's size of before the last change: the server is working out the new one.
+  bool sizeOld = false;
+
+  /// The same with this size.
+  Node sized(int bytes) => Node.fromJson({...toJson(), 'size': bytes});
 
   /// Only on this side: whose folder this is, when someone shared it and I keep it in My files (K908).
   String? sharedBy;
@@ -137,12 +192,59 @@ class Node {
   /// Only on this side: someone else's photo in an album I am in (K301, ADR 0034). It opens through the
   /// album's own routes, never as a node, and nothing that would change the file is offered.
   String? album;
+  bool get canOwnLink => !ofOthers && sharedBy == null && album == null;
+
+  /// Only on this side: it lies in the locked folder (ADR 0064) and opens through that folder's own routes. No copy
+  /// of it is looked for or left on this phone.
+  bool locked = false;
+
+  /// What a music file says about itself, in the list of all the songs (ADR 0077).
+  SongInfo? song;
+
+  /// Some lists include shared folders without saying which items are mine.
+  bool ownershipUnknown = false;
+  /// [when] as a number: making a DateTime for each of tens of thousands is felt.
+  int get whenMs => takenAt ?? mtime;
   DateTime get when => takenAt != null ? DateTime.fromMillisecondsSinceEpoch(takenAt!, isUtc: true) : DateTime.fromMillisecondsSinceEpoch(mtime);
-  bool get isImage => const ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp'].contains(mime);
+  /// The last two are an iPhone's: the server has their picture from the phone that sent them (ADR 0088).
+  bool get isImage => const ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp', 'image/heic', 'image/heif'].contains(mime);
 }
+
+/// What a music file says about itself, and the name of the folder it lies in for one that says nothing.
+class SongInfo {
+  SongInfo.fromJson(Map<String, dynamic> j)
+      : title = j['title'] ?? '',
+        artist = j['artist'] ?? '',
+        album = j['album'] ?? '',
+        by = j['album_artist'] ?? '',
+        folder = j['folder'] ?? '',
+        track = j['track'] ?? 0,
+        disc = j['disc'] ?? 0,
+        year = j['year'] ?? 0,
+        cover = j['cover'] == true;
+  final String title, artist, album, by, folder; // by: whose album it is
+  final int track, disc, year;
+  final bool cover; // the file has a picture: its thumbnail
+  Map<String, dynamic> toJson() => {
+        if (title.isNotEmpty) 'title': title,
+        if (artist.isNotEmpty) 'artist': artist,
+        if (album.isNotEmpty) 'album': album,
+        if (by.isNotEmpty) 'album_artist': by,
+        if (folder.isNotEmpty) 'folder': folder,
+        if (track > 0) 'track': track,
+        if (disc > 0) 'disc': disc,
+        if (year > 0) 'year': year,
+        if (cover) 'cover': true,
+      };
+}
+
+typedef FileVersion = ({String id, int rev, int size, int at});
 
 /// One of several files with the same content, and the folder it is in.
 typedef DuplicateCopy = ({Node node, String folder});
+
+/// One month of the photo list, as the server gave it.
+typedef ListedMonth = ({String month, String tag, List<Node> items});
 
 class DuplicateGroup {
   DuplicateGroup(this.size, this.wastedBytes, this.copies);
@@ -162,6 +264,64 @@ class Duplicates {
       );
   final List<DuplicateGroup> groups;
   final int total, wastedBytes;
+}
+
+/// How many photos there are to look through for cleaning up (ADR 0068), and what they take.
+typedef CleanTotal = ({int count, int bytes});
+
+class CleanTotals {
+  CleanTotals.fromJson(Map<String, dynamic> j)
+      : similar = _of(j['similar']),
+        blurred = _of(j['blurred']),
+        screenshots = _of(j['screenshots']),
+        waiting = j['waiting'] ?? 0;
+  static CleanTotal _of(dynamic j) => (count: j['count'], bytes: j['bytes']);
+  final CleanTotal similar, blurred, screenshots; // similar counts groups, and the bytes without the best of each
+  final int waiting; // photos the server has not looked at yet
+}
+
+/// Photos taken one after another and nearly the same, the id of the best one, and those the person said stay.
+class SimilarPhotos {
+  SimilarPhotos(this.best, this.items, [this.kept = const {}]);
+  final String best;
+  final Set<String> kept;
+  final List<Node> items;
+}
+
+/// Progress and result of a background duplicate-cleanup run on the server.
+class DuplicateCleanJob {
+  DuplicateCleanJob({
+    required this.state,
+    required this.totalGroups,
+    required this.doneGroups,
+    required this.trashed,
+    required this.freedBytes,
+    required this.skippedGroups,
+    required this.refusedCount,
+    required this.refused,
+    required this.startedAt,
+    this.finishedAt,
+    this.error,
+  });
+  factory DuplicateCleanJob.fromJson(Map<String, dynamic> j) => DuplicateCleanJob(
+        state: j['state'] as String,
+        totalGroups: j['total_groups'] as int,
+        doneGroups: j['done_groups'] as int,
+        trashed: j['trashed'] as int,
+        freedBytes: j['freed_bytes'] as int,
+        skippedGroups: (j['skipped_groups'] as int?) ?? 0,
+        refusedCount: (j['refused_count'] as int?) ?? 0,
+        refused: [for (final r in (j['refused'] as List?) ?? const []) (id: '${r['id']}', code: '${r['code']}', message: t('${r['message']}'))],
+        startedAt: (j['started_at'] as int?) ?? 0,
+        finishedAt: j['finished_at'] as int?,
+        error: j['error'] as String?,
+      );
+  final String state;
+  final int totalGroups, doneGroups, trashed, freedBytes, skippedGroups, refusedCount, startedAt;
+  final int? finishedAt;
+  final String? error;
+  final List<Refused> refused;
+  bool get running => state == 'running';
 }
 
 /// What an upload reads from, in parts.
@@ -284,8 +444,11 @@ class Api {
   late final http.Client _http = _KnownServer(this, _line);
   String? token;
 
+  /// Hears that the locked folder is closed on the server, whatever was asked of it (ADR 0064).
+  void Function()? onLocked;
+
   static const chunk = 8 << 20; // per request: below what proxies allow
-  static final uploadMemory = MemoryBudget(64 << 20); // eight big files at a time, whatever the setting
+  static final uploadMemory = MemoryBudget(32 << 20); // four big files at a time, whatever the setting: each part is in memory more than once
   static const maxRetries = 6;
 
   /// Waits between upload retries; tests make it instant.
@@ -300,9 +463,12 @@ class Api {
     return s;
   }
 
+  /// The app's own name to the server, before the phone says more. The server knows the app by "KeptBox ".
+  static final String app = Platform.isIOS ? 'KeptBox iOS' : 'KeptBox Android';
+
   /// How this phone is named to the server, so the Devices list says which one: set at start from
   /// Android ("KeptBox Android (Xiaomi 21081111RG; Android 11)").
-  static String device = 'KeptBox Android';
+  static String device = app;
 
   /// Whether the hidden files (names beginning with a dot, and what is in such folders) are shown: the kinds'
   /// lists, Added to KeptBox and Photos leave them out as the folders do, unless chosen (the owner,
@@ -331,9 +497,12 @@ class Api {
     final p = Patience.now;
     for (var tries = 1;; tries++) {
       try {
-        return await work();
+        final answer = await work();
+        if (tries > 1) p?.away?.call(false);
+        return answer;
       } on ApiError catch (e) {
         if (p == null || e.code != 'network' || tries == 4) rethrow;
+        p.away?.call(true);
       }
       await p.unlessStopped(wait(Duration(seconds: 1 << tries)));
     }
@@ -363,6 +532,7 @@ class Api {
       try {
         err = (_decode(res) as Map<String, dynamic>)['error'];
       } catch (_) {}
+      if (err?['code'] == 'locked') onLocked?.call();
       throw ApiError(res.statusCode, err?['code'] ?? 'http_error', t(err?['message'] ?? 'Something went wrong'));
     }
     return res;
@@ -399,6 +569,12 @@ class Api {
 
   Future<Me> me() async => _me(await _json('GET', '/me'));
 
+  // For whoever runs the server (ADR 0039, 0071).
+  Future<Map<String, dynamic>> adminFaces() async => Map<String, dynamic>.from(await _json('GET', '/admin/faces'));
+  Future<void> setAdminFaces(String model) async => _json('PUT', '/admin/faces', body: {'model': model});
+  Future<Map<String, dynamic>> adminPhotoText() async => Map<String, dynamic>.from(await _json('GET', '/admin/photo-text'));
+  Future<void> setAdminPhotoText(bool on) async => _json('PUT', '/admin/photo-text', body: {'on': on});
+
   /// The newest release's Android app, as the server knows it (ADR 0049); null when none is known.
   Future<({String version, String url})?> appUpdate() async {
     final j = await _json('GET', '/updates/app');
@@ -407,10 +583,35 @@ class Api {
     return (version: v, url: u);
   }
 
+  /// Many files changed or gone at once, not by one's own hand (ADR 0070).
+  Future<Object?> alarm() async => (await _json('GET', '/me/alarm'))['alarm'];
+  Future<void> alarmSeen(int to) async => _json('POST', '/me/alarm/seen', body: {'to': to});
+
+  /// What is looked for in one's own photos (ADR 0082): 'people' and 'texts', each one's choice ('on') and whether the
+  /// server does it at all ('server').
+  Future<Map<String, dynamic>> photoReading() async => Map<String, dynamic>.from(await _json('GET', '/me/photo-reading'));
+  Future<void> setPhotoReading(String kind, bool on) async => _json('PUT', '/me/photo-reading', body: {kind: on});
+
+  /// What others sent through one's open links, not seen yet (ADR 0079).
+  Future<Object?> arrivals() async => (await _json('GET', '/me/arrivals'))['arrivals'];
+  Future<void> arrivalsSeen(int to) async => _json('POST', '/me/arrivals/seen', body: {'to': to});
+
+  /// Brings back what the alarm spoke of, or says what that would be.
+  Future<({int restored, int versions, int unknown, int failed})> undoAlarm(int to, {required bool apply}) async {
+    final j = await _json('POST', '/me/alarm/undo', body: {'to': to, 'apply': apply});
+    final items = j['items'] as List;
+    return (
+      restored: items.where((i) => i['action'] == 'restore').length,
+      versions: items.where((i) => i['action'] == 'version').length,
+      unknown: (j['unknown'] as List).length,
+      failed: j['failed'] as int,
+    );
+  }
+
   /// A picture of a video, which the server cannot make itself.
-  Future<void> putThumbnail(String id, List<int> jpeg) async {
-    final node = await _json('GET', '/nodes/$id');
-    final res = await _http.put(_uri('/nodes/$id/thumbnail?rev=${node['rev']}'), headers: {...auth, 'Content-Type': 'image/jpeg'}, body: jpeg);
+  Future<void> putThumbnail(String id, List<int> jpeg, {Node? locked}) async {
+    final path = locked != null ? '/locked/items/$id/thumbnail?rev=${locked.rev}' : '/nodes/$id/thumbnail?rev=${(await _json('GET', '/nodes/$id'))['rev']}';
+    final res = await _http.put(_uri(path), headers: {...auth, 'Content-Type': 'image/jpeg'}, body: jpeg);
     if (res.statusCode >= 300) throw ApiError(res.statusCode, 'thumbnail', t('Something went wrong'));
   }
 
@@ -489,6 +690,11 @@ class Api {
   Future<List<dynamic>> activity({int? before, int limit = 200, String? ops}) async => (await _json('GET', '/activity?limit=$limit${before == null ? '' : '&before=$before'}${ops == null ? '' : '&ops=$ops'}'))['items'];
 
   Future<List<PhotoPlace>> photoPlaces() async => [for (final p in (await _json('GET', '/me/photo-places'))['items']) PhotoPlace(p['id'], p['rev'], (p['lat'] as num).toDouble(), (p['lon'] as num).toDouble())];
+  Future<PhotoDetails> photoDetails(Node n) async {
+    final id = Uri.encodeComponent(n.id);
+    final at = n.locked ? '/locked/items/$id' : n.album == null ? '/nodes/$id' : '/albums/${Uri.encodeComponent(n.album!)}/items/$id';
+    return PhotoDetails.fromJson(await _json('GET', '$at/details'));
+  }
 
   /// Photos of this date in earlier years, with when each was taken.
   Future<List<({Node node, int takenAt})>> onThisDay(DateTime day) async {
@@ -505,18 +711,54 @@ class Api {
   /// One disk's summary for Home: its kinds, its own trash, its free room.
   Future<Map<String, dynamic>> diskStorage(String nodeId) async => await _json('GET', '/me/storage?disk=${Uri.encodeQueryComponent(nodeId)}');
 
-  Future<List<Node>> favorites() async => _nodes(await _json('GET', '/me/favorites'));
+  Future<List<Node>> favorites() async => _nodes(await _json('GET', '/me/favorites'), ownershipUnknown: true);
   Future<void> setFavorite(String id, bool on) => _json(on ? 'PUT' : 'DELETE', '/nodes/$id/favorite');
 
   /// Files with the same content, those wasting the most first.
-  Future<Duplicates> duplicates() async => Duplicates.fromJson(await _json('GET', '/me/duplicates'));
+  Future<String> currentAccountId() async {
+    final me = await _json('GET', '/me');
+    final id = me['user']?['id'];
+    if (id is! String || id.isEmpty) throw ApiError(0, 'missing_account', t('Something went wrong'));
+    return id;
+  }
+
+  Future<Duplicates> duplicates({int offset = 0, int limit = 200}) async =>
+      Duplicates.fromJson(await _json('GET', offset == 0 && limit == 200 ? '/me/duplicates' : '/me/duplicates?offset=$offset&limit=$limit'));
+
+  /// The photos to clean up (ADR 0068); null from a server without it.
+  Future<CleanTotals?> cleanPhotos() async {
+    try {
+      return CleanTotals.fromJson(await _json('GET', '/me/clean-photos'));
+    } on ApiError catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
+
+  Future<({List<SimilarPhotos> groups, bool more})> similarPhotos({int offset = 0, int limit = 100}) async {
+    final j = await _json('GET', '/me/clean-photos?kind=similar&offset=$offset&limit=$limit');
+    return (groups: [for (final g in j['groups'] as List) SimilarPhotos(g['best'], [for (final n in g['items'] as List) Node.fromJson(n)], {for (final id in g['kept'] as List? ?? const []) '$id'})], more: j['more'] == true);
+  }
+
+  /// [kind]: 'blurred' or 'screenshots'.
+  Future<({List<Node> items, bool more})> cleanList(String kind, {int offset = 0, int limit = 100}) async {
+    final j = await _json('GET', '/me/clean-photos?kind=$kind&offset=$offset&limit=$limit');
+    return (items: [for (final n in j['items'] as List) Node.fromJson(n)], more: j['more'] == true);
+  }
+
+  /// These stay, and are not offered for cleaning up again.
+  Future<void> keepPhotos(List<String> ids) async {
+    for (var i = 0; i < ids.length; i += 1000) {
+      await _json('POST', '/me/clean-photos/keep', body: {'ids': ids.sublist(i, i + 1000 > ids.length ? ids.length : i + 1000)});
+    }
+  }
 
   Future<List<dynamic>> devices() async => (await _json('GET', '/me/devices'))['items'];
 
   Future<void> signOutDevice(String id) => _json('DELETE', '/me/devices/$id');
 
   /// A link for one account checks the session cookie, not a Bearer token.
-  Map<String, String> get linkAuth => {'User-Agent': 'KeptBox Android', if (token != null) 'Cookie': 'kept_session=$token'};
+  Map<String, String> get linkAuth => {'User-Agent': app, if (token != null) 'Cookie': 'kept_session=$token'};
 
   /// A link's folder in parts, as one's own.
   Stream<List<Node>> linkChildrenInParts(String token, String id, {int first = 300, int more = 2000}) async* {
@@ -533,11 +775,54 @@ class Api {
     } while (got.length < total);
   }
 
+  /// One page of the same filtered Photos listing, for the phone/server merge.
+  Future<({List<Node> items, bool more})> photoPage(String type, int offset, int limit) async {
+    String path(String sort) => '/files?sort=$sort&type=$type${_hidden(false)}&limit=$limit&offset=$offset';
+    Map<String, dynamic> page;
+    try {
+      page = await _json('GET', path('taken'));
+    } on ApiError catch (e) {
+      if (e.status != 400) rethrow;
+      page = await _json('GET', path('date'));
+      // This server orders by modification time and may still send photo facts.
+      final items = _nodes(page);
+      return (
+        items: [for (final n in items) Node(n.id, n.name, n.isDir, n.size, n.mime, n.rev, n.mtime,
+            parentId: n.parentId, durationMs: n.durationMs, thumbhash: n.thumbhash, favorite: n.favorite)],
+        more: page['more'] == true || (page['more'] == null && items.length == limit),
+      );
+    }
+    final items = _nodes(page);
+    return (items: items, more: page['more'] == true || (page['more'] == null && items.length == limit));
+  }
+
+  /// The whole list of photos or videos by month, for a phone that keeps it (ADR 0069): how many each month has, and a
+  /// tag that is another one when any of them changed.
+  Future<List<({String month, String tag, int count})>> timeline(String type) async {
+    final j = await _json('GET', '/me/timeline?type=$type${_hidden(false)}');
+    if (j is! Map || j['months'] is! List) throw ApiError(404, 'not_found', t('Something went wrong'));
+    return [for (final m in j['months'] as List) (month: '${m['month']}', tag: '${m['tag']}', count: m['count'] as int)];
+  }
+
+  /// The files of these months. One the server does not have any more is not among them.
+  Future<List<ListedMonth>> timelineMonths(String type, List<String> months) async {
+    final res = await _send('GET', '/me/timeline?type=$type${_hidden(false)}${[for (final m in months) '&month=$m'].join()}');
+    return _asideListed(res.bodyBytes);
+  }
+
+  static Future<List<ListedMonth>> _asideListed(List<int> bytes) => aside(bytes.length, () => _listedMonths(bytes));
+
+  static List<ListedMonth> _listedMonths(List<int> bytes) => [
+        for (final m in jsonDecode(utf8.decode(bytes))['months'] as List)
+          (month: '${m['month']}', tag: '${m['tag']}', items: [for (final n in m['items'] as List) Node.fromJson(n)]),
+      ];
+
   /// Pictures or videos newest first by when they were taken, all of them, in parts: [onPage] hears what there
   /// is so far. An older server knows only its own date, and no parts.
   Future<List<Node>> browseTaken(String type, {void Function(List<Node> soFar)? onPage}) async {
     try {
-      return await _allOf((offset, limit) => _json('GET', '/files?sort=taken&type=$type${_hidden(false)}&limit=$limit&offset=$offset'), onPage);
+      return await _allOf((offset, limit) => _json('GET', '/files?sort=taken&type=$type${_hidden(false)}&limit=$limit&offset=$offset'), onPage,
+        read: (j) => Node.fromJson(j)..ownershipUnknown = _includesShared(type));
     } on ApiError catch (e) {
       if (e.status == 400) return browse(type: type);
       rethrow;
@@ -576,7 +861,7 @@ class Api {
     var got = <Node>[];
     while (true) {
       final Map<String, dynamic> page = await _json('GET', '/files?sort=$sort${type.isEmpty ? '' : '&type=$type'}${noDisks ? '&no_disks=1' : ''}${_hidden(noDisks)}&limit=${got.isEmpty ? first : more}&offset=${got.length}');
-      final found = _nodes(page);
+      final found = _nodes(page, ownershipUnknown: _includesShared(type));
       got = [...got, ...found];
       final left = page['more'] == true && found.isNotEmpty;
       yield (got, left ? null : got.length);
@@ -671,13 +956,19 @@ class Api {
       ];
   Exclusions _exclusions(dynamic j) => (folders: _nodes(j), disks: {for (final e in ((j['disks'] as Map?) ?? const {}).entries) '${e.key}': '${e.value}'});
 
-  Future<List<Node>> browse({String? type, String sort = 'date', int? limit, bool noDisks = false}) async => _nodes(await _json('GET', '/files?sort=$sort${noDisks ? '&no_disks=1' : ''}${_hidden(noDisks)}${limit == null ? '' : '&limit=$limit'}${type == null || type.isEmpty ? '' : '&type=$type'}'));
+  Future<List<Node>> browse({String? type, String sort = 'date', int? limit, bool noDisks = false}) async => _nodes(await _json('GET', '/files?sort=$sort${noDisks ? '&no_disks=1' : ''}${_hidden(noDisks)}${limit == null ? '' : '&limit=$limit'}${type == null || type.isEmpty ? '' : '&type=$type'}'), ownershipUnknown: _includesShared(type));
+
+  bool _includesShared(String? type) => type == 'images' || type == 'videos';
 
   /// The start of a text file. The answer is the text itself, not JSON.
-  Future<({String text, bool truncated})> text(Node n) async {
+  Future<({String text, bool truncated, bool bom})> text(Node n) async {
     final res = await _http.get(_uri('/nodes/${n.id}/text'), headers: auth);
     if (res.statusCode != 200) throw ApiError(res.statusCode, 'http_error', t('Something went wrong'));
-    return (text: utf8.decode(res.bodyBytes, allowMalformed: true), truncated: res.headers['kept-truncated'] == 'true');
+    final bytes = res.bodyBytes;
+    // The server removed the BOM. Dart's decoder also strips a leading U+FEFF.
+    final beginsWithMarker = bytes.length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf;
+    return (text: (beginsWithMarker ? '\uFEFF' : '') + utf8.decode(bytes, allowMalformed: true),
+      truncated: res.headers['kept-truncated'] == 'true', bom: res.headers['kept-utf8-bom'] == 'true');
   }
 
   Future<Map<String, dynamic>> archive(Node n) async => await _json('GET', '/nodes/${n.id}/archive');
@@ -717,10 +1008,21 @@ class Api {
   }
 
   /// By name, with the filters (K7204) as the server takes them: type, ext, min_size, since_days, no_hidden.
-  Future<List<Node>> search(String q, [Map<String, String> filters = const {}]) async =>
-      _nodes(await _json('GET', '/search?${Uri(queryParameters: {'q': q, ...filters}).query}'));
+  /// And those with the words in them, documents and photos, each with the text around the words.
+  Future<({List<Node> named, List<({Node node, String around})> inside})> search(String q, [Map<String, String> filters = const {}]) async {
+    final j = await _json('GET', '/search?${Uri(queryParameters: {'q': q, ...filters}).query}'), named = _nodes(j), ids = {for (final n in named) n.id};
+    return (
+      named: named,
+      inside: [
+        for (final h in j['inside'] as List? ?? const [])
+          if (!ids.contains(h['node']['id'])) (node: Node.fromJson(h['node']), around: '${h['snippet'] ?? ''}'.replaceAll(RegExp(r'\s+'), ' ').trim()),
+      ],
+    );
+  }
 
-  List<Node> _nodes(dynamic j) => [for (final n in j['items']) Node.fromJson(n)];
+  List<Node> _nodes(dynamic j, {bool ownershipUnknown = false}) => [
+    for (final n in j['items']) Node.fromJson(n)..ownershipUnknown |= ownershipUnknown,
+  ];
 
   Future<Node> mkdir(String parent, String name, {bool existOk = false}) async {
     Future<dynamic> make() => _json('POST', '/nodes/${Uri.encodeComponent(parent)}/children', body: {'name': name, 'kind': 'dir', 'exist_ok': existOk});
@@ -728,6 +1030,11 @@ class Api {
   }
 
   Map<String, String> _rev(Node n) => {'If-Match': '"${n.rev}"'};
+
+  /// Turns a photo by quarters to the right and then keeps only the [crop] of it, in parts of the picture as it is once
+  /// turned. The photo stays the same one, with what it was among its versions (ADR 0066).
+  Future<Node> editPhoto(Node n, {int turns = 0, Rect? crop}) async => Node.fromJson(await _json('POST', '/nodes/${n.id}/edit',
+      body: {'turns': turns, if (crop != null) 'crop': {'x': crop.left, 'y': crop.top, 'w': crop.width, 'h': crop.height}}, headers: _rev(n)));
 
   Future<void> rename(Node n, String name) => _json('PATCH', '/nodes/${n.id}', body: {'name': name}, headers: _rev(n));
 
@@ -738,13 +1045,15 @@ class Api {
   /// go stops nothing else. A server from before it has no such request: there they go one at a time, six
   /// at once, as before. [progress] hears how many have been answered.
   Future<TrashResult> trashMany(List<Node> nodes, {void Function(int answered)? progress}) async {
-    final r = await _inParts(nodes, '/nodes/trash', 'trashed', (part) => {'items': [for (final n in part) {'id': n.id, 'rev': n.rev}]}, trash, progress: progress);
+    final r = await Chores.instance.run(ChoreKind.trash, nodes.length, (tell) => _inParts(nodes, '/nodes/trash', 'trashed', (part) => {'items': [for (final n in part) {'id': n.id, 'rev': n.rev}]}, trash, progress: (n) {
+          tell(n);
+          progress?.call(n);
+        }));
     return (trashed: r.done, refused: r.refused);
   }
 
   /// The extra copies of same files to the trash (K1775): for each group the one kept and those to go. The
-  /// server first compares each with the one kept, byte for byte, and keeps what differs. A server from
-  /// before it: each to the trash as before (it matched them by their content's hash).
+  /// server first compares each with the one kept, byte for byte, and keeps what differs.
   Future<TrashResult> cleanDuplicates(List<(String keep, List<Node> remove)> groups) async {
     try {
       final j = await _json('POST', '/me/duplicates/clean', body: {
@@ -757,17 +1066,42 @@ class Api {
         refused: [for (final r in (j['refused'] as List?) ?? const []) (id: '${r['id']}', code: '${r['code']}', message: t('${r['message']}'))],
       );
     } on ApiError catch (e) {
-      if (e.status != 404 || e.code != 'not_found') rethrow;
-      return trashMany([for (final (_, remove) in groups) ...remove]);
+      if (e.status != 404 && e.status != 405) rethrow;
+      throw ApiError(e.status, e.code, t('Update the server to clean up extra copies'));
     }
   }
 
+  /// Status of the background duplicate-cleanup job, or null when none has run or the server is older.
+  Future<DuplicateCleanJob?> duplicateCleaningStatus() async {
+    try {
+      final j = await _json('GET', '/me/duplicates/cleaning');
+      return j['job'] == null ? null : DuplicateCleanJob.fromJson(Map<String, dynamic>.from(j['job'] as Map));
+    } on ApiError catch (e) {
+      if (e.status == 404 || e.status == 405) return null;
+      rethrow;
+    }
+  }
+
+  /// Starts cleaning every duplicate group in the background; returns null on an older server without it.
+  Future<DuplicateCleanJob?> startDuplicateCleaning({required String account, List<String> keep = const []}) async {
+    try {
+      final j = await _json('POST', '/me/duplicates/cleaning', body: {'account': account, if (keep.isNotEmpty) 'keep': keep});
+      return DuplicateCleanJob.fromJson(Map<String, dynamic>.from(j['job'] as Map));
+    } on ApiError catch (e) {
+      if (e.status == 404 || e.status == 405) return null;
+      rethrow;
+    }
+  }
+
+  /// Stops a running background duplicate-cleanup job; copies already moved stay in the trash.
+  Future<void> stopDuplicateCleaning() => _json('DELETE', '/me/duplicates/cleaning');
+
   /// Many back from the trash, the same way (K1774). The nodes as they are now, where the server says.
-  Future<ManyResult> restoreMany(List<Node> nodes) => _inParts(nodes, '/trash/restore', 'restored', (part) => {'ids': [for (final n in part) n.id]}, restore);
+  Future<ManyResult> restoreMany(List<Node> nodes) => Chores.instance.run(ChoreKind.restore, nodes.length, (tell) => _inParts(nodes, '/trash/restore', 'restored', (part) => {'ids': [for (final n in part) n.id]}, restore, progress: tell));
 
   /// Many into one folder, each at the revision seen (K1774). Their new revisions are in [ManyResult.nodes].
   Future<ManyResult> moveMany(List<Node> nodes, String parent) =>
-      _inParts(nodes, '/nodes/move', 'moved', (part) => {'parent_id': parent, 'items': [for (final n in part) {'id': n.id, 'rev': n.rev}]}, (n) => move(n, parent));
+      Chores.instance.run(ChoreKind.move, nodes.length, (tell) => _inParts(nodes, '/nodes/move', 'moved', (part) => {'parent_id': parent, 'items': [for (final n in part) {'id': n.id, 'rev': n.rev}]}, (n) => move(n, parent), progress: tell));
 
   /// Many marked as favorites, or unmarked (K1774).
   Future<ManyResult> favoriteMany(List<Node> nodes, bool on) => _inParts(nodes, '/me/favorites', 'done', (part) => {'on': on, 'ids': [for (final n in part) n.id]}, (n) => setFavorite(n.id, on));
@@ -775,6 +1109,11 @@ class Api {
   /// Many out of an album (K1774): those this person may take out go.
   Future<void> removeManyFromAlbum(String album, List<Node> nodes) =>
       _inParts(nodes, '/albums/$album/items/remove', null, (part) => {'ids': [for (final n in part) n.id]}, (n) => removeFromAlbum(album, n.id));
+
+  /// Many to the trash and out of it for good with no word of it among the jobs, for the vault: what it deletes shows
+  /// nowhere else either.
+  Future<ManyResult> trashQuietly(List<Node> nodes) => _inParts(nodes, '/nodes/trash', 'trashed', (part) => {'items': [for (final n in part) {'id': n.id, 'rev': n.rev}]}, trash);
+  Future<ManyResult> purgeMany(List<Node> nodes) => _inParts(nodes, '/trash/purge', 'purged', (part) => {'ids': [for (final n in part) n.id]}, purge);
 
   /// Sends [nodes] a thousand at a time to [path]; what went is the list under [key] (IDs, or nodes).
   /// A server without [path] answers 404 to the first part: then each goes with [one], six at once.
@@ -825,10 +1164,16 @@ class Api {
     return (done: done, refused: refused, nodes: const <Node>[]);
   }
 
+  /// What a file was before, the newest first.
+  Future<List<FileVersion>> versions(String id) async => [for (final v in (await _json('GET', '/nodes/$id/versions'))['items']) (id: v['id'] as String, rev: v['rev'] as int, size: v['size'] as int, at: v['created_at'] as int)];
+
+  /// Makes an earlier version the file again; what it is now is kept as a version.
+  Future<Node> restoreVersion(Node n, String version) async => Node.fromJson(await _json('POST', '/nodes/${n.id}/versions/$version/restore', headers: _rev(n)));
+
   /// Keeps only the newest [keep] earlier contents of a file.
   Future<void> trimVersions(String id, int keep) async => _json('DELETE', '/nodes/$id/versions?keep=$keep');
 
-  Future<Node> node(String id) async => Node.fromJson(await _json('GET', '/nodes/${Uri.encodeComponent(id)}'));
+  Future<Node> node(String id) async => Node.fromJson(await _json('GET', '/nodes/${Uri.encodeComponent(id)}'))..ownershipUnknown = true;
 
   /// The folders from the top of My files down to [id], it too.
   Future<List<Node>> path(String id) async => _nodes(await _json('GET', '/nodes/${Uri.encodeComponent(id)}/path'));
@@ -872,13 +1217,36 @@ class Api {
   Future<void> setVaultItem(String id, String meta) => _json('PUT', '/me/vault/items/$id', body: {'meta': meta});
 
   /// Which of these contents are safely here: the server reads and hashes its own files to say so.
-  Future<List<({String sha256, int size, String id})>> verifyContents(List<({String sha256, int size})> wanted, {bool known = false}) async {
+  /// [backup]: which of them a backup need not send, wherever they are; never for what is about to be deleted.
+  Future<List<({String sha256, int size, String id})>> verifyContents(List<({String sha256, int size})> wanted, {bool known = false, bool backup = false}) async {
     final j = await _json('POST', '/files/verify', body: {
       if (known) 'known': true,
+      if (backup) 'backup': true,
       'items': [for (final c in wanted) {'sha256': c.sha256, 'size': c.size}],
     });
     return [for (final c in j['items']) (sha256: c['sha256'] as String, size: (c['size'] as num).toInt(), id: c['id'] as String)];
   }
+
+  /// What each of these files is to what the phone has: 'same', 'edited', 'other' or 'gone' (ADR 0085).
+  Future<List<String>> compareFiles(List<({String id, String sha256, int size})> wanted, {bool known = false}) async {
+    final j = await _json('POST', '/files/compare', body: {
+      if (known) 'known': true,
+      'items': [for (final c in wanted) {'id': c.id, 'sha256': c.sha256, 'size': c.size}],
+    });
+    // Not an answer to this: something else on the way, such as a sign-in page of the network. Nothing is deleted on it.
+    if (j case {'items': final List items} when items.length == wanted.length && items.every((c) => c is Map && c['state'] is String)) {
+      return [for (final c in items) c['state'] as String];
+    }
+    throw ApiError(0, 'network', t('Something went wrong'));
+  }
+
+  /// Which of these files are gone from here: deleted, in the trash, or in something that is. At most 500.
+  Future<Set<String>> goneOf(List<String> ids) async =>
+      {for (final id in (await _json('POST', '/files/gone', body: {'ids': ids}))['gone'] as List) id as String};
+
+  /// Which of these lengths some file here has: only those can be here already. At most 500.
+  Future<Set<int>> haveSizes(List<int> sizes) async =>
+      {for (final s in (await _json('POST', '/files/sizes', body: {'sizes': sizes}))['sizes'] as List) (s as num).toInt()};
 
   /// People on this server by the start of their name.
   /// People on this server by any word of their name or their username, a page at a time (K714).
@@ -894,9 +1262,26 @@ class Api {
   /// server's page is not, and a vault "only in the app" gives it no header until then.
   Future<void> confirmApp(String password, {String? code}) => _json('POST', '/auth/app-confirm', body: {'password': password, 'code': ?code});
 
-  /// Every link this account has given out, with the node each opens.
   /// The links of one item, those for one account too (they have a recipient).
   Future<List<Map<String, dynamic>>> nodeLinks(String id) async => [for (final l in (await _json('GET', '/nodes/$id/links'))['items']) Map<String, dynamic>.from(l)];
+
+  /// A shared path stops at the shared folder, whose parent is still recorded.
+  Future<bool> canLinkNodes(List<Node> nodes) async {
+    final checked = <String>{};
+    try {
+      for (final n in nodes) {
+        if (!n.canOwnLink) return false;
+        if (!n.ownershipUnknown || !checked.add(n.isDir ? n.id : n.parentId ?? n.id)) continue;
+        final trail = await path(n.id);
+        if (trail.isEmpty || trail.first.parentId != null) return false;
+      }
+      return true;
+    } on ApiError {
+      return false;
+    }
+  }
+
+  /// Every link this account has given out, with the node each opens.
   Future<List<Map<String, dynamic>>> allLinks() async => [for (final l in (await _json('GET', '/links'))['items']) Map<String, dynamic>.from(l)];
 
   /// Its name, what it allows, its password or its end (K602). Its address stays.
@@ -906,6 +1291,16 @@ class Api {
   Future<Map<String, dynamic>> sharedByMe() async => Map<String, dynamic>.from(await _json('GET', '/shared-by-me'));
 
   Future<void> revokeLink(String id) => _json('DELETE', '/links/$id');
+
+  /// Keep the id returned by POST so edits always address this exact link.
+  Future<Map<String, dynamic>> enableLink(List<Node> nodes) async {
+    final several = nodes.length > 1;
+    return Map<String, dynamic>.from(await _json('POST', several ? '/links' : '/nodes/${nodes.single.id}/links', body: {
+      if (several) 'items': [for (final n in nodes) n.id],
+      'allow_download': true,
+      if (!several) 'allow_upload': false,
+    }));
+  }
 
   Future<String> createLink(Node n, {String? password, int? maxDownloads, DateTime? expires, bool upload = false, int? maxUploadBytes}) async {
     final j = await _json('POST', '/nodes/${n.id}/links', body: {
@@ -933,6 +1328,72 @@ class Api {
     return url.startsWith('/') ? '$base$url' : url;
   }
 
+  // The locked folder (ADR 0064): what is in it is given out only while this session has it open.
+
+  /// Whether it is open for this session, and whether this session has a key to open it with. Null: a server from
+  /// before the locked folder.
+  Future<({bool open, bool hasKey})?> lockedState() async {
+    try {
+      final j = await _json('GET', '/locked');
+      return (open: j['open'] == true, hasKey: j['has_key'] == true);
+    } on ApiError catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
+
+  /// A key to open it with from now on, for the account's password. It opens it, too.
+  Future<String> makeLockedKey(String password) async => (await _json('POST', '/locked/key', body: {'password': password}))['key'];
+  Future<void> dropLockedKey() => _json('DELETE', '/locked/key');
+  Future<void> openLocked(String key) => _json('POST', '/locked/open', body: {'key': key});
+  Future<void> closeLocked() => _json('POST', '/locked/close');
+
+  /// Something asked of it, so that the server does not close it while a film of it plays from this phone.
+  Future<void> keepLockedOpen() => _json('GET', '/locked/items?offset=0&limit=1');
+
+  static Node _locked(Map<String, dynamic> j) => Node.fromJson(j)..locked = true;
+
+  Future<List<Node>> lockedItems({void Function(List<Node> soFar)? onPage}) => _allOf((offset, limit) async {
+        final j = Map<String, dynamic>.from(await _json('GET', '/locked/items?offset=$offset&limit=$limit'));
+        return j..['more'] = offset + (j['items'] as List).length < (j['total'] as int);
+      }, onPage, read: _locked);
+
+  static Future<void> _noSuch(Node _) => throw ApiError(404, 'not_found', t('Something went wrong'));
+
+  Future<ManyResult> lockMany(List<Node> nodes) => _inParts(nodes, '/locked/items', 'locked', (part) => {'ids': [for (final n in part) n.id]}, _noSuch);
+  Future<ManyResult> unlockMany(List<Node> nodes) => _inParts(nodes, '/locked/restore', 'restored', (part) => {'ids': [for (final n in part) n.id]}, _noSuch);
+  Future<ManyResult> purgeLocked(List<Node> nodes) => _inParts(nodes, '/locked/purge', 'purged', (part) => {'ids': [for (final n in part) n.id]}, _noSuch);
+
+  /// Whether that locked file is these very bytes on the server's disk now: asked before the only other copy goes.
+  Future<bool> lockedHolds(String id, String sha256, int size) async {
+    try {
+      return (await _json('POST', '/locked/items/$id/verify', body: {'sha256': sha256, 'size': size}))['same'] == true;
+    } on ApiError catch (e) {
+      if (e.status == 404) return false; // not there any more
+      rethrow;
+    }
+  }
+
+  /// Which of these are in the locked folder now.
+  Future<Set<String>> lockedHeld(Iterable<String> ids) async {
+    final all = ids.toSet().toList(), held = <String>{};
+    for (var i = 0; i < all.length; i += 1000) {
+      held.addAll(((await _json('POST', '/locked/held', body: {'ids': all.skip(i).take(1000).toList()}))['held'] as List).cast<String>());
+    }
+    return held;
+  }
+
+  /// A file of this phone straight into the locked folder: it is in no other list for a moment either. Taken out
+  /// later it goes to [folder].
+  Future<String> uploadLocked(File file, String folder, {required String name, int? mtime, String? resume, Future<void> Function(String location)? started, void Function(int sent, int total)? progress, bool Function()? cancelled}) async {
+    final source = FileData(file);
+    try {
+      return await _sendParts(source, folder, serverName(name), resume, 'rename', null, mtime, started, progress, cancelled, null, null, locked: true);
+    } finally {
+      await source.close();
+    }
+  }
+
   /// The first bytes of a file.
   Future<Uint8List> readStart(Node n, int count) async {
     final res = await _http.get(_uri('/nodes/${n.id}/content?download=1'), headers: {...auth, 'Range': 'bytes=0-${count - 1}'});
@@ -955,10 +1416,23 @@ class Api {
     return '$base/api/v1/public/${j['token']}/nodes/${n.id}/content';
   }
 
-  String contentUrl(Node n) => n.album != null ? '$base/api/v1/albums/${n.album}/items/${n.id}/content?v=${n.rev}' : '$base/api/v1/nodes/${n.id}/content?v=${n.rev}';
+  /// The film in a motion photo (ADR 0066).
+  String motionUrl(Node n) => '${contentUrl(n)}&motion=1';
+
+  /// Whether there is one. A server from before it says the photo itself, whatever was asked.
+  Future<bool> hasMotion(Node n) async {
+    final res = await _http.head(Uri.parse(motionUrl(n)), headers: auth);
+    if (res.statusCode != 200 && res.statusCode != 404) throw ApiError(res.statusCode, 'motion', '');
+    return res.statusCode == 200 && (res.headers['content-type'] ?? '').startsWith('video/');
+  }
+
+  String contentUrl(Node n) => n.locked ? '$base/api/v1/locked/items/${n.id}/content?v=${n.rev}' : n.album != null ? '$base/api/v1/albums/${n.album}/items/${n.id}/content?v=${n.rev}' : '$base/api/v1/nodes/${n.id}/content?v=${n.rev}';
+
+  String versionUrl(String id, FileVersion v) => '$base/api/v1/nodes/$id/versions/${v.id}/content';
+  String versionPictureUrl(String id, FileVersion v, int size) => '$base/api/v1/nodes/$id/versions/${v.id}/thumbnail?size=$size&v=${v.rev}';
 
   // What is in the trash has its own address: the server keeps those apart from the living files.
-  String thumbnailUrl(Node n, {int size = 256}) => n.album != null
+  String thumbnailUrl(Node n, {int size = 256}) => n.locked ? '$base/api/v1/locked/items/${n.id}/thumbnail?size=$size&v=${n.rev}' : n.album != null
       ? '$base/api/v1/albums/${n.album}/items/${n.id}/thumbnail?size=$size&v=${n.rev}'
       : '$base/api/v1/${n.trashedAt == null ? 'nodes' : 'trash'}/${n.id}/thumbnail?size=$size&v=${n.rev}';
 
@@ -966,8 +1440,9 @@ class Api {
   /// [resume] goes on from what an earlier try left in the .part file, and leaves it there for the next
   /// one when this one stops or breaks. What the server called that content is kept beside it, and it goes on
   /// only if it is still that: a file replaced meanwhile, of the same length, would come out as half of each.
-  Future<File> download(Node n, File to, {void Function(int)? progress, String? linkToken, bool Function()? cancelled, bool resume = false}) async {
-    final path = linkToken == null ? '/nodes/${n.id}/content?download=1' : '/public/$linkToken/nodes/${n.id}/content?download=1';
+  Future<File> download(Node n, File to, {void Function(int)? progress, String? linkToken, bool Function()? cancelled, bool resume = false, Future<void>? abort}) async {
+    final path = linkToken != null ? '/public/$linkToken/nodes/${n.id}/content?download=1'
+        : n.album != null ? '/albums/${n.album}/items/${n.id}/content?download=1' : '/nodes/${n.id}/content?download=1';
     final part = File('${to.path}.part');
     final tagFile = File('${to.path}.part.tag');
     Future<void> dropPart() async {
@@ -978,7 +1453,8 @@ class Api {
 
     final tag = resume && await part.exists() && await tagFile.exists() ? (await tagFile.readAsString()).trim() : '';
     var got = tag.isEmpty ? 0 : await part.length();
-    final req = http.Request('GET', _uri(path))..headers.addAll(linkToken == null ? auth : linkAuth);
+    if (abort != null && (cancelled?.call() ?? false)) throw const Cancelled();
+    final req = http.AbortableRequest('GET', _uri(path), abortTrigger: abort)..headers.addAll(linkToken == null ? auth : linkAuth);
     if (got > 0) {
       req.headers['Range'] = 'bytes=$got-';
       req.headers['If-Range'] = tag;
@@ -1013,6 +1489,10 @@ class Api {
       if (!resume) await dropPart();
       rethrow;
     }
+    if (cancelled?.call() ?? false) {
+      if (!resume) await dropPart();
+      throw const Cancelled();
+    }
     if (got != n.size) {
       await dropPart();
       throw ApiError(0, 'incomplete', t('Network error'));
@@ -1039,16 +1519,16 @@ class Api {
   /// made on the server and before each part, with how far it is, and may end it by throwing: a phone that has left
   /// its Wi-Fi. What is there stays for [resume]; with no [started] nobody knows where that is, and it goes.
   Future<String> uploadData(UploadData source, String parent,
-      {required String name, String? resume, String onConflict = 'rename', int? mtime, Future<void> Function(String location)? started, void Function(int sent, int total)? progress, bool Function()? cancelled, bool Function()? keep, Future<void> Function(int at, int total)? before}) async {
+      {required String name, String? resume, String onConflict = 'rename', Node? replacing, int? mtime, Future<void> Function(String location)? started, void Function(int sent, int total)? progress, bool Function()? cancelled, bool Function()? keep, Future<void> Function(int at, int total)? before}) async {
     try {
       // A name the server would refuse goes as one that looks the same (K1703: WhatsApp's "DOC-….").
-      return await _sendParts(source, parent, serverName(name), resume, onConflict, mtime, started, progress, cancelled, keep, before);
+      return await _sendParts(source, parent, replacing?.name ?? serverName(name), resume, replacing == null ? onConflict : 'replace_if_match', replacing, mtime, started, progress, cancelled, keep, before);
     } finally {
       await source.close();
     }
   }
 
-  Future<String> _sendParts(UploadData source, String parent, String fileName, String? resume, String onConflict, int? mtime, Future<void> Function(String location)? started, void Function(int sent, int total)? progress, bool Function()? cancelled, bool Function()? keep, Future<void> Function(int at, int total)? before) async {
+  Future<String> _sendParts(UploadData source, String parent, String fileName, String? resume, String onConflict, Node? replacing, int? mtime, Future<void> Function(String location)? started, void Function(int sent, int total)? progress, bool Function()? cancelled, bool Function()? keep, Future<void> Function(int at, int total)? before, {bool locked = false}) async {
     final total = await source.length();
     // A part that does not move is given up and sent again, and Stop ends one on its way, not only the next.
     final outer = Patience.now;
@@ -1057,18 +1537,10 @@ class Api {
     Uri? url;
     var offset = 0, failures = 0, resumed = false, busy = false;
     if (resume != null) {
-      try {
-        final old = Uri.parse('$base$resume');
-        final head = await patiently(() => _head(old));
-        if (head.headers['upload-length'] == '$total') {
-          offset = int.parse(head.headers['upload-offset'] ?? '0');
-          url = old;
-          resumed = true;
-        }
-      } on Cancelled {
-        rethrow;
-      } on Exception {
-        // Gone, or offline: creating a new one below finds out which.
+      if (await _insist(() => patiently(() => uploadAt(resume))) case (:final length, :final have) when length == total) {
+        offset = have;
+        url = Uri.parse('$base$resume');
+        resumed = true;
       }
     }
     await before?.call(offset, total);
@@ -1079,7 +1551,8 @@ class Api {
                 ...auth,
                 'Tus-Resumable': '1.0.0',
                 'Upload-Length': '$total',
-                'Upload-Metadata': 'filename ${_b64(fileName)},parent_id ${_b64(parent)},on_conflict ${_b64(onConflict)}${mtime == null ? '' : ',mtime ${_b64('$mtime')}'}',
+                if (replacing != null) 'If-Match': '"${replacing.rev}"',
+                'Upload-Metadata': 'filename ${_b64(fileName)},parent_id ${_b64(parent)},on_conflict ${_b64(onConflict)}${mtime == null ? '' : ',mtime ${_b64('$mtime')}'}${replacing == null ? '' : ',replaces ${_b64(replacing.id)}'}${onConflict == 'rename' && !locked ? ',once ${_b64('1')}' : ''}${locked ? ',locked ${_b64('1')}' : ''}',
               }));
         } on TlsException {
           throw ApiError(0, 'tls', t('Network error'));
@@ -1143,7 +1616,7 @@ class Api {
           // (K1705: two WhatsApp videos stopped the night before failed with 404 every run after).
           if (resumed && (res.statusCode == 404 || res.statusCode == 410)) {
             await _http.delete(url, headers: {...auth, 'Tus-Resumable': '1.0.0'}).catchError((_) => http.Response('', 0));
-            return await _sendParts(source, parent, fileName, null, onConflict, mtime, started, progress, cancelled, keep, before);
+            return await _sendParts(source, parent, fileName, null, onConflict, replacing, mtime, started, progress, cancelled, keep, before, locked: locked);
           }
           // The server still holds it for the connection before this one, which ended in the middle (the app was
           // closed, and its backup goes on in the background): it lets go in a moment.
@@ -1154,6 +1627,7 @@ class Api {
           if (res.statusCode != 204) throw const SocketException('server error');
           offset = int.parse(res.headers['upload-offset'] ?? '${offset + data.length}');
           failures = 0;
+          outer?.away?.call(false);
           progress?.call(offset, total);
           final node = res.headers['kept-node-id'];
           if (node != null) return node;
@@ -1164,6 +1638,7 @@ class Api {
         } on Exception {
           // Busy for so long: this file waits for the next run, and the others go on.
           if (++failures > maxRetries) throw busy ? ApiError(423, 'upload', t('Upload failed ({status})', {'status': 423})) : ApiError(0, 'network', t('Network error'));
+          if (!busy) outer?.away?.call(true);
           try {
             await line.unlessStopped(wait(Duration(seconds: min(30, 1 << failures))));
             offset = await patiently(() => _offset(url!));
@@ -1172,6 +1647,26 @@ class Api {
           }
         }
     }
+  }
+
+  /// How far the upload at [location] is, one [started] gave earlier. Null: the server has it no more. Only its own word
+  /// counts for that: with no answer it throws, as any other request, and the upload is asked for again later. Taken for
+  /// gone, a video of 3 GB began at 0 each time the line went (the owner, 2026-12-22).
+  Future<({int length, int have})?> uploadAt(String location) async {
+    final http.Response res;
+    try {
+      res = await _http.head(Uri.parse('$base$location'), headers: {...auth, 'Tus-Resumable': '1.0.0'});
+    } on TlsException {
+      throw ApiError(0, 'tls', t('Network error'));
+    } on SocketException {
+      throw ApiError(0, 'network', t('Network error'));
+    } on http.ClientException {
+      throw ApiError(0, 'network', t('Network error'));
+    }
+    if (res.statusCode == 404 || res.statusCode == 410) return null;
+    final length = int.tryParse(res.headers['upload-length'] ?? ''), have = int.tryParse(res.headers['upload-offset'] ?? '');
+    if (res.statusCode != 200 || length == null || have == null) throw ApiError(res.statusCode == 200 ? 502 : res.statusCode, 'http_error', t('Upload failed ({status})', {'status': res.statusCode}));
+    return (length: length, have: have);
   }
 
   Future<http.Response> _head(Uri url) async {

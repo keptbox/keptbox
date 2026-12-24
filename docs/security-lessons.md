@@ -25,6 +25,9 @@ Done before 0.9.0: two-step sign-in (ADR 0020), the update notice (ADR 0021) and
 account back to a date (ADR 0022; not for files changed on the disk by other programs), and the full review of the server, the web
 app, the Android app and the desktop program, in two rounds ([what it found](reviews/2026-12-before-release.md)).
 
+Done before 0.10.0: fuzzing, a scan with ZAP, many accounts at once and every route as every asker
+([what it found](reviews/2026-12-before-0.10.md)).
+
 Still open, also in the [threat model](threat-model.md):
 
 1. **An outside review**, above all of the vault. So far it was read and attacked by us and by AI models only

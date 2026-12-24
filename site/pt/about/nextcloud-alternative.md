@@ -16,8 +16,8 @@ Para arquivos e fotos, sim. O KeptBox é gratuito, de código aberto e roda no s
 ## O Nextcloud combina mais com você se {#nextcloud-suits-you-better-if}
 
 - Você quer calendário, contatos, chat, videochamadas ou editar documentos junto com outras pessoas. O KeptBox não tem nada disso.
-- Você precisa de um app para iPhone ou de programas que já sincronizem com Windows e macOS. O KeptBox tem um app web e um app Android, e funciona como uma
-  [unidade de rede](/use/webdav); os outros estão [a caminho](/about/roadmap).
+- Você precisa de um app para iPhone hoje. O KeptBox tem um app web, um app Android e um [programa para computadores](/use/computer); o do iPhone está
+  [a caminho](/about/roadmap).
 - Você usa o Nextcloud em uma organização com centenas de pessoas ou quer contratar suporte.
 
 O Nextcloud é um bom projeto, com muitos anos de estrada. Os dois também podem rodar lado a lado enquanto você experimenta.

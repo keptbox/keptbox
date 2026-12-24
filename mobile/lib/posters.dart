@@ -1,16 +1,18 @@
 import 'dart:math';
 import 'dart:io';
-import 'dart:ui' as ui show instantiateImageCodec;
+import 'dart:ui' as ui show ImmutableBuffer, TargetImageSize, instantiateImageCodec, instantiateImageCodecWithSize;
 import 'dart:ui' show ImageByteFormat;
 
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import 'api.dart';
+import 'camera_backup.dart' show unreadThere;
 import 'share_in.dart' show platform;
 import 'ui/widgets.dart' show Kind, kindOf;
 
-/// The server cannot read a video or a PDF, so whoever can gives it a picture, as the web app does.
+/// The server cannot read a video, a PDF or an iPhone's photo, so whoever can gives it a picture, as the web app does.
 /// Android takes a frame without fetching the whole file. One at a time: a grid of videos must not fill the
 /// connection. A video that gives no frame is not asked for again until the app is next opened.
 class Posters {
@@ -25,7 +27,27 @@ class Posters {
   final _waiting = <(Api, Node)>[];
   bool _busy = false;
 
-  static Future<Uint8List?> _frame(Api api, Node node) => node.mime == 'application/pdf' || node.name.toLowerCase().endsWith('.pdf') ? _firstPage(api, node) : _videoFrame(api, node);
+  static Future<Uint8List?> _frame(Api api, Node node) => node.mime == 'application/pdf' || node.name.toLowerCase().endsWith('.pdf') ? _firstPage(api, node) : unreadThere(node.name) ? _photo(api, node) : _videoFrame(api, node);
+
+  // An iPhone's photo that came another way than by the app's backup. It is fetched whole: at home only.
+  static Future<Uint8List?> _photo(Api api, Node node) async {
+    if (!api.atHome || node.size > 40 << 20) return null;
+    final file = File('${(await getTemporaryDirectory()).path}/picture-of-${node.id}');
+    try {
+      await api.download(node, file);
+      final codec = await ui.instantiateImageCodecWithSize(await ui.ImmutableBuffer.fromUint8List(await file.readAsBytes()), getTargetSize: (w, h) {
+        final by = max(w, h) / 2048;
+        return by <= 1 ? const ui.TargetImageSize() : ui.TargetImageSize(width: (w / by).round(), height: (h / by).round());
+      });
+      final frame = await codec.getNextFrame();
+      final png = await frame.image.toByteData(format: ImageByteFormat.png);
+      frame.image.dispose();
+      codec.dispose();
+      return png == null ? null : await platform.invokeMethod<Uint8List>('toJpeg', {'png': png.buffer.asUint8List()});
+    } finally {
+      if (await file.exists()) await file.delete();
+    }
+  }
 
   // Only what the first page needs is fetched.
   static Future<Uint8List?> _firstPage(Api api, Node node) async {
@@ -69,13 +91,13 @@ class Posters {
       try {
         final picture = await frame(api, node);
         if (picture != null) {
-          await api.putThumbnail(node.id, picture);
+          await api.putThumbnail(node.id, picture, locked: node.locked ? node : null);
           made.value++;
         }
       } catch (e) {
         // It keeps its icon. Someone else's video cannot be given a picture, for one. Whatever it
         // was, the next one must still get its turn.
-        debugPrint('No picture of ${node.name}: $e');
+        debugPrint('No picture of ${node.locked ? 'a locked video' : node.name}: $e');
       }
     }
     _busy = false;

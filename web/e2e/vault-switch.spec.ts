@@ -62,6 +62,35 @@ test('after a sign-out, the next person in the tab sees nothing of the vault lef
 	await page.close();
 });
 
+// Signing out is said once and holds for every tab: another one still showed what was open in it.
+test('signing out in one tab empties the others, and another account does too', async ({ context }) => {
+	const [one, two] = [await context.newPage(), await context.newPage()];
+	const name = `tab-${Date.now()}`;
+	await signIn(one, A);
+	const { root_id } = await (await one.request.get('/api/v1/me')).json();
+	const made = await one.request.post(`/api/v1/nodes/${root_id}/children`, { data: { name, kind: 'dir' }, headers: { Origin: new URL(one.url()).origin } });
+	expect(made.ok()).toBe(true);
+	await two.goto('/');
+	const there = two.getByText(name).first();
+	await expect(there).toBeVisible();
+	await one.getByRole('button', { name: new RegExp(A.username) }).first().click();
+	await one.getByRole('menuitem', { name: /Sign out/ }).click();
+	await expect(one).toHaveURL(/login/, { timeout: 30_000 });
+	await expect(two).toHaveURL(/login/, { timeout: 10_000 });
+	await expect(there).toHaveCount(0);
+
+	// Signed out by the server, not by a person: the next to sign in here takes the other tab's place as well.
+	await signInHere(one, A);
+	await two.goto('/');
+	await expect(there).toBeVisible();
+	await context.clearCookies();
+	await one.goto('/login');
+	await signInHere(one, B);
+	await expect(there).toHaveCount(0, { timeout: 10_000 });
+	await one.close();
+	await two.close();
+});
+
 async function signIn(page: Page, u: { username: string; password: string }) {
 	await page.goto('/login');
 	await signInHere(page, u);

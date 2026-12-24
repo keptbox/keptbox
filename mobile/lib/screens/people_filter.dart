@@ -37,6 +37,8 @@ class _PeopleFilterState extends State<PeopleFilter> {
     final on = chosen == key;
     return Tap(
       label: name,
+      inkOnTop: true,
+      borderRadius: BorderRadius.circular(14),
       onTap: () => setState(() => chosen = key),
       child: SizedBox(
         width: 68,
@@ -146,7 +148,8 @@ bool matches(String query, List<String> texts) {
 
 /// A search over a page's own list, as on the web (K1131, K1203): it filters what is on screen at once.
 class ListSearchField extends StatelessWidget {
-  const ListSearchField({super.key, required this.onChanged, this.hint});
+  const ListSearchField({super.key, required this.onChanged, this.hint, this.controller});
+  final TextEditingController? controller;
   final ValueChanged<String> onChanged;
 
   /// What it searches, said in the box (K1304).
@@ -159,6 +162,7 @@ class ListSearchField extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(Gap.screen, 6, Gap.screen, 2),
       child: TextField(
         key: const ValueKey('list-search'),
+        controller: controller,
         onChanged: onChanged,
         textInputAction: TextInputAction.search,
         decoration: InputDecoration(

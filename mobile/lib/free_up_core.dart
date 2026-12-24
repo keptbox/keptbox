@@ -26,6 +26,9 @@ abstract class FreeUpPhone {
   /// earlier of the same version will do: that is for looking through. What is about to go is read now.
   Future<({String sha256, int size})?> read(PhoneFile f, {bool fresh = true});
 
+  /// How long the phone says these are now, by key; one it says nothing of, or does not know yet, is left out. Quick, unlike [read].
+  Future<Map<String, int>> stamps(List<PhoneFile> files);
+
   /// Deletes them, asking whatever the phone asks. Answers with the keys of those really gone: going
   /// back in the phone's own question leaves everything where it was.
   Future<Set<String>> delete(List<PhoneFile> files);
@@ -108,6 +111,7 @@ class FreeUp {
     }
 
     onProgress?.call(0, chosen.length);
+    final before = await phone.stamps([for (final s in chosen) s.file]);
     for (final s in chosen) {
       final now = await phone.read(s.file);
       if (now != null && now.sha256 == s.sha256 && now.size == s.file.size) {
@@ -118,6 +122,9 @@ class FreeUp {
       if (batch.length >= batchFiles || bytes >= batchBytes) await flush();
     }
     await flush();
+    // Reading them all takes minutes: one edited since it was read stays.
+    final now = still.isEmpty ? before : await phone.stamps([for (final s in still) s.file]);
+    still.removeWhere((s) => switch ((before[s.file.key], now[s.file.key])) { (final was?, final is_?) => was != is_, _ => false });
     if (still.isEmpty) return Freed(0, 0, chosen.length);
     final gone = await phone.delete([for (final s in still) s.file]);
     final really = still.where((s) => gone.contains(s.file.key));

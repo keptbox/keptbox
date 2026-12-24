@@ -1,5 +1,5 @@
 ---
-description: Lo que viene para KeptBox. Programas para Windows, macOS y Linux, Google Play, una app para iPhone, notas y una auditoría de seguridad externa.
+description: Lo que viene para KeptBox. Archivos bajo demanda en Windows, Google Play, una app para iPhone, notas y una auditoría de seguridad externa.
 ---
 
 # Hoja de ruta
@@ -14,6 +14,7 @@ Esto es lo que KeptBox ya hace hoy, lo que llega después y cómo puedes decir l
 - La aplicación web y la de Android, en diez idiomas
 - Copia de seguridad de fotos y carpetas desde el teléfono, álbumes, el mapa, personas en las fotos
 - Compartir con personas y con enlaces, la caja fuerte, versiones anteriores y Rewind
+- El [programa para tu ordenador](/use/computer), para Windows, macOS y Linux: carpetas iguales en el ordenador y en el servidor; en Linux también archivos bajo demanda
 - Copias de seguridad cada noche a otro disco o a otro lugar, y avisos de KeptBox cuando hay actualizaciones
 
 </div>
@@ -22,7 +23,7 @@ Esto es lo que KeptBox ya hace hoy, lo que llega después y cómo puedes decir l
 
 <div class="road next">
 
-- **Un programa para tu ordenador**, primero para Linux y luego para Windows y macOS. Mantiene iguales las carpetas que elijas en el ordenador y en el servidor.
+- **Archivos bajo demanda en Windows**, como en Linux.
 - **Más formas de instalarlo**: desde las tiendas de apps de CasaOS, Umbrel, Runtipi y Unraid.
 - **Google Play**, además de la descarga en este sitio.
 
@@ -32,7 +33,6 @@ Esto es lo que KeptBox ya hace hoy, lo que llega después y cómo puedes decir l
 
 <div class="road later">
 
-- **Archivos bajo demanda**: todo lo del servidor a la vista en tu ordenador, y se descarga cuando lo abres.
 - **Una app para iPhone y iPad.**
 - **KeptNotes**: notas como archivos Markdown normales en tus propias carpetas, para que la búsqueda, el compartir, la copia de seguridad y la caja fuerte funcionen también con ellas.
 - **Una auditoría de seguridad hecha por una empresa externa.**

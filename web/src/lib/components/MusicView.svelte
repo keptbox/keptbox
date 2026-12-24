@@ -1,0 +1,182 @@
+<script lang="ts">
+	// Music (ADR 0077): the songs, albums, artists and folders of all the music files, as the app's Music page has them.
+	import { page } from '$app/state';
+	import { ArrowLeft, Disc3, Ellipsis, Folder, MicVocal, Music, Play, Search, SearchX, Shuffle, Volume2 } from '@lucide/svelte';
+	import { onDestroy } from 'svelte';
+	import { api, type Node } from '#lib/api.ts';
+	import { onFilesChanged } from '#lib/events.ts';
+	import { t } from '#lib/i18n/index.svelte.ts';
+	import { allTaken } from '#lib/pages.ts';
+	import { photoMenu } from '#lib/photoActions.svelte.ts';
+	import { player } from '#lib/player.svelte.ts';
+	import { albumsOf, arranged, artistsOf, foldersOf, pick, songArtist, songLine, songTitle, type SongGroup, type SongSort } from '#lib/songs.ts';
+	import { toasts } from '#lib/toast.svelte.ts';
+	import { fileView } from '#lib/view.svelte.ts';
+	import EmptyState from './EmptyState.svelte';
+	import Loading from './Loading.svelte';
+	import Menu, { type MenuItem } from './Menu.svelte';
+	import SongCover from './SongCover.svelte';
+
+	let { part }: { part: 'songs' | 'albums' | 'artists' | 'folders' } = $props();
+
+	const sortKey = 'kept-songs-sort';
+	const sorts: [SongSort, string][] = [
+		['title', 'By name'],
+		['artist', 'By artist'],
+		['album', 'By album'],
+		['new', 'Newest first']
+	];
+	function keptSort(): SongSort {
+		try {
+			const had = localStorage.getItem(sortKey);
+			if (sorts.some(([k]) => k === had)) return had as SongSort;
+		} catch {}
+		return 'title';
+	}
+
+	let all = $state.raw<Node[] | null>(null);
+	let arriving = $state(false);
+	let query = $state('');
+	let sort = $state<SongSort>(keptSort());
+	let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
+	const words = $derived({ various: t('Various artists'), unknownArtist: t('Unknown artist'), unknownAlbum: t('Unknown album'), count });
+	const songs = $derived(pick(all ?? [], query, sort));
+	const groups = $derived(part === 'songs' ? [] : arranged((part === 'albums' ? albumsOf : part === 'artists' ? artistsOf : foldersOf)(songs, words), sort));
+	const openKey = $derived(page.url.searchParams.get('of'));
+	const open = $derived(openKey === null ? undefined : groups.find((g) => g.key === openKey));
+	const list = $derived(open ? open.songs : songs);
+	const icons = { songs: Music, albums: Disc3, artists: MicVocal, folders: Folder };
+	const numbered = $derived(part === 'albums' && !!open?.songs.some((n) => n.song?.track));
+
+	function count(n: number): string {
+		return n === 1 ? t('1 song') : t('{n} songs', { n });
+	}
+
+	let loads = 0;
+	async function load() {
+		const mine = ++loads;
+		const first = all === null;
+		try {
+			const got = await allTaken(['audio'], (type, offset, limit) => api.browsePage({ type, sort: 'date', ...fileView.listFilter }, offset, limit), first ? (some) => { all = some; arriving = true; } : undefined, () => mine === loads);
+			if (got) all = got;
+		} catch (e) {
+			toasts.error(e);
+			all ??= [];
+		} finally {
+			if (mine === loads) arriving = false;
+		}
+	}
+	load();
+	export const reload = load;
+	onDestroy(onFilesChanged(load));
+
+	// Rows are drawn as the end comes near: thousands at once would be felt.
+	let drawn = $state(150);
+	$effect(() => {
+		void [part, openKey, query, sort];
+		drawn = 150;
+	});
+	function more(el: HTMLElement) {
+		const watcher = new IntersectionObserver(([seen]) => seen.isIntersecting && (drawn += 300), { root: el.closest('main'), rootMargin: '1500px 0px' });
+		watcher.observe(el);
+		return { destroy: () => watcher.disconnect() };
+	}
+
+	const address = (g?: SongGroup) => `/type/audio?part=${part}${g ? `&of=${encodeURIComponent(g.key)}` : ''}`;
+	function choose(e: Event & { currentTarget: HTMLSelectElement }) {
+		sort = e.currentTarget.value as SongSort;
+		try {
+			localStorage.setItem(sortKey, sort);
+		} catch {}
+	}
+	function showMenu(n: Node, x: number, y: number) {
+		menu = { x, y, items: photoMenu([n], load) };
+	}
+</script>
+
+{#snippet playButtons()}
+	<button type="button" class="flex h-9 items-center gap-2 rounded-full bg-accent px-4 text-sm font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-40" disabled={!list.length} onclick={() => player.playAll(list, false)}><Play size={16} />{t('Play')}</button>
+	<button type="button" class="flex h-9 items-center gap-2 rounded-full border border-line px-4 text-sm font-medium hover:bg-hover disabled:opacity-40" disabled={!list.length} onclick={() => player.playAll(list, true)}><Shuffle size={16} />{t('Shuffle')}</button>
+{/snippet}
+
+{#if all === null}
+	<Loading kind="rows" count={10} />
+{:else if all.length === 0}
+	<EmptyState icon={Music} title={t('No music yet')} body={t('Songs in your files are shown here, by album and artist.')} />
+{:else}
+	{#if open}
+		<div class="flex items-center gap-4 px-4 pb-4 md:gap-6 md:px-6">
+			<SongCover node={open.cover} icon={icons[part]} class="size-28 rounded-xl md:size-40" size={768} />
+			<div class="min-w-0">
+				<a href={address()} class="mb-1 inline-flex items-center gap-1 text-sm text-muted hover:text-fg"><ArrowLeft size={14} class="rtl:rotate-180" />{t(part === 'albums' ? 'Albums' : part === 'artists' ? 'Artists' : 'Folders')}</a>
+				<h2 class="line-clamp-2 text-xl font-semibold tracking-tight md:text-2xl">{open.name || t('My files')}</h2>
+				{#if part === 'albums' && open.line}<p class="truncate">{open.line}</p>{/if}
+				<p class="mb-3 text-sm text-muted">{count(open.songs.length)}{part === 'albums' && open.year ? ` · ${open.year}` : ''}</p>
+				<div class="flex flex-wrap gap-2">{@render playButtons()}</div>
+			</div>
+		</div>
+	{:else}
+		<div class="flex flex-wrap items-center gap-2 px-4 pb-3 md:px-6">
+			{#if part === 'songs'}
+				{@render playButtons()}
+			{/if}
+			<span class="me-auto text-sm text-muted" role="status">{part === 'songs' ? count(songs.length) : ''}{arriving ? ` · ${t('Loading more…')}` : ''}</span>
+			<label class="flex h-9 min-w-0 items-center gap-2 rounded-md border border-line px-2.5 focus-within:border-accent max-sm:order-last max-sm:w-full">
+				<Search size={16} class="shrink-0 text-muted" />
+				<input type="search" bind:value={query} aria-label={t('Song, artist or album')} placeholder={t('Song, artist or album')} class="w-full min-w-0 bg-transparent text-sm outline-none sm:w-52" />
+			</label>
+			<select aria-label={t('Sort by')} class="h-9 rounded-md border border-line bg-bg px-2 text-sm" value={sort} onchange={choose}>
+				{#each sorts as [key, label] (key)}<option value={key}>{t(label)}</option>{/each}
+			</select>
+		</div>
+	{/if}
+
+	{#if !songs.length}
+		<EmptyState icon={SearchX} title={t('Nothing found')} body="" />
+	{:else if part === 'songs' || open}
+		<ul class="px-2 pb-6 md:px-4" aria-label={t('Songs')}>
+			{#each list.slice(0, drawn) as n (n.id)}
+				{@const plays = player.current?.id === n.id}
+				<li class="group flex items-center gap-1 rounded-lg hover:bg-hover" data-node={n.id} oncontextmenu={(e) => { e.preventDefault(); showMenu(n, e.clientX, e.clientY); }}>
+					<button type="button" class="flex min-w-0 flex-1 items-center gap-3 px-2 py-1.5 text-start" aria-current={plays ? 'true' : undefined} onclick={() => player.play(list, n.id)}>
+						{#if numbered}
+							<span class="w-8 shrink-0 text-center text-sm text-muted tabular-nums">{n.song?.track || '·'}</span>
+						{:else}
+							<SongCover node={n} class="size-11 rounded-md" />
+						{/if}
+						<span class="min-w-0 flex-1">
+							<span class={['block truncate font-medium', plays && 'text-accent']}>{songTitle(n)}</span>
+							{#if numbered ? songArtist(n) : songLine(n)}<span class="block truncate text-sm text-muted">{numbered ? songArtist(n) : songLine(n)}</span>{/if}
+						</span>
+						{#if plays}<Volume2 size={18} class="shrink-0 text-accent" aria-label={t('Playing now')} />{/if}
+					</button>
+					<button type="button" aria-label={t('More actions for {name}', { name: songTitle(n) })} class="grid size-10 shrink-0 place-items-center rounded-md text-muted hover:text-fg" onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); showMenu(n, r.right - 224, r.bottom + 4); }}><Ellipsis size={18} /></button>
+				</li>
+			{/each}
+		</ul>
+		{#if list.length > drawn}{#key drawn}<div use:more class="h-px"></div>{/key}{/if}
+	{:else if part === 'folders'}
+		<ul class="px-2 pb-6 md:px-4">
+			{#each groups.slice(0, drawn) as g (g.key)}
+				<li><a href={address(g)} class="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-hover"><Folder size={26} class="shrink-0 text-accent" /><span class="min-w-0"><span class="block truncate font-medium">{g.name || t('My files')}</span><span class="block text-sm text-muted">{g.line}</span></span></a></li>
+			{/each}
+		</ul>
+		{#if groups.length > drawn}{#key drawn}<div use:more class="h-px"></div>{/key}{/if}
+	{:else}
+		<ul class="grid grid-cols-[repeat(auto-fill,minmax(min(10rem,42vw),1fr))] gap-4 px-4 pb-6 md:gap-5 md:px-6">
+			{#each groups.slice(0, drawn) as g (g.key)}
+				<li class="group relative min-w-0">
+					<a href={address(g)} class="block">
+						<SongCover node={g.cover} icon={icons[part]} class="aspect-square w-full rounded-xl" size={768} />
+						<span class="mt-2 block truncate font-medium">{g.name}</span>
+						<span class="block truncate text-sm text-muted">{g.line}</span>
+					</a>
+					<button type="button" aria-label={t('Play {name}', { name: g.name })} class="absolute end-2 bottom-14 grid size-11 place-items-center rounded-full bg-accent text-accent-fg opacity-0 shadow-lg transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:hidden" onclick={() => player.playAll(g.songs, false)}><Play size={20} /></button>
+				</li>
+			{/each}
+		</ul>
+		{#if groups.length > drawn}{#key drawn}<div use:more class="h-px"></div>{/key}{/if}
+	{/if}
+{/if}
+
+{#if menu}<Menu {...menu} onclose={() => (menu = null)} />{/if}

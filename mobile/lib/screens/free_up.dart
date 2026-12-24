@@ -11,13 +11,15 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../api.dart';
 import '../camera_backup.dart';
+import '../chores.dart';
 import '../folder_backup.dart';
 import '../free_up_core.dart';
 import '../i18n.dart';
 import '../native_cipher.dart';
 import '../phone.dart';
+import '../phone_delete.dart';
 import '../share_in.dart' show platform;
-import '../transfers.dart' show SavedFile, SavedFiles;
+import '../transfers.dart' show SavedFile, SavedFiles, savedIn;
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'shell.dart' show guard, say, Notice;
@@ -54,7 +56,7 @@ class RealFreeUp implements FreeUpPhone, KeepsSums {
       for (final s in await SavedFiles.all()) {
         final key = 'saved:${s.at}';
         _saved[key] = s;
-        out.add(PhoneFile(key: key, name: s.name, size: s.size, isVideo: kindOfName(s.name, s.mime ?? '') == Kind.video, place: t('Downloads'), when: s.when));
+        out.add(PhoneFile(key: key, name: s.name, size: s.size, isVideo: kindOfName(s.name, s.mime ?? '') == Kind.video, place: savedIn.place, when: s.when));
       }
     }
     for (final f in await watchedFolders()) {
@@ -140,6 +142,13 @@ class RealFreeUp implements FreeUpPhone, KeepsSums {
       // Cannot be read, so it is not called safe.
     }
     return null;
+  }
+
+  @override
+  Future<Map<String, int>> stamps(List<PhoneFile> files) async {
+    const kind = 'media:';
+    final there = await PhoneDelete.instance.present([for (final f in files) if (f.key.startsWith(kind)) f.key.substring(kind.length)]);
+    return {for (final e in (there ?? const <String, int>{}).entries) if (e.value > 0) '$kind${e.key}': e.value};
   }
 
   @override
@@ -279,9 +288,10 @@ class _FreeUpScreenState extends State<FreeUpScreen> {
     });
     Freed? result;
     await guard(context, () async {
-      result = await work.delete(list, onProgress: (d, a) {
-        if (mounted) setState(() => deletedDone = d);
-      });
+      result = await Chores.instance.run(ChoreKind.clean, list.length, (tell) => work.delete(list, onProgress: (d, a) {
+            tell(d);
+            if (mounted) setState(() => deletedDone = d);
+          }));
     });
     if (!mounted) return;
     setState(() => deleting = false);
@@ -313,6 +323,8 @@ class _FreeUpScreenState extends State<FreeUpScreen> {
     return Tap(
       onTap: () => setState(() => on ? off.add(s.file.key) : off.remove(s.file.key)),
       label: s.file.name,
+      inkOnTop: true,
+      borderRadius: BorderRadius.circular(8),
       child: Stack(fit: StackFit.expand, children: [
         ClipRRect(
           borderRadius: BorderRadius.circular(8),

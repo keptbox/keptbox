@@ -76,6 +76,14 @@ type Upload struct {
 	replaces    string
 	replacesRev int64
 
+	// locked is an upload that goes straight into the locked folder (ADR 0064); ParentID is where it goes when
+	// it is taken out.
+	locked bool
+
+	// once is an upload that makes no second file when the very same one is there under its name already
+	// (SetUploadOnce).
+	once bool
+
 	fromSession bool // it has a row in upload_sessions, which must still be good when it is put in place
 }
 
@@ -202,7 +210,7 @@ func (d *Drive) CreateUpload(ctx context.Context, userID, parentID, name string,
 // CreateUploadVia is CreateUpload on behalf of a share link (linkID), whose
 // owner is userID. What the link may receive in all is asked of it here.
 func (d *Drive) CreateUploadVia(ctx context.Context, userID, parentID, name string, size int64, onConflict, linkID string) (Upload, error) {
-	return d.createUpload(ctx, userID, parentID, name, size, onConflict, linkID, "", 0)
+	return d.createUpload(ctx, userID, parentID, name, size, onConflict, linkID, "", 0, false)
 }
 
 // ReplaceUpload binds an upload to a specific file before accepting bytes.
@@ -210,10 +218,10 @@ func (d *Drive) ReplaceUpload(ctx context.Context, userID, parentID, name string
 	if rev <= 0 {
 		return Upload{}, ErrStale
 	}
-	return d.createUpload(ctx, userID, parentID, name, size, "replace", "", target, rev)
+	return d.createUpload(ctx, userID, parentID, name, size, "replace", "", target, rev, false)
 }
 
-func (d *Drive) createUpload(ctx context.Context, userID, parentID, name string, size int64, onConflict, linkID, target string, rev int64) (Upload, error) {
+func (d *Drive) createUpload(ctx context.Context, userID, parentID, name string, size int64, onConflict, linkID, target string, rev int64, locked bool) (Upload, error) {
 	name, err := names.Clean(name)
 	if err != nil {
 		return Upload{}, err
@@ -288,7 +296,7 @@ func (d *Drive) createUpload(ctx context.Context, userID, parentID, name string,
 		return Upload{}, err
 	}
 	u := Upload{ID: ids.New(), UserID: userID, ParentID: parentID, Name: name, Size: size, OnConflict: onConflict,
-		ExpiresAt: now.Add(UploadTTL).UnixMilli(), LinkID: linkID, replaces: target, replacesRev: rev}
+		ExpiresAt: now.Add(UploadTTL).UnixMilli(), LinkID: linkID, replaces: target, replacesRev: rev, locked: locked}
 	if who := actorOf(ctx, userID); who != userID {
 		u.StartedBy = who // the member of a shared folder who started it: theirs to go on with (review S3), and their limit
 	}
@@ -298,13 +306,24 @@ func (d *Drive) createUpload(ctx context.Context, userID, parentID, name string,
 	}
 	f.Close()
 	if _, err := d.db.ExecContext(ctx,
-		`INSERT INTO upload_sessions (id, user_id, parent_id, name, size, received, on_conflict, created_at, expires_at, link_id, started_by, replaces, replaces_rev)
-		 VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
-		u.ID, userID, parentID, name, size, onConflict, now.UnixMilli(), u.ExpiresAt, nullable(linkID), nullable(u.StartedBy), nullable(target), rev); err != nil {
+		`INSERT INTO upload_sessions (id, user_id, parent_id, name, size, received, on_conflict, created_at, expires_at, link_id, started_by, replaces, replaces_rev, locked)
+		 VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, userID, parentID, name, size, onConflict, now.UnixMilli(), u.ExpiresAt, nullable(linkID), nullable(u.StartedBy), nullable(target), rev, locked); err != nil {
 		d.remove(d.uploadPath(u.ID))
 		return Upload{}, err
 	}
 	return u, nil
+}
+
+type sameThing struct{}
+
+const edited, broughtBack = "edited", "brought back"
+
+// AsEdit is for replacing a photo by itself, edited. It keeps its date, where any other new content has the date it came: a
+// photo would go to today in the timeline because it was turned. And it is remembered how long the photo was as it came: a
+// phone knows its own copy by that.
+func AsEdit(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sameThing{}, edited)
 }
 
 // SetUploadDate gives a new upload the date its file should keep.
@@ -316,6 +335,16 @@ func (d *Drive) SetUploadDate(ctx context.Context, u Upload, mtime int64) (Uploa
 	return u, nil
 }
 
+// SetUploadOnce is for a program that sends a file again after it was cut off: the server may still be finishing
+// the first. Whichever ends last finds the same bytes under the name and is that file, instead of one more beside it.
+func (d *Drive) SetUploadOnce(ctx context.Context, u Upload) (Upload, error) {
+	if _, err := d.db.ExecContext(ctx, `UPDATE upload_sessions SET once = 1 WHERE id = ? AND user_id = ?`, u.ID, u.UserID); err != nil {
+		return Upload{}, err
+	}
+	u.once = true
+	return u, nil
+}
+
 // GetUpload returns an upload. Received is taken from the file on disk, which
 // is the truth even if the server stopped in the middle of a write.
 func (d *Drive) GetUpload(ctx context.Context, userID, id string) (Upload, error) {
@@ -323,8 +352,8 @@ func (d *Drive) GetUpload(ctx context.Context, userID, id string) (Upload, error
 	var link, starter sql.NullString
 	var date sql.NullInt64
 	err := d.db.QueryRowContext(ctx,
-		`SELECT id, user_id, parent_id, name, size, on_conflict, expires_at, link_id, mtime, started_by, COALESCE(replaces,''), COALESCE(replaces_rev,0) FROM upload_sessions WHERE id = ? AND user_id = ? AND `+sessionLive,
-		id, userID, d.now().UnixMilli()).Scan(&u.ID, &u.UserID, &u.ParentID, &u.Name, &u.Size, &u.OnConflict, &u.ExpiresAt, &link, &date, &starter, &u.replaces, &u.replacesRev)
+		`SELECT id, user_id, parent_id, name, size, on_conflict, expires_at, link_id, mtime, started_by, COALESCE(replaces,''), COALESCE(replaces_rev,0), locked, once FROM upload_sessions WHERE id = ? AND user_id = ? AND `+sessionLive,
+		id, userID, d.now().UnixMilli()).Scan(&u.ID, &u.UserID, &u.ParentID, &u.Name, &u.Size, &u.OnConflict, &u.ExpiresAt, &link, &date, &starter, &u.replaces, &u.replacesRev, &u.locked, &u.once)
 	u.LinkID, u.StartedBy = link.String, starter.String
 	u.Mtime = date.Int64
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && u.ExpiresAt <= d.now().UnixMilli()) {
@@ -541,7 +570,7 @@ func (d *Drive) hashBefore(ctx context.Context, u Upload) {
 // version of an existing one, and removes the upload session.
 func (d *Drive) commitFile(ctx context.Context, u Upload, tmp, sum, mimeType string) (Node, error) {
 	var out Node
-	if u.OnConflict == "replace" {
+	if u.OnConflict == "replace" || u.once {
 		d.settleBefore(ctx, u)
 		d.hashBefore(ctx, u)
 	}
@@ -550,12 +579,14 @@ func (d *Drive) commitFile(ctx context.Context, u Upload, tmp, sum, mimeType str
 			d.after = append(d.after, func() { h.landed(u.Size) })
 		}
 		_, parentAnc, err := d.liveDir(ctx, tx, u.UserID, u.ParentID)
-		if err != nil {
+		if err != nil && !u.locked { // the locked folder needs none
 			return nil, err
 		}
-		parentPath, err := d.diskPath(ctx, tx, parentAnc)
-		if err != nil {
-			return nil, err
+		var parentPath string
+		if !u.locked {
+			if parentPath, err = d.diskPath(ctx, tx, parentAnc); err != nil {
+				return nil, err
+			}
 		}
 		if u.fromSession {
 			// As at its start: while the bytes came in, its link may have been turned off or its time have run
@@ -581,6 +612,11 @@ func (d *Drive) commitFile(ctx context.Context, u Upload, tmp, sum, mimeType str
 			}
 		}
 		now := d.now().UnixMilli()
+		if u.locked {
+			n, undo, err := d.addLocked(ctx, tx, u, tmp, sum, mimeType, now)
+			out = n
+			return undo, err
+		}
 
 		existing, err := d.sibling(ctx, tx, u.ParentID, u.Name)
 		if err != nil && !errors.Is(err, ErrNotFound) {
@@ -596,6 +632,11 @@ func (d *Drive) commitFile(ctx context.Context, u Upload, tmp, sum, mimeType str
 				return nil, ErrIsDir
 			}
 			return d.replaceContent(ctx, tx, existing, parentPath, tmp, sum, mimeType, u.Size, now, &out)
+		}
+		if found && u.once && !existing.IsDir() && existing.ContentHash != nil && *existing.ContentHash == sum {
+			d.afterCommit(func() { d.remove(tmp) })
+			out = existing
+			return nil, nil
 		}
 		if found && u.OnConflict == "fail" {
 			return nil, ErrConflict
@@ -753,10 +794,22 @@ func (d *Drive) replaceContent(ctx context.Context, tx *sql.Tx, n Node, parentPa
 		return nil, err
 	}
 
-	n.Size, n.ContentHash, n.Mime, n.Rev, n.Mtime = size, &sum, &mimeType, n.Rev+1, now
+	date, from := now, (*int64)(nil)
+	if how := ctx.Value(sameThing{}); how != nil {
+		date, from = n.Mtime, n.EditedFrom
+		if from == nil && how == edited {
+			was := n.Size
+			from = &was
+		}
+		if from != nil && *from == size {
+			from = nil // as it came, again
+		}
+	}
+	n.EditedFrom = from
+	n.Size, n.ContentHash, n.Mime, n.Rev, n.Mtime = size, &sum, &mimeType, n.Rev+1, date
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE nodes SET size = ?, content_hash = ?, mime = ?, rev = ?, mtime = ? WHERE id = ?`,
-		size, sum, mimeType, n.Rev, now, n.ID); err != nil {
+		`UPDATE nodes SET size = ?, content_hash = ?, mime = ?, rev = ?, mtime = ?, edited_from = ? WHERE id = ?`,
+		size, sum, mimeType, n.Rev, date, from, n.ID); err != nil {
 		rollback()
 		return nil, err
 	}

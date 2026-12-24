@@ -2,6 +2,7 @@ package drive_test
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -505,6 +506,61 @@ func TestTheSummaryFollowsChanges(t *testing.T) {
 	if c := images(); c.Files != 1 || c.Bytes != 100 {
 		t.Fatalf("after the trash: %+v", c)
 	}
+}
+
+// The storage page's sums are kept too, and never outlive a change: a file more, one renamed or in the trash, the trash
+// emptied, one into the locked folder.
+func TestTheReportFollowsChanges(t *testing.T) {
+	e := setup(t)
+	dir := e.mkdir(e.root, "Trip")
+	e.upload(dir, "a.png", strings.Repeat("a", 100), "")
+	said := func() string {
+		t.Helper()
+		r, err := e.d.Report(e.ctx, e.user.ID, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		again, err := e.d.Report(e.ctx, e.user.ID, 5)
+		if err != nil || !reflect.DeepEqual(r, again) {
+			t.Fatalf("asked twice: %+v, then %+v (%v)", r, again, err)
+		}
+		out := fmt.Sprintf("images %d trash %d", r.Categories[0].Bytes, r.TrashBytes)
+		for _, f := range r.LargestFolders {
+			out += fmt.Sprintf(" %s=%d", f.Node.Name, f.Bytes)
+		}
+		return out
+	}
+	want := func(when, w string) {
+		t.Helper()
+		if got := said(); got != w {
+			t.Errorf("%s: %s, not %s", when, got, w)
+		}
+	}
+	want("first", "images 100 trash 0 Trip=100")
+	b := e.upload(dir, "b.png", strings.Repeat("b", 50), "")
+	want("an upload", "images 150 trash 0 Trip=150")
+	name := "Holiday"
+	if _, err := e.d.Update(e.ctx, e.user.ID, dir.ID, dir.Rev, drive.Change{Name: &name}); err != nil {
+		t.Fatal(err)
+	}
+	want("a rename", "images 150 trash 0 Holiday=150")
+	if err := e.d.Trash(e.ctx, e.user.ID, b.ID, b.Rev); err != nil {
+		t.Fatal(err)
+	}
+	want("the trash", "images 100 trash 50 Holiday=100")
+	c := e.upload(dir, "c.png", strings.Repeat("c", 7), "")
+	want("one more", "images 107 trash 50 Holiday=107")
+	if _, _, err := e.d.LockMany(e.ctx, e.user.ID, []string{c.ID}); err != nil {
+		t.Fatal(err)
+	}
+	want("into the locked folder", "images 100 trash 50 Holiday=100")
+	if r, err := e.d.Report(e.ctx, e.user.ID, 5); err != nil || r.LockedBytes != 7 {
+		t.Fatalf("locked: %d, %v", r.LockedBytes, err)
+	}
+	if _, err := e.d.EmptyTrash(e.ctx, e.user.ID); err != nil {
+		t.Fatal(err)
+	}
+	want("the trash emptied", "images 100 trash 0 Holiday=100")
 }
 
 // A list that does not show hidden files leaves out those whose names begin with a dot and everything in a

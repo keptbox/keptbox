@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -5,18 +6,24 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../backup_monitor.dart';
 import '../camera_backup.dart' show LiveFile;
+import '../chores.dart';
+import '../api.dart' show DuplicateCleanJob;
+import '../phone_match.dart';
 import '../folder_backup.dart' show WatchedFolder;
 import '../i18n.dart';
 import '../offline.dart';
 import '../transfers.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../waits.dart';
+import 'home.dart' show waitIcon;
 import 'backup.dart';
 import 'shell.dart' show App;
+import '../on_screen_timer.dart';
 
 /// Everything on its way, up and down, vault and backup included: how far, how fast, and a way to stop
 /// it. Opened from the notification, from the bar over the screens, from the Backup page while a backup
-/// runs, and from Account.
+/// runs, and from Account. What is done to many files at once is here too, and what waits says why (ADR 0067).
 class TransfersScreen extends StatefulWidget {
   const TransfersScreen({super.key});
 
@@ -41,12 +48,15 @@ class TransfersScreen extends StatefulWidget {
   static String summary() {
     final going = Transfers.instance.active;
     final up = going.where((x) => x.up).length + Transfers.instance.queued + (_backup == null ? 0 : 1), down = going.where((x) => !x.up).length + Offline.instance.coming.length;
-    final failed = Transfers.instance.items.where((x) => x.failed).length;
+    final failed = Transfers.instance.items.where((x) => x.failed).length, other = Chores.instance.going.length + (PhoneMatch.instance.going ? 1 : 0);
+    final wait = up + down + failed + other == 0 ? BackupMonitor.instance.wait : null;
+    if (wait != null && (wait.why != Why.time || wait.left > 0)) return waitText(wait);
     return [
       if (up > 0) t('{n} uploading', {'n': up}),
       if (down > 0) t('{n} downloading', {'n': down}),
       if (failed > 0) t('{n} failed', {'n': failed}),
-      if (up + down + failed == 0) t('No active tasks'),
+      if (other > 0) other == 1 ? t('1 other task') : t('{n} other tasks', {'n': other}),
+      if (up + down + failed + other == 0) t('No active tasks'),
     ].join(' · ');
   }
 
@@ -70,12 +80,35 @@ class _TransfersScreenState extends State<TransfersScreen> {
     BackupMonitor.instance.watch(); // a run in the background task says nothing by itself
     Transfers.instance.listShown = true;
     // On the side where something is going on.
-    final going = Transfers.instance.items;
-    _start = TransfersScreen._backup == null && (going.isNotEmpty || Offline.instance.coming.isNotEmpty) && going.every((x) => !x.up) ? 1 : 0;
+    final going = Transfers.instance.items, none = TransfersScreen._backup == null && going.isEmpty && Offline.instance.coming.isEmpty;
+    unawaited(_lookAtCleaning());
+    _start = none && (Chores.instance.going.isNotEmpty || PhoneMatch.instance.going) ? 2 : TransfersScreen._backup == null && (going.isNotEmpty || Offline.instance.coming.isNotEmpty) && going.every((x) => !x.up) ? 1 : 0;
+  }
+
+  // Extra copies are cleaned up on the server, also with the app closed: it is asked, as nothing here knows.
+  DuplicateCleanJob? _cleaning;
+  ({int files, int done})? _erasing; // deleted for good: the files go after
+  Timer? _look;
+
+  Future<void> _lookAtCleaning() async {
+    final api = App.current?.api;
+    if (api == null) return;
+    DuplicateCleanJob? job;
+    try {
+      job = await api.duplicateCleaningStatus();
+    } on Exception {
+      // Not reached: nothing is known of it.
+    }
+    final gone = await api.deleting().then<({int files, int done})?>((x) => x, onError: (_) => null);
+    if (!mounted) return;
+    _erasing = gone;
+    setState(() => _cleaning = job?.running ?? false ? job : null);
+    _look = OnScreenTimer(Duration(seconds: _cleaning == null && gone == null ? 15 : 2), _lookAtCleaning);
   }
 
   @override
   void dispose() {
+    _look?.cancel();
     if (_watching) BackupMonitor.instance.unwatch();
     Transfers.instance.listShown = false;
     super.dispose();
@@ -83,14 +116,14 @@ class _TransfersScreenState extends State<TransfersScreen> {
 
   @override
   Widget build(BuildContext context) => DefaultTabController(
-        length: 2,
+        length: 3,
         animationDuration: const Duration(milliseconds: 180),
         initialIndex: _start,
         child: ListenableBuilder(
-          listenable: Listenable.merge([Transfers.instance, BackupMonitor.instance, Offline.instance]),
+          listenable: Listenable.merge([Transfers.instance, BackupMonitor.instance, Offline.instance, Chores.instance, PhoneMatch.instance]),
           builder: (context, _) {
             final all = Transfers.instance.items, backup = TransfersScreen._backup, kept = Offline.instance.coming;
-            final count = Transfers.instance.active.length + kept.length + (backup == null ? 0 : 1);
+            final count = Transfers.instance.active.length + kept.length + (backup == null ? 0 : 1) + Chores.instance.going.length + (PhoneMatch.instance.going ? 1 : 0) + (_cleaning == null ? 0 : 1) + (_erasing == null ? 0 : 1);
             final canStop = all.any((x) => x.canPause && x.running), canGoOn = all.any((x) => x.paused);
             return Scaffold(
               appBar: AppBar(
@@ -108,16 +141,45 @@ class _TransfersScreenState extends State<TransfersScreen> {
                       ],
                     ),
                 ],
-                bottom: TabBar(tabs: [Tab(text: t('Upload')), Tab(text: t('Download'))]),
+                bottom: TabBar(tabs: [Tab(text: t('Upload')), Tab(text: t('Download')), Tab(text: t('Other'))]),
               ),
               body: TabBarView(physics: const QuickPages(), children: [
                 _list(context, all.where((x) => x.up).toList(), backup: backup, up: true),
                 _list(context, all.where((x) => !x.up).toList(), kept: kept),
+                _others(),
               ]),
             );
           },
         ),
       );
+
+  // What has something to send and does not: why, and the way to send it all the same.
+  List<Widget> _waits(BackupMonitor m, App? app, List<WatchedFolder> cut) {
+    void now([String? folder]) {
+      if (app != null) m.run(app.api, app.me.rootId, allFolders: folder == null, folder: folder);
+    }
+
+    final wait = m.wait, byWhy = <Why, List<WatchedFolder>>{};
+    for (final (f, w) in m.foldersWait) {
+      if (!cut.contains(f)) (byWhy[w.why] ??= []).add(f);
+    }
+    return [
+      if (wait != null && (wait.why != Why.time || wait.left > 0)) _WaitRow(name: m.enabled ? t('Photos and videos') : t('Backup'), wait: wait, now: wait.needsHelp ? null : now),
+      for (final MapEntry(key: why, value: some) in byWhy.entries) _WaitRow(name: some.map((f) => f.name).join(', '), wait: Wait(why), now: () => now(some.length == 1 ? some.single.uri : null)),
+    ];
+  }
+
+  Widget _others() {
+    final match = PhoneMatch.instance, clean = _cleaning, erasing = _erasing;
+    final rows = [
+      for (final c in Chores.instance.going)
+        _WorkRow(key: ObjectKey(c), icon: _choreIcon(c.kind), name: _choreName(c.kind), done: c.done, total: c.total, stop: c.stop),
+      if (match.going) _WorkRow(icon: LucideIcons.gitCompare, name: t('Comparing the photos of this phone with your server'), done: match.done, total: match.total),
+      if (erasing != null) _WorkRow(icon: LucideIcons.trash2, name: t('Deleting for good…'), done: erasing.done, total: erasing.files),
+      if (clean != null) _WorkRow(icon: LucideIcons.copyX, name: t('Cleaning up extra copies'), done: clean.doneGroups, total: clean.totalGroups, stop: () => unawaited(App.current!.api.stopDuplicateCleaning().catchError((_) {}))),
+    ];
+    return rows.isEmpty ? Empty(icon: LucideIcons.circleCheck, title: t('Nothing here')) : ListView(padding: const EdgeInsets.symmetric(vertical: 4), children: rows);
+  }
 
   Widget _list(BuildContext context, List<Transfer> items, {LiveBackup? backup, List<OfflineRoot> kept = const [], bool up = false}) {
     // Stopped by the person: it stays here, with the way on, rather than looking cancelled (K615).
@@ -125,7 +187,8 @@ class _TransfersScreenState extends State<TransfersScreen> {
     final stopped = up && backup == null && (m.photoState?.paused ?? false) ? m.photoState!.left : null;
     // A folder stopped before it was through stays here too, with the way on (K1702): it said "Nothing here".
     final cut = up && backup == null ? m.cutFolders : const <WatchedFolder>[];
-    if (items.isEmpty && backup == null && stopped == null && cut.isEmpty && kept.isEmpty && !(up && Transfers.instance.queued > 0)) return Empty(icon: LucideIcons.circleCheck, title: t('Nothing here'));
+    final waits = up && backup == null ? _waits(m, app, cut) : const <Widget>[];
+    if (waits.isEmpty && items.isEmpty && backup == null && stopped == null && cut.isEmpty && kept.isEmpty && !(up && Transfers.instance.queued > 0)) return Empty(icon: LucideIcons.circleCheck, title: t('Nothing here'));
     return ListView(padding: const EdgeInsets.symmetric(vertical: 4), children: [
       if (up && Transfers.instance.queued > 0)
         _Line(
@@ -135,6 +198,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
           fraction: 0,
           menu: _Actions([(t('Cancel the waiting ones'), LucideIcons.x, Transfers.instance.cancelQueue)]),
         ),
+      ...waits,
       if (stopped != null)
         _StoppedBackupRow(
           name: t('Backup stopped'),
@@ -231,7 +295,7 @@ class _Line extends StatelessWidget {
       ),
       LinearProgressIndicator(value: fraction, minHeight: 2, backgroundColor: context.kb.raised),
     ]);
-    return onTap == null ? line : Tap(onTap: onTap!, scale: 1, child: line);
+    return onTap == null ? line : Tap(onTap: onTap!, child: line);
   }
 }
 
@@ -246,7 +310,7 @@ class _Row extends StatelessWidget {
     if (file != null && kindOfName(x.name) == Kind.image) {
       final pixels = min(200, (44 * MediaQuery.devicePixelRatioOf(context)).round());
       return ClipRRect(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(filePictureRadius),
         child: Image.file(file, width: 44, height: 44, fit: BoxFit.cover, cacheWidth: pixels, errorBuilder: (_, _, _) => Glyph(Kind.image, name: x.name)),
       );
     }
@@ -265,14 +329,16 @@ class _Row extends StatelessWidget {
                 ? '${t('Paused')} · $amount'
                 : x.waiting
                     ? '${t('Waiting for the network')} · $amount'
-                    : amount;
+                    : x.turn
+                        ? t('Waiting for its turn')
+                        : amount;
     return _Line(
       picture: _picture(context),
       name: x.name,
       state: state,
       danger: x.failed,
       // No figure yet, or none that means anything: it is not stuck, it is on its way.
-      speed: !x.running || x.waiting ? null : (x.speed > 0 ? '${formatSize(x.speed.round())}/s' : '∞'),
+      speed: !x.running || x.waiting || x.turn ? null : (x.speed > 0 ? '${formatSize(x.speed.round())}/s' : '∞'),
       fraction: x.total == 0 && x.running ? null : x.fraction,
       menu: _Actions([
         if (x.canPause && x.running) (t('Pause'), LucideIcons.pause, () => how.pause(x)),
@@ -292,7 +358,7 @@ class _KeptRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _Line(
         picture: root.isDir
-            ? Container(decoration: BoxDecoration(color: context.kb.raised, borderRadius: BorderRadius.circular(10)), child: Icon(LucideIcons.folder, size: 22, color: context.kb.accent))
+            ? Container(decoration: BoxDecoration(color: context.kb.raised, borderRadius: BorderRadius.circular(10)), child: Icon(LucideIcons.folder, size: 22, color: context.kb.ink))
             : Glyph(kindOfName(root.name), name: root.name),
         name: root.name,
         // Stopped by hand or waiting for the network, it says so, and goes on from the file in hand (K1112).
@@ -348,7 +414,7 @@ class BackupOverview extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Padding(padding: const EdgeInsets.only(top: 2), child: Icon(looking ? LucideIcons.scanSearch : LucideIcons.cloudUpload, size: 20, color: kb.accent)),
+            Padding(padding: const EdgeInsets.only(top: 2), child: Icon(looking ? LucideIcons.scanSearch : LucideIcons.cloudUpload, size: 20, color: kb.ink)),
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -377,6 +443,7 @@ class BackupOverview extends StatelessWidget {
               figure('${formatCount(live.done)} / ${formatCount(live.total)}', t('Files'), key: const ValueKey('overview-files')),
               figure(left == null ? '–' : shortTime(left), t('Time left')),
             ]),
+            if (live.away) Padding(padding: const EdgeInsets.only(top: 10), child: Text(waitText(const Wait(Why.server)), style: muted?.copyWith(color: kb.warning))),
             if (live.failed > 0) Padding(padding: const EdgeInsets.only(top: 10), child: Text(t('{n} could not be sent', {'n': formatCount(live.failed)}), style: muted?.copyWith(color: kb.danger))),
           ],
           const SizedBox(height: 6),
@@ -408,6 +475,60 @@ class _StoppedBackupRow extends StatelessWidget {
         percent: false,
         onTap: () => _backupPage(context),
         menu: _Actions([(t('Go on'), LucideIcons.play, goOn)]),
+      );
+}
+
+/// A backup that has something to do and waits: for what, and starting it all the same.
+class _WaitRow extends StatelessWidget {
+  const _WaitRow({required this.name, required this.wait, this.now});
+  final String name;
+  final Wait wait;
+  final VoidCallback? now;
+
+  @override
+  Widget build(BuildContext context) => _Line(
+        picture: Container(decoration: BoxDecoration(color: context.kb.raised, borderRadius: BorderRadius.circular(10)), child: Icon(waitIcon(wait.why), size: 22, color: context.kb.warning)),
+        name: name,
+        state: waitText(wait),
+        fraction: 0,
+        percent: false,
+        onTap: () => _backupPage(context),
+        menu: _Actions([if (now != null) (t('Back up now'), LucideIcons.play, now!)]),
+      );
+}
+
+String _choreName(ChoreKind kind) => switch (kind) {
+      ChoreKind.trash => t('Moving to the trash'),
+      ChoreKind.restore => t('Restoring from the trash'),
+      ChoreKind.move => t('Moving'),
+      ChoreKind.copy => t('Copying'),
+      ChoreKind.emptyTrash => t('Emptying the trash'),
+      ChoreKind.clean => t('Freeing up space on this phone'),
+    };
+
+IconData _choreIcon(ChoreKind kind) => switch (kind) {
+      ChoreKind.trash || ChoreKind.emptyTrash => LucideIcons.trash2,
+      ChoreKind.restore => LucideIcons.undo2,
+      ChoreKind.move => LucideIcons.folderInput,
+      ChoreKind.copy => LucideIcons.copy,
+      ChoreKind.clean => LucideIcons.smartphone,
+    };
+
+/// Something done to many files at once, with how many of them.
+class _WorkRow extends StatelessWidget {
+  const _WorkRow({super.key, required this.icon, required this.name, required this.done, required this.total, this.stop});
+  final IconData icon;
+  final String name;
+  final int done, total;
+  final VoidCallback? stop;
+
+  @override
+  Widget build(BuildContext context) => _Line(
+        picture: Container(decoration: BoxDecoration(color: context.kb.raised, borderRadius: BorderRadius.circular(10)), child: Icon(icon, size: 22, color: context.kb.ink)),
+        name: name,
+        state: total == 0 ? t('Working…') : t('{done} of {total}', {'done': formatCount(done), 'total': formatCount(total)}),
+        fraction: total == 0 || done == 0 ? null : done / total,
+        menu: _Actions([if (stop != null) (t('Stop'), LucideIcons.x, stop!)]),
       );
 }
 

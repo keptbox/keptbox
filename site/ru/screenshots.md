@@ -48,6 +48,10 @@ aside: false
 
 <Shot name="administration" alt="Страница «Администрирование»: люди, диски и резервные копии" />
 
+## На компьютере {#on-the-computer}
+
+<Shot name="computer" alt="Программа для компьютера, пока она синхронизирует файлы" />
+
 ## На телефоне {#on-the-phone}
 
 <div class="phones">

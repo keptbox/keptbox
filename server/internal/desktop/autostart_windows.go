@@ -4,10 +4,11 @@ package desktop
 
 import "golang.org/x/sys/windows/registry"
 
+const runKey = `Software\Microsoft\Windows\CurrentVersion\Run`
+
 // windowsRunKey reads (set false) or sets the program in HKCU's Run key; program "" takes it away.
 func windowsRunKey(set bool, program string) bool {
-	const path = `Software\Microsoft\Windows\CurrentVersion\Run`
-	k, err := registry.OpenKey(registry.CURRENT_USER, path, registry.QUERY_VALUE|registry.SET_VALUE)
+	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
 		return false
 	}

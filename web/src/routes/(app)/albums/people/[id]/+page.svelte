@@ -8,9 +8,11 @@
 	import { api, type Node, type Person } from '#lib/api.ts';
 	import { allTaken } from '#lib/pages.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import Loading from '#lib/components/Loading.svelte';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { confirm, either, prompt } from '#lib/components/Dialog.svelte';
 	import AddToAlbum from '#lib/components/AddToAlbum.svelte';
+	import PhotoLevels from '#lib/components/PhotoLevels.svelte';
 	import PhotoSize, { ctrlWheel } from '#lib/components/PhotoSize.svelte';
 	import { fileView, PHOTO_SIZES } from '#lib/view.svelte.ts';
 	import Menu, { type MenuItem } from '#lib/components/Menu.svelte';
@@ -164,12 +166,14 @@
 
 <svelte:head><title>{title} · KeptBox</title></svelte:head>
 
-<div class="flex h-14 shrink-0 items-center gap-1 px-2 md:px-4">
+<!-- It stays while the photos go by, so that day, month and year are at hand wherever one is (the owner, 2026-12-23). -->
+<div class="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-1 bg-bg px-2 md:px-4">
 	<a href="/albums/people" class="grid size-9 place-items-center rounded-md text-muted hover:bg-hover" aria-label={t('People')}><ChevronLeft size={20} /></a>
 	<!-- A click on the name gives one at once (K1721). -->
 	<h1 class="min-w-0"><button type="button" class={['max-w-full truncate rounded px-1 text-start text-lg font-semibold tracking-tight hover:bg-hover', !person?.name && 'text-muted']} title={person?.name ? t('Rename') : t('Add a name')} onclick={rename}>{person ? title : ''}</button></h1>
 	<button type="button" class="grid size-9 place-items-center rounded-md text-muted hover:bg-hover" aria-label={person?.name ? t('Rename') : t('Add a name')} onclick={rename}><Pencil size={16} /></button>
 	<span class="flex-1"></span>
+	<PhotoLevels />
 	<PhotoSize />
 	<button type="button" class="grid size-9 place-items-center rounded-md text-muted hover:bg-hover" aria-label={t('More actions')} onclick={more}><EllipsisVertical size={18} /></button>
 </div>
@@ -184,7 +188,9 @@
 	{/if}
 {/if}
 
-{#if items}
+{#if !items}
+	<Loading kind="photos" count={18} />
+{:else}
 	<p class="px-4 pb-3 text-sm text-muted md:px-6">{t('{n} items', { n: items.length })}</p>
 	<div use:ctrlWheel>
 		<PhotoTimeline {items} bind:selected tile={PHOTO_SIZES[fileView.photoSize]} dateOf={when} onopen={(n) => (viewerId = n.id)} onmenu={tileMenu} />

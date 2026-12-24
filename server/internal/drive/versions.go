@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/keptbox/keptbox/server/internal/ids"
@@ -96,6 +97,10 @@ func (d *Drive) RestoreVersion(ctx context.Context, userID, nodeID, versionID st
 	}
 	if n.Rev != baseRev {
 		return Node{}, ErrStale
+	}
+	// A photo or a film taken back stays where it is in the timeline, as when it was edited.
+	if n.Mime != nil && (strings.HasPrefix(*n.Mime, "image/") || strings.HasPrefix(*n.Mime, "video/")) {
+		ctx = context.WithValue(ctx, sameThing{}, broughtBack)
 	}
 	// What it adds must fit (K1784, audit A7): older versions are not counted, the file in use is.
 	if grow := v.Size - n.Size; grow > 0 {

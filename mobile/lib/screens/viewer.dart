@@ -6,7 +6,6 @@ import 'dart:io';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
-import 'package:just_audio/just_audio.dart' show LoopMode;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,22 +13,33 @@ import 'package:video_player/video_player.dart';
 
 import '../api.dart';
 import '../phone_delete.dart';
+import '../phone.dart' show onIOS;
+import '../phone_media.dart' show PhoneLibrary, PhonePhoto, PhotoBadge;
 import '../backup_log.dart';
 import '../audio.dart';
 import '../favorites.dart';
+import '../going_up.dart';
 import '../i18n.dart';
 import '../local_copy.dart';
+import '../locked_phone.dart';
 import '../offline.dart';
 import '../share_in.dart' show platform;
 import '../transfers.dart';
 import '../ui/theme.dart';
+import '../ui/note_markdown.dart';
+import '../ui/text_editing.dart';
 import '../ui/widgets.dart';
 import 'file_sheet.dart';
-import 'albums.dart' show addToAlbum;
-import 'files.dart' show revealInFolder;
+import 'files.dart' show OnPhoneMark, revealInFolder;
 import 'gallery.dart';
+import 'locked.dart' show backUpLocked, lockNodes, purgeLocked, takeOut;
+import '../film_places.dart';
+import '../keep_awake.dart';
+import 'player.dart' show showSleep, showSpeed;
 import 'share_sheet.dart' show shareSheet;
+import 'share_targets.dart' show shareTargets;
 import 'shell.dart';
+import 'new_text.dart';
 
 /// Where on the screen the thing tapped is, for a picture to grow from.
 Alignment _originOf(BuildContext context) {
@@ -57,7 +67,10 @@ class _GrowRoute extends PageRouteBuilder<void> {
 }
 
 /// Opens a file the way the web app does: in the app, straight from the server.
-Future<void> openFile(BuildContext context, Api api, List<Node> around, Node n, {VoidCallback? onChanged, ValueListenable<List<Node>>? following}) async {
+///
+/// Among [around] there may be photos of this phone, with [phone] for what can be done with them: the server knows
+/// nothing of those.
+Future<void> openFile(BuildContext context, Api api, List<Node> around, Node n, {VoidCallback? onChanged, ValueListenable<List<Node>>? following, PhoneActions? phone}) async {
   final kind = kindOf(n);
   final nav = Navigator.of(context, rootNavigator: true);
   Future<void> show(Widget screen) => nav.push(MaterialPageRoute(builder: (_) => screen));
@@ -65,7 +78,7 @@ Future<void> openFile(BuildContext context, Api api, List<Node> around, Node n, 
   var kept = Offline.instance.fileOf(n);
   // Without the server only what is on the phone opens: kept, saved to Downloads, or the phone's own
   // photo or song. It says so rather than spinning.
-  if (App.current?.connection.unreachable ?? false) {
+  if (n is! PhonePhoto && (App.current?.connection.unreachable ?? false)) {
     kept ??= await localCopy(n);
     if (!context.mounted) return;
     if (kept == null) return say(context, t('Not on this phone. Keep it offline to open it without a connection.'), kind: Notice.warning);
@@ -75,29 +88,19 @@ Future<void> openFile(BuildContext context, Api api, List<Node> around, Node n, 
     if (!around.any((x) => x.id == n.id)) around = [...around, n];
     if (!context.mounted) return;
   }
-  if (kept != null && (kind == Kind.pdf || kind == Kind.text || kind == Kind.video)) {
+  // A film with others around it opens among them, to swipe on from it; it plays the copy here all the same.
+  if (kept != null && (kind == Kind.pdf || kind == Kind.text || kind == Kind.video && around.where(inViewer).length < 2)) {
     return show(LocalViewer(file: kept, name: n.name, kind: kind, api: api, node: n, onChanged: onChanged));
   }
   switch (kind) {
     case Kind.image || Kind.video:
-      final media = around.where((x) => hasPicture(x) || kindOf(x) == Kind.video).toList();
+      final media = around.where(inViewer).toList();
       final at = media.indexWhere((x) => x.id == n.id);
       // Found through search it may be in another folder: then it is shown alone.
       final offline = App.current?.connection.unreachable ?? false;
-      await nav.push(_GrowRoute(_originOf(context), ImageScreen(api: api, images: at < 0 ? [n] : media, start: at < 0 ? 0 : at, onChanged: onChanged, following: at < 0 || offline ? null : following)));
+      await nav.push(_GrowRoute(_originOf(context), ImageScreen(api: api, images: at < 0 ? [n] : media, start: at < 0 ? 0 : at, onChanged: onChanged, phone: phone, following: at < 0 || offline ? null : following)));
     case Kind.audio:
-      await guard(context, () async {
-        var songs = around.where((x) => kindOf(x) == Kind.audio).toList();
-        // Without the server, only those the phone has, played from where they are.
-        final local = <String, Uri>{};
-        if (App.current?.connection.unreachable ?? false) {
-          for (final x in songs) {
-            if (await localCopy(x) case final f?) local[x.id] = Uri.file(f.path);
-          }
-          songs = [for (final x in songs) if (local.containsKey(x.id)) x];
-        }
-        unawaited(Music.instance.play(api, songs, n, local: local));
-      });
+      await playSongs(context, api, around.where((x) => kindOf(x) == Kind.audio).toList(), n);
     case Kind.pdf:
       await show(PdfScreen(name: n.name, api: api, node: n, onChanged: onChanged, viewer: (c, p) => PdfViewer.uri(Uri.parse(api.contentUrl(n)), headers: api.auth, controller: c, params: p)));
     case Kind.text:
@@ -108,6 +111,19 @@ Future<void> openFile(BuildContext context, Api api, List<Node> around, Node n, 
       await showPanel(context, (c) => _NoPreview(api: api, node: n));
   }
 }
+
+/// Plays [songs] from [first] on. Without the server only those the phone has, from where they are.
+Future<void> playSongs(BuildContext context, Api api, List<Node> songs, Node? first, {bool? shuffle}) => guard(context, () async {
+      final local = <String, Uri>{};
+      if (App.current?.connection.unreachable ?? false) {
+        for (final x in await onThePhone(songs)) {
+          if (await localCopy(x) case final f?) local[x.id] = Uri.file(f.path);
+        }
+        songs = [for (final x in songs) if (local.containsKey(x.id)) x];
+        if (songs.isEmpty && context.mounted) return say(context, t('None of these songs is on this phone. Keep them offline to play them without a connection.'), kind: Notice.warning);
+      }
+      unawaited(Music.instance.play(api, songs, first, local: local, shuffle: shuffle));
+    });
 
 /// Hands a file to another app on the phone: a PDF reader with search, VLC, a printer's app.
 ///
@@ -123,98 +139,135 @@ Future<void> openElsewhere(BuildContext context, Api api, Node n) => guard(conte
       if (!await openOutside(f, mime: n.mime) && context.mounted) say(context, t('No app on this phone opens this file.'), kind: Notice.warning);
     });
 
-/// What is done less often with an open file, behind one button at the top.
+/// What is done with the file as it is on the screen, behind one button at the top: a slideshow, turning and cropping,
+/// printing, how a film goes on. What is done with the file itself is on the bar below and in its sheet, and
+/// nothing is in both (the owner, 2026-12-23).
 class MoreFileActions extends StatelessWidget {
-  const MoreFileActions({super.key, required this.api, required this.node, this.color});
+  const MoreFileActions({super.key, required this.api, required this.node, this.color, this.onSlides, this.onEdit});
+  final VoidCallback? onSlides; // among others: they can go by themselves
+  final VoidCallback? onEdit; // a photo one may turn and crop
   final Api api;
   final Node node;
   final Color? color;
 
   PopupMenuEntry<String> _item(BuildContext c, String value, IconData icon, String label) => menuLine(c, value, icon, label);
 
+  // Someone else's, in an album (K301): its bar has no sheet, and no room for Share.
+  bool get _foreign => node.album != null;
+  bool get _prints => node.isImage || kindOf(node) == Kind.pdf;
+
   @override
-  Widget build(BuildContext context) => PopupMenuButton<String>(
+  Widget build(BuildContext context) => onSlides == null && onEdit == null && !_foreign && !_prints && kindOf(node) != Kind.video
+      ? const SizedBox() // nothing to choose
+      : PopupMenuButton<String>(
         popUpAnimationStyle: quickMenu,
         tooltip: t('More actions'),
         icon: Icon(LucideIcons.ellipsisVertical, size: 21, color: color),
         onSelected: (what) => switch (what) {
-          'share' => guard(context, () => Transfers.instance.shareFile(api, node)),
-          'offline' => keepOffline(context, api, node),
-          'save-as' => saveFileAs(context, api, node),
+          'slides' => onSlides?.call(),
+          'edit' => onEdit?.call(),
+          'share' => shareSheet(context, api, node),
           'print' => guard(context, () async {
               final f = await Transfers.instance.fetch(api, node);
               await platform.invokeMethod('printFile', {'path': f.path, 'name': node.name, 'pdf': kindOf(node) == Kind.pdf});
             }),
-          'pip' => chooseVideo(videoPip, !videoPip.value),
-          'away' => chooseVideo(videoAway, !videoAway.value),
-          'order' => chooseVideo(videoInOrder, !videoInOrder.value),
-          'reveal' => revealInFolder(context, api, App.current, node),
-          'album' => App.current == null ? null : addToAlbum(context, App.current!, [node]),
-          _ => guard(context, () async {
-              await platform.invokeMethod('addShortcut', {'id': node.id, 'name': node.name, 'dir': false});
-            }),
+          'sleep' => showSleep(context),
+          'speed' => showSpeed(context),
+          _ => null,
         },
         itemBuilder: (c) => [
-          // Where it lies, first, in the menu at hand: from Photos it was only in the sheet below (K1707).
-          if (node.parentId != null && node.album == null) _item(c, 'reveal', LucideIcons.folderOpen, t('Show in folder')),
-          // A photo or a video of one's own, into an album (K1714).
-          if (node.album == null && App.current != null && (node.isImage || kindOf(node) == Kind.video)) _item(c, 'album', LucideIcons.imagePlus, t('Add to album')),
-          _item(c, 'share', LucideIcons.send, t('Send')), // the file to an app; Share is for people and links (K811)
-          // Someone else's, in an album (K301): copies of it, nothing kept or pinned as one's own.
-          if (node.album == null) _item(c, 'offline', Offline.instance.isKept(node) ? LucideIcons.cloudOff : LucideIcons.smartphone, Offline.instance.isKept(node) ? t('Stop keeping offline') : t('Keep offline')),
-          _item(c, 'save-as', LucideIcons.folderDown, t('Save as…')),
-          if (node.isImage || kindOf(node) == Kind.pdf) _item(c, 'print', LucideIcons.printer, t('Print')),
-          if (node.album == null) _item(c, 'home', LucideIcons.smartphoneNfc, t('Add to home screen')),
           // How a film goes on when one leaves it (K722), for every film alike.
           if (kindOf(node) == Kind.video) ...[
-            const PopupMenuDivider(),
-            menuLine(c, 'pip', LucideIcons.pictureInPicture2, t('Small window when I leave'), on: videoPip.value, onToggle: (v) => chooseVideo(videoPip, v)),
-            menuLine(c, 'away', LucideIcons.monitorOff, t('Keep playing with the screen off'), on: videoAway.value, onToggle: (v) => chooseVideo(videoAway, v)),
-            // The next film of the list when one ends, here and with the screen off (K1750).
-            menuLine(c, 'order', LucideIcons.listVideo, t('Play videos one after another'), on: videoInOrder.value, onToggle: (v) => chooseVideo(videoInOrder, v)),
+            videoTiles(pip: videoPip, away: videoAway),
+            speedLine(c),
+            sleepLine(c),
+            if (onSlides != null || onEdit != null || _foreign) const PopupMenuDivider(height: 8),
           ],
+          if (onSlides != null) _item(c, 'slides', LucideIcons.play, t('Slideshow')),
+          if (onEdit != null) _item(c, 'edit', LucideIcons.crop, t('Crop and rotate')),
+          if (_foreign) _item(c, 'share', LucideIcons.share2, t('Share')),
+          if (_prints) _item(c, 'print', LucideIcons.printer, t('Print')),
         ],
       );
 }
 
+/// The bin under a photo or a film, whether it is in KeptBox or on this phone alone (the owner, 2026-12-23).
+const _binRed = Color(0xFFFF8A80);
+
 /// The light bar under an open file: what is done most, one tap away, and the rest of the file's
 /// actions behind the last button.
 class ViewerBar extends StatelessWidget {
-  const ViewerBar({super.key, required this.api, required this.node, this.changed, this.dark = false, this.flat = false, this.onRotate, this.onTrashed});
+  const ViewerBar({super.key, required this.api, required this.node, this.changed, this.dark = false, this.onRotate, this.onTrashed, this.onReplaced, this.onLeftPhone});
+  final void Function(Node now)? onReplaced; // an earlier version was brought back
+  final VoidCallback? onLeftPhone; // the phone's copy went, and KeptBox's stays
   final Api api;
   final Node node;
   final VoidCallback? changed;
   final VoidCallback? onRotate; // a picture or a film: turning it has the place of Keep offline, and Move to trash that of Share (2026-12-08, the owner)
-  final VoidCallback? onTrashed; // it went: on to the next one. Without it the viewer closes
+  // It goes: on to the next one. What it answers brings it back, should the server keep it. Without it the viewer closes.
+  final VoidCallback Function()? onTrashed;
   final bool dark; // over a picture
-  final bool flat; // inside a panel, which has its own colour
 
-  // Gone from the list behind, so the viewer has nothing left to show either. No question first: the
-  // notice below has Undo (K1737, the owner: the button is pressed twice already).
+  // On to the next at once, the server told behind it (the owner, 2026-12-24: deleting made one wait). No question first:
+  // the notice below has Undo (K1737, the owner: the button is pressed twice already).
   Future<void> _trash(BuildContext context) async {
-    if (!_going.add(node.id)) return; // pressed twice: it is on its way
+    // Pressed twice, one goes and not the next too, which is there by the second press.
+    if (_again != null || !_going.add(node.id)) return;
+    _again = Timer(const Duration(milliseconds: 500), () => _again = null);
     try {
-      final how = await beforeDelete(context, [node], api: api); // also on this phone: how far (K1765)
-      if (how == null || !context.mounted) return;
-      if (await guard(context, () => api.trash(node))) {
-        if (context.mounted) await afterDelete(context, how, {node.id});
-        if (context.mounted) saidTrashed(context, api, [node]);
+      final how = await beforeDelete(context, [node], api: api, onPhone: () {
+        onLeftPhone?.call();
         changed?.call();
-        if (context.mounted) onTrashed != null ? onTrashed!() : Navigator.pop(context);
+      }); // also on this phone: how far (K1765)
+      if (how == null || !context.mounted) return;
+      final root = Navigator.of(context, rootNavigator: true).context; // this page may be closed by then
+      final VoidCallback? back;
+      if (onTrashed case final next?) {
+        back = next();
+      } else {
+        back = null;
+        Navigator.pop(context);
+      }
+      if (await guard(root, () => api.trash(node))) {
+        if (root.mounted) await afterDelete(root, how, {node.id});
+        if (root.mounted) saidTrashed(root, api, [node]);
+        changed?.call();
+      } else {
+        back?.call();
       }
     } finally {
       _going.remove(node.id);
     }
   }
 
+  // Into the locked folder: gone from here, as with the trash.
+  Future<void> _lock(BuildContext context) async {
+    final app = App.current;
+    if (app == null) return;
+    if (await lockNodes(context, app, [node], () async => changed?.call()) && context.mounted) onTrashed != null ? onTrashed!() : Navigator.pop(context);
+  }
+
   static final _going = <String>{};
+  static Timer? _again;
+
+  /// Everything that can be done with the file, but for what [onBar] has already.
+  Future<void> menu(BuildContext context, {Set<String>? onBar}) => showFileSheet(
+        context, api, node,
+        app: App.current,
+        changed: () async => changed?.call(),
+        trash: () => _trash(context),
+        reveal: (n) => revealInFolder(context, api, App.current, n),
+        onBar: onBar ?? {'favorite', 'share', 'details', if (onRotate != null) 'trash' else ...['offline', 'open']},
+        lock: () => _lock(context),
+        replaced: onReplaced,
+      );
 
   @override
   Widget build(BuildContext context) {
     final color = dark ? Colors.white : context.kb.text;
     Widget button(String tip, IconData icon, VoidCallback tap, {Color? tint, Key? key}) => Expanded(child: IconButton(key: key, tooltip: tip, icon: Icon(icon, size: 22, color: tint ?? color), onPressed: tap));
     return Container(
-      color: flat ? null : (dark ? Colors.black54 : context.kb.bg),
+      color: dark ? Colors.black54 : context.kb.bg,
       child: SafeArea(
         top: false,
         child: SizedBox(
@@ -239,12 +292,16 @@ class ViewerBar extends StatelessWidget {
                   button(t('Rotate'), LucideIcons.rotateCw, turn)
                 else if (!foreign)
                   button(kept ? t('Stop keeping offline') : t('Keep offline'), LucideIcons.smartphone, () => keepOffline(context, api, node, ask: true), tint: kept ? context.kb.accent : null),
-                button(t('Open with another app'), LucideIcons.externalLink, () => openElsewhere(context, api, node)),
+                // A photo or a film: Share where Open with was (the owner, 2026-12-20); Open with is in More actions.
+                if (onRotate != null && !foreign)
+                  button(t('Share'), LucideIcons.share2, () => shareSheet(context, api, node))
+                else
+                  button(t('Open with another app'), LucideIcons.externalLink, () => openElsewhere(context, api, node)),
                 if (!foreign)
-                  if (onRotate != null) button(t('Move to trash'), LucideIcons.trash2, () => _trash(context)) else button(t('Share'), LucideIcons.userPlus, () => shareSheet(context, api, node)),
+                  if (onRotate != null) button(t('Move to trash'), LucideIcons.trash2, () => _trash(context), tint: dark ? _binRed : context.kb.danger) else button(t('Share'), LucideIcons.share2, () => shareSheet(context, api, node)),
                 // Where it lies, from wherever it was opened: Photos, a kind's list, Favorites (K707).
                 if (!foreign)
-                  button(t('More actions'), LucideIcons.ellipsis, () => showFileSheet(context, api, node, app: App.current, changed: () async => changed?.call(), trash: () => _trash(context), reveal: (n) => revealInFolder(context, api, App.current, n)))
+                  button(t('More actions'), LucideIcons.ellipsis, () => menu(context))
                 else
                   button(t('Save as…'), LucideIcons.folderDown, () => saveFileAs(context, api, node)),
               ]);
@@ -254,6 +311,197 @@ class ViewerBar extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Under a photo or a film of the locked folder (ADR 0064): turning it, taking it out, deleting it for good. Everything
+/// else a file can do would put it where others see it.
+class LockedBar extends StatelessWidget {
+  const LockedBar({super.key, required this.api, required this.node, required this.onRotate, required this.onGone});
+  final Api api;
+  final Node node;
+  final VoidCallback onRotate, onGone;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget button(String tip, IconData icon, VoidCallback tap, {Color tint = Colors.white}) => Expanded(child: IconButton(tooltip: tip, icon: Icon(icon, size: 22, color: tint), onPressed: tap));
+    Future<void> gone(Future<bool> Function(BuildContext, Api, List<Node>, Future<void> Function()) what) async {
+      if (await what(context, api, [node], () async {})) onGone();
+    }
+
+    return ColoredBox(
+      color: Colors.black54,
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: MediaFrame.bottomHeight,
+          child: Row(children: [
+            button(t('Rotate'), LucideIcons.rotateCw, onRotate),
+            // One that is on this phone alone: whether it is in KeptBox too, and the way there.
+            if (node case final LockedCopy c)
+              Expanded(
+                child: ListenableBuilder(
+                  listenable: LockedPhone.instance,
+                  builder: (context, _) => IconButton(
+                    key: const ValueKey('locked-backup'),
+                    tooltip: c.node != null ? t('Backed up') : t(c.wanted ? 'Waiting to upload or uploading' : 'Back up'),
+                    icon: Icon(c.node != null ? LucideIcons.cloudCheck : (c.wanted ? LucideIcons.cloudUpload : LucideIcons.cloudOff), size: 22),
+                    color: Colors.white,
+                    disabledColor: Colors.white54,
+                    onPressed: c.node != null || c.wanted ? null : () => backUpLocked([c]),
+                  ),
+                ),
+              ),
+            button(t('Take out of the locked folder'), LucideIcons.folderOutput, () => gone(takeOut)),
+            button(t('Delete for good'), LucideIcons.trash2, () => gone(purgeLocked), tint: _binRed),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// The vault's photos and films in the viewer every photo has (the owner, 2026-12-24): opened here, as the server cannot
+/// read them, by the page they came from, which has the key.
+class SealedView {
+  const SealedView({required this.file, required this.film, required this.small, required this.details, required this.menu, required this.share, required this.takeOut, required this.delete, required this.plays, required this.work, this.temp});
+
+  /// The whole file, opened. Null: it cannot be now.
+  final Future<File?> Function(Node) file;
+  final Future<VideoPlayerController> Function(Node) film;
+
+  /// Its small picture, there before the whole one.
+  final Future<ImageProvider?> Function(Node) small;
+  final Future<void> Function(Node) details, menu, share;
+
+  /// Whether it leaves: asked first, and the rest goes on behind.
+  final Future<bool> Function(Node) takeOut, delete;
+
+  /// Told while a film plays: the vault is in use, on the screen or not.
+  final VoidCallback plays;
+
+  /// Whether something is being fetched for it, and how far.
+  final ValueListenable<(bool, double?)> work;
+
+  /// Where what is taken from a file may lie, emptied as the vault locks.
+  final Directory? temp;
+}
+
+/// Under a photo or a film of the vault, as [ViewerBar] is under the others.
+class SealedBar extends StatelessWidget {
+  const SealedBar({super.key, required this.node, required this.view, required this.onRotate, required this.onGone});
+  final Node node;
+  final SealedView view;
+  final VoidCallback onRotate, onGone;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget button(String tip, IconData icon, VoidCallback tap, {Color tint = Colors.white}) => Expanded(child: IconButton(tooltip: tip, icon: Icon(icon, size: 22, color: tint), onPressed: tap));
+    Future<void> gone(Future<bool> Function(Node) what) async {
+      if (await what(node)) onGone();
+    }
+
+    return ColoredBox(
+      color: Colors.black54,
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: MediaFrame.bottomHeight,
+          child: Row(children: [
+            button(t('Move to My files'), LucideIcons.lockOpen, () => gone(view.takeOut)),
+            button(t('Rotate'), LucideIcons.rotateCw, onRotate),
+            button(t('Share'), LucideIcons.share2, () => view.share(node)),
+            button(t('Delete for good'), LucideIcons.trash2, () => gone(view.delete), tint: _binRed),
+            button(t('More actions'), LucideIcons.ellipsis, () => view.menu(node)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// The time after which a film falls silent, in its menu, with what is left of it.
+PopupMenuEntry<String> sleepLine(BuildContext c) {
+  final sleep = SleepTimer.instance;
+  return menuLine(c, 'sleep', LucideIcons.moon, sleep.end ? t('Sleep timer: at its end') : sleep.on ? t('Sleep timer: {n} min', {'n': sleep.left!}) : t('Sleep timer'));
+}
+
+/// How fast films play, in their menu.
+PopupMenuEntry<String> speedLine(BuildContext c) =>
+    menuLine(c, 'speed', LucideIcons.gauge, filmSpeed.value == 1 ? t('Playback speed') : t('Playback speed: {speed}', {'speed': speedName(filmSpeed.value)}));
+
+/// How a film goes on, as four buttons side by side: in a small window or with its sound alone once one leaves it, and
+/// with the next one or itself once it ends.
+PopupMenuEntry<T> videoTiles<T>({required ValueNotifier<bool> pip, required ValueNotifier<bool> away}) => MenuTiles<T>([
+      (icon: LucideIcons.pictureInPicture2, label: t('Small window'), hint: t('Small window when I leave'), of: pip, choose: (v) => chooseVideo(pip, v)),
+      (icon: LucideIcons.headphones, label: t('In the background'), hint: t('Keep playing with the screen off'), of: away, choose: (v) => chooseVideo(away, v)),
+      // The next film of the list when one ends, here and with the screen off (K1750).
+      (icon: LucideIcons.listVideo, label: t('Play the next'), hint: t('Play videos one after another'), of: videoInOrder, choose: (v) => chooseVideo(videoInOrder, v)),
+      (icon: LucideIcons.repeat1, label: t('Repeat'), hint: t('Repeat this video'), of: videoRepeat, choose: (v) => chooseVideo(videoRepeat, v)),
+    ]);
+
+/// How a film of the locked folder or of the vault goes on when one leaves it, those films' own choices; and the
+/// slideshow, where there is one.
+class LockedVideoMenu extends StatelessWidget {
+  const LockedVideoMenu({super.key, this.pip, this.away, this.film = true, this.onSlides});
+  final ValueNotifier<bool>? pip, away; // the locked folder's, unless said
+  final bool film;
+  final VoidCallback? onSlides;
+  @override
+  Widget build(BuildContext context) => !film && onSlides == null
+      ? const SizedBox() // nothing to choose
+      : PopupMenuButton<String>(
+          key: const ValueKey('locked-video-menu'),
+          popUpAnimationStyle: quickMenu,
+          tooltip: t('More options'),
+          icon: const Icon(LucideIcons.ellipsisVertical, size: 21, color: Colors.white),
+          onSelected: (what) => switch (what) {
+            'slides' => onSlides?.call(),
+            'speed' => showSpeed(context),
+            _ => showSleep(context),
+          },
+          itemBuilder: (c) => [
+            if (film) ...[
+              videoTiles(pip: pip ?? lockedPip, away: away ?? lockedAway),
+              speedLine(c),
+              sleepLine(c),
+              if (onSlides != null) const PopupMenuDivider(height: 8),
+            ],
+            if (onSlides != null) menuLine(c, 'slides', LucideIcons.play, t('Slideshow')),
+          ],
+        );
+}
+
+/// What else can be done with a photo or a film that is on this phone alone, behind one button as for the server's: the
+/// top of the picture is not to be crowded (the owner, 2026-12-23).
+class PhoneFileMenu extends StatelessWidget {
+  const PhoneFileMenu({super.key, required this.video, this.onSlides, this.onLock});
+  final bool video;
+  final VoidCallback? onSlides, onLock;
+  @override
+  Widget build(BuildContext context) => !video && onSlides == null && onLock == null
+      ? const SizedBox()
+      : PopupMenuButton<String>(
+          key: const ValueKey('phone-file-menu'),
+          popUpAnimationStyle: quickMenu,
+          tooltip: t('More actions'),
+          icon: const Icon(LucideIcons.ellipsisVertical, size: 21, color: Colors.white),
+          onSelected: (what) => switch (what) {
+            'slides' => onSlides?.call(),
+            'lock' => onLock?.call(),
+            'speed' => showSpeed(context),
+            _ => showSleep(context),
+          },
+          itemBuilder: (c) => [
+            if (video) ...[
+              videoTiles(pip: videoPip, away: videoAway),
+              speedLine(c),
+              sleepLine(c),
+              if (onSlides != null || onLock != null) const PopupMenuDivider(height: 8),
+            ],
+            if (onSlides != null) menuLine(c, 'slides', LucideIcons.play, t('Slideshow')),
+            if (onLock != null) menuLine(c, 'lock', LucideIcons.folderLock, t('Move to locked folder')),
+          ],
+        );
 }
 
 /// The name in a viewer's bar. A tap shows it whole under the bar, without covering the file, with
@@ -785,13 +1033,63 @@ class TextScreen extends StatefulWidget {
 }
 
 class _TextScreenState extends State<TextScreen> {
-  Future<({String text, bool truncated})> _read() async {
-    final file = widget.file;
-    if (file == null) return widget.api.text(widget.node);
-    return (text: utf8.decode(await file.readAsBytes(), allowMalformed: true), truncated: false);
+  late File? local = widget.file;
+  late Node node = widget.node;
+  late var data = _read();
+  bool editing = false;
+  late final _named = NoteFiles(widget.api, node, (context, n) => openFile(context, widget.api, [n], n));
+
+  Future<({String text, bool truncated, bool bom})> _read() async {
+    final file = local;
+    if (file == null) return widget.api.text(node);
+    return (text: utf8.decode(await file.readAsBytes(), allowMalformed: true), truncated: false, bom: false);
   }
 
-  late final data = _read();
+  Future<void> _edit() async {
+    if (editing) return;
+    setState(() => editing = true);
+    try {
+      var target = node;
+      var content = await data;
+      if (!mounted) return;
+      if (local != null) {
+        // A copy found on the phone may be older or may have been edited in another app.
+        final ready = await guard(context, () async {
+          target = await widget.api.node(node.id);
+          content = await widget.api.text(target);
+        });
+        if (!ready || !mounted) return;
+      }
+      if (content.truncated) {
+        say(context, t('Only the beginning of this file is shown. Download it to see everything.'));
+        return;
+      }
+      final parent = target.parentId;
+      if (parent == null || !editableTextName(target.name)) return;
+      final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
+        builder: (_) => NewTextScreen(api: widget.api, parent: parent, existing: target, initial: content.text, bom: content.bom),
+      ));
+      if (saved != true || !mounted) return;
+      widget.onChanged?.call();
+      Transfers.instance.arrived.value++;
+      await guard(context, () async {
+        final updated = await widget.api.node(node.id);
+        if (mounted) {
+          setState(() {
+            local = null;
+            node = updated;
+            data = _read();
+            finding = false;
+            query = '';
+            found = [];
+          });
+        }
+      });
+    } finally {
+      if (mounted) setState(() => editing = false);
+    }
+  }
+
   final scroll = ScrollController();
   final frame = GlobalKey<MediaFrameState>();
   Offset? down;
@@ -860,11 +1158,18 @@ class _TextScreenState extends State<TextScreen> {
         bar: AppBar(
           leading: IconButton(icon: const Icon(LucideIcons.chevronLeft), onPressed: () => Navigator.pop(context)),
           titleSpacing: 0,
-          title: NameTitle(api: widget.api, node: widget.node),
+          title: NameTitle(api: widget.api, node: node),
           actions: [
+            if ((local == null || !(App.current?.connection.unreachable ?? false)) && node.parentId != null && !node.ofOthers && editableTextName(node.name))
+              FutureBuilder(
+                future: data,
+                builder: (c, s) => s.data?.truncated == false
+                    ? TextButton(onPressed: editing ? null : _edit, child: Text(t('Edit')))
+                    : const SizedBox.shrink(),
+              ),
             IconButton(tooltip: t('Find in this file'), icon: const Icon(LucideIcons.search, size: 21), onPressed: () => setState(() => finding = true)),
-            IconButton(tooltip: t('Details'), icon: const Icon(LucideIcons.info, size: 21), onPressed: () => showDetails(context, widget.node)),
-            MoreFileActions(api: widget.api, node: widget.node),
+            IconButton(tooltip: t('Details'), icon: const Icon(LucideIcons.info, size: 21), onPressed: () => showDetails(context, node)),
+            MoreFileActions(api: widget.api, node: node),
           ],
           bottom: !finding
               ? null
@@ -889,7 +1194,7 @@ class _TextScreenState extends State<TextScreen> {
                   ),
                 ),
         ),
-        bottom: ViewerBar(api: widget.api, node: widget.node, changed: widget.onChanged),
+        bottom: ViewerBar(api: widget.api, node: node, changed: widget.onChanged),
         child: FutureBuilder(
           future: data,
           builder: (c, s) {
@@ -897,6 +1202,16 @@ class _TextScreenState extends State<TextScreen> {
             if (!s.hasData) return const Center(child: CircularProgressIndicator());
             final edge = MediaQuery.paddingOf(c);
             final under = edge.bottom + MediaFrame.bottomHeight;
+            if (markdownName(node.name) && !finding) {
+              return Center(child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 680),
+                child: NoteMarkdown(s.data!.text,
+                  files: _named,
+                  padding: EdgeInsets.fromLTRB(Gap.screen, edge.top + Gap.screen, Gap.screen, under + Gap.screen),
+                  footer: s.data!.truncated ? Text(t('Only the beginning of this file is shown. Download it to see everything.')) : null,
+                ),
+              ));
+            }
             return Listener(
               onPointerDown: (e) {
                 down = e.position;
@@ -915,7 +1230,13 @@ class _TextScreenState extends State<TextScreen> {
                 child: SingleChildScrollView(
                   controller: scroll,
                   padding: EdgeInsets.fromLTRB(Gap.screen, edge.top + Gap.screen, Gap.screen, under + Gap.screen),
-                  child: SelectableText.rich(_spans(context, s.data!.text)),
+                  child: Center(child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 680),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      SelectableText.rich(_spans(context, s.data!.text)),
+                      if (s.data!.truncated) Text(t('Only the beginning of this file is shown. Download it to see everything.')),
+                    ]),
+                  )),
                 ),
               ),
             );
@@ -944,13 +1265,24 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => _picture.hasMatch(path)
-            ? OnBlack(child: Scaffold(backgroundColor: Colors.black, appBar: _darkBar(context, name), body: InteractiveViewer(
-                  maxScale: 6,
-                  // Taken out of the archive on the server first, which can take a while: say so.
-                  child: Center(child: Image.network(url, headers: widget.api.auth, loadingBuilder: (_, child, p) => p == null ? child : const CircularProgressIndicator(color: Colors.white70))),
-                )))
-            : OnBlack(child: Scaffold(backgroundColor: Colors.black, appBar: _darkBar(context, name), body: VideoPage(open: () async => VideoPlayerController.networkUrl(Uri.parse(url), httpHeaders: widget.api.auth, videoPlayerOptions: videoOptions(), viewType: await videoView(url: url, headers: widget.api.auth)), active: true))),
+        builder: (_) {
+          final picture = _picture.hasMatch(path);
+          return MediaFrame(
+            bar: _darkBar(context, name, background: Colors.black54),
+            child: picture
+                ? PictureTaps(
+                    box: () => null,
+                    child: InteractiveViewer(
+                      maxScale: 6,
+                      child: Center(child: Image.network(url, headers: widget.api.auth, loadingBuilder: (_, child, progress) =>
+                          progress == null ? child : const CircularProgressIndicator(color: Colors.white70))),
+                    ),
+                  )
+                : VideoPage(open: () async => VideoPlayerController.networkUrl(Uri.parse(url),
+                    httpHeaders: widget.api.auth, videoPlayerOptions: videoOptions(),
+                    viewType: await videoView(url: url, headers: widget.api.auth)), active: true),
+          );
+        },
       ),
     );
   }
@@ -973,7 +1305,6 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
                 final node = Node(path, path, false, entries[i]['size'] ?? 0, null, 0, 0);
                 return Tap(
                   onTap: openable ? () => _open(path) : null,
-                  scale: .985,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: Gap.screen, vertical: 9),
                     child: Row(children: [
@@ -988,7 +1319,7 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
                           tooltip: t('Save to phone'),
                           icon: Icon(LucideIcons.download, size: 19, color: context.kb.muted),
                           onPressed: () async {
-                            if (await guard(context, () => Transfers.instance.saveEntry(widget.api, widget.node, path)) && context.mounted) say(context, t('Saved in Downloads/KeptBox'), kind: Notice.success);
+                            if (await guard(context, () => Transfers.instance.saveEntry(widget.api, widget.node, path)) && context.mounted) say(context, savedIn.said, kind: Notice.success);
                           },
                         ),
                     ]),
@@ -1001,28 +1332,47 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
       );
 }
 
-PreferredSizeWidget _darkBar(BuildContext context, String title, {Color background = Colors.black, List<Widget>? actions}) => AppBar(
+PreferredSizeWidget _darkBar(BuildContext context, String title, {Color background = Colors.black, List<Widget>? actions, DateTime? date}) => AppBar(
       actions: actions,
       backgroundColor: background,
       foregroundColor: Colors.white,
       leading: IconButton(icon: const Icon(LucideIcons.chevronLeft), onPressed: () => Navigator.pop(context)),
       titleSpacing: 0,
-      title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white)),
+      title: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white)),
+        if (date != null) MediaDate(date),
+      ]),
     );
 
 /// A film, streamed, with controls that get out of the way.
 class VideoPage extends StatefulWidget {
-  const VideoPage({super.key, required this.open, required this.active, this.onZoom, this.onAway, this.onBack, this.onEnded, this.startAt});
+  const VideoPage({super.key, required this.open, required this.active, this.pip, this.away, this.mayGoOn, this.onPlays, this.onZoom, this.onAway, this.onAwayEnded, this.onBack, this.onEnded, this.startAt, this.place, this.slides = false});
   final Future<VideoPlayerController> Function() open;
   final bool active; // the page on screen: the others stay silent
+
+  /// In a slideshow: it plays by itself, and brings no buttons by itself, which would end the slideshow.
+  final bool slides;
+
+  /// Whether it goes on in a small window, and with the screen off, when one leaves: [videoPip] and [videoAway] unless
+  /// this film has choices of its own, as those of the locked folder do.
+  final ValueNotifier<bool>? pip, away;
+
+  /// Back in the app, waited for before it goes on: the lock of the locked folder.
+  final Future<void> Function()? mayGoOn;
+
+  /// Told as it plays.
+  final VoidCallback? onPlays;
   final void Function(bool)? onZoom;
 
-  /// Leaving the app with the screen-off choice on, the film's sound is handed on from [at]: to the music
-  /// player, whose notification has its controls and which goes on with the screen off (K1750).
-  final void Function(Duration at)? onAway;
+  /// Leaving the app with the screen-off choice on: [film] plays on, and the page around gives it a notification
+  /// with its controls (K1750).
+  final void Function(VideoPlayerController film)? onAway;
 
-  /// Back in the app after [onAway]: where to go on in this film and whether to play, or null when the
-  /// list went on to another film, which the page around shows.
+  /// It came to its end while away: nothing is drawn then, so the page around goes on to the next without it.
+  final VoidCallback? onAwayEnded;
+
+  /// Back in the app after [onAway]: null while this film played on by itself, and when the list went on to another,
+  /// which the page around shows; otherwise where to go on in this film and whether to play.
   final Future<(Duration, bool)?> Function()? onBack;
 
   /// The film came to its end.
@@ -1030,15 +1380,19 @@ class VideoPage extends StatefulWidget {
 
   /// Where to begin, for a film the sound went on to while the app was away.
   final Duration? startAt;
+
+  /// The film's id: with it, where it was left is kept, and it goes on from there ([FilmPlaces]).
+  final String? place;
   @override
   State<VideoPage> createState() => _VideoPageState();
 }
 
 class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+  late final ValueNotifier<bool> pip = widget.pip ?? videoPip, away = widget.away ?? videoAway;
   VideoPlayerController? video;
   bool? pipSaid; // what the phone was last told: may it make a small window of this film
   bool pausedAway = false; // paused here because the app went to the background
-  bool handedOn = false; // its sound handed to the music player while the app is away (K1750)
+  bool playsAway = false; // the app is away and it plays on, with its controls in the notification (K1750)
   bool endSaid = false;
   final view = TransformationController();
   bool controls = true, failed = false, zoomed = false, leaving = false;
@@ -1065,6 +1419,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver, Sing
     }
   }
   Timer? hide;
+  MediaFrameState? _frame;
   Animation<double>? route;
   // Taps are told apart by hand, so that one answers at once (the owner, 2026-12-12: the buttons came late,
   // as a double tap was waited for): where and when a finger came down, and the tap before.
@@ -1104,29 +1459,56 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver, Sing
     super.initState();
     view.addListener(_zoomChanged);
     WidgetsBinding.instance.addObserver(this);
-    videoPip.addListener(_tellPip);
+    pip.addListener(_tellPip);
     inPip.addListener(_pipChanged);
     pipClosed.addListener(_pipShut);
+    SleepTimer.instance.stops.add(_asleep);
+    filmSpeed.addListener(_speed);
     if (widget.active) _start();
   }
 
+  void _speed() {
+    unawaited(video?.setPlaybackSpeed(filmSpeed.value));
+    if (mounted) setState(() {});
+  }
+
+  // Where it has come to, kept every few seconds and as it is left: the app may be ended at any moment.
+  Duration? _noted; // none before it stands where it should begin
+  Duration? cameBack; // where it was left last time, and began now
+  void _notePlace({bool now = false}) {
+    final id = widget.place, value = video?.value, last = _noted;
+    if (id == null || widget.slides || last == null || value == null || !value.isInitialized) return;
+    final at = value.isCompleted ? value.duration : value.position;
+    if (at == last || !now && !value.isCompleted && (at - last).abs() < const Duration(seconds: 5)) return;
+    _noted = at;
+    unawaited(FilmPlaces.instance.note(id, at, value.duration));
+  }
+
+  // The sleep timer ran out. Away, the sound in the notification is stopped there, softly.
+  void _asleep() {
+    if (playsAway || !_playing) return;
+    wanted = false;
+    unawaited(video?.pause());
+  }
+
   /// Every film may go on in the background (videoOptions); here it is paused when it should not (K722):
-  /// in the small window it goes on, and with the screen off only if that was chosen.
+  /// in the small window it goes on, and with the screen off, from there too, only if that was chosen.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final v = video;
     if (v == null || !widget.active) return;
-    // With the screen off or in another app: the sound goes on in the music player, with controls in the
-    // notification and the next films of the list after it (K1750).
-    if (state == AppLifecycleState.paused && videoAway.value && !inPip.value && v.value.isPlaying && widget.onAway != null) {
-      handedOn = true;
-      final at = v.value.position;
-      v.pause();
-      widget.onAway!(at);
+    // With the screen off or in another app it plays on, untouched: controls come in the notification, and the next
+    // films of the list after it (K1750).
+    // In the small window too: nothing is drawn with the screen off, so the next film would never come.
+    if (state == AppLifecycleState.paused && away.value && v.value.isPlaying && widget.onAway != null) {
+      playsAway = true;
+      widget.onAway!(v);
       return;
     }
-    if (state == AppLifecycleState.resumed && handedOn) {
-      handedOn = false;
+    // Back on the screen: the app, or its small window, for which the phone says no more than "inactive".
+    final back = state == AppLifecycleState.resumed || state == AppLifecycleState.inactive && inPip.value;
+    if (back && playsAway) {
+      playsAway = false;
       widget.onBack?.call().then((back) async {
         if (back == null || !mounted || video != v) return;
         await v.seekTo(back.$1);
@@ -1134,12 +1516,18 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver, Sing
       });
       return;
     }
-    if (state == AppLifecycleState.paused && !videoAway.value && !inPip.value && v.value.isPlaying) {
+    if (state == AppLifecycleState.paused && !away.value && v.value.isPlaying) {
       pausedAway = true;
       v.pause();
-    } else if (state == AppLifecycleState.resumed && pausedAway) {
+    } else if (back && pausedAway) {
       pausedAway = false;
-      v.play();
+      if (widget.mayGoOn case final wait?) {
+        wait().then((_) {
+          if (mounted && video == v && widget.active) v.play();
+        });
+      } else {
+        v.play();
+      }
     }
   }
 
@@ -1148,7 +1536,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver, Sing
   void _tellPip() {
     if (!mounted) return;
     final v = video;
-    final on = videoPip.value && widget.active && !leaving && !failed && MediaFrame.of(context) != null && v != null && v.value.isInitialized && v.value.isPlaying;
+    final on = pip.value && widget.active && !leaving && !failed && MediaFrame.of(context) != null && v != null && v.value.isInitialized && v.value.isPlaying;
     if (on == pipSaid) return;
     pipSaid = on;
     _sayPip(on, v?.value.size ?? Size.zero);
@@ -1179,16 +1567,39 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver, Sing
     if (widget.active && video == null) _start();
     if (!widget.active) {
       hide?.cancel(); // its timer must not hide the bars over the next page
+      _frame?.film(this, null);
       video?.pause();
       _tellPip();
     } else if (!old.active && video != null) {
       // The screen around it is in the middle of its own build now.
-      WidgetsBinding.instance.addPostFrameCallback((_) => _showControls());
+      WidgetsBinding.instance.addPostFrameCallback((_) => _begun());
+    }
+    if (widget.active && widget.slides && !(old.slides && old.active)) {
+      if (failed) {
+        _passOver();
+      } else if (!(video?.value.isPlaying ?? true)) {
+        video!.play();
+      }
     }
   }
 
+  // It starts, or ended: the buttons come, but not over a slideshow.
+  void _begun() {
+    if (!widget.slides) return _showControls();
+    if (!mounted || !widget.active) return;
+    (_frame = MediaFrame.of(context))?.film(this, () => video?.value.isPlaying ?? false);
+  }
+
+  // One that cannot be played is given a picture's time in a slideshow.
+  void _passOver() {
+    hide?.cancel();
+    hide = Timer(ImageScreen.slideTime, () {
+      if (mounted && widget.active && widget.slides) widget.onEnded?.call();
+    });
+  }
+
   void _zoomChanged() {
-    final now = view.value.getMaxScaleOnAxis() > 1.01;
+    final now = Pinch.zoomed(view);
     if (now == zoomed) return;
     zoomed = now;
     widget.onZoom?.call(now);
@@ -1221,13 +1632,34 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver, Sing
       // over the network), some phones keep it black with the sound going until a seek. One at the
       // start, as the owner's own seek did (K537); on the emulator it never went black.
       if (v.viewType == VideoViewType.textureView) await v.seekTo(Duration.zero);
-      if (widget.startAt case final at?) await v.seekTo(at); // where its sound had come to (K1750)
+      if (filmSpeed.value != 1) await v.setPlaybackSpeed(filmSpeed.value);
+      final id = widget.place, left = widget.startAt != null || widget.slides || id == null ? null : await FilmPlaces.instance.of(id);
+      if (left != null && left < v.value.duration) cameBack = left;
+      if (widget.startAt ?? cameBack case final at?) await v.seekTo(at); // where its sound had come to (K1750), or it was left
+      if (!mounted) return;
+      _noted = v.value.position;
       if (mounted && widget.active) await v.play();
-      _showControls();
+      _begun();
       _noteDecoders(v);
     } on Exception {
       if (mounted) setState(() => failed = true);
+      if (mounted && widget.slides) {
+        if (widget.active) _passOver();
+        return;
+      }
       _setControls(true); // the way back must be there
+    }
+  }
+
+  // From the start once more, with no buttons over it.
+  Future<void> _again() async {
+    final v = video!;
+    _seeking = true;
+    try {
+      await v.seekTo(Duration.zero);
+      if (mounted && widget.active && video == v) await v.play();
+    } finally {
+      _seeking = false;
     }
   }
 
@@ -1235,12 +1667,24 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver, Sing
     if (!mounted) return;
     final value = video?.value;
     if (value != null) {
-      if (wanted == null && value.isPlaying) wanted = true; // it started by itself: that is what is wanted
+      if (value.isPlaying) widget.onPlays?.call();
+      // It plays, whoever had it play: the notification, the app coming back, the phone after a call. The middle
+      // showed Play over a film that went on, and a tap on it then stopped nothing (the owner, 2026-12-23).
+      if (value.isPlaying && !_seeking) wanted = true;
       if (value.isCompleted) wanted = false; // at the end, Play again
+      _notePlace();
       // Said once at its end, for the next film of the list (K1750).
-      if (value.isCompleted && !endSaid && widget.active) {
+      if (value.isCompleted && !endSaid && widget.active && SleepTimer.instance.ended()) {
         endSaid = true;
-        widget.onEnded?.call();
+        _begun();
+        if (playsAway) unawaited(Music.instance.pause()); // or the notification would say that it waits for the next
+      } else if (value.isCompleted && !endSaid && widget.active && videoRepeat.value && !widget.slides) {
+        endSaid = wanted = true;
+        unawaited(_again());
+      } else if (value.isCompleted && !endSaid && widget.active) {
+        endSaid = true;
+        _begun();
+        playsAway ? widget.onAwayEnded?.call() : widget.onEnded?.call();
       } else if (!value.isCompleted) {
         endSaid = false;
       }
@@ -1248,7 +1692,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver, Sing
       if (wanted == true && !_seeking && !value.isPlaying && !value.isBuffering) wanted = false;
     }
     _tellPip();
-    if (!controls && (video?.value.isCompleted ?? false)) return _setControls(true);
+    KeepAwake.hold(this, _playing && widget.active);
     setState(() {});
   }
 
@@ -1261,7 +1705,12 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver, Sing
   void _showControls() {
     hide?.cancel();
     _setControls(true);
-    hide = Timer(const Duration(seconds: 3), () {
+    _frame = MediaFrame.of(context);
+    if (_frame != null) {
+      if (widget.active) _frame!.film(this, () => video?.value.isPlaying ?? false);
+      return;
+    }
+    hide = Timer(MediaFrame.idleTime, () {
       if (video?.value.isPlaying ?? false) _setControls(false);
     });
   }
@@ -1277,16 +1726,17 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver, Sing
     final last = lastTapAt;
     final soon = last != null && now.difference(lastTapWhen) < const Duration(milliseconds: 300) && sideOf(last) == side;
     final going = jumped != 0 && jumped.sign == side; // the jumps of the moment, still showing
+    final visible = MediaFrame.of(context)?.shown ?? controls;
     if (side != 0 && (going || soon)) {
       lastTapAt = null;
       hide?.cancel();
-      if (controls) _setControls(false);
+      if (visible) _setControls(false);
       _jump(side);
       return;
     }
     lastTapAt = at;
     lastTapWhen = now;
-    controls ? _setControls(false) : _showControls();
+    visible ? _setControls(false) : _showControls();
   }
 
   /// Ten seconds back (side -1) or on (1); taps in a row add up, and how far shows on that side a moment.
@@ -1311,17 +1761,23 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver, Sing
 
   @override
   void dispose() {
+    KeepAwake.hold(this, false);
     WidgetsBinding.instance.removeObserver(this);
-    videoPip.removeListener(_tellPip);
+    pip.removeListener(_tellPip);
     inPip.removeListener(_pipChanged);
     pipClosed.removeListener(_pipShut);
     if (pipSaid ?? false) _sayPip(false, Size.zero);
     hide?.cancel();
+    _frame?.film(this, null);
     jumpShown?.cancel();
     jumpFade.dispose();
     _decoders?.cancel();
     route?.removeStatusListener(_routeMoved);
     view.dispose();
+    SleepTimer.instance.stops.remove(_asleep);
+    filmSpeed.removeListener(_speed);
+    _notePlace(now: true);
+    if (playsAway && Music.instance.film?.video == video) Music.instance.unfollow(); // nothing plays on for its notification
     video?.removeListener(_tick);
     video?.dispose();
     super.dispose();
@@ -1337,6 +1793,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver, Sing
     if (v == null || !v.value.isInitialized) return const Center(child: CircularProgressIndicator(color: Colors.white70));
     final value = v.value;
     final frame = MediaFrame.of(context);
+    final controls = MediaFrame.barsShown(context) ?? this.controls;
     final turned = frame?.turned ?? false;
     final canTurn = frame != null && value.aspectRatio > 1 && (turned || MediaQuery.orientationOf(context) == Orientation.portrait);
     const shadow = [Shadow(color: Colors.black54, blurRadius: 6)];
@@ -1404,7 +1861,27 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver, Sing
                 style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500, shadows: shadow, fontFeatures: [FontFeature.tabularFigures()]),
               ),
             ),
+            // It began where it was left: the way to its beginning, for as long as it has only just begun.
+            if (cameBack case final from? when value.position >= from && value.position - from < const Duration(seconds: 15))
+              TextButton.icon(
+                key: const ValueKey('from-the-start'),
+                style: TextButton.styleFrom(foregroundColor: Colors.white, visualDensity: VisualDensity.compact),
+                icon: const Icon(LucideIcons.rotateCcw, size: 15, shadows: shadow),
+                label: Text(t('From the start'), style: const TextStyle(fontSize: 13, shadows: shadow)),
+                onPressed: () {
+                  setState(() => cameBack = null);
+                  _seek(Duration.zero);
+                  _showControls();
+                },
+              ),
             const Spacer(),
+            if (filmSpeed.value != 1)
+              TextButton(
+                key: const ValueKey('film-speed'),
+                style: TextButton.styleFrom(foregroundColor: Colors.white, visualDensity: VisualDensity.compact),
+                onPressed: () => showSpeed(context),
+                child: Text(speedName(filmSpeed.value), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, shadows: shadow)),
+              ),
             if (canTurn)
               IconButton(
                 tooltip: turned ? t('Exit full screen') : t('Full screen'),
@@ -1493,10 +1970,11 @@ class VideoLayout extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final edge = MediaQuery.paddingOf(context);
-    // Above the viewer's own bar, where there is one.
-    final lift = MediaFrame.of(context)?.widget.bottom != null ? MediaFrame.bottomHeight : 0.0;
+    // Above the viewer's own bar, where there is one; where there is none, not at the very edge, where the phone's own
+    // gestures are (the owner, 2026-12-24).
+    final lift = MediaFrame.of(context)?.widget.bottom != null ? MediaFrame.bottomHeight : 28.0;
     return Stack(fit: StackFit.expand, children: [
-        InteractiveViewer(transformationController: view, maxScale: 6, child: Center(child: picture)),
+        if (view case final view?) Pinch(view: view, child: Center(child: picture)) else InteractiveViewer(maxScale: 6, child: Center(child: picture)),
         if (under case final layer?) Positioned.fill(child: layer),
         AnimatedOpacity(
           opacity: visible ? 1 : 0,
@@ -1505,7 +1983,8 @@ class VideoLayout extends StatelessWidget {
           child: IgnorePointer(
             ignoring: !visible,
             child: Stack(fit: StackFit.expand, children: [
-              // A soft shade over the picture, deeper at the bottom where the time and the bar are, as on YouTube.
+              // A light shade over the picture, deeper at the bottom where the time and the bar are. Halved twice: it made the film
+              // look dark (the owner, 2026-12-23).
               const IgnorePointer(
                 key: ValueKey('video-shade'),
                 child: DecoratedBox(
@@ -1514,7 +1993,7 @@ class VideoLayout extends StatelessWidget {
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       stops: [0, .55, 1],
-                      colors: [Color(0x47000000), Color(0x47000000), Color(0x99000000)],
+                      colors: [Color(0x24000000), Color(0x24000000), Color(0x4D000000)],
                     ),
                   ),
                 ),
@@ -1562,83 +2041,112 @@ class _Round extends StatelessWidget {
       );
 }
 
-/// The song playing, large.
-class NowPlaying extends StatelessWidget {
-  const NowPlaying({super.key});
+/// What can be done with a photo of this phone from the page it was opened from, which knows what the server has of it.
+class PhoneActions {
+  const PhoneActions({required this.badge, required this.delete, required this.upload, required this.lock, required this.tile, this.served});
+  final PhotoBadge? Function(PhonePhoto) badge;
+
+  /// The server's file of one shown as backed up, asked now. Null: there is none any more, or no answer.
+  final Future<Node?> Function(PhonePhoto)? served;
+
+  /// Whether it went.
+  final Future<bool> Function(PhonePhoto) delete, lock;
+
+  /// What went wrong, or null.
+  final Future<String?> Function(PhonePhoto) upload;
+
+  /// The same for the phone's photo and the server's copy of it.
+  final String Function(Node) tile;
+}
+
+/// Under a photo of this phone: Share, Upload and Delete, in that order (the owner, 2026-12-21), where the server's
+/// photos have their bar. One that is backed up has that bar itself, once the server has named its file. The locked
+/// folder is in the menu at the top right.
+class PhonePhotoBar extends StatefulWidget {
+  const PhonePhotoBar({super.key, required this.photo, required this.actions, required this.onGone});
+  final PhonePhoto photo;
+  final PhoneActions actions;
+  final VoidCallback onGone;
+  @override
+  State<PhonePhotoBar> createState() => _PhonePhotoBarState();
+}
+
+class _PhonePhotoBarState extends State<PhonePhotoBar> {
+  bool sending = false, sent = false, deleting = false;
+
+  // To another app only: it is not on the server, so there is no link to it (the owner, 2026-12-20).
+  Future<void> _share() => shareTargets(context, [widget.photo], link: null, prepare: (send, _, _) async {
+    // iOS has no address for a photo: its file is made and handed over.
+    final at = onIOS ? (await PhoneLibrary.instance.file(widget.photo))?.path : widget.photo.address;
+    at == null ? throw const FileSystemException('gone') : await send([at]);
+  });
+
+  Future<void> _upload() async {
+    if (sending) return;
+    setState(() => sending = true);
+    final why = await widget.actions.upload(widget.photo);
+    if (!mounted) return;
+    setState(() {
+      sending = false;
+      sent = why == null;
+    });
+    say(context, why ?? t('Backed up'), kind: why == null ? Notice.success : Notice.warning);
+  }
+
+  Future<void> _delete() async {
+    if (deleting) return;
+    deleting = true;
+    try {
+      if (await widget.actions.delete(widget.photo) && mounted) widget.onGone();
+    } finally {
+      deleting = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final music = Music.instance;
-    return ListenableBuilder(
-      listenable: music,
-      builder: (_, _) {
-        final song = music.current;
-        if (song == null) return const SizedBox(height: 60);
-        final p = music.player;
-        final kb = context.kb;
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: IconButton(
-                tooltip: t('Close player'),
-                icon: const Icon(LucideIcons.x, size: 20),
-                onPressed: () {
-                  Navigator.pop(context);
-                  music.stop();
+    Widget button(IconData icon, String label, VoidCallback? tap, {Color? color, Widget? busy}) => Expanded(
+      child: TextButton(
+        style: TextButton.styleFrom(foregroundColor: color ?? Colors.white, disabledForegroundColor: Colors.white54, padding: const EdgeInsets.symmetric(vertical: 6)),
+        onPressed: tap,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          busy ?? Icon(icon, size: 22),
+          const SizedBox(height: 4),
+          Text(label, style: const TextStyle(fontSize: 12)),
+        ]),
+      ),
+    );
+    final badge = sent ? PhotoBadge.backedUp : widget.actions.badge(widget.photo);
+    return ColoredBox(
+      color: Colors.black54,
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: MediaFrame.bottomHeight,
+          child: Row(children: [
+            button(LucideIcons.share2, t('Share'), _share),
+            if (badge == PhotoBadge.notBackedUp || badge == PhotoBadge.uploading)
+              ListenableBuilder(
+                listenable: GoingUp.instance,
+                builder: (_, _) {
+                  final part = GoingUp.instance.part(widget.photo.asset), going = sending || badge == PhotoBadge.uploading || part != null || GoingUp.instance.waits(widget.photo.asset);
+                  return button(LucideIcons.cloudUpload, part != null ? '${(part * 100).floor()}%' : going ? t('Waiting') : t('Upload'), going ? null : _upload,
+                    busy: going ? SizedBox.square(dimension: 22, child: CircularProgressIndicator(value: part, strokeWidth: 2, color: Colors.white, backgroundColor: Colors.white30)) : null);
                 },
-              ),
-            ),
-            const Glyph(Kind.audio, size: 96),
-            const SizedBox(height: 16),
-            Text(song.name, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.type.titleLarge),
-            const SizedBox(height: 8),
-            StreamBuilder<Duration>(
-              stream: p.positionStream,
-              builder: (_, s) {
-                final at = s.data ?? Duration.zero, all = p.duration ?? Duration.zero;
-                final time = context.type.labelMedium?.copyWith(color: kb.muted, fontFeatures: const [FontFeature.tabularFigures()]);
-                return Column(mainAxisSize: MainAxisSize.min, children: [
-                  SeekBar(position: at, duration: all, onSeek: p.seek),
-                  // How far it is, and how long it runs: the slider alone said neither.
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 22),
-                    child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                      Text(formatDuration(at > all && all > Duration.zero ? all : at), style: time),
-                      Text(all > Duration.zero ? formatDuration(all) : '', style: time),
-                    ]),
-                  ),
-                ]);
-              },
-            ),
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              IconButton(tooltip: t('Shuffle'), onPressed: music.toggleShuffle, icon: Icon(LucideIcons.shuffle, size: 21, color: p.shuffleModeEnabled ? kb.accent : kb.muted)),
-              IconButton(iconSize: 30, tooltip: t('Previous'), onPressed: music.previous, icon: const Icon(LucideIcons.skipBack)),
-              Tap(
-                onTap: music.toggle,
-                child: Container(width: 68, height: 68, decoration: BoxDecoration(color: kb.text, shape: BoxShape.circle), child: Icon(music.playing ? LucideIcons.pause : LucideIcons.play, color: kb.bg, size: 28)),
-              ),
-              IconButton(iconSize: 30, tooltip: t('Next'), onPressed: p.hasNext ? music.next : null, icon: const Icon(LucideIcons.skipForward)),
-              IconButton(
-                tooltip: t('Repeat'),
-                onPressed: music.nextRepeat,
-                icon: Icon(p.loopMode == LoopMode.one ? LucideIcons.repeat1 : LucideIcons.repeat, size: 21, color: p.loopMode == LoopMode.off ? kb.muted : kb.accent),
-              ),
-            ]),
-            if (music.api case final api? when music.served(song)) ...[
-              const SizedBox(height: 6),
-              ViewerBar(key: ValueKey(song.id), api: api, node: song, flat: true),
-            ],
+              )
+            else if (badge == PhotoBadge.backedUp)
+              button(LucideIcons.cloudCheck, t('Backed up'), null),
+            button(LucideIcons.trash2, t('Delete'), _delete, color: _binRed),
           ]),
-        );
-      },
+        ),
+      ),
     );
   }
 }
 
 /// For the vault: a decrypted file, in the app, never handed to another one if it can be helped.
 class LocalViewer extends StatefulWidget {
-  const LocalViewer({super.key, required this.file, required this.name, required this.kind, this.api, this.node, this.onChanged, this.stream});
+  const LocalViewer({super.key, required this.file, required this.name, required this.kind, this.api, this.node, this.date, this.onChanged, this.stream});
   final File file;
   /// A film played from this address instead, while it arrives: the vault's (K918).
   final Uri? stream;
@@ -1649,6 +2157,7 @@ class LocalViewer extends StatefulWidget {
   final Api? api;
   final Node? node;
   final VoidCallback? onChanged;
+  final DateTime? date;
   @override
   State<LocalViewer> createState() => _LocalViewerState();
 }
@@ -1668,18 +2177,20 @@ class _LocalViewerState extends State<LocalViewer> {
         appBar: _darkBar(context, name),
         body: FutureBuilder(
           future: file.readAsString(),
-          builder: (_, s) => s.hasData ? SingleChildScrollView(padding: const EdgeInsets.all(Gap.screen), child: SelectableText(s.data!, style: const TextStyle(color: Colors.white70))) : const Center(child: CircularProgressIndicator()),
+          builder: (_, s) => s.hasData ? markdownName(name) ? NoteMarkdown(s.data!, padding: const EdgeInsets.all(Gap.screen)) : SingleChildScrollView(padding: const EdgeInsets.all(Gap.screen), child: SelectableText(s.data!, style: const TextStyle(color: Colors.white70))) : const Center(child: CircularProgressIndicator()),
         ),
       ));
     }
     return MediaFrame(
-      bar: _darkBar(context, name, background: Colors.black54, actions: [
-        if (served) ...[
-          IconButton(tooltip: t('Details'), icon: const Icon(LucideIcons.info, size: 21), onPressed: () => showDetails(context, node)),
-          MoreFileActions(api: api, node: node, color: Colors.white),
-        ],
+      bar: _darkBar(context, name, background: Colors.black54, date: widget.date ?? node?.when, actions: [
+        if (served) OnPhoneMark(node: node, boxed: true, copyOnly: true),
+        if (node != null)
+          IconButton(tooltip: t('Details'), icon: const Icon(LucideIcons.info, size: 21), onPressed: () => showDetails(context, node, api: api)),
+        if (served) MoreFileActions(api: api, node: node, color: Colors.white),
       ]),
-      bottom: served ? ViewerBar(api: api, node: node, dark: true, changed: onChanged, onRotate: () => setState(() => turns = (turns + 1) % 4)) : null,
+      bottom: served
+          ? ViewerBar(api: api, node: node, dark: true, changed: onChanged, onRotate: () => setState(() => turns = (turns + 1) % 4))
+          : null,
       child: kind == Kind.image
           ? Builder(
               builder: (c) => GestureDetector(
@@ -1703,8 +2214,18 @@ class _LocalViewerState extends State<LocalViewer> {
 /// go on in a small window over other apps, and go on with the screen off or in another app.
 final videoPip = ValueNotifier(false), videoAway = ValueNotifier(false);
 
+/// The same for the films of the locked folder, chosen apart and both on to start with (the owner, 2026-12-21): one is
+/// already inside, behind the lock (ADR 0064).
+final lockedPip = ValueNotifier(true), lockedAway = ValueNotifier(true);
+
+/// And for the vault's: inside, behind its password, it is the same.
+final vaultPip = ValueNotifier(true), vaultAway = ValueNotifier(true);
+
 /// Whether a film that ends goes on to the next film of the list it was opened from (K1750).
 final videoInOrder = ValueNotifier(false);
+
+/// Whether a film that ends begins again. It or [videoInOrder], not both.
+final videoRepeat = ValueNotifier(false);
 
 /// Whether the app is a small window now: the phone says so.
 final inPip = ValueNotifier(false);
@@ -1712,16 +2233,22 @@ final inPip = ValueNotifier(false);
 /// Told when the small window was closed with its X (K1105): the film stops.
 final pipClosed = ValueNotifier(0);
 
+final _videoKeys = {videoPip: 'video-pip', videoAway: 'video-away', videoInOrder: 'video-in-order', videoRepeat: 'video-repeat', lockedPip: 'locked-video-pip', lockedAway: 'locked-video-away', vaultPip: 'vault-video-pip', vaultAway: 'vault-video-away'};
+
 Future<void> chooseVideo(ValueNotifier<bool> which, bool on) async {
+  final other = !on ? null : which == videoRepeat ? videoInOrder : which == videoInOrder ? videoRepeat : null;
   which.value = on;
-  (await SharedPreferences.getInstance()).setBool(which == videoPip ? 'video-pip' : which == videoInOrder ? 'video-in-order' : 'video-away', on);
+  other?.value = false;
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.setBool(_videoKeys[which]!, on);
+  if (other != null) await prefs.setBool(_videoKeys[other]!, false);
 }
 
 Future<void> loadVideoChoices() async {
   final prefs = await SharedPreferences.getInstance();
-  videoPip.value = prefs.getBool('video-pip') ?? false;
-  videoAway.value = prefs.getBool('video-away') ?? false;
-  videoInOrder.value = prefs.getBool('video-in-order') ?? false;
+  for (final e in _videoKeys.entries) {
+    e.key.value = prefs.getBool(e.value) ?? {lockedPip, lockedAway, vaultPip, vaultAway}.contains(e.key);
+  }
 }
 
 /// Every film is able to go on in the background; [VideoPage] pauses it itself when that was not chosen.

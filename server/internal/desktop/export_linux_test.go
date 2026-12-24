@@ -24,7 +24,10 @@ func (e *Engine) Fetch(ctx context.Context, p string) error {
 
 // Exercise the kernel callbacks without needing a mount in the test runner.
 func (e *Engine) View() fuse.RawFileSystem {
-	return fs.NewNodeFS(&diskNode{e: e, changed: func() {}}, &fs.Options{})
+	return e.ViewWithLink(os.Link)
+}
+func (e *Engine) ViewWithLink(link func(string, string) error) fuse.RawFileSystem {
+	return fs.NewNodeFS(&diskNode{e: e, link: link, changed: func() {}}, &fs.Options{})
 }
 
 func (c *Client) WithoutMount(fail error) {
@@ -40,8 +43,6 @@ func (c *Client) WithoutMount(fail error) {
 		return nil
 	}
 }
-
-func (c *Client) Pass(ctx context.Context) { c.pass(ctx) }
 
 func (e *Engine) Space(free, total int64) {
 	e.space = func(string) (int64, int64, error) { return free, total, nil }
@@ -61,7 +62,6 @@ func (e *Engine) FillDisk(state bool) {
 		return f
 	}
 }
-func (c *Client) SettingsFile() string { return c.path }
 
 func (c *Client) SimulateMount(info string, probe func(string) (os.FileInfo, error), detach func(string) error) {
 	c.recoverView = func(p string) error { return checkMount(p, info, probe, detach) }

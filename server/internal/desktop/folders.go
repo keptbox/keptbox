@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -15,7 +18,7 @@ var errSettings = errors.New("choose a folder outside the KeptBox settings")
 // wait for it while holding the settings lock.
 func (c *Client) startFolder(p Pair, r *Remote) (*Engine, error) {
 	c.mu.Lock()
-	e, device := c.engines[p.RemoteID], c.s.Device
+	e, device, out := c.engines[p.RemoteID], c.s.Device, c.s.LeftOut[p.RemoteID]
 	c.mu.Unlock()
 	if e != nil {
 		return e, nil
@@ -25,6 +28,8 @@ func (c *Client) startFolder(p Pair, r *Remote) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	e.LeaveOut(out)
+	c.watch(e)
 	if p.OnDemand {
 		if err := c.recoverView(p.Local); err != nil {
 			return nil, err
@@ -34,6 +39,7 @@ func (c *Client) startFolder(p Pair, r *Remote) (*Engine, error) {
 		if err != nil || rootErr != nil || root != p.Local || within(settings, root) {
 			return nil, errSettings
 		}
+		e.workContext = c.workContext
 		e.result = func(path, action string, err error) { c.demandResult(p, path, action, err) }
 		if err := c.mountView(e); err != nil {
 			return nil, err
@@ -73,7 +79,7 @@ func (c *Client) stopFolders() error {
 // SetOnDemand keeps the same base in both modes. In full mode the next
 // pass brings online files back, even if that takes several tries.
 func (c *Client) SetOnDemand(id string, on bool) error {
-	c.work.Lock()
+	c.lockWindow(true)
 	defer c.work.Unlock()
 	for i, p := range c.Settings().Folders {
 		if p.RemoteID != id {
@@ -90,9 +96,14 @@ func (c *Client) SetOnDemand(id string, on bool) error {
 		}
 		c.mu.Lock()
 		c.s.Folders[i].OnDemand = on
+		out := c.s.LeftOut[id]
+		if on {
+			c.setOut(id, nil) // all of it is shown now, and none of it downloaded
+		}
 		err := c.save()
 		if err != nil {
 			c.s.Folders[i] = p
+			c.setOut(id, out)
 		}
 		c.mu.Unlock()
 		c.set(func(s *Status) {
@@ -106,6 +117,78 @@ func (c *Client) SetOnDemand(id string, on bool) error {
 		return err
 	}
 	return ErrNoFolder
+}
+
+// setOut keeps the list; the caller holds c.mu and saves.
+func (c *Client) setOut(id string, out []Out) {
+	all := maps.Clone(c.s.LeftOut)
+	if all == nil {
+		all = map[string][]Out{}
+	}
+	if delete(all, id); len(out) > 0 {
+		all[id] = slices.Clone(out)
+	}
+	c.s.LeftOut = all
+}
+
+var errOutOnDemand = errors.New("This folder has files on demand. All of it is shown, and nothing takes space until it is opened.")
+
+// SetLeftOut says which folders in a kept folder are not kept on this computer. Those newly in the list
+// leave: their files go from here once the server has them for certain. Those no longer in it come back.
+func (c *Client) SetLeftOut(id string, out []Out) error {
+	c.lockWindow(false)
+	defer c.work.Unlock()
+	c.mu.Lock()
+	i := slices.IndexFunc(c.s.Folders, func(p Pair) bool { return p.RemoteID == id })
+	if i < 0 {
+		c.mu.Unlock()
+		return ErrNoFolder
+	}
+	if c.s.Folders[i].OnDemand {
+		c.mu.Unlock()
+		return errOutOnDemand
+	}
+	was := c.s.LeftOut[id]
+	c.setOut(id, out)
+	err := c.save()
+	if err != nil {
+		c.setOut(id, was)
+	} else {
+		delete(c.engines, id) // it has no mount; it starts anew with the list
+	}
+	c.mu.Unlock()
+	c.SyncNow()
+	return err
+}
+
+// LeftOutNow is the list with each folder's path as it is on the server now. One that is not in the kept
+// folder any more is not in it.
+func (c *Client) LeftOutNow(ctx context.Context, id string) ([]Out, error) {
+	r := c.Remote()
+	if r == nil {
+		return nil, errors.New("not signed in")
+	}
+	var now []Out
+	for _, o := range c.Settings().LeftOut[id] {
+		p, at := "", o.ID
+		for range 256 {
+			n, err := r.Get(ctx, at)
+			if IsStatus(err, 404) {
+				break
+			}
+			if err != nil {
+				return nil, err
+			}
+			if p = path.Join(n.Name, p); n.ParentID == nil {
+				break
+			}
+			if at = *n.ParentID; at == id {
+				now = append(now, Out{ID: o.ID, Path: p})
+				break
+			}
+		}
+	}
+	return now, nil
 }
 
 func (c *Client) demandPath(p string) (*Engine, Pair, string) {
@@ -127,6 +210,8 @@ func (c *Client) demandPath(p string) (*Engine, Pair, string) {
 
 // SetKept handles the same choice in the window and the file manager.
 func (c *Client) SetKept(ctx context.Context, p string, keep bool) error {
+	ctx, done := c.workContext(ctx)
+	defer done()
 	c.work.Lock()
 	defer c.work.Unlock()
 	e, pair, rel := c.demandPath(p)
@@ -151,4 +236,39 @@ func (c *Client) Items(root string) []string {
 	}
 	sort.Strings(list)
 	return list
+}
+
+// End requests from the window and the mount as well as the pass before
+// waiting for work. The window can start a request without a deadline.
+func (c *Client) interruptWork() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cancelWork()
+	c.workCtx, c.cancelWork = context.WithCancel(context.Background())
+}
+
+func (c *Client) workContext(ctx context.Context) (context.Context, func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	child, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(c.workCtx, cancel)
+	return child, func() { stop(); cancel() }
+}
+
+// Give a window action the next turn, even if a tick is already queued.
+// Only interrupt mount requests when a mount may be going away.
+func (c *Client) lockWindow(unmount bool) {
+	c.mu.Lock()
+	c.waiting++
+	if c.cancelPass != nil {
+		c.cancelPass()
+	}
+	c.mu.Unlock()
+	if unmount {
+		c.interruptWork()
+	}
+	c.work.Lock()
+	c.mu.Lock()
+	c.waiting--
+	c.mu.Unlock()
 }

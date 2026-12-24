@@ -13,6 +13,7 @@ import 'package:unorm_dart/unorm_dart.dart' as unorm;
 import 'api.dart';
 import 'data_limit.dart' show FileNetwork;
 import 'i18n.dart';
+import 'pool.dart' show eachAtOnce;
 
 // The vault, in the format of web/src/lib/vault/crypto.ts (docs/adr/0017-vault.md). Files
 // from one must open in the other: test/vault_test.dart proves it with files the web's
@@ -593,6 +594,43 @@ class VaultFile {
 
   /// A file dropped while the vault was locked carries its own key.
   List<int>? get ownKey => meta['file_key'] == null ? null : base64.decode(meta['file_key'] as String);
+
+  /// The same file with this changed of what is known of it.
+  VaultFile as(Map<String, dynamic> change) => VaultFile(id, rev, sealedSize, {...meta, ...change});
+}
+
+/// Changes a page shows at once while the server is still being told (the owner, 2026-12-24: deleting made one wait). One
+/// after the other, so that two changes of one thing arrive in their order. It outlives the page: one opened meanwhile
+/// shows the same.
+class VaultBehind {
+  static VaultBehind instance = VaultBehind();
+  final _shown = <String, VaultFile?>{}; // as it will be; null: gone
+  Future<void> _last = Future.value();
+
+  /// What holds now, for a list asked for now: it may still say how things were when it comes.
+  Map<String, VaultFile?> get shown => Map.of(_shown);
+
+  /// The server's list with the changes over it: those of now, and those there were when it was asked for.
+  List<VaultFile> over(List<VaultFile> found, [Map<String, VaultFile?> before = const {}]) {
+    final over = {...before, ..._shown};
+    return over.isEmpty ? found : [for (final f in found) if (over.containsKey(f.id)) ?over[f.id] else f];
+  }
+
+  /// [as] is shown until [job] is over, well or not: from then on the server's word counts.
+  Future<T> run<T>(Map<String, VaultFile?> as, Future<T> Function() job) async {
+    _shown.addAll(as);
+    final before = _last, done = Completer<void>();
+    _last = done.future;
+    try {
+      await before;
+      return await job();
+    } finally {
+      as.forEach((id, f) {
+        if (_shown.containsKey(id) && identical(_shown[id], f)) _shown.remove(id); // changed again since: that stays
+      });
+      done.complete();
+    }
+  }
 }
 
 /// A file name from the vault as a safe name in a folder of ours.
@@ -1089,7 +1127,6 @@ class Vault {
     }
   }
 
-  Future<void> rename(VaultFile f, String name) async => api.setVaultItem(f.id, await sealMeta(_keys!, {...f.meta, 'name': name}));
 
   Future<void> addFolder(String name, String parent) async {
     final empty = File('${temp.path}/${_unique()}');
@@ -1137,38 +1174,82 @@ class Vault {
     }
   }
 
-  Future<void> moveTo(VaultFile f, String folder) async => api.setVaultItem(f.id, await sealMeta(_keys!, {...f.meta, 'folder': folder}));
-
   /// What is in a folder, at any depth.
   static List<VaultFile> inside(List<VaultFile> all, VaultFile folder) => [
         for (final x in all)
           if (x.folder == folder.path || x.folder.startsWith('${folder.path}/')) x,
       ];
 
-  /// Takes all it holds along, as they name it in their path.
-  Future<void> renameFolder(List<VaultFile> all, VaultFile folder, String name) async {
-    final clean = name.replaceAll('/', '_'), to = folder.folder.isEmpty ? clean : '${folder.folder}/$clean';
-    for (final x in inside(all, folder)) {
-      await moveTo(x, to + x.folder.substring(folder.path.length));
+  // Of what was chosen, what does not go along with a folder chosen too.
+  static List<VaultFile> _outermost(List<VaultFile> chosen) => [
+        for (final f in chosen)
+          if (!chosen.any((d) => d.isFolder && d.id != f.id && (f.folder == d.path || f.folder.startsWith('${d.path}/')))) f,
+      ];
+
+  /// These as they are once moved into [to], a folder with all it holds. Not into itself. Nothing is sent: [changing] does.
+  List<VaultFile> moved(List<VaultFile> all, List<VaultFile> chosen, String to) {
+    final out = <VaultFile>[];
+    for (final f in _outermost(chosen)) {
+      if (f.isFolder) {
+        if (to == f.path || to.startsWith('${f.path}/')) throw VaultError(t('A folder cannot be moved into itself.'));
+        final now = to.isEmpty ? f.name : '$to/${f.name}';
+        out.addAll([for (final x in inside(all, f)) x.as({'folder': now + x.folder.substring(f.path.length)})]);
+      }
+      out.add(f.as({'folder': to}));
     }
-    await rename(folder, clean);
+    return out;
   }
 
-  /// A folder goes into a folder, with all it holds. Not into itself.
-  Future<void> moveFolder(List<VaultFile> all, VaultFile folder, String to) async {
-    final moved = to.isEmpty ? folder.name : '$to/${folder.name}';
-    if (to == folder.path || to.startsWith('${folder.path}/')) throw VaultError(t('A folder cannot be moved into itself.'));
-    for (final x in inside(all, folder)) {
-      await moveTo(x, moved + x.folder.substring(folder.path.length));
-    }
-    await moveTo(folder, to);
+  /// The same for a new name: a folder takes all it holds along, as they name it in their path.
+  List<VaultFile> renamed(List<VaultFile> all, VaultFile f, String name) {
+    if (!f.isFolder) return [f.as({'name': name})];
+    final clean = name.replaceAll('/', '_'), to = f.folder.isEmpty ? clean : '${f.folder}/$clean';
+    return [for (final x in inside(all, f)) x.as({'folder': to + x.folder.substring(f.path.length)}), f.as({'name': clean})];
   }
 
-  Future<void> removeFolder(List<VaultFile> all, VaultFile folder) async {
-    for (final x in inside(all, folder)) {
-      await remove(x);
+  /// What tells the server that these are so now, from [moved] or [renamed]. Sealed at once and with keys of its own, so
+  /// that it may be sent when its turn comes, the vault locked by then or not. One that does not arrive is worth a few
+  /// tries: half a folder moved is hard to find.
+  Future<void> Function() changing(List<VaultFile> now) {
+    final own = VaultKeys(const [], List.of(_keys!.meta));
+    final sealing = () async {
+      try {
+        return [for (final f in now) (f.id, await sealMeta(own, f.meta))];
+      } finally {
+        own.meta.fillRange(0, own.meta.length, 0);
+      }
+    }();
+    return () async => eachAtOnce(await sealing, 6, ((String, String) one) async {
+          for (var tries = 1;; tries++) {
+            try {
+              return await api.setVaultItem(one.$1, one.$2);
+            } on ApiError catch (e) {
+              if (tries == 4 || e.status >= 400 && e.status < 500) rethrow;
+              await api.wait(Duration(seconds: tries));
+            }
+          }
+        });
+  }
+
+  /// Deletes these for good, a folder with all it holds, each with its picture: a few requests however many they are.
+  /// Through the trash, which checks each revision; not left there, as in [remove]. What it answers does it, and says
+  /// which stayed, and why: it needs no key, so the vault may be locked by then.
+  Future<List<Refused>> Function() removing(List<VaultFile> all, List<VaultFile> chosen) {
+    final going = {
+      for (final f in chosen) ...{f.id: f, if (f.isFolder) for (final x in inside(all, f)) x.id: x},
+    };
+    final small = {for (final f in going.values) f.id: ?thumbs[f.fileId]}; // before the list is asked for again, or locked
+    Node node(VaultFile f) => Node(f.id, f.name, false, f.sealedSize, null, f.rev, 0);
+    // The files first: one that stays keeps its picture.
+    return () async {
+    final files = await api.trashQuietly([for (final f in going.values) node(f)]);
+    final pictures = await api.trashQuietly([for (final id in files.done) if (small[id] case final s?) node(s)]);
+    for (final id in files.done) {
+      if (small[id] case final s? when pictures.done.contains(s.id)) thumbs.remove(s.name);
     }
-    await remove(folder);
+    await api.purgeMany([for (final f in [...going.values, ...small.values]) if (files.done.contains(f.id) || pictures.done.contains(f.id)) node(f)]);
+    return files.refused;
+    };
   }
 
   /// What goes after the # of a link to this file. It hands over this file's key, and no other.

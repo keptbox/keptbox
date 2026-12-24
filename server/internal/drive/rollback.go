@@ -112,6 +112,10 @@ func (d *Drive) ApplyRollback(ctx context.Context, userID, rootID string, at int
 	if err != nil {
 		return plan, err
 	}
+	return d.carryOut(ctx, userID, plan), nil
+}
+
+func (d *Drive) carryOut(ctx context.Context, userID string, plan Rollback) Rollback {
 	// New items first: they may hold the names of what comes back.
 	order := map[string]int{"trash": 0, "restore": 1, "version": 2}
 	slices.SortStableFunc(plan.Items, func(a, b RollbackItem) int { return order[a.Action] - order[b.Action] })
@@ -130,5 +134,5 @@ func (d *Drive) ApplyRollback(ctx context.Context, userID, rootID string, at int
 			plan.Failed++
 		}
 	}
-	return plan, nil
+	return plan
 }

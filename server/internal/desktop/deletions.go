@@ -23,8 +23,11 @@ func (e *Engine) guard(loc map[string]*local, rem map[string]Node, approved bool
 		l, here := loc[p]
 		r, there := rem[p]
 		// Only count files that this pass would remove. An edit wins.
-		missingHere := !here && !b.Online && there && r.ID == b.NodeID && r.Rev == b.Rev && !e.blind(p)
+		missingHere := !here && !b.Online && there && r.ID == b.NodeID && r.Rev == b.Rev && !e.blind(p) && !in(p, e.leaving)
 		missingThere := !there && (here || b.Online) && !e.blind(p)
+		if e.changedSinceScan(p) {
+			missingHere, missingThere = false, false
+		}
 		if missingThere && here && !l.dir {
 			hash, err := e.hashOf(p, l)
 			missingThere = err == nil && hash == b.Hash && e.open[l.ino] == 0
@@ -112,7 +115,10 @@ func (e *Engine) putBack(ctx context.Context) error {
 		if b.NodeID == "" {
 			return errors.New("The sync record is missing. Check this folder.")
 		}
-		err := e.R.restore(ctx, b.NodeID)
+		if e.changedTree(p) {
+			return errors.New("The folder changed. Check it again.")
+		}
+		err := e.transfer(p, func() error { return e.R.restore(ctx, b.NodeID) })
 		if isCode(err, "not_in_trash") {
 			continue
 		}
@@ -123,14 +129,16 @@ func (e *Engine) putBack(ctx context.Context) error {
 			}
 		}
 		if err != nil {
-			e.recordFailure(p, err.Error(), "restore")
+			e.recordFailure(p, words(err), "restore")
 		}
 	}
 	if len(e.report.Problems) > 0 {
 		return errors.New("Some files could not be restored. Try again.")
 	}
 	for p := range e.review.Missing {
-		delete(e.base, p)
+		if !e.changedTree(p) {
+			delete(e.base, p)
+		}
 	}
 	e.review = nil
 	e.remoteCache = nil
@@ -139,7 +147,7 @@ func (e *Engine) putBack(ctx context.Context) error {
 
 // ResolveDeletions applies only to the review the window displayed.
 func (c *Client) ResolveDeletions(id string, review *DeletionReview, putBack bool) error {
-	c.work.Lock()
+	c.lockWindow(false)
 	defer c.work.Unlock()
 	c.mu.Lock()
 	e := c.engines[id]

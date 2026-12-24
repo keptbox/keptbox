@@ -77,6 +77,9 @@ export const fileTypes: { kind: string; label: string; icon: Component; side?: f
 	{ kind: 'archives', label: 'Archives', icon: Archive }
 ];
 
+/** What one file is, to choose from: media is none of its own, and as a second Photos it matched no file. */
+export const fileKinds = fileTypes.filter((f) => f.kind !== 'media');
+
 export function sectionFor(pathname: string): Section | undefined {
 	return sections.find((s) => s.href === pathname);
 }

@@ -15,13 +15,17 @@ import 'package:keptbox/connection.dart';
 import 'package:keptbox/home_layout.dart';
 import 'package:keptbox/offline.dart';
 import 'package:keptbox/screens/home_settings.dart';
-import 'package:keptbox/screens/account.dart' show ServerAddresses;
-import 'package:keptbox/screens/files.dart' show HiddenFiles;
+import 'package:keptbox/screens/account.dart' show AccountScreen, ServerAddresses;
+import 'package:keptbox/screens/files.dart' show FileTile, HiddenFiles;
 import 'package:keptbox/screens/home.dart';
 import 'package:keptbox/screens/sections.dart';
 import 'package:keptbox/session.dart';
 import 'package:keptbox/screens/shell.dart';
+import 'package:keptbox/screens/file_sheet.dart' show showFileSheet;
+import 'package:keptbox/screens/photos.dart' show PhotosScreen;
 import 'package:keptbox/ui/theme.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:keptbox/ui/widgets.dart' show messenger, thumbnailOf;
 import 'package:shared_preferences/shared_preferences.dart';
 
 Map<String, dynamic> file(String id, String name, String mime, int mtime) => {'id': id, 'name': name, 'kind': 'file', 'size': 2048, 'mime': mime, 'rev': 1, 'mtime': mtime, 'parent_id': 'root'};
@@ -72,7 +76,11 @@ void main() {
         return http.Response('{"items":[]}', 200);
       }));
 
+  // No pictures from the disk: a slow run got as far as asking for the phone's folder, which a test has not.
+  final pictures = thumbnailOf;
+  tearDown(() => thumbnailOf = pictures);
   setUp(() async {
+    thumbnailOf = (_, _, _) => MemoryImage(base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='));
     seen = [];
     down = false;
     storageTakes = Duration.zero;
@@ -107,6 +115,93 @@ void main() {
         await body(tester);
         BackupMonitor.instance.unwatch();
       });
+
+  home('the Home search bar opens the KeptBox search', (tester) async {
+    await show(tester);
+    final search = find.widgetWithText(OutlinedButton, 'Search in KeptBox');
+    expect(search, findsOneWidget);
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+  });
+
+  home('the icon at the top is a small lens while the backup only looks, the cloud and its arrow while it sends', (tester) async {
+    await show(tester);
+    final m = BackupMonitor.instance;
+    final icon = find.descendant(of: find.bySemanticsLabel('Backup').first, matching: find.byType(Icon));
+    Future<IconData?> with_(LiveBackup l) async {
+      m.live = l;
+      m.notifyListeners();
+      await tester.pump();
+      return tester.widget<Icon>(icon.first).icon;
+    }
+
+    final at = DateTime.now().millisecondsSinceEpoch;
+    expect(await with_(LiveBackup(looking: true, at: at, where: 'Camera', checked: 30, expected: 60)), LucideIcons.search);
+    expect(find.textContaining('Looking'), findsNothing);
+    expect(await with_(LiveBackup(at: at, total: 4, done: 1)), LucideIcons.cloudUpload);
+    m.live = null;
+  });
+
+  home('the search bar stands where it was dragged, with the gap of the grid', (tester) async {
+    final layout = HomeLayout.instance;
+    addTearDown(layout.reset);
+    await layout.movePart(layout.parts.indexWhere((p) => p.$1 == 'search'), layout.parts.indexWhere((p) => p.$1 == 'mine'));
+    await show(tester);
+    final search = find.widgetWithText(OutlinedButton, 'Search in KeptBox');
+    double under(Finder upper, Finder lower) => tester.getRect(lower).top - tester.getRect(upper).bottom;
+    Finder tile(String label) => find.bySemanticsLabel(RegExp('^$label')).first;
+    final between = under(tile('Favorites'), tile('Music'));
+    expect(between, 8);
+    expect(under(tile('Vault'), search), between, reason: 'as far as the tiles are from each other');
+    await layout.turnPart('search', false);
+    await tester.pump();
+    expect(search, findsNothing);
+  });
+
+  // The owner, 2026-12-23: above Mine it stuck to the photos over it, with a big gap under it.
+  home('the search bar between two parts has as much room above as below', (tester) async {
+    final layout = HomeLayout.instance;
+    addTearDown(layout.reset);
+    await show(tester);
+    final search = find.widgetWithText(OutlinedButton, 'Search in KeptBox');
+    for (final (above, over) in [('photos', find.byKey(const ValueKey('home-mosaic'))), ('latest', find.byType(FileTile).last)]) {
+      layout.parts = [(above, true), ('search', true), ('mine', true)];
+      await layout.movePart(0, 0);
+      await tester.pump();
+      final up = tester.getRect(search).top - tester.getRect(over).bottom, down = tester.getRect(find.text('Mine')).top - tester.getRect(search).bottom;
+      expect(up, inInclusiveRange(down - 12, down + 2), reason: '$above: $up above, $down below');
+      expect(up, greaterThanOrEqualTo(14), reason: above);
+    }
+  });
+
+  home('the search bar goes inside Mine or On your server, as chosen, and stands by itself while that part is away', (tester) async {
+    final layout = HomeLayout.instance;
+    addTearDown(layout.reset);
+    layout.parts = [('search', true), ('mine', true), ('server', true)];
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: const HomeSettingsScreen()));
+    await tester.tap(find.text('Search bar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Inside Mine'));
+    await tester.pumpAndSettle();
+    expect((layout.searchIn, layout.shows('search')), ('mine', true));
+    expect(find.text('Inside Mine'), findsOneWidget, reason: 'the row says where it is');
+    await layout.load();
+    expect(layout.searchIn, 'mine', reason: 'kept');
+    layout.parts = [('search', true), ('mine', true), ('server', true)];
+    await show(tester);
+    final search = find.widgetWithText(OutlinedButton, 'Search in KeptBox');
+    double top(Finder f) => tester.getRect(f).top;
+    expect(search, findsOneWidget);
+    expect((top(find.text('Mine')) < top(search), top(search) < top(find.bySemanticsLabel(RegExp('^Favorites')).first)), (true, true));
+    await layout.putSearch('server');
+    await tester.pump();
+    expect(search, findsOneWidget);
+    expect(top(search), greaterThan(top(find.text('On your server'))));
+    await layout.turnPart('server', false);
+    await tester.pump();
+    expect(top(search), lessThan(top(find.text('Mine'))), reason: 'by itself, where it was dragged');
+  });
 
   home('the page stays short on a 393 by 852 view', (tester) async {
     await show(tester);
@@ -163,16 +258,17 @@ void main() {
 
   home('Mine has the tiles chosen, two to a row, in their order', (tester) async {
     await HomeLayout.instance.turnTile('vault', false);
-    await HomeLayout.instance.turnTile('people', true);
+    await HomeLayout.instance.turnTile('people', false);
     await HomeLayout.instance.turnTile('map', true);
     await show(tester);
     await tester.drag(find.byType(Scrollable).first, const Offset(0, -500));
     await tester.pump();
     expect(find.text('Vault'), findsNothing);
-    for (final tile in ['Favorites', 'On this phone', 'Trash', 'People', 'Map']) {
+    for (final tile in ['Favorites', 'On this phone', 'Music', 'Trash', 'Map']) {
       expect(find.text(tile), findsWidgets, reason: tile);
     }
-    expect((tester.getCenter(find.text('Trash')).dy - tester.getCenter(find.text('People')).dy).abs(), lessThan(12), reason: 'Trash and People share a row');
+    expect(find.text('People'), findsNothing);
+    expect((tester.getCenter(find.text('Trash')).dy - tester.getCenter(find.text('Music')).dy).abs(), lessThan(12), reason: 'Music and Trash share a row');
   });
 
   // 2026-12-06, the owner: "Home: what shows" ended under the bar at the bottom. The shell measures its bar
@@ -199,6 +295,138 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getBottomLeft(find.byKey(const ValueKey('tile-map'))).dy, lessThan(dockTop), reason: 'its last row above the bar');
     await tester.pumpWidget(const SizedBox());
+  });
+
+  // On an iPhone what was scrolled past showed behind the clock (2026-12-23).
+  home('scrolled, a tab ends under the clock; its own button, pressed again, goes back to the top', (tester) async {
+    tester.view.physicalSize = const Size(393, 600);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = tester.view.viewPadding = const FakeViewPadding(top: 59);
+    addTearDown(tester.view.reset);
+    final api = server();
+    final app = App(api: api, me: Me('robin', 'root', 103 << 30), connection: Connection(api, remote: api.base), signOut: () async {});
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: Shell(app: app)));
+    Future<void> wait() async {
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    await wait();
+    final dock = find.byKey(const ValueKey('dock'));
+    for (final (label, page) in [('Home', HomeScreen), ('Settings', AccountScreen)]) {
+      await tester.tap(find.descendant(of: dock, matching: find.text(label)));
+      await wait();
+      final list = find.descendant(of: find.byType(page), matching: find.byType(Scrollable)).first;
+      final at = tester.state<ScrollableState>(list).position;
+      expect(tester.getTopLeft(list).dy, 59, reason: '$label ends under the clock');
+      expect(at.pixels, 0);
+      await tester.drag(list, const Offset(0, -350));
+      await wait();
+      expect(at.pixels, greaterThan(100));
+      await tester.tap(find.descendant(of: dock, matching: find.text(label)));
+      await wait();
+      expect(at.pixels, 0, reason: '$label is at its top again');
+    }
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 9));
+  });
+
+  // Left with back, Android ends the activity while the app lives on; the next one took the first back for itself, and
+  // closed the app from any tab (found 2026-12-24).
+  home('come back after leaving, it says again that back is its own', (tester) async {
+    final told = <Object?>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'SystemNavigator.setFrameworkHandlesBack') told.add(call.arguments);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final api = server();
+    final app = App(api: api, me: Me('robin', 'root', 103 << 30), connection: Connection(api, remote: api.base), signOut: () async {});
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: Shell(app: app)));
+    await tester.pump(const Duration(seconds: 1));
+    for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused, AppLifecycleState.detached]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
+    await tester.pump();
+    told.clear();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(seconds: 1));
+    expect(told, [true]);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 9));
+  });
+
+  // Music has its place on Home; a sixth part spoiled the bar (the owner, 2026-12-24).
+  home('the bar at the bottom has its four places and the plus, whatever was chosen before', (tester) async {
+    SharedPreferences.setMockInitialValues({'music-below': true}); // chosen while it could be
+    await HomeLayout.instance.load();
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = server();
+    final app = App(api: api, me: Me('robin', 'root', 103 << 30), connection: Connection(api, remote: api.base), signOut: () async {});
+    Future<void> wait() async {
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: Shell(app: app)));
+    await wait();
+    final dock = find.byKey(const ValueKey('dock'));
+    Finder at(String label) => find.descendant(of: dock, matching: find.text(label));
+    expect(at('Music'), findsNothing);
+    await tester.tap(at('Settings'));
+    await wait();
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('account-appearance')), 200, scrollable: find.descendant(of: find.byType(AccountScreen), matching: find.byType(Scrollable)).first);
+    await wait();
+    await tester.tap(find.byKey(const ValueKey('account-appearance')));
+    await wait();
+    expect(find.textContaining('bottom bar'), findsNothing);
+    expect(at('Music'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 9));
+  });
+
+  // The owner, 2026-12-23: from a picture met in a folder or a search to its place among all of them.
+  home('Show in Photos in a picture\'s sheet goes to it on the Photos tab; one that is not there is said', (tester) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = server();
+    final app = App(api: api, me: Me('robin', 'root', 103 << 30), connection: Connection(api, remote: api.base), signOut: () async {});
+    await tester.pumpWidget(MaterialApp(scaffoldMessengerKey: messenger, theme: themeOf(KB.dark, Brightness.dark), home: Shell(app: app)));
+    Future<void> wait() async {
+      for (var i = 0; i < 15; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    Future<void> ask(Node n) async {
+      final nav = Navigator.of(tester.element(find.byType(HomeScreen, skipOffstage: false)), rootNavigator: true);
+      unawaited(nav.push(MaterialPageRoute(builder: (_) => const Scaffold(body: Text('a folder')))));
+      await wait();
+      unawaited(showFileSheet(nav.context, api, n, app: app, trash: () async {}));
+      await wait();
+      await tester.ensureVisible(find.byKey(const ValueKey('sheet-in-photos')));
+      await tester.tap(find.byKey(const ValueKey('sheet-in-photos')));
+      await wait();
+      expect(find.text('a folder'), findsNothing);
+      expect(find.byType(PhotosScreen), findsOneWidget);
+    }
+
+    await wait();
+    final marked = find.byWidgetPredicate((w) => w is DecoratedBox && w.decoration is BoxDecoration && (w.decoration as BoxDecoration).border != null && (w.decoration as BoxDecoration).border!.top.width == 3);
+    await ask(Node.fromJson(file('i3', 'p3.jpg', 'image/jpeg', 3)));
+    expect(marked, findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await ask(Node.fromJson(file('elsewhere', 'x.jpg', 'image/jpeg', 3))); // the page is there already this time
+    expect(marked, findsNothing);
+    expect(find.textContaining('It is not on the Photos page'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 9));
   });
 
   home('the way to choose is at the end of Home, and a switch there shows at once', (tester) async {
@@ -267,15 +495,15 @@ void main() {
     expect(find.text('+4318'), findsOneWidget);
   });
 
-  home('Mine has its four tiles; Vault and Trash left the server list', (tester) async {
+  home('Mine has its six tiles; Vault and Trash left the server list', (tester) async {
     await show(tester);
     await tester.drag(find.byType(Scrollable).first, const Offset(0, -300)); // Home's end has a button now: not past it
     await tester.pump();
     // In this order, and below what was added last, as the owner asked.
     expect(tester.getTopLeft(find.text('Added to KeptBox')).dy, lessThan(tester.getTopLeft(find.text('Mine')).dy));
-    expect(tester.getTopLeft(find.text('Vault')).dx, lessThan(tester.getTopLeft(find.text('Trash')).dx));
+    expect(tester.getTopLeft(find.text('Music')).dx, lessThan(tester.getTopLeft(find.text('Trash')).dx));
     expect(find.descendant(of: find.ancestor(of: find.text('Trash'), matching: find.byType(Column)).first, matching: find.byType(LinearProgressIndicator)), findsNothing, reason: 'no bar on the Trash tile');
-    for (final tile in ['Favorites', 'On this phone', 'Trash', 'Vault']) {
+    for (final tile in ['Favorites', 'On this phone', 'Music', 'Trash', 'People', 'Vault']) {
       expect(find.text(tile), findsOneWidget, reason: tile);
     }
     expect(find.text('Recent'), findsNothing);
@@ -330,18 +558,58 @@ void main() {
       expect(find.byType(TrashScreen), findsNothing);
     });
 
+    home('a backup asked for meanwhile waits for the server, and is tried when it answers again', (tester) async {
+      const net = MethodChannel('dev.fluttercommunity.plus/connectivity');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(net, (_) async => ['mobile']);
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(net, null));
+      final api = server(), m = BackupMonitor.instance;
+      final app = App(api: api, me: Me('robin', 'root', 103 << 30), connection: Connection(api, remote: api.base), signOut: () async {});
+      await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: Shell(app: app)));
+      await tester.pump(const Duration(milliseconds: 100));
+      down = true;
+      app.connection.markUnreachable();
+      await tester.pump();
+      expect(m.reaches, app.connection.answers, reason: 'the backup asks for the server before it looks at anything');
+      final dir = Directory.systemTemp.createTempSync('away'), lock = lockFile;
+      var asked = 0;
+      addTearDown(() {
+        lockFile = lock;
+        m.reaches = () async => true;
+        dir.deleteSync(recursive: true);
+      });
+      lockFile = () async => File('${dir.path}/backup.lock');
+      m.reaches = () async => ++asked < 0; // away
+      await tester.runAsync(() => m.run(app.api, 'root', allFolders: true));
+      expect(asked, 1);
+      down = false;
+      await tester.runAsync(() async {
+        app.connection.unreachable = false;
+        app.connection.notifyListeners();
+        for (var i = 0; i < 40 && asked < 2; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        await m.end();
+      });
+      expect(asked, 2);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
     home('comes back with the rest of the page when the server answers', (tester) async {
       await away(tester);
       expect(find.text('On your server'), findsNothing);
       down = false;
       final app = tester.widget<HomeScreen>(find.byType(HomeScreen)).app;
+      seen.clear();
       app.connection.unreachable = false;
       app.connection.notifyListeners();
       await tester.pump();
+      expect(seen, isNotEmpty, reason: 'asked at once, not in two seconds');
       await tester.drag(find.byType(Scrollable).first, const Offset(0, -300));
       await tester.pump();
       expect(find.textContaining('Offline. Files on this phone'), findsNothing);
       expect(find.text('On your server'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
     });
   });
 
@@ -403,6 +671,28 @@ void main() {
       expect(o.connection!.unreachable, isTrue);
     });
 
+    test('what is remembered is there before the server is asked, and nothing goes out until it is known', () async {
+      SharedPreferences.setMockInitialValues({});
+      await rememberMe(Me('robin', 'root'));
+      final asked = <String>[];
+      (String?, bool, bool, bool, int)? early;
+      final o = await openSession(holding(MockClient((r) async {
+        asked.add(r.url.path);
+        return ok.send(http.Request(r.method, r.url)).then(http.Response.fromStream);
+      })), onKnown: (o) => early = (o.me?.username, o.connection!.connecting, o.connection!.unreachable, o.api!.stranger, asked.length));
+      expect(early, ('robin', true, true, true, 0));
+      expect((o.me?.username, o.connection!.connecting), ('robin', false));
+    });
+
+    test('a line that is dead does not keep the app for minutes', () async {
+      SharedPreferences.setMockInitialValues({});
+      await rememberMe(Me('robin', 'root'));
+      final watch = Stopwatch()..start();
+      final o = await openSession(holding(MockClient((r) => Completer<http.Response>().future)));
+      expect((o.me?.username, o.connection?.unreachable), ('robin', true));
+      expect(watch.elapsed, lessThan(const Duration(seconds: 6)));
+    });
+
     test('the very first time, with nothing remembered, says it cannot be reached', () async {
       SharedPreferences.setMockInitialValues({});
       final o = await openSession(holding(gone));
@@ -459,16 +749,17 @@ void main() {
     });
   });
 
-  testWidgets('while looking for new photos only the cloud turns on Home; the backup page has its own ring', (tester) async {
+  // The owner, 2026-12-23: words at the top at every opening were a worry.
+  testWidgets('while looking for new photos nothing is said on Home; the backup page has it in words', (tester) async {
     final m = BackupMonitor()..live = LiveBackup(looking: true, at: DateTime.now().millisecondsSinceEpoch);
     Future<void> show(bool always) async {
       await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: Scaffold(body: BackupLine(monitor: m, onTap: () {}, always: always))));
       await tester.pump();
     }
     await show(false);
-    expect(find.text('Looking for new photos'), findsOneWidget);
-    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byType(Text), findsNothing);
     await show(true);
+    expect(find.text('Looking for new photos'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
   });
 

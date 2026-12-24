@@ -60,11 +60,52 @@ Read the last listing and cached files offline. An uncached open can fail. Local
 edits wait for a pass. An open keeps the copy until space is freed or the server
 changes it. Save a replaced copy in local trash. Never prune unsent edits.
 
-Serialize changes with the pass. Download to a temporary file, check length and
-the server's hash when known, then put it in place without replacing a new arrival.
-Free only after reading the actual bytes and asking the server again for a matching
-hash. Skip open files and refuse links. Save the online state before removing bytes.
-A crash between the two leaves a real file, which takes precedence.
+Only the mounting account gets access. Warn before enabling the view. Keep
+`.keptbox` hidden while mounted. To recover a copy, close files, quit KeptBox
+and show hidden files in the folder. Deleted and replaced files can still take
+space in `.keptbox/trash`. Where hard links are unavailable, finish and sync
+a safety copy before replacing a file. Refuse the replacement if the old file
+is open or the copy fails.
+
+Keep changes to the base under the engine lock. Reserve each affected path
+and its parents against a conflicting operation. Let unrelated files open,
+including online files, during server calls, transfers, state writes and copies
+to trash. Keep state writes in order and include unfinished Free operations
+in every snapshot. Defer edits made during a pass, Keep or Free to the next pass.
+Cancel outstanding requests on exit. A truncate to zero needs no download.
+Keep the base revision for conflict detection.
+A local file keeps its inode through upload. An online name keeps its virtual
+inode when downloaded.
+
+Download to a temporary file, check length and the server's hash when known,
+then put it in place without replacing a new arrival. Keep ordinary permission
+bits locally for the same node and verified bytes only. Never give a changed
+download the execute bits of its predecessor.
+
+Free only after checking the local bytes and the node, and asking
+`POST /files/verify` for a fresh disk read. If it finds a different eligible
+copy, also read and check the node the view will open. A missing or inconclusive
+answer leaves the local file in place. Empty files stay here. Skip open files
+and refuse links. Save the online state before removing bytes. A real local
+file takes precedence after a crash. Report leftover copies in `.keptbox/free-*`
+for inspection. They may contain unsent changes.
+
+## Safety copies (amended in round 3)
+
+Remove a safety copy automatically only when it matches the last synced
+bytes, the same node is listed in the server trash and a fresh
+`POST /files/verify` with `trashed: true` confirms that node, size and
+SHA-256 from the server's disk. Check the local bytes again before removal.
+A duplicate, a cached hash or a listing alone is insufficient. A server
+without the `trashed` question refuses it (400) or answers about live files only, never with the
+trashed node, so it leaves every copy in place.
+
+Never automatically remove unsent changes or copies of unknown origin.
+In **Folders**, show the count and size of local safety copies without
+confirmed recovery on the server. **Show** lists the paths without exposing
+the hidden folder through FUSE. **Remove** asks for confirmation and applies
+only to the files shown. Refuse changed or open files. Keep interrupted
+`free-*` files separate for recovery.
 
 ## Tests
 

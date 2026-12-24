@@ -29,3 +29,12 @@ Ses limites :
 ::: warning Ce n'est pas une sauvegarde
 Tout cela se trouve sur le même disque que vos fichiers. Contre un disque en panne ou un serveur volé, il vous faut une [sauvegarde](/run/backups).
 :::
+
+## Quand beaucoup de fichiers changent d'un coup {#when-many-files-change-at-once}
+
+Si un programme modifie ou supprime beaucoup de fichiers en peu de temps, KeptBox le signale en haut de chaque page et dans l'application. Un programme, ici, c'est le client de bureau sur un ordinateur, quelque chose connecté par WebDAV, un lien public, un membre d'un dossier partagé, ou quelque chose qui travaille directement sur le disque. Ce que vous faites vous-même dans le navigateur ou l'application n'est pas compté.
+
+- **C'était moi** fait disparaître l'avertissement.
+- **Les récupérer** dit d'abord combien de fichiers seraient récupérés, puis le fait. Seuls les fichiers dont parle l'avertissement sont touchés.
+
+Si ce n'était pas vous, arrêtez d'abord ce qui l'a fait : éteignez cet ordinateur, ou déconnectez-le sous *Paramètres → Appareils*.

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>app.keptbox.desktop</id>
+  <name>KeptBox</name>
+  <summary>Keeps folders the same as on your own server</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <developer id="app.keptbox"><name>KeptBox</name></developer>
+  <description>
+    <p>KeptBox keeps your files and photos on a server of your own. This program keeps folders on this computer the same as folders there, both ways.</p>
+    <ul>
+      <li>Choose which folders are kept on this computer and which stay on the server.</li>
+      <li>Files on demand: every file is shown, and takes space only once it is opened.</li>
+      <li>In Dolphin, each file shows whether it is on the server.</li>
+    </ul>
+    <p>It needs a KeptBox server, which runs on your own computer at home.</p>
+  </description>
+  <launchable type="desktop-id">app.keptbox.desktop.desktop</launchable>
+  <url type="homepage">https://keptbox.github.io/keptbox/</url>
+  <url type="bugtracker">https://github.com/keptbox/keptbox/issues</url>
+  <url type="vcs-browser">https://github.com/keptbox/keptbox</url>
+  <provides><binary>keptbox-desktop</binary></provides>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="@VERSION@" date="@DATE@"/></releases>
+</component>

@@ -54,6 +54,9 @@ type Link struct {
 	MaxUploadBytes *int64 `json:"max_upload_bytes"`
 	UploadedBytes  int64  `json:"uploaded_bytes"`
 	CreatedAt      int64  `json:"created_at"`
+	// OpenCount is how often it was opened by others, OpenedAt when last: never by whom.
+	OpenCount int64  `json:"open_count"`
+	OpenedAt  *int64 `json:"opened_at"`
 	// RecipientID limits the link to one account; Recipient is its username.
 	RecipientID *string `json:"-"`
 	Recipient   *string `json:"recipient"`
@@ -139,13 +142,13 @@ func hashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-const linkCols = `share_links.id, share_links.node_id, share_links.created_by, share_links.token, share_links.password_hash, share_links.allow_download, share_links.allow_upload, share_links.expires_at, share_links.max_downloads, share_links.download_count, share_links.max_upload_bytes, share_links.uploaded_bytes, share_links.created_at, share_links.recipient_id, (SELECT username FROM users WHERE users.id = share_links.recipient_id), share_links.name, (SELECT group_concat(node_id, ',') FROM (SELECT node_id FROM share_link_items WHERE link_id = share_links.id ORDER BY position))`
+const linkCols = `share_links.id, share_links.node_id, share_links.created_by, share_links.token, share_links.password_hash, share_links.allow_download, share_links.allow_upload, share_links.expires_at, share_links.max_downloads, share_links.download_count, share_links.max_upload_bytes, share_links.uploaded_bytes, share_links.created_at, share_links.recipient_id, (SELECT username FROM users WHERE users.id = share_links.recipient_id), share_links.name, share_links.open_count, share_links.opened_at, (SELECT group_concat(node_id, ',') FROM (SELECT node_id FROM share_link_items WHERE link_id = share_links.id ORDER BY position))`
 
 func scan(row interface{ Scan(...any) error }) (Link, error) {
 	var l Link
 	var token, pw, items sql.NullString
 	err := row.Scan(&l.ID, &l.NodeID, &l.OwnerID, &token, &pw, &l.AllowDownload, &l.AllowUpload, &l.ExpiresAt,
-		&l.MaxDownloads, &l.DownloadCount, &l.MaxUploadBytes, &l.UploadedBytes, &l.CreatedAt, &l.RecipientID, &l.Recipient, &l.Name, &items)
+		&l.MaxDownloads, &l.DownloadCount, &l.MaxUploadBytes, &l.UploadedBytes, &l.CreatedAt, &l.RecipientID, &l.Recipient, &l.Name, &l.OpenCount, &l.OpenedAt, &items)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Link{}, ErrNotFound
 	}
@@ -329,12 +332,34 @@ func (s *Service) Update(ctx context.Context, ownerID, id string, c Change) (Lin
 		}
 		l.MaxUploadBytes = c.MaxUploadBytes.Value
 	}
-	pw := any(nil)
-	if l.HasPassword {
-		pw = l.passwordHash
+	// Only what this change sets is written: two changes made at once (a new password here, a new name
+	// there) never undo each other by writing back what the other read.
+	var sets []string
+	var args []any
+	set := func(col string, v any) { sets, args = append(sets, col+" = ?"), append(args, v) }
+	if c.AllowDownload != nil {
+		set("allow_download", l.AllowDownload)
+	}
+	if c.AllowUpload != nil {
+		set("allow_upload", l.AllowUpload)
+		if !l.AllowUpload && !c.MaxUploadBytes.Set {
+			set("max_upload_bytes", nil)
+		}
+	}
+	if c.Name != nil {
+		set("name", l.Name)
+	}
+	if c.ExpiresAt.Set {
+		set("expires_at", l.ExpiresAt)
+	}
+	if c.MaxDownloads.Set {
+		set("max_downloads", l.MaxDownloads)
+	}
+	if c.MaxUploadBytes.Set {
+		set("max_upload_bytes", l.MaxUploadBytes)
 	}
 	if c.Password != nil {
-		pw = nil
+		var pw any
 		if *c.Password != "" {
 			if len([]rune(*c.Password)) < 4 || len(*c.Password) > auth.MaxPasswordLen {
 				return Link{}, fmt.Errorf("%w: the password must be at least 4 characters", ErrInvalid)
@@ -344,10 +369,13 @@ func (s *Service) Update(ctx context.Context, ownerID, id string, c Change) (Lin
 			}
 		}
 		l.HasPassword = pw != nil
+		set("password_hash", pw)
 	}
-	_, err = s.db.ExecContext(ctx,
-		`UPDATE share_links SET expires_at = ?, max_downloads = ?, max_upload_bytes = ?, password_hash = ?, allow_download = ?, allow_upload = ?, name = ? WHERE id = ? AND revoked_at IS NULL`,
-		l.ExpiresAt, l.MaxDownloads, l.MaxUploadBytes, pw, l.AllowDownload, l.AllowUpload, l.Name, l.ID)
+	if len(sets) == 0 {
+		return l, nil
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE share_links SET `+strings.Join(sets, ", ")+` WHERE id = ? AND revoked_at IS NULL`,
+		append(args, l.ID)...)
 	return l, err
 }
 
@@ -383,6 +411,13 @@ func (s *Service) Resolve(ctx context.Context, token string) (Link, error) {
 		return l, ErrExhausted // with the link: a download already counted may continue (see Receipt)
 	}
 	return l, nil
+}
+
+// Opened counts one visit of someone who has the link.
+func (s *Service) Opened(ctx context.Context, l Link) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE share_links SET open_count = open_count + 1, opened_at = ? WHERE id = ? AND revoked_at IS NULL`,
+		s.now().UnixMilli(), l.ID)
+	return err
 }
 
 // TakeDownload counts one download, atomically: two requests at once cannot

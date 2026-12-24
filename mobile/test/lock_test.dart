@@ -13,9 +13,12 @@ import 'package:keptbox/backup_monitor.dart';
 import 'package:keptbox/audio.dart';
 import 'package:keptbox/disks.dart';
 import 'package:keptbox/favorites.dart';
+import 'package:keptbox/locked_phone.dart';
 import 'package:keptbox/main.dart';
 import 'package:keptbox/media_exclusions.dart';
 import 'package:keptbox/screens/login.dart';
+import 'package:keptbox/screens/backup.dart';
+import 'package:keptbox/screens/new_text.dart';
 import 'package:keptbox/phone.dart';
 import 'package:keptbox/phone_copies.dart';
 import 'package:keptbox/screens/files.dart';
@@ -24,6 +27,7 @@ import 'package:keptbox/screens/shell.dart';
 import 'package:keptbox/screens/transfers_screen.dart';
 import 'package:keptbox/session.dart';
 import 'package:keptbox/transfers.dart';
+import 'package:keptbox/ui/widgets.dart' show navigator;
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Session extends Session {
@@ -48,6 +52,9 @@ void main() {
   Map<String, Object?>? shortcut, shared;
 
   Future<void> start(WidgetTester tester, {bool lock = true, int status = 200}) async {
+    final files = Directory.systemTemp.createTempSync('lock'); // the phone's own, of this test alone
+    LockedPhone.instance = LockedPhone()..place = () async => files;
+    addTearDown(() => files.deleteSync(recursive: true));
     passes = false;
     thinking = null;
     requests = [];
@@ -155,6 +162,21 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('closed while a transfer keeps the app going, it asks again however soon it is opened', (tester) async {
+    await start(tester);
+    passes = true;
+    await tester.tap(find.text('Unlock'));
+    await settle(tester);
+    expect(find.text('Unlock'), findsNothing);
+    passes = false;
+    go(tester, AppLifecycleState.paused);
+    go(tester, AppLifecycleState.detached);
+    go(tester, AppLifecycleState.resumed);
+    await settle(tester);
+    expect(find.text('Unlock'), findsOneWidget);
+    await close(tester);
+  });
+
   testWidgets('what is sent while the app is away waits for the lock, not only behind it', (tester) async {
     AppLock.grace = const Duration(milliseconds: 50);
     addTearDown(() => AppLock.grace = const Duration(minutes: 1));
@@ -211,7 +233,19 @@ void main() {
     await prefs.setStringList('camera-sent', ['1']);
     await prefs.setString('share-last-folder', '{"id":"f","path":"Private"}');
     Favorites.instance.toggle(session.api, Node('f1', 'a', false, 1, null, 1, 1)).ignore();
+    const draftKey = 'text-draft:root:folder:root';
+    await prefs.setString(draftKey, '{"name":"unfinished.md","words":"private note"}');
     await tester.tap(find.text('Sign out'));
+    await settle(tester);
+    final confirm = find.widgetWithText(AlertDialog, 'You have unsaved text. Sign out and delete it?');
+    expect(confirm, findsOneWidget);
+    await tester.tap(find.descendant(of: confirm, matching: find.text('Cancel')));
+    await settle(tester);
+    expect(session.cleared, isFalse);
+    expect(prefs.getString(draftKey), isNotNull);
+    await tester.tap(find.text('Sign out'));
+    await settle(tester);
+    await tester.tap(find.descendant(of: confirm, matching: find.text('Sign out')));
     // Part of it is done in real time, as files are.
     for (var i = 0; i < 100 && find.byType(LoginScreen).evaluate().isEmpty; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
@@ -219,8 +253,35 @@ void main() {
     }
     expect(find.byType(LoginScreen), findsOneWidget);
     expect(session.cleared, isTrue);
+    expect(prefs.getString(draftKey), isNull);
     expect((prefs.getStringList('camera-sent'), prefs.getString('share-last-folder')), (null, null));
     expect(requests.where((u) => u.path.endsWith('/auth/logout')), isNotEmpty, reason: 'the server is told, if it can be');
+    await close(tester);
+  });
+
+  testWidgets('what the locked folder has on this phone alone is said before signing out, and stays there', (tester) async {
+    await start(tester, lock: false, status: 503);
+    final dir = await LockedPhone.instance.place();
+    await rememberMe(Me('robin', 'root')); // from before the server was away
+    final c = await tester.runAsync(() => LockedPhone.instance.put('robin', File('${dir.path}/f')..writeAsBytesSync([1]), name: 'f.jpg', mime: 'image/jpeg', mtime: 1, asset: '1', dest: 'Camera', video: false));
+    Future<void> until(Finder what) async {
+      for (var i = 0; i < 100 && what.evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    final asks = find.widgetWithText(AlertDialog, 'One item in the locked folder is only on this phone');
+    await tester.tap(find.text('Sign out'));
+    await until(asks);
+    await tester.tap(find.descendant(of: asks, matching: find.text('Cancel')));
+    await settle(tester);
+    expect(session.cleared, isFalse);
+    await tester.tap(find.text('Sign out'));
+    await until(asks);
+    await tester.tap(find.descendant(of: asks, matching: find.text('Sign out')));
+    await until(find.byType(LoginScreen));
+    expect((session.cleared, c!.file.existsSync()), (true, true));
     await close(tester);
   });
 
@@ -233,6 +294,34 @@ void main() {
     await tester.tap(find.text('Unlock'));
     await settle(tester);
     expect(find.byType(TransfersScreen), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('what a long press on the icon offers: a new text, search, uploading; and the Backup page from the tile', (tester) async {
+    await start(tester, lock: false);
+    for (final (what, seen) in [('text', find.byType(NewTextScreen)), ('search', find.byType(TextField)), ('upload', find.byType(AddSheet)), ('backup', find.byType(BackupScreen))]) {
+      final before = seen.evaluate().length;
+      shortcut = {'do': what};
+      await tell(tester, 'openNode');
+      expect(seen.evaluate().length, greaterThan(before), reason: what);
+      navigator.currentState!.pop();
+      await settle(tester);
+    }
+    shortcut = {'do': 'delete everything'};
+    await tell(tester, 'openNode');
+    expect(find.byType(Shell), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('and none of it over the lock', (tester) async {
+    await start(tester);
+    shortcut = {'do': 'text'};
+    await tell(tester, 'openNode');
+    expect(find.byType(NewTextScreen), findsNothing);
+    passes = true;
+    await tester.tap(find.text('Unlock'));
+    await settle(tester);
+    expect(find.byType(NewTextScreen), findsOneWidget, reason: 'it waited');
     await close(tester);
   });
 

@@ -1,5 +1,5 @@
 import { sha256 } from '@noble/hashes/sha2.js';
-import { ApiError, api, hasThumbnail, previewKind, type FileSource, type Node } from '#lib/api.ts';
+import { ApiError, api, hasThumbnail, previewKind, type FileSource, type Node, type Refused } from '#lib/api.ts';
 import { t } from '#lib/i18n/index.svelte.ts';
 import { session } from '#lib/session.svelte.ts';
 import { makeFragment } from './link.ts';
@@ -244,9 +244,12 @@ class Vault {
 		if (this.keys) this.idle = setTimeout(() => (this.busy ? this.touch() : this.lock()), IDLE_MS);
 	}
 
-	/** Whether uploads are going on: the vault stays open for them. */
+	private leaving = new Set<string>(); // being deleted: a list asked for before that is over still has them
+	private removing = $state(0);
+
+	/** Whether uploads, or what is being deleted, are under way: the vault stays open for them. */
 	get busy() {
-		return this.moving !== null || this.uploads.some((u) => u.status !== 'error');
+		return this.moving !== null || this.removing > 0 || this.uploads.some((u) => u.status !== 'error');
 	}
 
 	lock() {
@@ -409,7 +412,9 @@ class Vault {
 
 	async refresh() {
 		if (!this.keys) return;
+		const before = new Set(this.leaving);
 		const items = await api.vaultItems();
+		if (!this.keys) return; // locked meanwhile
 		const files: VaultFile[] = [];
 		const dropped: VaultFile[] = [];
 		const thumbs = new Map<string, VaultFile>();
@@ -431,7 +436,7 @@ class Vault {
 				unreadable++;
 			}
 		}
-		this.files = files;
+		this.files = files.filter((f) => !before.has(f.id) && !this.leaving.has(f.id));
 		this.thumbs = thumbs;
 		this.unreadable = unreadable;
 		if (dropped.length) await this.adopt(files, dropped);
@@ -490,6 +495,8 @@ class Vault {
 				// To the trash, not for good: the date is the phone's to say, and a stolen phone must not be able
 				// to have the vault delete the real backups by dropping later ones (review F5).
 				await api.trash(await api.node(older.id));
+				const small = this.thumbs.get(older.file_id);
+				if (small) await api.trash(await api.node(small.id)).catch(() => {});
 				changed = true;
 			}
 		}
@@ -550,7 +557,7 @@ class Vault {
 				await api.setVaultItem(p.node, p.meta);
 				this.dropPending(p);
 			} catch (e) {
-				if (e instanceof ApiError && e.status === 404) this.dropPending(p);
+				if (e instanceof ApiError && (e.status === 404 || e.status === 400)) this.dropPending(p);
 			}
 		}
 		this.savePending(this.pending());
@@ -689,8 +696,6 @@ class Vault {
 	}
 
 	private async finish(u: VaultUpload, p: Pending, node: string) {
-		this.sealedHeaders.set(node, p.header); // a move checks what it sent with it
-		u.node = node;
 		p.node = node;
 		p.check = undefined;
 		p.hashes = undefined;
@@ -700,13 +705,20 @@ class Vault {
 				await api.setVaultItem(node, p.meta);
 				break;
 			} catch (e) {
+				if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 429) {
+					throw new Permanent(e.message);
+				}
 				if (tries > 3) throw e; // kept in pending: the next visit stores it
 				await sleep(backoff(tries));
 			}
 		}
+		// Only once the sealed name is stored on the server is this upload complete: a move into the
+		// vault must not delete the original if its sealed copy has no name yet.
+		this.sealedHeaders.set(node, p.header); // a move checks what it sent with it
+		u.node = node;
 		this.dropPending(p);
 		this.uploads = this.uploads.filter((x) => x.id !== u.id);
-		await this.refresh();
+		await this.refresh().catch(() => {});
 	}
 
 	private async send(u: VaultUpload) {
@@ -725,7 +737,7 @@ class Vault {
 		const waiter = this.waiting.get(u.id);
 		if (!waiter) return;
 		this.waiting.delete(u.id);
-		if (u.node) return waiter.resolve(u.node);
+		if (u.node && u.status !== 'error') return waiter.resolve(u.node);
 		this.uploads = this.uploads.filter((x) => x.id !== u.id);
 		waiter.reject(new Error(u.error ?? t('Upload failed')));
 	}
@@ -1010,14 +1022,21 @@ class Vault {
 		save: (n) => this.save(this.fileOf(n.id))
 	};
 
+	private hasSibling(folder: string, name: string, exceptId?: string) {
+		return this.files.some((x) => x.id !== exceptId && (x.folder ?? '') === folder && x.name === name);
+	}
+
 	async rename(f: VaultFile, name: string) {
+		if (this.hasSibling(f.folder ?? '', name, f.id)) throw new Error(t('an item with this name already exists'));
 		const { id: _id, rev: _rev, sealed_size: _size, ...meta } = f;
 		await api.setVaultItem(f.id, await sealMeta(this.keys!, { ...meta, name }));
 		await this.refresh();
 	}
 
 	async addFolder(name: string, parent: string) {
-		await this.addOne(new File([], name.replaceAll('/', '_'), { type: FOLDER_TYPE }), parent);
+		const clean = name.replaceAll('/', '_');
+		if (this.hasSibling(parent, clean)) throw new Error(t('an item with this name already exists'));
+		await this.addOne(new File([], clean, { type: FOLDER_TYPE }), parent);
 	}
 
 	private async setFolder(f: VaultFile, folder: string) {
@@ -1032,6 +1051,7 @@ class Vault {
 	}
 
 	async moveTo(f: VaultFile, folder: string) {
+		if (this.hasSibling(folder, f.name, f.id)) throw new Error(t('an item with this name already exists'));
 		if (isFolder(f)) {
 			const from = pathOf(f);
 			if (folder === from || folder.startsWith(`${from}/`)) throw new Error(t('A folder cannot be moved into itself.'));
@@ -1045,26 +1065,41 @@ class Vault {
 	/** Takes all it holds along, as they name it in their path. */
 	async renameFolder(f: VaultFile, name: string) {
 		const clean = name.replaceAll('/', '_');
+		if (this.hasSibling(f.folder ?? '', clean, f.id)) throw new Error(t('an item with this name already exists'));
 		const from = pathOf(f);
 		const to = f.folder ? `${f.folder}/${clean}` : clean;
 		for (const x of this.inside(f)) await this.setFolder(x, to + x.folder!.slice(from.length));
 		await this.rename(f, clean);
 	}
 
-	// Deleted for good: through the trash, which checks the revision, but not left there, where it
-	// would show among the person's files as a random name nobody can open.
-	async remove(f: VaultFile) {
-		const gone = async (id: string) => {
-			await api.trash(await api.node(id));
-			await api.purge(id);
-		};
-		if (isFolder(f)) {
-			for (const x of this.inside(f)) await gone(x.id);
+	/**
+	 * Deleted for good, a folder with all it holds, each with its picture: a few requests however many they are. Through
+	 * the trash, which checks each revision, but not left there, where it would show among the person's files as a random
+	 * name nobody can open. Gone from the list at once, the server told behind it (the owner, 2026-12-24); answers those
+	 * that stayed, which come back, and why.
+	 */
+	async remove(chosen: VaultFile[]): Promise<Refused[]> {
+		const going = new Map<string, VaultFile>();
+		for (const f of chosen) for (const x of isFolder(f) ? [f, ...this.inside(f)] : [f]) going.set(x.id, x);
+		const small = new Map<string, VaultFile>(); // of which file, before the list is read again, or locked
+		for (const f of going.values()) {
+			const picture = this.thumbs.get(f.file_id);
+			if (picture) small.set(f.id, picture);
 		}
-		await gone(f.id);
-		const small = this.thumbs.get(f.file_id);
-		if (small) await gone(small.id).catch(() => {});
-		await this.refresh();
+		for (const id of going.keys()) this.leaving.add(id);
+		this.removing++;
+		this.files = this.files.filter((f) => !going.has(f.id));
+		try {
+			// The files first: one that stays keeps its picture.
+			const files = await api.trashMany([...going.values()].map(nodeOf));
+			const pictures = await api.trashMany([...small].filter(([id]) => files.trashed.has(id)).map(([, s]) => nodeOf(s)));
+			await api.purgeMany([...going.values(), ...small.values()].filter((f) => files.trashed.has(f.id) || pictures.trashed.has(f.id)).map(nodeOf));
+			return files.refused;
+		} finally {
+			for (const id of going.keys()) this.leaving.delete(id);
+			this.removing--;
+			await this.refresh().catch(() => {});
+		}
 	}
 
 	/** Answers what to call after each wait of a move: it stops one whose person has left this tab, before
@@ -1123,6 +1158,8 @@ class Vault {
 				.catch(() => {}); // it stays as a second copy
 			await this.refresh().catch(() => {});
 			throw e;
+		} finally {
+			this.sealedHeaders.delete(id);
 		}
 		still();
 		await api.trash(n);
@@ -1152,7 +1189,8 @@ class Vault {
 				throw e;
 			}
 			still();
-			await this.remove(f);
+			const [kept] = await this.remove([f]);
+			if (kept) throw new Error(kept.message);
 		} finally {
 			this.moving = null;
 		}

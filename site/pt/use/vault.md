@@ -15,6 +15,7 @@ Se você perder tanto a senha quanto a chave de recuperação, os arquivos estar
 ## Usar o cofre {#use-it}
 
 - O cofre abre com a senha dele, ou com uma chave de acesso ou sua digital, depois que você ativar essa opção.
+- Fotos e filmes abrem no mesmo visualizador de sempre. No aplicativo, um filme também reproduz em uma janela pequena ou em segundo plano, e o celular então diz só que algo do cofre está reproduzindo, não o quê.
 - **O que você exclui ali some de vez.** Não vai para a lixeira, onde ninguém conseguiria abrir.
 - Mover um arquivo para dentro criptografa o arquivo e depois exclui o original e suas versões. Cópias anteriores, como as de um backup, continuam como estavam: o arquivo fica protegido daqui para frente, não antes.
 - Um celular pode [fazer backup de pastas](/use/phone-backup) para dentro do cofre mesmo enquanto ele estiver trancado. Assim ele pode adicionar arquivos, mas não lê-los. Se você perder o celular, remova-o da lista em **Celulares**.

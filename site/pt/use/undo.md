@@ -29,3 +29,14 @@ Ele não consegue fazer tudo:
 ::: warning Não é um backup
 Tudo isso fica no mesmo disco que os seus arquivos. Para um disco com defeito ou um servidor roubado, você precisa de um [backup](/run/backups).
 :::
+
+## Quando muitos arquivos mudam de uma vez {#when-many-files-change-at-once}
+
+Se um programa altera ou exclui muitos arquivos em pouco tempo, o KeptBox avisa no topo de todas as páginas e no aplicativo. Um programa aqui
+é o cliente para computador, algo conectado via WebDAV, um link público, um membro de uma pasta compartilhada ou algo que trabalha
+no próprio disco. O que você mesmo faz no navegador ou no aplicativo não conta.
+
+- **Fui eu** tira o aviso.
+- **Trazê-los de volta** primeiro diz quantos arquivos voltariam e depois faz isso. Só os arquivos citados no aviso são tocados.
+
+Se não foi você, pare o que causou isso primeiro: desligue o computador ou saia da conta em *Configurações → Dispositivos*.

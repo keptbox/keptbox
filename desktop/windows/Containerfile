@@ -1,0 +1,10 @@
+# Where the desktop program for Windows is built and tried (tools/desktop-windows.sh): a cross compiler for the window's C
+# parts, NSIS for the installer, and Wine, which runs what came out. Wine is not Windows: it tells whether the program
+# starts and the files are handled as they should be, not how it looks or feels there.
+FROM docker.io/library/debian:13
+RUN dpkg --add-architecture i386 && apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git golang-go gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 nsis \
+      librsvg2-bin icoutils wine wine64 wine32:i386 xvfb xauth x11-utils xdotool imagemagick libgl1-mesa-dri && rm -rf /var/lib/apt/lists/*
+# And C++, for what marks the files in the Explorer (ADR 0091).
+RUN apt-get update && apt-get install -y --no-install-recommends g++-mingw-w64-x86-64-posix && rm -rf /var/lib/apt/lists/*
+# The Go that server/go.mod asks for is fetched by this one, checked against Go's checksum database.
+ENV GOTOOLCHAIN=auto GOSUMDB=sum.golang.org GOPROXY=https://proxy.golang.org GOFLAGS=-buildvcs=false WINEDEBUG=-all

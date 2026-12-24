@@ -23,10 +23,221 @@ import (
 // only some types, only files up to maxIndexedFile, and at most maxIndexedText
 // of text from each, however much a document claims to hold.
 const (
-	maxIndexedFile = 50 << 20
-	maxIndexedText = 1 << 20
-	maxXMLBytes    = 32 << 20 // of a document's XML once unzipped
+	maxIndexedFile       = 50 << 20
+	maxIndexedText       = 1 << 20
+	maxXMLBytes          = 32 << 20 // of a document's XML once unzipped
+	maxXMLDepth          = 64       // bounds encoding/xml's element stack on unclosed tags
+	maxXMLTokens         = 500_000  // generous for real documents, stops floods of empty tags
+	maxXMLTagBytes       = 64 << 10 // bounds a single tag, comment or directive before dec.Token() returns
+	maxXMLTextBytes      = 4 << 20  // bounds a single text or CDATA run in memory
+	maxXMLAttrsPerElem   = 256      // bounds attributes on any one start element
+	maxXMLTotalAttrBytes = 4 << 20  // bounds cumulative attribute bytes across the document
 )
+
+var errXMLLimit = errors.New("xml token limit exceeded")
+
+type xmlReadState int
+
+const (
+	xmlStateText xmlReadState = iota
+	xmlStateTagStart
+	xmlStateBang
+	xmlStateBangDash
+	xmlStateComment
+	xmlStateCommentDash1
+	xmlStateCommentDash2
+	xmlStateCDATA
+	xmlStateCDATABracket1
+	xmlStateCDATABracket2
+	xmlStatePI
+	xmlStatePIQuestion
+	xmlStateTag
+	xmlStateDirective
+)
+
+// xmlTagLimiter wraps an XML stream so a single oversized tag, attribute flood,
+// comment, directive or text run is stopped before encoding/xml buffers it.
+type xmlTagLimiter struct {
+	r         io.Reader
+	maxTag    int
+	maxText   int
+	state     xmlReadState
+	quote     byte
+	dirDepth  int
+	cdataIdx  int
+	tagBytes  int
+	textBytes int
+	err       error
+}
+
+func (l *xmlTagLimiter) Read(p []byte) (int, error) {
+	if l.err != nil {
+		return 0, l.err
+	}
+	n, err := l.r.Read(p)
+	state, quote, dirDepth, cdataIdx := l.state, l.quote, l.dirDepth, l.cdataIdx
+	tagBytes, textBytes, maxTag, maxText := l.tagBytes, l.textBytes, l.maxTag, l.maxText
+	const cdata = "[CDATA["
+	for _, b := range p[:n] {
+		if state == xmlStateText {
+			if b == '<' {
+				state = xmlStateTagStart
+				tagBytes = 1
+				textBytes = 0
+				continue
+			}
+			textBytes++
+			if maxText > 0 && textBytes > maxText {
+				l.err = errXMLLimit
+				return 0, errXMLLimit
+			}
+			continue
+		}
+		if state == xmlStateCDATA || state == xmlStateCDATABracket1 || state == xmlStateCDATABracket2 {
+			textBytes++
+			if maxText > 0 && textBytes > maxText {
+				l.err = errXMLLimit
+				return 0, errXMLLimit
+			}
+		} else {
+			tagBytes++
+			if tagBytes > maxTag {
+				l.err = errXMLLimit
+				return 0, errXMLLimit
+			}
+		}
+		switch state {
+		case xmlStateTagStart:
+			switch b {
+			case '?':
+				state = xmlStatePI
+			case '!':
+				state = xmlStateBang
+				cdataIdx = 0
+			case '>':
+				state = xmlStateText
+			case '"', '\'':
+				state = xmlStateTag
+				quote = b
+			default:
+				state = xmlStateTag
+				quote = 0
+			}
+		case xmlStateBang:
+			if cdataIdx == 0 && b == '-' {
+				state = xmlStateBangDash
+			} else if b == cdata[cdataIdx] {
+				cdataIdx++
+				if cdataIdx == len(cdata) {
+					state = xmlStateCDATA
+					textBytes = 0
+				}
+			} else {
+				state = xmlStateDirective
+				dirDepth = 1
+				quote = 0
+				switch b {
+				case '"', '\'':
+					quote = b
+				case '<':
+					dirDepth++
+				case '>':
+					state = xmlStateText
+				}
+			}
+		case xmlStateBangDash:
+			if b == '-' {
+				state = xmlStateComment
+			} else {
+				state = xmlStateDirective
+				dirDepth = 1
+				quote = 0
+				switch b {
+				case '"', '\'':
+					quote = b
+				case '<':
+					dirDepth++
+				case '>':
+					state = xmlStateText
+				}
+			}
+		case xmlStateComment:
+			if b == '-' {
+				state = xmlStateCommentDash1
+			}
+		case xmlStateCommentDash1:
+			if b == '-' {
+				state = xmlStateCommentDash2
+			} else {
+				state = xmlStateComment
+			}
+		case xmlStateCommentDash2:
+			if b == '>' {
+				state = xmlStateText
+			} else if b != '-' {
+				state = xmlStateComment
+			}
+		case xmlStateCDATA:
+			if b == ']' {
+				state = xmlStateCDATABracket1
+			}
+		case xmlStateCDATABracket1:
+			if b == ']' {
+				state = xmlStateCDATABracket2
+			} else {
+				state = xmlStateCDATA
+			}
+		case xmlStateCDATABracket2:
+			if b == '>' {
+				state = xmlStateText
+				textBytes = 0
+			} else if b != ']' {
+				state = xmlStateCDATA
+			}
+		case xmlStatePI:
+			if b == '?' {
+				state = xmlStatePIQuestion
+			}
+		case xmlStatePIQuestion:
+			if b == '>' {
+				state = xmlStateText
+			} else if b != '?' {
+				state = xmlStatePI
+			}
+		case xmlStateTag:
+			if quote != 0 {
+				if b == quote {
+					quote = 0
+				}
+			} else if b == '"' || b == '\'' {
+				quote = b
+			} else if b == '>' {
+				state = xmlStateText
+			}
+		case xmlStateDirective:
+			if quote != 0 {
+				if b == quote {
+					quote = 0
+				}
+			} else {
+				switch b {
+				case '"', '\'':
+					quote = b
+				case '<':
+					dirDepth++
+				case '>':
+					dirDepth--
+					if dirDepth == 0 {
+						state = xmlStateText
+					}
+				}
+			}
+		}
+	}
+	l.state, l.quote, l.dirDepth, l.cdataIdx = state, quote, dirDepth, cdataIdx
+	l.tagBytes, l.textBytes = tagBytes, textBytes
+	return n, err
+}
 
 var textFiles = extensions(`txt md markdown rst log csv tsv json yaml yml toml ini conf xml html htm css
 	js ts jsx tsx svelte go py rb rs java kt c h cpp hpp cs php sh bat ps1 sql srt vtt tex`)
@@ -101,20 +312,47 @@ func documentText(r io.ReaderAt, size int64, inner string) (string, error) {
 	}
 	defer f.Close()
 	var out strings.Builder
-	dec := xml.NewDecoder(io.LimitReader(f, maxXMLBytes))
+	xr := &xmlTagLimiter{r: io.LimitReader(f, maxXMLBytes), maxTag: maxXMLTagBytes, maxText: maxXMLTextBytes}
+	dec := xml.NewDecoder(xr)
 	dec.Strict = false
-	for out.Len() < maxIndexedText {
-		tok, err := dec.Token()
+	depth, attrBytes := 0, 0
+	for tokens := 0; out.Len() < maxIndexedText; {
+		if tokens++; tokens > maxXMLTokens {
+			return "", nil
+		}
+		tok, err := dec.RawToken()
 		if err != nil {
+			if errors.Is(err, errXMLLimit) || xr.err != nil {
+				return "", nil
+			}
 			break // the end, or broken XML: keep what was read
 		}
 		switch t := tok.(type) {
-		case xml.CharData:
-			out.Write(t)
+		case xml.StartElement:
+			if depth++; depth > maxXMLDepth {
+				return "", nil
+			}
+			if len(t.Attr) > maxXMLAttrsPerElem {
+				return "", nil
+			}
+			for _, a := range t.Attr {
+				attrBytes += len(a.Name.Space) + len(a.Name.Local) + len(a.Value) + 48
+				if attrBytes > maxXMLTotalAttrBytes {
+					return "", nil
+				}
+			}
 		case xml.EndElement:
+			if depth > 0 {
+				depth--
+			}
 			if t.Name.Local == "p" {
 				out.WriteByte('\n')
 			}
+		case xml.CharData:
+			if rem := maxIndexedText - out.Len(); len(t) > rem {
+				t = t[:rem]
+			}
+			out.Write(t)
 		}
 	}
 	return strings.ToValidUTF8(out.String(), ""), nil
@@ -159,6 +397,18 @@ func (d *Drive) IndexPending(ctx context.Context) (int, error) {
 			}
 			text := ""
 			if indexable(n) || d.readsPDF(n) {
+				if in, err := d.InVault(ctx, n.OwnerID, n.ID); err != nil {
+					if errors.Is(err, ErrNotFound) {
+						continue // inside a trashed folder: read when it comes back
+					}
+					return done, err
+				} else if in {
+					// The vault's files are the app's to show (K813): noted as read, with no text.
+					if err := d.storeText(ctx, n, "", false); err != nil {
+						return done, err
+					}
+					continue
+				}
 				text, err = d.readText(ctx, n)
 				if errors.Is(err, ErrNotFound) {
 					continue // inside a trashed folder: read when it comes back
@@ -169,23 +419,33 @@ func (d *Drive) IndexPending(ctx context.Context) (int, error) {
 				}
 				done++
 			}
-			if err := d.storeText(ctx, n, text); err != nil {
+			if err := d.storeText(ctx, n, text, false); err != nil {
 				return done, err
 			}
 		}
 	}
 }
 
-func (d *Drive) storeText(ctx context.Context, n Node, text string) error {
+// storeText puts a file's text in the index. seen: it is a photo's, looked at for text (ADR 0071), found or not.
+func (d *Drive) storeText(ctx context.Context, n Node, text string, seen bool) error {
+	var looked int64
+	if seen {
+		looked = n.Rev
+	}
 	return d.write(ctx, func(tx *sql.Tx) (func(), error) {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM content_index WHERE node_id = ?`, n.ID); err != nil {
 			return nil, err
 		}
-		// Gone meanwhile (deleted for good while its text was read): its text is not kept anywhere, not
+		// Gone meanwhile (locked, or deleted for good while its text was read): its text is not kept anywhere, not
 		// even unlinked in the index, which a deletion for good must leave without a trace (K1791, audit A12).
 		var here int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM nodes WHERE id = ?`, n.ID).Scan(&here); err != nil || here == 0 {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM nodes WHERE id = ? AND (trashed_at IS NULL OR trashed_at >= 0)`, n.ID).Scan(&here); err != nil || here == 0 {
 			return nil, err
+		}
+		if seen {
+			if wanted, err := stillWanted(ctx, tx, n, true); err != nil || !wanted {
+				return nil, err
+			}
 		}
 		var doc any
 		if strings.TrimSpace(text) != "" {
@@ -208,8 +468,8 @@ func (d *Drive) storeText(ctx context.Context, n Node, text string) error {
 			}
 		}
 		// The file may be gone by now: nothing to record then.
-		_, err := tx.ExecContext(ctx, `INSERT INTO content_index (node_id, rev, doc)
-			SELECT id, ?, ? FROM nodes WHERE id = ?`, n.Rev, doc, n.ID)
+		_, err := tx.ExecContext(ctx, `INSERT INTO content_index (node_id, rev, doc, looked_rev)
+			SELECT id, ?, ?, ? FROM nodes WHERE id = ?`, n.Rev, doc, looked, n.ID)
 		return nil, err
 	})
 }
@@ -292,7 +552,7 @@ func (d *Drive) SearchContent(ctx context.Context, userID, q string, limit int) 
 		var h ContentHit
 		n := &h.Node
 		if err := rows.Scan(&n.ID, &n.OwnerID, &n.ParentID, &n.Name, &n.Kind, &n.Size, &n.ContentHash, &n.Mime,
-			&n.Rev, &n.Mtime, &n.CreatedAt, &n.TrashedAt, &h.Snippet); err != nil {
+			&n.Rev, &n.Mtime, &n.CreatedAt, &n.TrashedAt, &n.EditedFrom, &h.Snippet); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -306,7 +566,8 @@ func (d *Drive) SearchContent(ctx context.Context, userID, q string, limit int) 
 		if len(out) == limit {
 			break
 		}
-		if _, _, err := d.live(ctx, d.db, userID, h.Node.ID); err == nil { // no trashed ancestor
+		// No trashed ancestor, and not in the vault: read before it went in, its words are still indexed.
+		if in, err := d.InVault(ctx, userID, h.Node.ID); err == nil && !in {
 			out = append(out, h)
 		}
 	}

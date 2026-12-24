@@ -3,15 +3,19 @@ import 'dart:io' show File;
 import 'dart:math';
 
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
-import 'package:flutter/gestures.dart' show kDoubleTapSlop, kDoubleTapTimeout, kTouchSlop;
+import 'package:flutter/gestures.dart' show DeviceGestureSettings, Drag, GestureArenaEntry, GestureArenaMember, GestureBinding, GestureDisposition, HorizontalDragGestureRecognizer, OneSequenceGestureRecognizer, PointerDeviceKind, VelocityTracker, kDoubleTapSlop, kDoubleTapTimeout, kTouchSlop;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../camera_backup.dart' show unreadThere;
 import '../api.dart';
 import '../i18n.dart';
+import '../locked_phone.dart' show LockedCopy;
 import '../pictures.dart';
 import '../posters.dart';
+import 'file_badge.dart';
 import 'theme.dart';
 import 'thumbhash.dart';
 
@@ -20,43 +24,43 @@ final messenger = GlobalKey<ScaffoldMessengerState>();
 /// The app's own navigator: for what opens from outside a page, like a tap on a notification.
 final navigator = GlobalKey<NavigatorState>();
 
-/// Anything tappable: it gives under the finger, which is what makes an app feel quick.
-class Tap extends StatefulWidget {
-  const Tap({super.key, required this.child, this.onTap, this.onLongPress, this.scale = .97, this.label});
+/// A tap surface, with ink clipped to the shape of its content.
+class Tap extends StatelessWidget {
+  const Tap({super.key, required this.child, this.onTap, this.onLongPress, this.label, this.borderRadius, this.inkOnTop = false});
   final Widget child;
   final VoidCallback? onTap, onLongPress;
-  final double scale;
   final String? label;
-  @override
-  State<Tap> createState() => _TapState();
-}
+  final BorderRadius? borderRadius;
 
-class _TapState extends State<Tap> {
-  bool down = false;
-  void _set(bool v) {
-    if (mounted && down != v) setState(() => down = v);
-  }
+  /// Paint ink over an opaque child such as a photo. The child has no gestures of its own.
+  final bool inkOnTop;
 
   @override
   Widget build(BuildContext context) {
-    final on = widget.onTap != null || widget.onLongPress != null;
+    final enabled = onTap != null || onLongPress != null;
+    Widget surface(Widget? content) => Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: borderRadius,
+            enableFeedback: false,
+            onTap: onTap,
+            onLongPress: onLongPress == null
+                ? null
+                : () {
+                    HapticFeedback.mediumImpact();
+                    onLongPress!();
+                  },
+            child: content,
+          ),
+        );
     return Semantics(
-      button: on,
-      label: widget.label,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: on ? (_) => _set(true) : null,
-        onTapUp: on ? (_) => _set(false) : null,
-        onTapCancel: on ? () => _set(false) : null,
-        onTap: widget.onTap,
-        onLongPress: widget.onLongPress == null
-            ? null
-            : () {
-                HapticFeedback.mediumImpact();
-                widget.onLongPress!();
-              },
-        child: AnimatedScale(scale: down ? widget.scale : 1, duration: const Duration(milliseconds: 110), curve: Curves.easeOut, child: widget.child),
-      ),
+      button: enabled,
+      label: label,
+      child: !enabled
+          ? child
+          : inkOnTop
+              ? Stack(fit: StackFit.passthrough, children: [child, Positioned.fill(child: surface(null))])
+              : surface(child),
     );
   }
 }
@@ -64,13 +68,407 @@ class _TapState extends State<Tap> {
 /// Pages that settle fast after a swipe (K706): the usual spring took most of a second, and a finger
 /// going down the list meanwhile held the page halfway. This one is there in about a quarter of a second.
 class QuickPages extends PageScrollPhysics {
-  const QuickPages({super.parent});
+  const QuickPages({super.parent, this.aim});
+  final PageAim? aim;
 
   @override
-  QuickPages applyTo(ScrollPhysics? ancestor) => QuickPages(parent: buildParent(ancestor));
+  QuickPages applyTo(ScrollPhysics? ancestor) => QuickPages(parent: buildParent(ancestor), aim: aim);
+
+  @override
+  Simulation? createBallisticSimulation(ScrollMetrics position, double velocity) {
+    final target = position.outOfRange ? null : aim?._target(position, velocity);
+    if (target == null) return super.createBallisticSimulation(position, velocity);
+    if (target == position.pixels) return null;
+    return ScrollSpringSimulation(spring, position.pixels, target, velocity, tolerance: toleranceFor(position));
+  }
 
   @override
   SpringDescription get spring => SpringDescription.withDampingRatio(mass: .5, stiffness: 600, ratio: 1.1);
+}
+
+/// Pages side by side inside a page that is itself swiped: a swipe turns these, and past the first or the last one it
+/// goes to the pages around them, in the same movement.
+class InnerPages extends StatefulWidget {
+  const InnerPages({super.key, required this.controller, required this.onTurned, required this.children, this.still = false});
+  final PageController controller;
+  final ValueChanged<int> onTurned;
+  final List<Widget> children;
+  final bool still;
+  @override
+  State<InnerPages> createState() => _InnerPagesState();
+}
+
+class _InnerPagesState extends State<InnerPages> {
+  Drag? _drag;
+
+  // Whether a finger going [dx] has a page here to go to.
+  bool _room(double dx) {
+    if (widget.still || !widget.controller.hasClients) return false;
+    final p = widget.controller.position, on = Directionality.of(context) == TextDirection.rtl ? dx > 0 : dx < 0;
+    return on ? p.pixels < p.maxScrollExtent - .5 : p.pixels > p.minScrollExtent + .5;
+  }
+
+  @override
+  Widget build(BuildContext context) => RawGestureDetector(
+        gestures: {
+          _InnerDrag: GestureRecognizerFactoryWithHandlers<_InnerDrag>(() => _InnerDrag(_room), (r) {
+            r
+              ..onStart = ((d) => _drag = widget.controller.position.drag(d, () => _drag = null))
+              ..onUpdate = ((d) => _drag?.update(d))
+              ..onEnd = ((d) => _drag?.end(d))
+              ..onCancel = (() => _drag?.cancel())
+              ..gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
+          }),
+        },
+        child: PageView(controller: widget.controller, physics: const NeverScrollableScrollPhysics(parent: QuickPages()), onPageChanged: widget.onTurned, children: widget.children),
+      );
+}
+
+/// A drag across that asks for the finger only where there is a page to go to: otherwise it is left to what is around.
+class _InnerDrag extends HorizontalDragGestureRecognizer {
+  _InnerDrag(this.room);
+  final bool Function(double dx) room;
+  @override
+  bool hasSufficientGlobalDistanceToAccept(PointerDeviceKind pointerDeviceKind, double? deviceTouchSlop) =>
+      super.hasSufficientGlobalDistanceToAccept(pointerDeviceKind, deviceTouchSlop) && room(globalDistanceMoved);
+}
+
+/// Where a swipe between pages goes: one page on from the one it began at, or was already on its way to. The usual
+/// physics round to the page next to where the finger left, so a second swipe before the first had come to rest only
+/// finished the first, a tap could take it back, and a finger that stopped before it left had to go half the way
+/// (the owner, 2026-12-22: "two or three go, then one does not").
+class PageAim {
+  double? _heading, _from;
+  Offset? _down, _now;
+  int _touch = 0;
+  Duration _since = Duration.zero, _last = Duration.zero;
+
+  /// The page is sent there by something else than a swipe.
+  void head(int page) => _heading = page.toDouble();
+
+  /// The first finger is down. The page is held by then, so whether it was moving shows in where it is.
+  void down(ScrollPosition p, PointerDownEvent e) {
+    _touch++;
+    if (!p.hasViewportDimension || !p.hasPixels || p.viewportDimension <= 0) return;
+    final page = p.pixels / p.viewportDimension, heading = _heading;
+    final resting = (page - page.roundToDouble()).abs() < .001;
+    _from = !resting && heading != null ? heading : page.roundToDouble();
+    _down = _now = e.position;
+    _since = _last = e.timeStamp;
+  }
+
+  void move(PointerEvent e) {
+    if (_down == null) return;
+    _now = e.position;
+    _last = e.timeStamp;
+  }
+
+  /// The last one is up; what it did is decided in the same breath. In a frame that came late the next touch may be in
+  /// that breath too: it keeps what is its own.
+  void up() {
+    final mine = _touch;
+    scheduleMicrotask(() {
+      if (mine == _touch) _from = _down = _now = null;
+    });
+  }
+
+  // By the way of the finger, not of the page, which lags behind by the first stretch, and not by the speed Flutter
+  // makes out alone: from the two or three places a quick swipe leaves in a frame that came late it makes out none.
+  double? _target(ScrollMetrics p, double velocity) {
+    final from = _from, width = p.viewportDimension;
+    if (from == null || width <= 0) return null;
+    final dx = _now!.dx - _down!.dx, moved = p.axisDirection == AxisDirection.left ? dx : -dx, way = moved.sign;
+    final took = max(1, (_last - _since).inMilliseconds), speed = moved.abs() * 1000 / took;
+    final far = moved.abs() >= width * .2 || moved.abs() > kTouchSlop && (velocity.sign == way || speed >= 250);
+    final back = velocity.abs() >= 300 && velocity.sign == -way;
+    var page = far && !back ? from + way : from;
+    if (page != from && (p.pixels / width - page) * way > 0) page = (p.pixels / width).roundToDouble(); // past that one already
+    page = page.clamp(0, (p.maxScrollExtent / width).roundToDouble());
+    _heading = page;
+    return page * width;
+  }
+}
+
+/// A swipe over a zoomed picture that lay at its edge already: to the page after ([step] 1) or before it (-1).
+class EdgeSwipe extends Notification {
+  const EdgeSwipe(this.step);
+  final int step;
+}
+
+/// A picture to pinch, among pages to swipe. As it is, one finger is the page's alone: the pinch's own recognizer would
+/// take a quick swipe, one that is far between two frames, and make nothing of it. Zoomed, one finger moves the picture,
+/// and at its edge it turns the page ([EdgeSwipe]).
+class Pinch extends StatefulWidget {
+  const Pinch({super.key, required this.view, required this.child});
+  final TransformationController view;
+  final Widget child;
+
+  /// So little is no zoom: two fingers that only touched the glass leave as much behind, and the pages stood still.
+  static bool zoomed(TransformationController view) => view.value.getMaxScaleOnAxis() > 1.08;
+  @override
+  State<Pinch> createState() => _PinchState();
+}
+
+class _PinchState extends State<Pinch> {
+  late bool zoomed = Pinch.zoomed(widget.view);
+  Offset? _start, _now;
+  bool _before = false, _after = false; // at which edge it lay as the finger came down
+
+  @override
+  void initState() {
+    super.initState();
+    widget.view.addListener(_changed);
+  }
+
+  @override
+  void didUpdateWidget(Pinch old) {
+    super.didUpdateWidget(old);
+    if (old.view == widget.view) return;
+    old.view.removeListener(_changed);
+    widget.view.addListener(_changed);
+    zoomed = Pinch.zoomed(widget.view);
+  }
+
+  @override
+  void dispose() {
+    widget.view.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (Pinch.zoomed(widget.view) != zoomed) setState(() => zoomed = !zoomed);
+  }
+
+  void _begin(ScaleStartDetails d) {
+    _start = zoomed && d.pointerCount == 1 ? d.localFocalPoint : null;
+    _now = _start;
+    final left = widget.view.value.getTranslation().x, width = context.size?.width ?? 0;
+    _before = left > -2;
+    _after = left < 2 - width * (widget.view.value.getMaxScaleOnAxis() - 1);
+  }
+
+  void _end(ScaleEndDetails d) {
+    if (_start case final start? when _now != null) {
+      final went = _now! - start;
+      if (went.dx.abs() < 60 || went.dx.abs() < went.dy.abs() * 2) return;
+      if (!(went.dx > 0 ? _before : _after)) return;
+      EdgeSwipe((went.dx < 0) == (Directionality.of(context) == TextDirection.ltr) ? 1 : -1).dispatch(context);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    return MediaQuery(
+      data: zoomed ? media : media.copyWith(gestureSettings: const DeviceGestureSettings(touchSlop: 1e6)),
+      child: InteractiveViewer(
+        transformationController: widget.view,
+        maxScale: 12,
+        onInteractionStart: _begin,
+        onInteractionUpdate: (d) => _start == null || d.pointerCount > 1 ? _start = null : _now = d.localFocalPoint,
+        onInteractionEnd: _end,
+        child: MediaQuery(data: media, child: widget.child),
+      ),
+    );
+  }
+}
+
+/// One finger straight up or down. It asks late and only for what is clearly that: a swipe between pages often begins in
+/// an arc, and stays the page's.
+class PullRecognizer extends OneSequenceGestureRecognizer {
+  static const least = 36.0;
+  bool Function() may = () => true;
+  VoidCallback? onStart, onCancel;
+  void Function(Offset way)? onMove; // from where the finger came down
+  void Function(Offset way, double speed)? onEnd; // speed downwards, pixels a second
+
+  Offset? _from;
+  Offset _way = Offset.zero;
+  bool _won = false;
+  VelocityTracker? _speed;
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    if (_from != null) {
+      if (!_won) resolve(GestureDisposition.rejected); // a second finger: a pinch
+      return;
+    }
+    if (!may()) return;
+    super.addAllowedPointer(event);
+    _from = event.position;
+    _way = Offset.zero;
+    _won = false;
+    _speed = VelocityTracker.withKind(event.kind)..addPosition(event.timeStamp, event.position);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerMoveEvent) {
+      _speed?.addPosition(event.timeStamp, event.position);
+      _way = event.position - _from!;
+      if (_won) {
+        onMove?.call(_way);
+      } else if (_way.dy.abs() >= least && _way.dy.abs() > _way.dx.abs() * 1.5) {
+        resolve(GestureDisposition.accepted);
+      }
+    } else if (event is PointerUpEvent) {
+      if (_won) {
+        _won = false;
+        onEnd?.call(_way, _speed!.getVelocity().pixelsPerSecond.dy);
+      } else {
+        resolve(GestureDisposition.rejected);
+      }
+      stopTrackingPointer(event.pointer);
+    } else if (event is PointerCancelEvent) {
+      if (!_won) resolve(GestureDisposition.rejected);
+      stopTrackingPointer(event.pointer);
+    }
+  }
+
+  @override
+  void acceptGesture(int pointer) {
+    if (_from == null || _way.dy.abs() < least) return; // the last one left over a finger that only rested
+    _won = true;
+    onStart?.call();
+    onMove?.call(_way);
+  }
+
+  @override
+  void rejectGesture(int pointer) => stopTrackingPointer(pointer);
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {
+    final cut = _won;
+    _won = false;
+    _from = _speed = null;
+    if (cut) onCancel?.call();
+  }
+
+  @override
+  String get debugDescription => 'pull';
+}
+
+/// The pictures and films one swipes between, each with a [Pinch] of its own. Pulled down they go with the finger and
+/// the viewer closes; pulled up, [onUp].
+class PicturePages extends StatefulWidget {
+  const PicturePages({super.key, required this.controller, required this.count, required this.zoomed, required this.onPage, required this.builder, this.onPull, this.onUp});
+  final void Function(BuildContext, double)? onPull; // how far on the way to closing, 0 to 1: what is behind shows by as much
+  final VoidCallback? onUp;
+  final PageController controller;
+  final int count;
+  final bool zoomed; // the one on screen: a finger moves it then, not the page
+  final void Function(int) onPage;
+  final IndexedWidgetBuilder builder;
+  @override
+  State<PicturePages> createState() => _PicturePagesState();
+}
+
+class _PicturePagesState extends State<PicturePages> with SingleTickerProviderStateMixin {
+  static const _closes = 75.0, _whole = 300.0; // pixels down: enough to close, and as small as it gets
+  final _aim = PageAim();
+  final _pull = ValueNotifier(Offset.zero);
+  Offset _left = Offset.zero; // where the finger left it, on its way back
+  late final AnimationController _home;
+
+  @override
+  void initState() {
+    super.initState();
+    _home = AnimationController(vsync: this, duration: const Duration(milliseconds: 180));
+    _home.addListener(() => _moved(_left * (1 - Curves.easeOutCubic.transform(_home.value))));
+  }
+
+  static double _far(Offset pull) => (pull.dy / _whole).clamp(0, 1);
+
+  void _moved(Offset to) {
+    _pull.value = to;
+    widget.onPull?.call(context, _far(to));
+  }
+
+  void _follow(Offset way) => _moved(way.dy > 0 ? way : Offset(0, widget.onUp == null ? 0 : way.dy * .25));
+
+  void _back() {
+    _left = _pull.value;
+    _home.forward(from: 0);
+  }
+
+  Future<void> _leave(Offset way, double speed) async {
+    if (way.dy > 0 && speed > -300 && (way.dy > _closes || speed > 700)) {
+      final route = ModalRoute.of(context);
+      await Navigator.maybePop(context);
+      if (!mounted || !(route?.isCurrent ?? false)) return; // it goes from where the finger left it
+    } else if (way.dy < 0 && speed < 300 && (way.dy < -_closes || speed < -700)) {
+      widget.onUp?.call();
+    }
+    _back();
+  }
+
+  @override
+  void dispose() {
+    _home.dispose();
+    _pull.dispose();
+    super.dispose();
+  }
+
+  int fingers = 0;
+  bool two = false; // two fingers moving sideways would otherwise turn the page instead of zooming
+
+  void _count(int change) {
+    fingers += change;
+    if (fingers == 0) _aim.up();
+    if (two != fingers > 1) setState(() => two = fingers > 1); // not for every finger: nothing else changes with one
+  }
+
+  // As the page is counted now, not as it was when the finger came down.
+  bool _edge(EdgeSwipe swipe) {
+    final to = widget.controller.page!.round() + swipe.step;
+    if (to >= 0 && to < widget.count) {
+      _aim.head(to);
+      widget.controller.animateToPage(to, duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic);
+    }
+    return true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final still = widget.zoomed || two;
+    return RawGestureDetector(
+      gestures: {
+        PullRecognizer: GestureRecognizerFactoryWithHandlers<PullRecognizer>(PullRecognizer.new, (r) => r
+          ..may = (() => !widget.zoomed && fingers == 1)
+          ..onStart = _home.stop
+          ..onMove = _follow
+          ..onEnd = _leave
+          ..onCancel = _back),
+      },
+      child: ValueListenableBuilder(
+      valueListenable: _pull,
+      builder: (_, pull, child) => Transform.translate(offset: pull, child: Transform.scale(scale: 1 - .25 * _far(pull), child: child)),
+      child: Listener(
+        onPointerMove: (e) => _aim.move(e),
+        onPointerDown: (e) {
+          if (fingers == 0 && widget.controller.hasClients) _aim.down(widget.controller.position, e);
+          _count(1);
+        },
+        onPointerUp: (e) {
+          _aim.move(e); // how long it rested counts
+          _count(-1);
+        },
+        onPointerCancel: (_) => _count(-1),
+        child: NotificationListener<EdgeSwipe>(
+          onNotification: _edge,
+          child: PageView.builder(
+            controller: widget.controller,
+            physics: still ? const NeverScrollableScrollPhysics() : QuickPages(aim: _aim),
+            pageSnapping: still, // by QuickPages otherwise: PageView's own comes before it and rounds
+            itemCount: widget.count,
+            onPageChanged: widget.onPage,
+            itemBuilder: widget.builder,
+          ),
+        ),
+      ),
+      ),
+    );
+  }
 }
 
 /// How a menu opens and goes: the usual one takes 0.3 s, and one waits for it at every file.
@@ -148,12 +546,11 @@ class Panel extends StatelessWidget {
   final VoidCallback? onTap;
   @override
   Widget build(BuildContext context) {
-    final box = Container(
-      padding: padding,
+    final content = Padding(padding: padding, child: child);
+    return Container(
       decoration: BoxDecoration(color: color ?? context.kb.surface, borderRadius: BorderRadius.circular(radius), border: Border.all(color: context.kb.line.withValues(alpha: .6))),
-      child: child,
+      child: onTap == null ? content : Tap(onTap: onTap, borderRadius: BorderRadius.circular(radius), child: content),
     );
-    return onTap == null ? box : Tap(onTap: onTap, child: box);
   }
 }
 
@@ -242,7 +639,6 @@ class Glyph extends StatelessWidget {
   final FolderLook? look; // drawn so whatever was chosen, for showing the choices
   @override
   Widget build(BuildContext context) {
-    final (icon, color) = iconOf(kind, name);
     if (kind == Kind.folder) {
       return ValueListenableBuilder(
         valueListenable: folderLook,
@@ -252,17 +648,14 @@ class Glyph extends StatelessWidget {
         },
       );
     }
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(color: context.kb.raised, borderRadius: BorderRadius.circular(8)),
-      child: Icon(icon, size: size * .46, color: color),
-    );
+    // In colour by type, the page itself with no box round it, as the folder (the owner, 2026-12-21).
+    // At the folder's size in the same place, so a list of both lines up (the web: 34 in 40).
+    return SizedBox.square(dimension: size, child: Center(child: FileBadge(kind, name: name, size: size * .875)));
   }
 }
 
-/// A folder's colour: the accent, chosen or not (K606; until 2026-12-14 a soft blue when not chosen).
-Color folderColor(BuildContext context) => context.kb.accent;
+/// A folder's colour: its own choice, yellow to start with (the owner, 2026-12-21; until then the accent, K606).
+Color folderColor(BuildContext context) => context.kb.folder;
 
 /// The box a folder's icon sits in, as chosen on the Style sheet (K606). Filled and shaded folders are
 /// the shape itself, with no box round them (K719); a tile in a grid keeps its plain ground.
@@ -271,17 +664,20 @@ BoxDecoration folderBox(BuildContext context, Color tint, double radius, FolderL
   return switch (look) {
     FolderLook.outline => BoxDecoration(color: context.kb.raised, borderRadius: corner),
     FolderLook.soft => BoxDecoration(color: tint.withValues(alpha: .18), borderRadius: corner),
-    FolderLook.filled || FolderLook.gradient || FolderLook.shaded => BoxDecoration(color: tile ? context.kb.raised : null, borderRadius: corner),
+    FolderLook.filled || FolderLook.gradient || FolderLook.shaded || FolderLook.twoTone => BoxDecoration(color: tile ? context.kb.raised : null, borderRadius: corner),
   };
 }
 
 /// Whether a folder of this look is drawn as the solid shape, larger, with no box (K719).
-bool solidFolder(FolderLook look) => look == FolderLook.filled || look == FolderLook.gradient || look == FolderLook.shaded;
+bool solidFolder(FolderLook look) => look == FolderLook.filled || look == FolderLook.gradient || look == FolderLook.shaded || look == FolderLook.twoTone;
 
 /// A folder's icon in the chosen look. [size] is the outline icon's; the solid shape, having no box
 /// round it, takes nearly the whole place (twice that, which the box is). Shaded: two tones of the same
 /// colour, lighter above, for a little depth (K719).
 Widget folderIcon(Color tint, FolderLook look, double size) {
+  if (look == FolderLook.twoTone) {
+    return CustomPaint(size: Size.square(size * 1.9), painter: _TwoToneFolder(tint));
+  }
   if (!solidFolder(look)) return Icon(LucideIcons.folder, size: size, color: tint);
   final shape = Icon(Icons.folder_rounded, size: size * 1.9, color: look == FolderLook.filled ? tint : Colors.white);
   if (look == FolderLook.filled) return shape;
@@ -291,6 +687,43 @@ Widget folderIcon(Color tint, FolderLook look, double size) {
     shaderCallback: (r) => LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color.lerp(tint, Colors.white, .2)!, tint]).createShader(r),
     child: shape,
   );
+}
+
+/// A two-tone folder's front: lighter and as saturated, not washed towards white. The owner's yellow
+/// #F7BE31 gives #FFD15C, the front of the folder in his picture (#FFD25A). The web: FileIcon.svelte.
+Color folderFront(Color tint) {
+  final h = HSLColor.fromColor(tint);
+  return h.withLightness(min(1, h.lightness + .10)).withSaturation(min(1, h.saturation * 1.08)).toColor();
+}
+
+// The same two shapes as FileIcon.svelte, on a 24 by 24 canvas.
+class _TwoToneFolder extends CustomPainter {
+  _TwoToneFolder(this.tint);
+  final Color tint;
+
+  static final _back = Path()
+    ..moveTo(2, 6)
+    ..arcToPoint(const Offset(4, 4), radius: const Radius.circular(2))
+    ..lineTo(9, 4)
+    ..lineTo(12, 7)
+    ..lineTo(20, 7)
+    ..arcToPoint(const Offset(22, 9), radius: const Radius.circular(2))
+    ..lineTo(22, 18)
+    ..arcToPoint(const Offset(20, 20), radius: const Radius.circular(2))
+    ..lineTo(4, 20)
+    ..arcToPoint(const Offset(2, 18), radius: const Radius.circular(2))
+    ..close();
+  static final _front = RRect.fromLTRBR(2, 9, 22, 20, const Radius.circular(2));
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24, size.height / 24);
+    canvas.drawPath(_back, Paint()..color = tint);
+    canvas.drawRRect(_front, Paint()..color = folderFront(tint));
+  }
+
+  @override
+  bool shouldRepaint(_TwoToneFolder oldDelegate) => oldDelegate.tint != tint;
 }
 
 final _forgotten = <String>{};
@@ -317,6 +750,7 @@ Future<void> _forget(String key, int size) async {
 /// What cannot be decoded leaves the cache. A Wi-Fi sign-in page can answer a picture's address with
 /// a page and 200, and without this that picture would stay broken for good.
 void forgetThumbnail(Api api, Node node, int size) {
+  if (node.locked) return; // none is kept
   final key = 'thumb-${node.id}-${node.rev}-$size';
   if (!_forgotten.add(key)) return;
   try {
@@ -335,12 +769,27 @@ final viewCache = CacheManager(Config('keptbox-views', stalePeriod: const Durati
 /// A grid wants a screenful at once, and each is small.
 final thumbLine = PictureLine.cached(thumbCache, atOnce: 16), viewLine = PictureLine.cached(viewCache, atOnce: 4);
 
+/// The pictures of the locked folder (ADR 0064): in memory only, never written on the phone, and gone when it closes.
+PictureLine lockedLine = _memoryLine();
+PictureLine _memoryLine() => PictureLine(atOnce: 16, find: (_) async => null, keep: (_, _, _) async {});
+
+void forgetLockedPictures() {
+  lockedLine = _memoryLine();
+  PaintingBinding.instance.imageCache
+    ..clear() // the ones seen of every kind: which are of the locked folder it cannot say, and the rest are on the phone
+    ..clearLiveImages();
+}
+
 /// Where pictures come from; tests put their own here.
-ImageProvider Function(Api api, Node node, int size) thumbnailOf = (api, node, size) => ServerPicture(
+ImageProvider Function(Api api, Node node, int size) thumbnailOf = (api, node, size) => node is LockedCopy ? _ownPicture(node, size) : ServerPicture(
+      node.locked ? lockedLine :
       size >= 2048 ? viewLine : thumbLine,
       'thumb-${node.id}-${node.rev}-$size', // the same at home and away
       () => (api.thumbnailUrl(node, size: size), api.auth),
     );
+
+// One of the locked folder that is on this phone: the small picture beside it, or the photo itself.
+ImageProvider _ownPicture(LockedCopy c, int size) => pictureFile(c.picture != null && (c.video || size < 2048) ? c.picture! : c.file, size);
 
 /// The whole picture, its colours until it is there. Not under it: their shape is only nearly the picture's,
 /// and they stood out as a blurred strip at two of its edges.
@@ -375,19 +824,23 @@ void picturesAhead(BuildContext context, Api api, List<Node> nodes, double width
   thumbLine.ahead([for (final w in wanted) w.$1 as ServerPicture], ready: draw);
 }
 
-bool hasPicture(Node n) => n.isImage || kindOf(n) == Kind.video;
+bool hasPicture(Node n) => n is LockedCopy || n.isImage || kindOf(n) == Kind.video;
 
 /// A small picture can be had of these too, but they do not open among the pictures.
-bool hasThumbnail(Node n) => hasPicture(n) || kindOf(n) == Kind.pdf;
+bool hasThumbnail(Node n) => hasPicture(n) || kindOf(n) == Kind.pdf || (n.song?.cover ?? false);
 
 /// The one size of the grids, whatever the number of columns: changing them fetches nothing. It is the one
 /// the server has ready (ADR 0052); any other would have to be made while one looks.
 const gridPixels = 768;
 
+/// A found face, kept on this phone as the tiles are: at once the next time, and without a connection.
+ImageProvider facePicture(Api api, String face) => ServerPicture(thumbLine, 'face-$face', () => (api.faceUrl(face), api.auth));
+
 /// A tile's picture, decoded no bigger than a tile can use. Wide enough to cover it also when the picture is
 /// wider than it is high.
 ImageProvider gridImage(Api api, Node node, BuildContext context, double width) {
   final picture = thumbnailOf(api, node, gridPixels);
+  if (picture is ResizeImage) return picture; // one of this phone, no bigger than that already: Flutter takes no two of these
   final wanted = (width * MediaQuery.devicePixelRatioOf(context) * 1.8).round();
   return wanted > 0 && wanted < gridPixels ? ResizeImage(picture, width: wanted) : picture;
 }
@@ -429,9 +882,32 @@ class _PhonePreviewState extends State<_PhonePreview> {
         );
 }
 
+const filePictureRadius = 5.5;
+
+/// A folder or a file with no picture, filling its tile. The icon grows with it: a folder fills a good part, as on a desk.
+class TileIcon extends StatelessWidget {
+  const TileIcon(this.kind, {super.key, this.name});
+  final Kind kind;
+  final String? name; // for the finer icon of its type
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+        valueListenable: folderLook,
+        builder: (context, look, _) {
+          final tint = folderColor(context), folder = kind == Kind.folder;
+          return Container(
+            decoration: folder ? folderBox(context, tint, 0, look, tile: true) : BoxDecoration(color: context.kb.raised),
+            child: LayoutBuilder(builder: (_, box) {
+              final size = (box.biggest.shortestSide * .5).clamp(24.0, 96.0);
+              return Center(child: folder ? folderIcon(tint, look, size * (solidFolder(look) ? .7 : 1)) : FileBadge(kind, name: name, size: size * 1.2));
+            }),
+          );
+        },
+      );
+}
+
 /// A file's picture, or its icon until there is one or when there is none.
 class Preview extends StatelessWidget {
-  const Preview({super.key, required this.api, required this.node, this.size = 44, this.radius = 8, this.fill = false});
+  const Preview({super.key, required this.api, required this.node, this.size = 44, this.radius = filePictureRadius, this.fill = false});
   final Api api;
   final Node node;
   final double size, radius;
@@ -439,16 +915,7 @@ class Preview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final kind = kindOf(node);
-    // In a tile the icon grows with it: a folder fills a good part, as on a desk.
-    final tint = kind == Kind.folder ? folderColor(context) : iconOf(kind, node.name).$2;
-    final fallback = fill
-        ? Container(
-            decoration: kind == Kind.folder ? folderBox(context, tint, 0, folderLook.value, tile: true) : BoxDecoration(color: context.kb.raised),
-            child: LayoutBuilder(builder: (_, box) {
-              final size = (box.biggest.shortestSide * (kind == Kind.folder ? .5 : .36)).clamp(24.0, 84.0);
-              return Center(child: kind == Kind.folder ? folderIcon(tint, folderLook.value, size * (solidFolder(folderLook.value) ? .7 : 1)) : Icon(iconOf(kind, node.name).$1, color: tint, size: size));
-            }))
-        : Glyph(kind, size: size, name: node.name);
+    final fallback = fill ? TileIcon(kind, name: node.name) : Glyph(kind, size: size, name: node.name);
     if (!hasThumbnail(node)) return fill ? ClipRRect(borderRadius: BorderRadius.circular(radius), child: fallback) : fallback;
     Widget image(int tries, double width) {
       return Image(
@@ -459,10 +926,11 @@ class Preview extends StatelessWidget {
       frameBuilder: (_, child, frame, sync) => sync ? child : AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: const Duration(milliseconds: 220), child: child),
       errorBuilder: (_, _, _) {
         forgetThumbnail(api, node, gridPixels);
-        if ((kind == Kind.video || kind == Kind.pdf) && node.trashedAt == null) Posters.instance.want(api, node);
+        if ((kind == Kind.video || kind == Kind.pdf || unreadThere(node.name)) && node.trashedAt == null && node is! LockedCopy) Posters.instance.want(api, node);
         // Without the server (or before it has made one): the phone's own picture, else the colours
         // under it, else the icon. The icon used to cover the colours, which looked like nothing at all.
-        return _PhonePreview(node: node, fallback: thumbhashImage(node.thumbhash) != null ? const SizedBox() : fallback);
+        final none = thumbhashImage(node.thumbhash) != null ? const SizedBox() : fallback;
+        return node.locked ? none : _PhonePreview(node: node, fallback: none);
       },
     );
     }
@@ -476,11 +944,11 @@ class Preview extends StatelessWidget {
         height: fill ? double.infinity : size,
         child: Stack(fit: StackFit.expand, children: [
           if (thumbhashImage(node.thumbhash) case final hint?) Image(image: hint, fit: BoxFit.cover, gaplessPlayback: true, excludeFromSemantics: true, errorBuilder: (_, _, _) => const SizedBox()),
-          ColoredBox(color: thumbhashImage(node.thumbhash) == null ? context.kb.raised : Colors.transparent, child: kind == Kind.video ? ValueListenableBuilder(valueListenable: Posters.instance.made, builder: (_, tries, _) => sized(tries)) : sized(0)),
+          ColoredBox(color: thumbhashImage(node.thumbhash) == null ? context.kb.raised : Colors.transparent, child: kind == Kind.video || unreadThere(node.name) ? ValueListenableBuilder(valueListenable: Posters.instance.made, builder: (_, tries, _) => sized(tries)) : sized(0)),
           // A tile: top right, out of the way of the picture. A small row picture: in the middle.
           // Five or more to a row leaves no room for the time: the mark alone then.
           if (kind == Kind.video && fill)
-            Positioned.fill(child: LayoutBuilder(builder: (_, c) => Align(alignment: Alignment.topRight, child: Padding(padding: const EdgeInsets.all(5), child: VideoMark(node: node, withTime: c.maxWidth >= 84))))),
+            Positioned.fill(child: LayoutBuilder(builder: (_, c) => Stack(children: [videoCorner(node, c.maxWidth)]))),
           if (kind == Kind.video && !fill)
             Center(child: Container(padding: const EdgeInsets.all(4), decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle), child: const Icon(LucideIcons.play, size: 10, color: Colors.white))),
         ]),
@@ -514,16 +982,16 @@ String formatSize(int bytes) {
 
 /// A heading above a part of a screen. With onTap the whole line leads somewhere, and says so.
 class Heading extends StatelessWidget {
-  const Heading(this.text, {super.key, this.onTap, this.trailing});
+  const Heading(this.text, {super.key, this.onTap, this.trailing, this.top = 24});
+  final double top; // the room above it
   final String text;
   final VoidCallback? onTap;
   final Widget? trailing;
   @override
   Widget build(BuildContext context) => Tap(
         onTap: onTap,
-        scale: .99,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(Gap.screen, 24, Gap.screen, 10),
+          padding: EdgeInsets.fromLTRB(Gap.screen, top, Gap.screen, 10),
           child: Row(children: [
             // With something at the far end the text takes the room, not half of it.
             if (trailing != null) Expanded(child: Text(text, style: context.type.titleLarge)) else Flexible(child: Text(text, style: context.type.titleLarge)),
@@ -620,7 +1088,6 @@ class Row2 extends StatelessWidget {
     final kb = context.kb;
     return Tap(
       onTap: onTap,
-      scale: .985,
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: 16, vertical: picture != null ? 8 : 13),
         child: Row(children: [
@@ -667,6 +1134,17 @@ class RowGroup extends StatelessWidget {
       );
 }
 
+/// What a group of rows is, in small letters over it.
+class GroupTitle extends StatelessWidget {
+  const GroupTitle(this.text, {super.key});
+  final String text;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(4, 0, 4, 7),
+        child: Semantics(header: true, child: Text(text, style: context.type.labelLarge?.copyWith(color: context.kb.muted, fontWeight: FontWeight.w600))),
+      );
+}
+
 /// A place for one more of what is above it: a dashed outline instead of a card.
 class DashedButton extends StatelessWidget {
   const DashedButton({super.key, required this.icon, required this.label, required this.onTap});
@@ -676,15 +1154,14 @@ class DashedButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Tap(
         onTap: onTap,
-        scale: .985,
         child: CustomPaint(
           painter: _Dashes(context.kb.line),
           child: SizedBox(
             height: 52,
             child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Icon(icon, size: 18, color: context.kb.accent),
+              Icon(icon, size: 18, color: context.kb.ink),
               const SizedBox(width: 10),
-              Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.titleMedium?.copyWith(color: context.kb.accent))),
+              Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.titleMedium?.copyWith(color: context.kb.ink))),
             ]),
           ),
         ),
@@ -758,6 +1235,9 @@ class SheetTopAction extends StatelessWidget {
         child: Tap(
           onTap: onTap,
           label: label,
+          // Over the opaque circle, or the finger sees no ripple where it presses (review rev-feel finding 2).
+          inkOnTop: true,
+          borderRadius: BorderRadius.circular(14),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -789,7 +1269,6 @@ class SheetItem extends StatelessWidget {
     final color = danger ? context.kb.danger : context.kb.text;
     return Tap(
       onTap: onTap,
-      scale: .985,
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: 22, vertical: dense ? 12 : 15),
         child: centered
@@ -970,7 +1449,8 @@ Future<bool> askSure(BuildContext context, {required String title, String? body,
 
 /// Nothing here: an icon and a line, in the middle of the page.
 class Empty extends StatelessWidget {
-  const Empty({super.key, required this.icon, required this.title, this.body});
+  const Empty({super.key, required this.icon, required this.title, this.body, this.action});
+  final Widget? action;
   final IconData icon;
   final String title;
   final String? body;
@@ -983,6 +1463,7 @@ class Empty extends StatelessWidget {
             const SizedBox(height: 16),
             Text(title, textAlign: TextAlign.center, style: context.type.headlineSmall),
             if (body != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(body!, textAlign: TextAlign.center, style: context.type.bodyMedium?.copyWith(color: context.kb.muted))),
+            if (action case final action?) Padding(padding: const EdgeInsets.only(top: 20), child: action),
           ]),
         ),
       );
@@ -1039,8 +1520,8 @@ class _LogoPainter extends CustomPainter {
 /// finger through while it moves): that is why it goes above a PageView, not in its pages. onFingers
 /// says when two are down and when they are no longer, for what would move under them to keep still.
 class PinchColumns extends StatefulWidget {
-  const PinchColumns({super.key, required this.columns, required this.onChange, required this.child, this.most = 6, this.onFingers});
-  final int columns, most;
+  const PinchColumns({super.key, required this.columns, required this.onChange, required this.child, this.least = 2, this.most = 6, this.onFingers});
+  final int columns, least, most;
   final void Function(int) onChange;
   final void Function(bool two)? onFingers;
   final Widget child;
@@ -1048,7 +1529,16 @@ class PinchColumns extends StatefulWidget {
   State<PinchColumns> createState() => _PinchColumnsState();
 }
 
-class _PinchColumnsState extends State<PinchColumns> {
+class _PinchColumnsState extends State<PinchColumns> implements GestureArenaMember {
+  // A finger that stayed still during a pinch must not open the tile under it.
+  final _entries = <int, GestureArenaEntry>{};
+
+  @override
+  void acceptGesture(int pointer) => _entries.remove(pointer);
+
+  @override
+  void rejectGesture(int pointer) => _entries.remove(pointer);
+
   final fingers = <int, Offset>{};
   double? start;
 
@@ -1062,7 +1552,7 @@ class _PinchColumnsState extends State<PinchColumns> {
     fingers[e.pointer] = e.position;
     if (fingers.length != 2 || start == null) return;
     final ratio = _apart / start!;
-    if (ratio > 1.3 && widget.columns > 2) {
+    if (ratio > 1.3 && widget.columns > widget.least) {
       widget.onChange(widget.columns - 1);
     } else if (ratio < .75 && widget.columns < widget.most) {
       widget.onChange(widget.columns + 1);
@@ -1079,6 +1569,14 @@ class _PinchColumnsState extends State<PinchColumns> {
         onPointerDown: (e) {
           fingers[e.pointer] = e.position;
           start = fingers.length == 2 ? _apart : null;
+          if (widget.onFingers != null && widget.least != widget.most) {
+            _entries[e.pointer] = GestureBinding.instance.gestureArena.add(e.pointer, this);
+            if (fingers.length >= 2) {
+              for (final entry in _entries.values.toList()) {
+                entry.resolve(GestureDisposition.accepted);
+              }
+            }
+          }
           if (fingers.length == 2) widget.onFingers?.call(true);
         },
         onPointerMove: _move,
@@ -1088,6 +1586,7 @@ class _PinchColumnsState extends State<PinchColumns> {
       );
 
   void _lift(PointerEvent e) {
+    _entries.remove(e.pointer)?.resolve(GestureDisposition.rejected);
     final had = fingers.length;
     fingers.remove(e.pointer);
     if (had == 2 && fingers.length < 2) widget.onFingers?.call(false);
@@ -1301,20 +1800,29 @@ class _DateRailState extends State<DateRail> {
   }
 }
 
-/// The play mark on a video tile, with how long it runs when the server knows.
+/// How large the marks on a photo of this width are drawn: from five across on a phone they shrink with it, or they
+/// would cover half of it.
+double markScale(double cell) => (cell / 96).clamp(0, 1);
+
+/// Top right in a square [cell] wide, with how long it is; from five across there is no room for that.
+Widget videoCorner(Node node, double cell) =>
+    Positioned(top: 5 * markScale(cell), right: 5 * markScale(cell), child: VideoMark(node: node, withTime: cell >= 84, scale: cell >= 84 ? 1 : markScale(cell)));
+
+/// The play mark on a video tile, with how long it runs when that is known.
 class VideoMark extends StatelessWidget {
-  const VideoMark({super.key, required this.node, this.withTime = true});
+  const VideoMark({super.key, required this.node, this.withTime = true, this.scale = 1});
   final Node node;
+  final double scale;
   final bool withTime;
 
   @override
   Widget build(BuildContext context) {
     final d = withTime ? node.durationMs : null;
     return Container(
-      padding: EdgeInsets.fromLTRB(4, 3, d == null ? 4 : 6, 3),
+      padding: EdgeInsets.fromLTRB(4, 3, d == null ? 4 : 6, 3) * scale,
       decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(20)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        const Icon(LucideIcons.play, size: 11, color: Colors.white),
+        Icon(LucideIcons.play, size: 11 * scale, color: Colors.white),
         if (d != null) ...[
           const SizedBox(width: 3),
           Text(formatDuration(Duration(milliseconds: d)), style: const TextStyle(color: Colors.white, fontSize: 11, height: 1.1, fontFeatures: [FontFeature.tabularFigures()])),
@@ -1451,11 +1959,14 @@ class EndsPicker extends StatelessWidget {
   }
 }
 
+/// A menu is nearly of the colour of a switch that is off: only its dot was seen. It gets an outline there.
+WidgetStateProperty<Color> _offInMenu(BuildContext c, bool on) => WidgetStatePropertyAll(on ? Colors.transparent : c.kb.muted);
+
 /// One line of a ⋮ menu, the same in every menu (K807): an icon at the start, the words, and for a choice
 /// that is on or off its switch at the end. With [onToggle] the switch flips in place and the menu stays
 /// open, so its new state is seen (K909); without, a tap chooses the line and the menu closes.
-PopupMenuEntry<T> menuLine<T>(BuildContext c, T value, IconData icon, String label, {bool? on, bool danger = false, Future<void> Function(bool on)? onToggle}) {
-  if (on != null && onToggle != null) return _MenuSwitch<T>(icon: icon, label: label, on: on, onToggle: onToggle);
+PopupMenuEntry<T> menuLine<T>(BuildContext c, T value, IconData icon, String label, {bool? on, bool danger = false, Future<void> Function(bool on)? onToggle, ValueListenable<bool>? follows}) {
+  if (on != null && onToggle != null) return _MenuSwitch<T>(icon: icon, label: label, on: on, onToggle: onToggle, follows: follows);
   return PopupMenuItem<T>(
     value: value,
     child: Row(children: [
@@ -1464,18 +1975,192 @@ PopupMenuEntry<T> menuLine<T>(BuildContext c, T value, IconData icon, String lab
       Expanded(child: Text(label, style: danger ? TextStyle(color: c.kb.danger) : null)),
       if (on != null) ...[
         const SizedBox(width: 8),
-        IgnorePointer(child: SizedBox(height: 28, child: FittedBox(child: Switch(value: on, onChanged: (_) {})))),
+        IgnorePointer(child: SizedBox(height: 28, child: FittedBox(child: Switch(value: on, trackOutlineColor: _offInMenu(c, on), onChanged: (_) {})))),
       ],
     ]),
   );
 }
 
+/// A button in parts, one of them chosen. With [pages] the mark goes along under the finger that swipes between them.
+class Segments extends StatelessWidget {
+  const Segments({super.key, required this.values, required this.at, required this.onChoose, this.pages});
+  final List<String> values;
+  final int at;
+  final ValueChanged<int> onChoose;
+  final PageController? pages;
+
+  @override
+  Widget build(BuildContext context) {
+    final kb = context.kb, last = values.length - 1;
+    Widget mark(double where) => Align(
+          alignment: AlignmentDirectional(last == 0 ? 0 : (where / last) * 2 - 1, 0),
+          child: FractionallySizedBox(widthFactor: 1 / values.length, heightFactor: 1, child: DecoratedBox(decoration: BoxDecoration(color: kb.accentSoft, borderRadius: BorderRadius.circular(10)))),
+        );
+    return Container(
+      height: 44,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(color: kb.raised, borderRadius: BorderRadius.circular(14)),
+      child: Stack(fit: StackFit.expand, children: [
+        if (pages case final pages?)
+          ListenableBuilder(listenable: pages, builder: (_, _) => mark(pages.hasClients && pages.positions.length == 1 && pages.position.haveDimensions ? (pages.page ?? at.toDouble()).clamp(0, last.toDouble()) : at.toDouble()))
+        else
+          TweenAnimationBuilder<double>(tween: Tween(end: at.toDouble()), duration: const Duration(milliseconds: 180), curve: Curves.easeOut, builder: (_, where, _) => mark(where)),
+        Row(children: [
+          for (final (i, value) in values.indexed)
+            Expanded(
+              child: Semantics(
+                selected: i == at,
+                button: true,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => onChoose(i),
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.labelLarge?.copyWith(color: i == at ? kb.text : kb.muted, fontWeight: i == at ? FontWeight.w600 : null)),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ]),
+      ]),
+    );
+  }
+}
+
+/// A few choices in a small bar that floats over a list: day, month and year in Photos, the parts of Albums. Where long
+/// words or large letters do not fit, the whole bar is smaller; it never runs over.
+class PillBar extends StatelessWidget {
+  const PillBar({super.key, required this.values, required this.at, required this.onChoose, this.least = 72});
+  final List<String> values;
+  final int at;
+  final ValueChanged<int> onChoose;
+  final double least; // the width of the shortest word's button
+
+  @override
+  Widget build(BuildContext context) {
+    final kb = context.kb;
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Material(
+        elevation: 5,
+        color: kb.raised,
+        shape: const StadiumBorder(),
+        child: Padding(
+          padding: const EdgeInsets.all(3),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            for (final (i, value) in values.indexed)
+              Semantics(
+                selected: i == at,
+                child: TextButton(
+                  style: TextButton.styleFrom(
+                    minimumSize: Size(least, 36),
+                    padding: EdgeInsets.symmetric(horizontal: least < 72 ? 8 : 12),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    backgroundColor: i == at ? kb.accent : null,
+                    foregroundColor: i == at ? kb.onAccent : kb.text,
+                    shape: const StadiumBorder(),
+                  ),
+                  onPressed: () => onChoose(i),
+                  child: Text(value),
+                ),
+              ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Choices that are on or off, side by side at the head of a menu as in a phone's quick settings, so that the menu
+/// stays short. A tap changes one and the menu stays (the owner chose this drawing, 2026-12-23).
+class MenuTiles<T> extends PopupMenuEntry<T> {
+  const MenuTiles(this.tiles, {super.key});
+
+  /// What it is, in a word or two; what it does, in full, for who hears it read out; and what it stands for.
+  final List<({IconData icon, String label, String hint, ValueNotifier<bool> of, Future<void> Function(bool on) choose})> tiles;
+  @override
+  double get height => 104;
+  @override
+  bool represents(T? value) => false;
+  @override
+  State<MenuTiles<T>> createState() => _MenuTilesState<T>();
+}
+
+class _MenuTilesState<T> extends State<MenuTiles<T>> {
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          for (final tile in widget.tiles)
+            Expanded(
+              child: ValueListenableBuilder(
+                valueListenable: tile.of,
+                builder: (_, on, _) => MenuTileButton(key: ValueKey('menu-tile-${tile.label}'), icon: tile.icon, label: tile.label, hint: tile.hint, on: on, onTap: () => tile.choose(!on)),
+              ),
+            ),
+        ]),
+      );
+}
+
+/// [label] on two lines of about the same length: a long word gets smaller then, and is never cut.
+String inTwo(String label) {
+  final words = label.split(' ');
+  if (words.length < 2) return label;
+  String at(int i) => '${words.take(i).join(' ')}\n${words.skip(i).join(' ')}';
+  int longest(int i) => at(i).split('\n').fold(0, (n, line) => max(n, line.length));
+  var best = 1;
+  for (var i = 2; i < words.length; i++) {
+    if (longest(i) < longest(best)) best = i;
+  }
+  return at(best);
+}
+
+class MenuTileButton extends StatelessWidget {
+  const MenuTileButton({super.key, required this.icon, required this.label, required this.hint, required this.on, required this.onTap});
+  final IconData icon;
+  final String label, hint;
+  final bool on;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        toggled: on,
+        button: true,
+        label: hint,
+        excludeSemantics: true,
+        onTap: onTap,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(color: on ? context.kb.accent : context.kb.line, borderRadius: BorderRadius.circular(14)),
+                child: Icon(icon, size: 21, color: on ? Theme.of(context).colorScheme.onPrimary : context.kb.text),
+              ),
+              const SizedBox(height: 6),
+              FittedBox(fit: BoxFit.scaleDown, child: Text(inTwo(label), textAlign: TextAlign.center, maxLines: 2, style: context.type.labelSmall?.copyWith(color: on ? context.kb.text : context.kb.muted, height: 1.2))),
+            ]),
+          ),
+        ),
+      );
+}
+
 class _MenuSwitch<T> extends PopupMenuEntry<T> {
-  const _MenuSwitch({super.key, required this.icon, required this.label, required this.on, required this.onToggle});
+  const _MenuSwitch({super.key, required this.icon, required this.label, required this.on, required this.onToggle, this.follows});
   final IconData icon;
   final String label;
   final bool on;
   final Future<void> Function(bool on) onToggle;
+
+  /// What it stands for, where another line of the same menu may change it.
+  final ValueListenable<bool>? follows;
   @override
   double get height => kMinInteractiveDimension;
   @override
@@ -1487,6 +2172,19 @@ class _MenuSwitch<T> extends PopupMenuEntry<T> {
 class _MenuSwitchState<T> extends State<_MenuSwitch<T>> {
   late bool on = widget.on;
   bool busy = false;
+
+  void _follow() => setState(() => on = widget.follows!.value);
+  @override
+  void initState() {
+    super.initState();
+    widget.follows?.addListener(_follow);
+  }
+
+  @override
+  void dispose() {
+    widget.follows?.removeListener(_follow);
+    super.dispose();
+  }
 
   // Flipped at once on screen; if it could not be done, back as it was.
   Future<void> _flip() async {
@@ -1516,7 +2214,7 @@ class _MenuSwitchState<T> extends State<_MenuSwitch<T>> {
               const SizedBox(width: 14),
               Expanded(child: Text(widget.label, style: Theme.of(context).popupMenuTheme.textStyle ?? context.type.bodyLarge)),
               const SizedBox(width: 8),
-              SizedBox(height: 28, child: FittedBox(child: Switch(value: on, onChanged: busy ? null : (_) => _flip()))),
+              SizedBox(height: 28, child: FittedBox(child: Switch(value: on, trackOutlineColor: _offInMenu(context, on), onChanged: busy ? null : (_) => _flip()))),
             ]),
           ),
         ),

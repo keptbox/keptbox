@@ -93,7 +93,7 @@ If the disk came back under another path, say where the data is now, with `--fou
 
 ## Change the database
 
-The easy way is *Administration → Database* in the web app. By hand, with the server stopped:
+The easy way is *Administration → Server → Database* in the web app. By hand, with the server stopped:
 
 ```sh
 sudo -u kept kept database copy --data-dir /srv/kept --to postgres://kept:password@localhost/kept

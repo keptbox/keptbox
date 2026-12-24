@@ -1,0 +1,6 @@
+"NSDesktopFolderUsageDescription" = "让你选择的文件夹与你服务器上的文件夹保持一致。";
+"NSDocumentsFolderUsageDescription" = "让你选择的文件夹与你服务器上的文件夹保持一致。";
+"NSDownloadsFolderUsageDescription" = "让你选择的文件夹与你服务器上的文件夹保持一致。";
+"NSRemovableVolumesUsageDescription" = "让你选择的文件夹与你服务器上的文件夹保持一致。";
+"NSNetworkVolumesUsageDescription" = "让你选择的文件夹与你服务器上的文件夹保持一致。";
+"NSLocalNetworkUsageDescription" = "以便连接你家中的 KeptBox 服务器。";

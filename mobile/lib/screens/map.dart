@@ -16,7 +16,7 @@ const _tile = 256.0, _choice = 'map-tiles', _satelliteChoice = 'map-satellite';
 
 /// Where a place falls on the world, from 0 to 1.
 Offset worldOf(double lat, double lon) {
-  final s = sin(lat * pi / 180);
+  final s = sin(lat.clamp(-85.051129, 85.051129) * pi / 180);
   return Offset((lon + 180) / 360, .5 - log((1 + s) / (1 - s)) / (4 * pi));
 }
 
@@ -56,10 +56,11 @@ List<PhotoDot> dotsOf(List<PhotoPlace> places, Offset center, double zoom, Size 
 /// Where photos were taken. The map's own pictures come from OpenStreetMap, which sees the address
 /// and the areas looked at: nothing is asked of it until the person chooses to.
 class MapScreen extends StatefulWidget {
-  const MapScreen({super.key, required this.api, this.embedded = false, this.onDay});
+  const MapScreen({super.key, required this.api, this.embedded = false, this.onDay, this.focus});
   final Api api;
   final bool embedded; // a tab of Photos, under its heading
   final DayFrom? onDay; // from a story, to that day among all the photos
+  final ({double lat, double lon})? focus;
   @override
   State<MapScreen> createState() => _MapScreenState();
 }
@@ -115,6 +116,11 @@ class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMix
   @override
   void initState() {
     super.initState();
+    if (widget.focus case final focus?) {
+      center = worldOf(focus.lat, focus.lon);
+      zoom = 15;
+      placed = true;
+    }
     _load();
   }
 
@@ -231,6 +237,8 @@ class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMix
       left: dot.at.dx - 26,
       top: dot.at.dy - 26,
       child: Tap(
+        inkOnTop: true,
+        borderRadius: BorderRadius.circular(26),
         onTap: () => _open(dot),
         label: t('{n} photos here', {'n': dot.items.length}),
         child: Container(
@@ -250,9 +258,10 @@ class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMix
   }
 
   Widget _body() {
-    final all = places;
-    if (all == null) return const Center(child: CircularProgressIndicator());
-    if (all.isEmpty) return Empty(icon: LucideIcons.map, title: t('No photos with a place yet'), body: t('Photos taken with location on show up here. It may take a few minutes after they arrive.'));
+    final focus = widget.focus;
+    if (focus == null && places == null) return const Center(child: CircularProgressIndicator());
+    final all = places ?? const <PhotoPlace>[];
+    if (focus == null && all.isEmpty) return Empty(icon: LucideIcons.map, title: t('No photos with a place yet'), body: t('Photos taken with location on show up here. It may take a few minutes after they arrive.'));
     if (!allowed) {
       return Padding(
         padding: const EdgeInsets.all(Gap.screen),
@@ -266,6 +275,7 @@ class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMix
     return LayoutBuilder(builder: (_, box) {
       final size = this.size = box.biggest;
       _fit(size);
+      final pin = focus == null ? null : (worldOf(focus.lat, focus.lon) - center) * _world + size.center(Offset.zero);
       return GestureDetector(
         onScaleStart: (_) {
           glider.stop();
@@ -284,6 +294,10 @@ class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMix
               // Under the photos and the button, so that a tap on those does not wait for a second one.
               QuickTaps(onDoubleTap: (at) => _glide(min(_maxZoom.toDouble(), zoom + 1), around: at), child: _tiles(size)),
               for (final dot in dotsOf(all, center, zoom, size)) _dot(dot),
+              if (pin != null) Positioned(
+                left: pin.dx - 13, top: pin.dy - 26,
+                child: IgnorePointer(child: Icon(LucideIcons.mapPin, size: 26, color: context.kb.ink, semanticLabel: t('Photo location'))),
+              ),
               Positioned(right: 6, bottom: MediaQuery.paddingOf(context).bottom + 4, child: Text(satellite ? '© Esri, Maxar, Earthstar Geographics' : '© OpenStreetMap', style: context.type.labelSmall?.copyWith(color: satellite ? Colors.white70 : Colors.black54))),
               Positioned(
                 left: 10,

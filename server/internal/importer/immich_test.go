@@ -56,7 +56,7 @@ func newFakeImmich(t *testing.T) *fakeImmich {
 		`{"id":"p1","name":"Alice","isHidden":false},{"id":"p2","name":"Stranger","isHidden":true},{"id":"p3","name":"","isHidden":false}]`)
 	// Taken on new year's night where it was: 2024 there, still 2023 in UTC.
 	t2 := asset("t2", "IMG_2.heic", "2023-12-31T21:30:00.000Z", "2024-01-01T00:30:00.000Z", `,"livePhotoVideoId":"m1"`)
-	m1 := asset("m1", "IMG_2.mov", "2023-12-31T21:30:00.000Z", "2024-01-01T00:30:00.000Z", "")
+	m1 := strings.Replace(asset("m1", "IMG_2.mov", "2023-12-31T21:30:00.000Z", "2024-01-01T00:30:00.000Z", ""), `"IMAGE"`, `"VIDEO"`, 1)
 	tr := asset("tr", "gone.jpg", "2022-01-01T10:00:00.000Z", "2022-01-01T10:00:00.000Z", `,"isTrashed":true`)
 	lk := strings.Replace(asset("lk", "secret.jpg", "2022-01-01T10:00:00.000Z", "2022-01-01T10:00:00.000Z", ""), `"timeline"`, `"locked"`, 1)
 	up := asset("up", `..\\..\\etc\\passwd.jpg`, "2023-02-02T10:00:00.000Z", "2023-02-02T10:00:00.000Z", `,"people":[{"id":"p4","name":"Bob","isHidden":false}]`)
@@ -240,16 +240,16 @@ func TestImmichComesOverByYearWithAlbumsAndHeartsAndOnceOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	j := wait(t, m, user)
-	if j.State != "done" || j.Kind != "immich" || j.Files != 5 || j.Had != 0 || j.Skipped != 0 || j.Folders != 4 || j.Total != 5 {
+	if j.State != "done" || j.Kind != "immich" || j.Files != 6 || j.Had != 0 || j.Skipped != 0 || j.Folders != 4 || j.Total != 6 {
 		t.Fatalf("%+v", j)
 	}
-	if j.Bytes != int64(len("hello")+len("photo2")+len("climber")+len("nodate")+len("archived")) {
+	if j.Bytes != int64(len("hello")+len("photo2")+len("moving")+len("climber")+len("nodate")+len("archived")) {
 		t.Fatalf("bytes: %d", j.Bytes)
 	}
 	got := f.took()
 	slices.Sort(got)
-	if strings.Join(got, " ") != "a1 nd t1 t2 up" {
-		t.Fatalf("not the moving part, the trashed or the locked: %v", got)
+	if strings.Join(got, " ") != "a1 m1 nd t1 t2 up" {
+		t.Fatalf("live photo clip comes with its photo, not the trashed or the locked: %v", got)
 	}
 	top, _ := d.List(ctx, user, root)
 	var from string
@@ -272,7 +272,7 @@ func TestImmichComesOverByYearWithAlbumsAndHeartsAndOnceOnly(t *testing.T) {
 			}
 		}
 	}
-	want := map[string][]string{"2019": {"OLD.jpg"}, "2023": {"IMG_1.jpg", "passwd.jpg"}, "2024": {"IMG_2.heic"}, "No date": {"scan.png"}}
+	want := map[string][]string{"2019": {"OLD.jpg"}, "2023": {"IMG_1.jpg", "passwd.jpg"}, "2024": {"IMG_2.heic", "IMG_2.mov"}, "No date": {"scan.png"}}
 	for y := range tree {
 		slices.Sort(tree[y])
 	}
@@ -293,10 +293,10 @@ func TestImmichComesOverByYearWithAlbumsAndHeartsAndOnceOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	j = wait(t, m, user)
-	if j.State != "done" || j.Files != 0 || j.Had != 5 || j.Folder != from {
+	if j.State != "done" || j.Files != 0 || j.Had != 6 || j.Folder != from {
 		t.Fatalf("the second time: %+v", j)
 	}
-	if n := len(f.took()); n != 5 {
+	if n := len(f.took()); n != 6 {
 		t.Fatalf("downloaded again: %d", n)
 	}
 	albums, _ = d.Albums(ctx, user)
@@ -329,7 +329,7 @@ func TestImmichLeavesOutTheAlbumsAndNamesNotWanted(t *testing.T) {
 		t.Fatal(err)
 	}
 	j := wait(t, m, user)
-	if j.State != "done" || j.Files != 5 || j.Named != 0 {
+	if j.State != "done" || j.Files != 6 || j.Named != 0 {
 		t.Fatalf("%+v", j)
 	}
 	f.mu.Lock()
@@ -425,7 +425,7 @@ func TestImmichsPeopleComeAlongByName(t *testing.T) {
 		if err := m.Immich(ctx, user, root, f.URL, immichKey, ImmichAll); err != nil {
 			t.Fatal(err)
 		}
-		if j := wait(t, m, user); j.State != "done" || j.Had != 5 || j.Named != 2 {
+		if j := wait(t, m, user); j.State != "done" || j.Had != 6 || j.Named != 2 {
 			t.Fatalf("again: %+v", j)
 		}
 		if again, _ := d.People(ctx, user, true); len(again) != len(people) {
@@ -450,12 +450,12 @@ func TestImmichComesFourAtATimeAndIsSeenToCome(t *testing.T) {
 	if err := m.Immich(ctx, user, root, f.URL, immichKey, ImmichAll); err != nil {
 		t.Fatal(err)
 	}
-	others := int64(len("photo2") + len("climber") + len("nodate") + len("archived") + len("another one"))
+	others := int64(len("photo2") + len("moving") + len("climber") + len("nodate") + len("archived") + len("another one"))
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		j := m.Status(user)
-		if j.Files == 5 && j.Bytes == others+3 {
-			break // the five others in, and IMG_1's first 3 bytes counted while it is still coming
+		if j.Files == 6 && j.Bytes == others+3 {
+			break // the six others in, and IMG_1's first 3 bytes counted while it is still coming
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("not seen coming: %+v", j)
@@ -464,7 +464,7 @@ func TestImmichComesFourAtATimeAndIsSeenToCome(t *testing.T) {
 	}
 	release()
 	j := wait(t, m, user)
-	if j.State != "done" || j.Files != 6 || j.Bytes != others+5 || j.TotalBytes != others+5 {
+	if j.State != "done" || j.Files != 7 || j.Bytes != others+5 || j.TotalBytes != others+5 {
 		t.Fatalf("%+v", j)
 	}
 	f.mu.Lock()
@@ -495,7 +495,7 @@ func TestImmichComesFourAtATimeAndIsSeenToCome(t *testing.T) {
 		t.Fatal(err)
 	}
 	j = wait(t, m, user)
-	if j.State != "done" || j.Files != 0 || j.Had != 6 || j.TotalBytes != 0 || j.Bytes != 0 {
+	if j.State != "done" || j.Files != 0 || j.Had != 7 || j.TotalBytes != 0 || j.Bytes != 0 {
 		t.Fatalf("again: %+v", j)
 	}
 }
@@ -510,8 +510,8 @@ func TestImmichTakesBackTheBytesOfOneBrokenHalfway(t *testing.T) {
 		t.Fatal(err)
 	}
 	j := wait(t, m, user)
-	others := int64(len("photo2") + len("climber") + len("nodate") + len("archived"))
-	if j.State != "done" || j.Files != 4 || j.Skipped != 1 || j.Bytes != others || j.TotalBytes != others {
+	others := int64(len("photo2") + len("moving") + len("climber") + len("nodate") + len("archived"))
+	if j.State != "done" || j.Files != 5 || j.Skipped != 1 || j.Bytes != others || j.TotalBytes != others {
 		t.Fatalf("%+v", j)
 	}
 	if favs, _ := d.Favorites(context.Background(), user, 10); len(favs) != 0 {
@@ -544,7 +544,7 @@ func TestImmichsKeyGoesNowhereElse(t *testing.T) {
 	if stolen.Load() != 0 {
 		t.Fatal("followed a redirect to another host, with the key")
 	}
-	if j.State != "done" || j.Files != 4 || j.Skipped != 1 {
+	if j.State != "done" || j.Files != 5 || j.Skipped != 1 {
 		t.Fatalf("the one sent elsewhere is skipped: %+v", j)
 	}
 	_ = d
@@ -607,7 +607,7 @@ func TestImmichStoppedStaysStoppedAndAgainBringsOnlyWhatIsMissing(t *testing.T) 
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
-	for j := m.Status(user); j.Files < 4 || j.Bytes < 3; j = m.Status(user) {
+	for j := m.Status(user); j.Files < 5 || j.Bytes < 3; j = m.Status(user) {
 		if time.Now().After(deadline) {
 			t.Fatalf("not coming: %+v", j)
 		}
@@ -647,7 +647,7 @@ func TestImmichStoppedStaysStoppedAndAgainBringsOnlyWhatIsMissing(t *testing.T) 
 		t.Fatal(err)
 	}
 	again := wait(t, m, user)
-	if again.State != "done" || again.Had != j.Files || again.Files != 5-j.Files {
+	if again.State != "done" || again.Had != j.Files || again.Files != 6-j.Files {
 		t.Fatalf("again: %+v (first %d)", again, j.Files)
 	}
 	for name, n := range files() {
@@ -655,7 +655,7 @@ func TestImmichStoppedStaysStoppedAndAgainBringsOnlyWhatIsMissing(t *testing.T) 
 			t.Fatalf("twice: %v", files())
 		}
 	}
-	if got := len(f.took()); got != 5-j.Files {
+	if got := len(f.took()); got != 6-j.Files {
 		t.Fatalf("downloaded again: %v", f.took())
 	}
 }
@@ -670,7 +670,7 @@ func TestImmichWithoutSizesFindsWhatIsThereAlready(t *testing.T) {
 	if err := m.Immich(ctx, user, root, f.URL, immichKey, ImmichAll); err != nil {
 		t.Fatal(err)
 	}
-	if j := wait(t, m, user); j.State != "done" || j.Files != 5 {
+	if j := wait(t, m, user); j.State != "done" || j.Files != 6 {
 		t.Fatalf("%+v", j)
 	}
 	f.mu.Lock()
@@ -680,13 +680,13 @@ func TestImmichWithoutSizesFindsWhatIsThereAlready(t *testing.T) {
 		t.Fatal(err)
 	}
 	j := wait(t, m, user)
-	if j.State != "done" || j.Files != 0 || j.Had != 5 {
+	if j.State != "done" || j.Files != 0 || j.Had != 6 {
 		t.Fatalf("again: %+v", j)
 	}
 	f.mu.Lock()
 	sized := f.sized
 	f.mu.Unlock()
-	if got := f.took(); len(got) != 0 || sized != 5 {
+	if got := f.took(); len(got) != 0 || sized != 6 {
 		t.Fatalf("downloaded again %v, sizes asked %d", got, sized)
 	}
 	years, _ := d.List(ctx, user, j.Folder)
@@ -707,7 +707,7 @@ func TestImmichBringsOnlyThePhotosOrOnlyTheVideos(t *testing.T) {
 	for _, c := range []struct {
 		what  ImmichWhat
 		files int
-	}{{ImmichWhat{NoVideos: true}, 4}, {ImmichWhat{NoPhotos: true}, 1}, {ImmichWhat{}, 5}} {
+	}{{ImmichWhat{NoVideos: true}, 5}, {ImmichWhat{NoPhotos: true}, 1}, {ImmichWhat{}, 6}} {
 		f := newFakeImmich(t)
 		f.video = "nd"
 		m, d, user, root := setup(t)
@@ -721,6 +721,10 @@ func TestImmichBringsOnlyThePhotosOrOnlyTheVideos(t *testing.T) {
 		found, _ := d.Search(ctx, user, "scan", 10)
 		if video := len(found) == 1; video == c.what.NoVideos {
 			t.Fatalf("%+v: the video found %v", c.what, found)
+		}
+		clip, _ := d.Search(ctx, user, "IMG_2.mov", 10)
+		if gotClip := len(clip) == 1; gotClip == c.what.NoPhotos {
+			t.Fatalf("%+v: live photo clip found %v, want %v", c.what, gotClip, !c.what.NoPhotos)
 		}
 	}
 	f := newFakeImmich(t)

@@ -1,6 +1,6 @@
 ---
 aside: false
-description: "KeptBoxをダウンロード。Androidアプリ（APK）、LinuxやRaspberry Pi向けサーバー、Dockerイメージ。無料でオープンソース。"
+description: "KeptBoxをダウンロード。Androidアプリ（APK）、Windows・macOS・Linux向けデスクトッププログラム、LinuxやRaspberry Pi向けサーバー、Dockerイメージ。無料でオープンソース。"
 ---
 
 # ダウンロード
@@ -32,6 +32,33 @@ Android 7.0以上。
 
 バージョンごとのチェックサムと新機能は[リリース](https://github.com/keptbox/keptbox/releases)にあります。
 
-## パソコンやiPhoneで使う場合 {#on-a-computer-or-an-iphone}
+## お使いのパソコン向けプログラム {#the-program-for-your-computer}
 
-Webアプリで使えます。ブラウザでサーバーのアドレスを開いてください。パソコンなら、ファイルを[ネットワークドライブ](/use/webdav)としても使えます。パソコン用のプログラムとiOSアプリは[準備中です](/about/roadmap)。
+お使いのパソコンのフォルダーをサーバーと同じ状態に保ちます。
+
+**Windows** 10 以降：
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe">KeptBox-Setup.exe</a>
+</p>
+
+**macOS** 13 以降、Apple プロセッサーと Intel：
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg">KeptBox.dmg</a>
+</p>
+
+**Linux：**
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.AppImage">AppImage</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-amd64.deb">.deb</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.rpm">.rpm</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.pkg.tar.zst">Arch</a>
+</p>
+
+AppImageはどのLinuxでも動きます。[どれがよいか、どうインストールするか](/use/computer)
+
+## iPhone で使う場合 {#on-an-iphone}
+
+Webアプリで使えます。ブラウザでサーバーのアドレスを開いてください。iOSアプリは[準備中です](/about/roadmap)。

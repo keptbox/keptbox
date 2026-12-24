@@ -1,6 +1,7 @@
 package drive_test
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,3 +74,28 @@ func TestBringingBackALargerVersionKeepsTheQuota(t *testing.T) {
 		t.Fatalf("the file changed: %q", got)
 	}
 }
+
+func TestBringInSumsWhatComes(t *testing.T) {
+	e := setup(t)
+	if e.d.BringingIn() {
+		t.Fatal("nothing comes yet")
+	}
+	content := strings.Repeat("a photo ", 40_000)
+	seen := false
+	r := io.TeeReader(strings.NewReader(content), writerFunc(func(p []byte) (int, error) { seen = seen || e.d.BringingIn(); return len(p), nil }))
+	n, err := e.d.BringIn(e.ctx, e.user.ID, e.root.ID, "a.txt", r, int64(len(content)), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := e.upload(e.root, "same.txt", content, "")
+	if n.ContentHash == nil || *n.ContentHash != *same.ContentHash || n.Size != int64(len(content)) || e.read(n.ID) != content {
+		t.Fatalf("%+v, want the sum %s", n, *same.ContentHash)
+	}
+	if !seen || !e.d.BringingIn() {
+		t.Fatal("while it comes, and a moment after, an import is under way")
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

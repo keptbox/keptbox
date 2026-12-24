@@ -75,7 +75,10 @@ func (s *backupSource) Entries(ctx context.Context) ([]backup.Entry, error) {
 		}
 		return nil
 	}
-	return out, walk(root.ID, "", base)
+	if err := walk(root.ID, "", base); err != nil {
+		return nil, err
+	}
+	return s.lockedEntries(ctx, out)
 }
 
 func (s *backupSource) Open(ctx context.Context, e backup.Entry) (io.ReadCloser, error) {

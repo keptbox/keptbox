@@ -2,13 +2,14 @@
 	// One album (K301, ADR 0034): its photos, through its own routes; who it is shared with; what whoever
 	// looks may do there. One's own photos in it have everything Photos has (K1732); someone else's are only
 	// seen and downloaded. Taking out and deleting the album say so with Undo (K1736).
-	import { ChevronLeft, Download, EllipsisVertical, FolderOpen, ImageMinus, ImagePlus, ImageUp, LogOut, Pencil, Trash2, UserPlus } from '@lucide/svelte';
+	import { ChevronLeft, Download, EllipsisVertical, FolderOpen, ImageMinus, Plus, ImageUp, LogOut, Pencil, Trash2, UserPlus, Users } from '@lucide/svelte';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, albumSource, type Album, type AlbumItem, type AlbumMember, type Node } from '#lib/api.ts';
 	import { allTaken } from '#lib/pages.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import Loading from '#lib/components/Loading.svelte';
 	import { session } from '#lib/session.svelte.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { confirm, prompt } from '#lib/components/Dialog.svelte';
@@ -16,6 +17,7 @@
 	import Menu, { type MenuItem } from '#lib/components/Menu.svelte';
 	import MediaTabs from '#lib/components/MediaTabs.svelte';
 	import PhotoTimeline from '#lib/components/PhotoTimeline.svelte';
+	import PhotoLevels from '#lib/components/PhotoLevels.svelte';
 	import PhotoSize, { ctrlWheel } from '#lib/components/PhotoSize.svelte';
 	import { fileView, PHOTO_SIZES } from '#lib/view.svelte.ts';
 	import SelectionBar from '#lib/components/SelectionBar.svelte';
@@ -63,7 +65,9 @@
 	// Mine to take out: what I put in, or anything in my own album.
 	const mayRemove = (n: AlbumItem) => !!album?.mine || n.mine;
 	const chosen = $derived((items ?? []).filter((n) => selected.has(n.id)));
-	const who = $derived(album ? (album.mine ? (members.length ? t('Shared with {names}', { names: members.map((m) => m.display_name || m.username).join(', ') }) : t('Only you')) : t('From {name}', { name: album.owner.display_name || album.owner.username })) : '');
+	// Two names at most, the rest as a number: all of them, and what each may do, are in ⋮ (the owner, 2026-12-23).
+	const names = $derived(members.slice(0, 2).map((m) => m.display_name || m.username).join(', ') + (members.length > 2 ? ` +${members.length - 2}` : ''));
+	const who = $derived(album ? (album.mine ? (members.length ? t('Shared with {names}', { names }) : t('Only you')) : t('From {name}', { name: album.owner.display_name || album.owner.username })) : '');
 
 	// Out of the album at once, the photos staying where they are; Undo within the toast's while.
 	function remove(list = chosen) {
@@ -163,25 +167,28 @@
 			y: r.bottom + 4,
 			items: album?.mine
 				? [
+						...(members.length ? [{ label: t('Who is in this album'), icon: Users, action: () => (sharing = true) }] : []),
 						{ label: t('Rename album'), icon: Pencil, action: rename },
 						{ separator: true },
 						{ label: t('Delete album'), icon: Trash2, danger: true, action: destroy }
 					]
-				: [{ label: t('Leave album'), icon: LogOut, danger: true, action: leave }]
+				: [{ label: t('Who is in this album'), icon: Users, action: () => (sharing = true) }, { separator: true }, { label: t('Leave album'), icon: LogOut, danger: true, action: leave }]
 		};
 	}
 </script>
 
 <svelte:head><title>{album?.name ?? t('Albums')} · KeptBox</title></svelte:head>
 
-<div class="flex h-14 shrink-0 items-center gap-1 px-2 md:px-4">
+<!-- It stays while the photos go by, so that day, month and year are at hand wherever one is (the owner, 2026-12-23). -->
+<div class="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-1 bg-bg px-2 md:px-4">
 	<a href="/albums" class="grid size-9 place-items-center rounded-md text-muted hover:bg-hover" aria-label={t('Albums')}><ChevronLeft size={20} /></a>
 	<div class="min-w-0 flex-1">
 		<h1 class="truncate text-lg font-semibold tracking-tight">{album?.name ?? ''}</h1>
 	</div>
+	<PhotoLevels />
 	<PhotoSize />
 	{#if album?.can_add}
-		<a href={`/albums/${id}/add`} class="flex h-9 items-center gap-2 rounded-md px-3 hover:bg-hover max-sm:px-2.5" aria-label={t('Add photos')}><ImagePlus size={16} class="text-muted" /> <span class="max-sm:hidden">{t('Add photos')}</span></a>
+		<a href={`/albums/${id}/add`} class="flex h-9 items-center gap-2 rounded-md px-3 hover:bg-hover max-sm:px-2.5" aria-label={t('Add')}><Plus size={16} class="text-muted" /> <span class="max-sm:hidden">{t('Add')}</span></a>
 	{/if}
 	{#if album?.mine}
 		<button type="button" class="flex h-9 items-center gap-2 rounded-md px-3 hover:bg-hover max-sm:px-2.5" onclick={() => (sharing = true)}><UserPlus size={16} class="text-muted" /> <span class="max-sm:hidden">{t('Share album')}</span></button>
@@ -204,12 +211,14 @@
 		</SelectionBar>
 	{/if}
 {/if}
-{#if album && items}
+{#if !album || !items}
+	<Loading kind="photos" count={18} />
+{:else}
 	<p class="px-4 pb-3 text-sm text-muted md:px-6">{[t('{n} items', { n: items.length }), who].join(' · ')}</p>
 	{#if items.length === 0}
 		<div class="px-6 py-16 text-center">
 			<p class="font-medium">{t('Nothing in it yet')}</p>
-			{#if album.can_add}<p class="mt-1 text-sm text-muted">{t('Add photos here, or choose them on Photos and add them to this album.')}</p>{/if}
+			{#if album.can_add}<p class="mt-1 text-sm text-muted">{t('Add photos and videos here, or choose them on Photos and add them to this album.')}</p>{/if}
 		</div>
 	{:else}
 		<div use:ctrlWheel>

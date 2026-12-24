@@ -89,6 +89,11 @@ func (d *Drive) freeFolder(ctx context.Context, userID, parentID, name string) (
 		if i > 1 {
 			candidate = names.Numbered(name, i, true)
 		}
+		if reserved, err := d.reservedVaultName(ctx, d.db, parentID, candidate); err != nil {
+			return Node{}, err
+		} else if reserved {
+			continue
+		}
 		n, err := d.Mkdir(ctx, userID, parentID, candidate, false)
 		if !errors.Is(err, ErrConflict) {
 			return n, err
@@ -235,6 +240,11 @@ func (d *Drive) moveAcross(ctx context.Context, userID, id string, baseRev int64
 	}
 	if err := d.checkWrite(filepath.Join(to, name)); err != nil {
 		return Node{}, err
+	}
+	if reserved, err := d.reservedVaultName(ctx, d.db, parentID, name); err != nil {
+		return Node{}, err
+	} else if reserved {
+		return Node{}, ErrVaultFolder
 	}
 	if _, err := d.sibling(ctx, d.db, parentID, name); err == nil {
 		return Node{}, ErrConflict

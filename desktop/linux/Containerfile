@@ -1,0 +1,9 @@
+# Where the desktop program for Linux is built (tools/desktop-packages.sh): a system old enough that the program runs on
+# every distribution still looked after. A program needs at least the C library it was built with: here 2.34, of 2021,
+# as Ubuntu 22.04, Debian 12, RHEL 9 and everything newer have. AlmaLinux 9 is looked after until 2032.
+FROM docker.io/library/almalinux:9
+RUN dnf -y install --setopt=install_weak_deps=False --enablerepo=crb gcc golang git-core squashfs-tools desktop-file-utils \
+      mesa-libGL-devel libX11-devel libXcursor-devel libXi-devel libXinerama-devel libXrandr-devel libXxf86vm-devel \
+      wayland-devel libxkbcommon-devel && dnf clean all
+# The Go that server/go.mod asks for is fetched by this one, checked against Go's checksum database.
+ENV GOTOOLCHAIN=auto GOSUMDB=sum.golang.org GOPROXY=https://proxy.golang.org GOFLAGS=-buildvcs=false

@@ -182,3 +182,34 @@ func TestFolderSizesWithinABudget(t *testing.T) {
 		t.Fatalf("in time: %+v %v", inTime[0], err)
 	}
 }
+
+// The size a folder had before the last change is said meanwhile, marked as old: not a list of folders
+// without sizes at every visit while files come in all day.
+func TestFolderSizesOfBeforeWhileTheyAreWorkedOut(t *testing.T) {
+	e := setup(t)
+	box := e.mkdir(e.root, "Box")
+	e.upload(box, "a.txt", "12345", "fail")
+	list, _ := e.d.List(e.ctx, e.user.ID, e.root.ID)
+	if now, err := e.d.WithFolderSizesIn(e.ctx, e.user.ID, slices.Clone(list), time.Minute); err != nil || now[0].Size != 5 || now[0].SizeOld {
+		t.Fatalf("in time: %+v %v", now[0], err)
+	}
+	e.upload(box, "b.txt", "123", "fail")
+	fresh := e.mkdir(e.root, "Fresh")
+	list, _ = e.d.List(e.ctx, e.user.ID, e.root.ID)
+	late, err := e.d.WithFolderSizesIn(e.ctx, e.user.ID, slices.Clone(list), time.Nanosecond)
+	e.d.WaitSizes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range late {
+		if n.ID == box.ID && (n.Size != 5 || !n.SizeOld) {
+			t.Errorf("a size known before: %+v", n)
+		}
+		if n.ID == fresh.ID && (n.Size != drive.SizeLater || n.SizeOld) {
+			t.Errorf("never worked out: %+v", n)
+		}
+	}
+	if now, err := e.d.WithFolderSizesIn(e.ctx, e.user.ID, slices.Clone(list), time.Minute); err != nil || now[0].Size != 8 || now[0].SizeOld {
+		t.Fatalf("worked out again: %+v %v", now[0], err)
+	}
+}

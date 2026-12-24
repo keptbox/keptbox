@@ -1,0 +1,27 @@
+#include <windows.h>
+1 ICON "keptbox.ico"
+1 RT_MANIFEST "keptbox.exe.manifest"
+1 VERSIONINFO
+FILEVERSION @NUMBERS@
+PRODUCTVERSION @NUMBERS@
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "KeptBox"
+      VALUE "FileDescription", "KeptBox"
+      VALUE "FileVersion", "@VERSION@"
+      VALUE "InternalName", "KeptBox"
+      VALUE "OriginalFilename", "KeptBox.exe"
+      VALUE "ProductName", "KeptBox"
+      VALUE "ProductVersion", "@VERSION@"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

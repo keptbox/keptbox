@@ -6,9 +6,10 @@ Rien sur vous ni sur vos fichiers n'est envoyé au projet : pas de télémétrie
 
 | Quoi | Auprès de qui | Pour le désactiver |
 |---|---|---|
-| Vérifier s'il existe une nouvelle version, une fois par jour | GitHub | *Administration → Mises à jour*, ou `KEPT_UPDATE_URL=off` |
+| Vérifier s'il existe une nouvelle version, une fois par jour | GitHub | *Administration → Serveur → Mises à jour*, ou `KEPT_UPDATE_URL=off` |
 | Les programmes pour les visages, les vidéos et les PDF, une seule fois (pas avec Docker) | GitHub et PyPI | `KEPT_HELPERS=off` |
 | Les modèles pour les visages, une seule fois | GitHub | `KEPT_FACES=off` |
+| Les modèles qui lisent le texte dans les photos, une seule fois, uniquement si vous l'activez | Hugging Face | Ne pas l'activer : *Administration → Photos et recherche* |
 | Sauvegardes vers un cloud ou importation de fichiers | Le service de votre choix | Ne pas le configurer |
 
 Votre navigateur ou votre téléphone récupère les images de la [carte](/use/photos#the-map) depuis OpenStreetMap, et les images satellite depuis Esri, une fois que

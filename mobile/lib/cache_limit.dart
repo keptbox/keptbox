@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'transfers.dart';
+
 /// What the app keeps of the server's on the phone, and how much it may (K1403, on the Clean-up page by the
 /// owner's choice): the small pictures of the lists, the viewer's larger previews, and copies of files opened
 /// or sent. All of it can come again from the server. What is kept offline lives elsewhere (the app's support
@@ -12,17 +14,18 @@ class CacheLimit {
   CacheLimit._();
   static final instance = CacheLimit._();
 
-  /// The limits on offer, in MB, as the owner asked (K1706): 5 GB unless chosen otherwise, and none at all.
+  /// The limits on offer, in MB, as the owner asked (K1706, 2026-12-22): 1 GB unless chosen otherwise, and none at all.
   static const unlimited = 0;
-  static const choices = [5 * 1024, 16 * 1024, 32 * 1024, unlimited];
+  static const choices = [1024, 5 * 1024, 16 * 1024, unlimited];
   static const _key = 'cache-limit-mb';
 
   /// Where the caches are; the temporary folder by default, a test's folder in tests.
   Future<Directory> Function() place = getTemporaryDirectory;
 
-  /// One chosen before these were on offer (250 MB to 2 GB) counts as the smallest of them.
+  /// One that was on offer before (250 MB to 2 GB, and 32 GB) counts as the nearest of them.
   Future<int> limitMb() async {
     final chosen = (await SharedPreferences.getInstance()).getInt(_key);
+    if (chosen == 32 * 1024) return 16 * 1024;
     return chosen != null && choices.contains(chosen) ? chosen : choices.first;
   }
 
@@ -36,10 +39,28 @@ class CacheLimit {
   Future<List<(String, List<Directory>)>> _kinds() async {
     final p = (await place()).path;
     return [
-      ('copies', [Directory('$p/files'), Directory('$p/share_plus')]),
+      ('copies', _copies(p)),
       ('previews', [Directory('$p/keptbox-views'), Directory('$p/libCachedImageData')]),
       ('pictures', [Directory('$p/keptbox-thumbs')]),
     ];
+  }
+
+  List<Directory> _copies(String path) => [
+    Directory('$path/files'),
+    Directory('$path/share_plus'),
+    Directory('$path/share-out'),
+  ];
+
+  /// An explicit clear can remove handed-off copies. It skips shares still being prepared.
+  Future<void> clearCopies() async {
+    final [files, legacy, shares] = _copies((await place()).path);
+    for (final dir in [files, legacy]) {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    }
+    if (!await shares.exists()) return;
+    await for (final entry in shares.list(followLinks: false)) {
+      if (!Transfers.instance.shareInUse(entry.path) && entry.existsSync()) entry.deleteSync(recursive: true);
+    }
   }
 
   Future<List<File>> _files(List<Directory> dirs) async {
@@ -79,6 +100,7 @@ class CacheLimit {
       final limit = bytes ?? mb! * 1024 * 1024;
       var total = (await sizes()).values.fold(0, (a, b) => a + b);
       if (total <= limit) return;
+      final shareRoot = '${(await place()).path}/share-out/';
       for (final (_, dirs) in await _kinds()) {
         final files = <(File, DateTime, int)>[];
         for (final f in await _files(dirs)) {
@@ -93,7 +115,18 @@ class CacheLimit {
         for (final (f, _, size) in files) {
           if (total <= limit) return;
           try {
-            await f.delete();
+            if (f.path.startsWith(shareRoot)) {
+              final directory = shareRoot + f.path.substring(shareRoot.length).split('/').first;
+              final handedAt = Transfers.shareHandedAt(directory);
+              if (Transfers.instance.shareInUse(directory) ||
+                  (handedAt != null && DateTime.now().difference(handedAt) <= Transfers.shareRetention)) {
+                continue;
+              }
+              if (!f.existsSync()) continue;
+              f.deleteSync();
+            } else {
+              await f.delete();
+            }
             total -= size;
           } on FileSystemException {
             // in use: the next one

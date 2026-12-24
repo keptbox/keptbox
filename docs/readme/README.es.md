@@ -99,8 +99,8 @@ Abre `http://<tu servidor>:8080` y crea tu cuenta. Eso es todo: tus archivos est
 | | |
 |---|---|
 | **Archivos** | Subidas de cualquier tamaño que se reanudan, búsqueda por nombre y dentro de documentos, favoritos. PDF, Word, Excel, PowerPoint, video, música y archivos comprimidos se abren directamente en el navegador. |
-| **Fotos** | Por fecha, en un mapa, en álbumes y por las personas que aparecen. El reconocimiento facial se ejecuta en tu propio servidor si lo activas (requiere más memoria). |
-| **Teléfono** | Copia de seguridad automática, archivos guardados para usar sin conexión, la bóveda y uso compartido, en la aplicación de Android. |
+| **Fotos** | Por fecha, en un mapa, en álbumes y por las personas que aparecen. La búsqueda encuentra palabras escritas en una foto. Las caras y las palabras se leen en tu propio servidor, si lo activas (requiere más memoria). |
+| **Teléfono** | Copia de seguridad automática, archivos guardados para usar sin conexión, una carpeta bloqueada, la bóveda, música y uso compartido, en la aplicación de Android. |
 | **Compartir** | Enlaces con contraseña y fecha de caducidad, carpetas y álbumes compartidos con otras personas, y enlaces a los que otros pueden subir archivos. |
 | **Funcionamiento** | Varios discos, copia de seguridad cifrada en un segundo disco, actualizaciones firmadas, WebDAV para tu gestor de archivos y rclone. SQLite integrado, o PostgreSQL si lo prefieres. |
 
@@ -110,7 +110,10 @@ Abre `http://<tu servidor>:8080` y crea tu cuenta. Eso es todo: tus archivos est
 |---|---|
 | **Web** | Todo, en cualquier navegador. Viene incluida con el servidor. |
 | **Android** | El APK está en la página de [lanzamientos](https://github.com/keptbox/keptbox/releases/latest) y Obtainium la mantiene actualizada. F-Droid y Google Play llegarán pronto. |
-| **Escritorio, iOS** | En desarrollo. Mientras tanto: la aplicación web, y WebDAV en Windows, macOS y Linux. |
+| **Linux** | Mantiene las carpetas igual en tu ordenador, con archivos bajo demanda: AppImage, .deb, .rpm y Arch, en la página de [lanzamientos](https://github.com/keptbox/keptbox/releases/latest). [Cómo instalarlo](https://keptbox.github.io/keptbox/use/computer) |
+| **Windows** | El programa de sincronización para Windows 10 o posterior, con iconos de estado en tus archivos: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
+| **macOS** | El programa de sincronización para macOS 13 o posterior, Apple e Intel: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
+| **iOS** | En desarrollo. Mientras tanto: la aplicación web. |
 
 <p>
   <a href="https://github.com/keptbox/keptbox/releases/latest"><img src="https://img.shields.io/badge/Get%20it%20on-GitHub-181717?style=for-the-badge&logo=github" alt="Consíguelo en GitHub" height="40"></a>
@@ -141,14 +144,12 @@ tradujeron de forma automática, así que un hablante nativo nota enseguida qué
 
 ## Lo que viene
 
-Sincronización de escritorio para Linux, luego Windows y macOS · una aplicación para iOS · F-Droid y Google Play · una auditoría de seguridad externa ·
+Archivos bajo demanda en Windows · una aplicación para iOS · F-Droid y Google Play · una auditoría de seguridad externa ·
 notas guardadas como archivos normales. En orden, y cómo opinar: [la hoja de ruta](https://keptbox.github.io/keptbox/es/about/roadmap).
 
 ## Quién lo hace
 
-Un ingeniero de software sénior y Claude, una IA, trabajando en equipo. El ingeniero decide qué es KeptBox y cómo debe sentirse, lo usa a diario en
-un servidor doméstico real y teléfonos reales, y devuelve todo lo que no está a la altura. Claude escribe la mayor parte del código. Cada cambio, lo haya escrito
-quien lo haya escrito, pasa por las mismas pruebas y revisiones, y todas están aquí para leerlas y ejecutarlas.
+Un ingeniero de software sénior, que decide qué es KeptBox y cómo debe sentirse, lo usa a diario en un servidor doméstico real y teléfonos reales. Cada cambio pasa por las mismas pruebas y revisiones, y todas están aquí para leerlas y ejecutarlas.
 
 ¿Quieres compilarlo tú mismo? Con Go 1.27+, Node.js 24+ y pnpm, `make build` genera `./bin/kept`. Para modificarlo: [CONTRIBUTING.md](../../CONTRIBUTING.md).
 

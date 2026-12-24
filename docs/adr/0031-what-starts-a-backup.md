@@ -89,3 +89,26 @@ can be hours.
 
 **Not changed:** a run stopped by the person stays stopped. Force stop in Android's settings ends everything until the app is opened; no
 app can do anything about that.
+
+## Update, 2026-12-21: away from the server
+
+**Why.** Out of the house, with a server that is reached at home only, every run looked through all the folders first and found out
+afterwards that nothing could be sent. Android's "Preparing the backup" stayed in the panel meanwhile, and at times after it.
+
+**Decision.**
+
+- **A run asks for the server before it looks at anything** (`BackupMonitor.reaches`, `Connection.answers`). No answer: nothing is looked
+  through, no notification is left, and the backup page says that the server cannot be reached. A server that goes away in the middle
+  of a run (no line, or 503) ends it the same way.
+- **What was asked for is kept**, one folder or all, and tried again: at once when the open app sees the server answer, and by
+  `ContinueWorker`'s times when the app is closed. It stays written down until the server has answered, as the app may be ended
+  while it asks. Stop and signing out clear it, also in the middle of asking, and Android's next try with it.
+- **A Wi-Fi's sign-in page is not the server.** It answers anything with a page, often as a 200, so the health answer has to be
+  the server's own words, not only its status.
+- **Such a try is quiet.** It starts as ordinary work, not as expedited work, for which Android asks a notification at once
+  (`SendRules`); the notification comes when the server has answered and the run begins.
+
+## Update, 2026-12-23: only what changed (ADR 0089)
+
+A run no longer goes through all albums for each new photo, the app's opening starts one only when something changed or was left, and the look every six
+hours is gone.

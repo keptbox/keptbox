@@ -24,6 +24,13 @@ func (s *server) people(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"available": false, "off": true, "items": []any{}})
 		return
 	}
+	if wanted, _, err := s.Drive.PhotoReading(r.Context(), me); err != nil {
+		s.fail(w, r, err)
+		return
+	} else if !wanted {
+		writeJSON(w, http.StatusOK, map[string]any{"available": false, "off": true, "items": []any{}})
+		return
+	}
 	items, err := s.Drive.People(r.Context(), me, r.URL.Query().Get("hidden") == "1")
 	if err != nil {
 		s.fail(w, r, err)

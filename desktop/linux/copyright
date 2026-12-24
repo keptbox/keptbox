@@ -1,0 +1,8 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: KeptBox
+Source: https://github.com/keptbox/keptbox
+
+Files: *
+Copyright: The KeptBox authors
+License: AGPL-3
+ The whole text is in /usr/share/licenses/keptbox-desktop/LICENSE.

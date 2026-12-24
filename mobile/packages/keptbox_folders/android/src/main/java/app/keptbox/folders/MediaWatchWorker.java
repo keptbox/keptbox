@@ -17,9 +17,12 @@ public class MediaWatchWorker extends Worker {
         Context c = getApplicationContext();
         if (!getTriggeredContentUris().isEmpty()) {
             BackupTriggers.note(c, "Android says the photos changed");
-            BackupTriggers.send(c, "photo");
+            BackupTriggers.sendIfWaiting(c, "photo"); // one in an album that is not backed up starts nothing
         }
-        if (BackupTriggers.watching(c)) BackupTriggers.watchPhotos(c); // the next change
+        if (BackupTriggers.watching(c)) {
+            BackupTriggers.watchPhotos(c); // the next change
+            BackupTriggers.sendIfWaiting(c, "photo"); // and what came between the two
+        }
         return Result.success();
     }
 }

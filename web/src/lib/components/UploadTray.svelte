@@ -131,7 +131,7 @@
 								{/if}
 								{#if u.status === 'uploading' || u.status === 'queued'}
 									<div class="mt-0.5 text-xs text-muted tabular-nums">
-										{u.status === 'queued' ? t('Waiting') : t('{size} of {size2}', { size: formatSize(u.sent), size2: formatSize(u.size) }) + (u.speed ? ` · ${formatSize(u.speed)}/s` : '')}
+										{u.waiting === 'network' ? t('Waiting for the network') : u.waiting ? t('Waiting for the server') : u.status === 'queued' ? t('Waiting') : t('{size} of {size2}', { size: formatSize(u.sent), size2: formatSize(u.size) }) + (u.speed ? ` · ${formatSize(u.speed)}/s` : '')}
 									</div>
 								{:else if u.status === 'error'}
 									<div class="mt-0.5 text-xs text-danger">{u.error}</div>

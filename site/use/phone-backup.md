@@ -7,18 +7,30 @@ The Android app sends your photos, videos and any folder you choose to your serv
 ## Turn it on
 
 1. In the app, open *Settings → Backup*, tap **Photos and videos** and turn on **Back up new photos**.
-2. Under **Photo albums**, choose which of the phone's albums go. They can become albums on KeptBox too.
+2. Under **Photo albums**, choose which of the phone's albums go. They can become albums on KeptBox too. An empty one is left out,
+   unless you turn on **Create empty albums too**.
 3. Allow the app to **run in the background** when it asks. Many phones stop apps to save the battery, and then
    backups only run while you have the app open.
 
 Photos go soon after you take them, and wait for Wi-Fi. With **Also on mobile data** they go without it too, and then videos
 have a switch of their own.
 
+The app does not go through your albums each time: it asks the phone what is new, and sends only that. If nothing is new, opening the app
+starts nothing. Once a week, while the phone charges, it looks at every photo to be sure none was missed.
+
+A photo you edit on the phone goes again. The one sent before stays on your server too.
+
+**Photo albums** also says how much of each album is backed up. **Check all again** there looks for every photo on your server and sends
+what is missing, also what you deleted there.
+
 ## Other folders
 
 **Add a folder** on the Backup page takes any folder of the phone, such as the one with WhatsApp's pictures. Each folder has its
 own card, and behind it its own choices: where it goes (**My files** or the [vault](/use/vault)), when, whether on mobile data too,
 and how many older copies to keep.
+
+An album or a folder can also go into a folder somebody on your server shares with you: tap where it goes and choose **Shared with me**.
+If it is no longer shared with you, that part waits and says so.
 
 ## For all of them
 
@@ -27,6 +39,11 @@ These are on the Backup page, below the folders, and count for photos and folder
 - **Mobile data limit a month**: how much backups may send over mobile data. A file that would go over it is not started and
   waits for Wi-Fi. Choose an amount or type your own, in MB or GB.
 - **Only while charging**: everything waits for the charger.
+- **Battery**: at 15 percent or less, or while the phone's battery saver is on, the backup rests and goes on by itself later.
+  On the charger, or when you start it yourself, it runs anyway.
+- **Night backup**: for the first big one. The screen goes dark and stays on, several files go at once, and in the morning it says what
+  went and what did not. Put the phone on its charger.
+- **Weekly summary**, under **Speed and notifications**: once a week a notification says what was backed up and what was not.
 
 **Back up everything now**, under your folders, does not wait for its time. **Recently sent**, at the foot of the page,
 lists what went last.
@@ -43,7 +60,8 @@ After that, your server holds the only copy. Have a [backup of the server](/run/
 
 ## If it does not run
 
-- **Is it waiting?** The Backup page says what for: Wi-Fi, the charger, or the phone to cool down.
+- **Is it waiting?** The Backup page and **Jobs** (in Settings) say what for, and how many files: Wi-Fi, the charger, the battery, the
+  phone to cool down, or something for you to mend, such as a server whose disk is full.
 - **Does the phone stop it?** Look for the battery settings of KeptBox in the phone's own settings, and allow it to run in the
   background without limits.
 - *Settings → Logs* shows what it did and when.

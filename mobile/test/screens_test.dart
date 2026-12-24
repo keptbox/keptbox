@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:video_player/video_player.dart';
@@ -17,6 +18,7 @@ import 'package:keptbox/api.dart';
 import 'package:keptbox/app_update.dart';
 import 'package:keptbox/phone_copies.dart';
 import 'package:keptbox/audio.dart';
+import 'package:keptbox/backup_monitor.dart';
 import 'package:keptbox/connection.dart';
 import 'package:keptbox/i18n.dart';
 import 'package:keptbox/screens/actions.dart';
@@ -38,6 +40,7 @@ import 'package:keptbox/share_in.dart';
 import 'package:keptbox/transfers.dart';
 import 'package:keptbox/ui/theme.dart';
 import 'package:keptbox/ui/widgets.dart';
+import 'package:keptbox/whats_new.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -71,7 +74,7 @@ class _Downloads extends Api {
   int asked = 0;
 
   @override
-  Future<File> download(Node n, File to, {void Function(int)? progress, String? linkToken, bool Function()? cancelled, bool resume = false}) async {
+  Future<File> download(Node n, File to, {void Function(int)? progress, String? linkToken, bool Function()? cancelled, bool resume = false, Future<void>? abort}) async {
     asked++;
     while (hold) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
@@ -229,6 +232,86 @@ void main() {
       }
       expect(find.text('b.txt'), findsOneWidget);
       expect(find.textContaining('Offline. The folder as it was'), findsNothing);
+    });
+
+    // 2026-12-23, the owner: at every visit My files fetched the folders' sizes again and put the list in order again
+    // before the eyes.
+    for (final old in [false, true]) {
+      testWidgets("by size, the folders keep the size and the place they had until the next visit (${old ? 'an older size from the server' : 'no size from the server'})", (tester) async {
+        Node dir(String id, int size) => Node.fromJson({'id': id, 'parent_id': 'f', 'name': id, 'kind': 'dir', 'size': size, 'mtime': 0, 'rev': 1});
+        final before = SortOrder.instance;
+        SharedPreferences.setMockInitialValues({'files-grid': false, filesSortKey: 'size', filesSortDownKey: true});
+        SortOrder.instance = SortOrder();
+        addTearDown(() => SortOrder.instance = before);
+        await tester.runAsync(() => Offline.instance.saveListing('f', [dir('Alps', 100), dir('Beach', 50)]));
+        var counted = Completer<void>();
+        var last = [('Alps', 100), ('Beach', 50)]; // as the server worked them out last
+        final client = MockClient((r) async {
+          if (r.url.path.endsWith('/folder-sizes')) {
+            await counted.future;
+            last = [('Alps', 10), ('Beach', 500)];
+            return http.Response(jsonEncode({'sizes': {'Alps': 10, 'Beach': 500}}), 200);
+          }
+          return http.Response(jsonEncode({'items': [for (final (id, size) in last) {...dir(id, old ? size : -1).toJson(), if (old) 'size_old': true}]}), 200);
+        });
+        Future<void> settle() async {
+          for (var i = 0; i < 8; i++) {
+            await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+        }
+
+        bool alpsFirst() => tester.getTopLeft(find.text('Alps')).dy < tester.getTopLeft(find.text('Beach')).dy;
+        Future<void> open() async {
+          await tester.pumpWidget(const SizedBox());
+          await tester.pumpWidget(app(FilesScreen(api: Api('https://k', token: 't', client: client), folderId: 'f', title: 'F')));
+          await settle();
+        }
+
+        await open();
+        expect(find.textContaining('100 B'), findsOneWidget, reason: 'the last size stays while the server works');
+        expect(alpsFirst(), isTrue);
+        counted.complete();
+        await settle();
+        expect(find.textContaining('500 B'), findsOneWidget, reason: 'the new size is said');
+        expect(find.textContaining('100 B'), findsNothing);
+        expect(alpsFirst(), isTrue, reason: 'nothing changes places before the eyes');
+        counted = Completer(); // the next visit: in the new order from the first moment
+        await open();
+        expect(alpsFirst(), isFalse);
+        expect(find.textContaining('500 B'), findsOneWidget);
+        counted.complete();
+        await settle();
+        expect(find.textContaining('500 B'), findsOneWidget);
+        expect(alpsFirst(), isFalse);
+      });
+    }
+
+    testWidgets('a big folder seen before stays whole while its parts come', (tester) async {
+      final all = [for (var i = 0; i < 700; i++) file('n$i', 'row $i')];
+      await tester.runAsync(() => Offline.instance.saveListing('f', all.sublist(0, 650)));
+      final rest = Completer<void>();
+      final client = MockClient((r) async {
+        final from = int.parse(r.url.queryParameters['offset']!);
+        if (from > 0) await rest.future;
+        // One of the first part is gone on the server since.
+        return http.Response(jsonEncode({'items': all.sublist(from == 0 ? 1 : 501, from == 0 ? 501 : 700), 'total': 699}), 200);
+      });
+      await tester.pumpWidget(app(FilesScreen(api: Api('https://k', token: 't', client: client), folderId: 'f', title: 'F')));
+      Future<void> settle() async {
+        for (var i = 0; i < 8; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+          await tester.pump();
+        }
+      }
+
+      int shown() => (tester.state(find.byType(FilesScreen)) as dynamic).list.length as int;
+      await settle();
+      expect(find.text('500 of 699 loaded…'), findsOneWidget);
+      expect(shown(), 650, reason: 'not cut to the first part');
+      rest.complete();
+      await settle();
+      expect(shown(), 699, reason: 'what is gone leaves, what is new is there');
     });
 
     testWidgets('a folder never seen says, calmly, that it works offline and shows when the line is back (K1401)', (tester) async {
@@ -459,9 +542,17 @@ void main() {
     List<List<Map<String, dynamic>>> groups = [];
     List<String> trashed = [];
     var differs = <String>{};
+    var pages = <String>[]; // the offsets asked for
+    var compared = <String, int>{}; // how often each copy was sent to be compared, byte for byte
     Api server() => Api('https://k', token: 't', client: MockClient((r) async {
+          if (r.url.path.endsWith('/me')) return http.Response('{"user":{"id":"alice-id","username":"alice"},"root_id":"root"}', 200);
           if (r.url.path.endsWith('/me/duplicates')) {
+            pages.add(r.url.queryParameters['offset'] ?? '0');
+            // As a server before 0.9.1: the most wasted first, the first 200 only, offset or not.
             final live = [for (final g in groups) [for (final c in g) if (!trashed.contains(c['node']['id'])) c]].where((g) => g.length > 1).toList();
+            final order = {for (var i = 0; i < live.length; i++) live[i]: i};
+            live.sort((a, b) => b.length != a.length ? b.length - a.length : order[a]! - order[b]!);
+            if (live.length > 200) live.removeRange(200, live.length);
             return http.Response(jsonEncode({'groups': [for (final g in live) {'size': 10, 'wasted_bytes': 10 * (g.length - 1), 'copies': g}], 'total_groups': live.length, 'wasted_bytes': live.fold<int>(0, (n, g) => n + 10 * (g.length - 1))}), 200);
           }
           if (r.method == 'DELETE') {
@@ -473,6 +564,7 @@ void main() {
             final went = <String>[], kept = <String>[];
             for (final g in jsonDecode(r.body)['groups'] as List) {
               for (final it in g['remove'] as List) {
+                compared.update(it['id'] as String, (n) => n + 1, ifAbsent: () => 1);
                 (differs.contains(it['id']) ? kept : went).add(it['id'] as String);
               }
             }
@@ -483,6 +575,8 @@ void main() {
         }));
     setUp(() {
       differs = {};
+      pages = [];
+      compared = {};
       trashed = [];
       groups = [[copy('a1', 'a.txt', ''), copy('a2', 'a copy.txt', 'Old/Stuff'), copy('a3', 'a (2).txt', 'Old')], [copy('b1', 'b.txt', ''), copy('b2', 'b.txt', 'Old')]];
     });
@@ -525,8 +619,8 @@ void main() {
       for (final kind in ['Small pictures', 'Previews', 'Opened files']) {
         expect(find.text(kind), findsOneWidget, reason: kind);
       }
-      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('cache-limit-5120'))).selected, true, reason: '5 GB unless chosen');
-      for (final label in ['5 GB', '16 GB', '32 GB', 'No limit']) {
+      expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('cache-limit-1024'))).selected, true, reason: '1 GB unless chosen');
+      for (final label in ['1 GB', '5 GB', '16 GB', 'No limit']) {
         expect(find.text(label), findsOneWidget, reason: 'the choices the owner asked for (K1706)');
       }
       await tester.tap(find.byKey(const ValueKey('cache-limit-0')));
@@ -555,6 +649,45 @@ void main() {
       expect(trashed, unorderedEquals(['a2', 'a3', 'b2']));
       expect(find.text('No two of your files are the same.'), findsOneWidget);
     });
+
+    // 4210 files, and only 200 groups went (the owner, 2026-12-20): a server before 0.9.1 lists the first 200
+    // only and has no cleaning job, so the app goes on until none is left. A group with a copy kept back
+    // moves down the list as it wastes less; that must not hide one not yet asked about.
+    testWidgets('on a server that lists 200 at a time, all of them go, page after page', (tester) async {
+      groups = [
+        [copy('big1', 'big.txt', ''), copy('big2', 'big.txt', 'A'), copy('big3', 'big.txt', 'B'), copy('big4', 'big.txt', 'C')],
+        for (var i = 0; i < 450; i++) [copy('k$i', 'k$i.txt', ''), copy('x$i', 'k$i.txt', 'Old')],
+      ];
+      differs = {'big2'};
+      await open(tester);
+      await tester.tap(find.text('Clean up all'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Move to trash'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(trashed.toSet(), {'big3', 'big4', for (var i = 0; i < 450; i++) 'x$i'});
+      expect(trashed, hasLength(452), reason: 'each once');
+      expect(find.textContaining('452 moved to the trash'), findsOneWidget);
+      expect(find.textContaining('1 kept: this is not the same'), findsOneWidget, reason: 'asked about once, said once');
+      expect(compared.values.where((n) => n > 1), isEmpty, reason: 'each read through once: that is the slow part');
+      await tester.pumpAndSettle();
+      expect(pages.length, lessThan(12), reason: 'it ends: ${pages.join(',')}');
+    });
+
+    testWidgets('on such a server, with more than 200 groups whose copies all stay, it ends', (tester) async {
+      groups = [for (var i = 0; i < 205; i++) [copy('k$i', 'k$i.txt', ''), copy('x$i', 'k$i.txt', 'Old')]];
+      differs = {for (var i = 0; i < 205; i++) 'x$i'};
+      await open(tester);
+      await tester.tap(find.text('Clean up all'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Move to trash'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(trashed, isEmpty);
+      expect(find.textContaining('200 kept: this is not the same'), findsOneWidget, reason: 'the 5 past the first 200 cannot be seen there');
+      await tester.pumpAndSettle();
+      expect(pages.length, lessThan(8), reason: 'the same page twice ends it: ${pages.join(',')}');
+    }, timeout: const Timeout(Duration(seconds: 30)));
 
     testWidgets('a copy the server finds not the same, byte for byte, stays, and the notice says so (K1775)', (tester) async {
       differs = {'a3'};
@@ -704,6 +837,47 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('after an update what is new is told once, and not to who came with a file', (tester) async {
+      Object? shared;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(platform, (c) async => c.method == 'takeShared' ? shared : null);
+      const net = MethodChannel('dev.fluttercommunity.plus/connectivity');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(net, (_) async => ['wifi']);
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(platform, null);
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(net, null);
+      });
+      http.Response server(http.Request r) => r.url.path == '/api/v1/me'
+          ? http.Response(jsonEncode({'user': {'username': 'ada'}, 'root_id': 'root'}), 200)
+          : http.Response(jsonEncode({'error': {'code': 'not_found', 'message': 'no'}}), 404);
+      final off = find.text('What’s new');
+      Future<void> again() async {
+        await tester.pumpWidget(const SizedBox());
+        await tester.runAsync(() async {
+          await tester.pumpWidget(MaterialApp(navigatorKey: navigator, theme: themeOf(KB.dark, Brightness.dark), home: Start(session: _SavedSession(Api('https://k.example.org', token: 't', client: MockClient((r) async => server(r)))))));
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        });
+        for (var i = 0; i < 10; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      SharedPreferences.setMockInitialValues({WhatsNew.seenKey: WhatsNew.number - 1});
+      shared = {'files': <Object>[], 'text': true};
+      await again();
+      expect(off, findsNothing, reason: 'came to send something');
+      shared = null;
+      await again();
+      expect(off, findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('whats-new-ok')));
+      await tester.pump(const Duration(seconds: 1));
+      await again();
+      expect(off, findsNothing, reason: 'told already');
+      await tester.pumpWidget(const SizedBox());
+      BackupMonitor.instance.unwatch();
+      await tester.pump(const Duration(minutes: 1));
+    });
+
     testWidgets('a server without its disk says so in its own words', (tester) async {
       await open(tester, () => http.Response(jsonEncode({'error': {'code': 'storage_offline', 'message': 'the disk with your files is not available right now'}}), 503));
       expect(find.textContaining('the disk with your files'), findsOneWidget);
@@ -829,7 +1003,9 @@ void main() {
       final fade = tester.widget<AnimatedOpacity>(find.ancestor(of: find.byKey(const ValueKey('video-play')), matching: find.byType(AnimatedOpacity)).first).duration;
       expect(fade.inMilliseconds, lessThanOrEqualTo(150), reason: 'in and out quickly');
       // A film on its way: a shade over the picture, under the buttons, so they read on a bright one.
-      expect(find.byKey(const ValueKey('video-shade')), findsOneWidget);
+      // Half as dark as it was: the film is watched through it (the owner, 2026-12-23).
+      final shade = tester.widget<DecoratedBox>(find.descendant(of: find.byKey(const ValueKey('video-shade')), matching: find.byType(DecoratedBox))).decoration as BoxDecoration;
+      expect((shade.gradient! as LinearGradient).colors.map((c) => c.a), everyElement(inInclusiveRange(.1, .31)));
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 5));
     });
@@ -916,7 +1092,7 @@ void main() {
       inPip.value = true;
       await tester.pump();
       expect(tester.state<MediaFrameState>(find.byType(MediaFrame)).shown, false);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       expect(film.value.isPlaying, true);
       inPip.value = false;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -936,6 +1112,123 @@ void main() {
       videoPip.value = false;
       videoAway.value = false;
       await tester.pump(const Duration(seconds: 5));
+    });
+
+    // 2026-12-23, the owner, about falling asleep to films: in the small window, then the screen off, the next film
+    // never came, as nothing is drawn then; the music player goes on with them.
+    testWidgets('in the small window, the screen going off lets it play on when that was chosen, and pauses it when not', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final away = ValueNotifier(true), handed = <VideoPlayerController>[];
+      var backs = 0;
+      final film = _Film(const Size(1920, 1080));
+      void now(AppLifecycleState s) => tester.binding.handleAppLifecycleStateChanged(s);
+      await tester.pumpWidget(app(MediaFrame(bar: AppBar(), child: VideoPage(open: () async => film, active: true, pip: ValueNotifier(true), away: away, onAway: handed.add, onBack: () async {
+        backs++;
+        return null;
+      }))));
+      await tester.pump();
+      await tester.pump();
+      addTearDown(() => inPip.value = false);
+      inPip.value = true;
+      now(AppLifecycleState.inactive);
+      expect((handed.length, film.value.isPlaying), (0, true), reason: 'in the small window it plays');
+      await film.seekTo(const Duration(seconds: 20));
+      final seeks = film.seeks;
+      now(AppLifecycleState.paused);
+      expect((handed.single, film.value.isPlaying), (film, true), reason: 'the same player, untouched: a change of players was heard');
+      // The screen on again: the small window is there, and the app is not quite.
+      now(AppLifecycleState.inactive);
+      await tester.pump();
+      expect((backs, film.value.isPlaying, film.value.position, film.seeks), (1, true, const Duration(seconds: 20), seeks), reason: 'and no jump on the way back');
+      now(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(backs, 1);
+
+      away.value = false;
+      now(AppLifecycleState.inactive);
+      expect(film.value.isPlaying, true);
+      now(AppLifecycleState.paused);
+      expect((handed.length, film.value.isPlaying), (1, false));
+      now(AppLifecycleState.inactive);
+      expect(film.value.isPlaying, true);
+
+      // Closed with its X: it stops, and nothing goes on unheard behind.
+      away.value = true;
+      inPip.value = false;
+      pipClosed.value++;
+      now(AppLifecycleState.paused);
+      expect((handed.length, film.value.isPlaying), (1, false));
+      now(AppLifecycleState.resumed);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    // 2026-12-23, the owner: back from the background the middle showed Play over a film that went on; a tap made it
+    // the two lines and stopped nothing.
+    testWidgets('the middle button follows what the film does, whoever paused it or had it play', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final film = _Film(const Size(1920, 1080));
+      await tester.pumpWidget(app(MediaFrame(bar: AppBar(), child: VideoPage(open: () async => film, active: true))));
+      await tester.pump();
+      await tester.pump();
+      String shown() => [for (final word in ['Play', 'Pause']) if (tester.widget<Semantics>(find.descendant(of: find.byKey(const ValueKey('video-play')), matching: find.byType(Semantics)).first).properties.label == word) word].join();
+      expect(shown(), 'Pause');
+      await film.pause(); // from the notification, or by the phone for a call
+      await tester.pump();
+      expect(shown(), 'Play');
+      await film.play();
+      await tester.pump();
+      expect(shown(), 'Pause');
+      await tester.tap(find.byKey(const ValueKey('video-play')));
+      await tester.pump();
+      expect((film.value.isPlaying, shown()), (false, 'Play'));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('Repeat begins the film again at its end, and goes with no next film', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      addTearDown(() => videoRepeat.value = videoInOrder.value = false);
+      await chooseVideo(videoInOrder, true);
+      await chooseVideo(videoRepeat, true);
+      expect((videoRepeat.value, videoInOrder.value), (true, false));
+      videoRepeat.value = videoInOrder.value = false;
+      await loadVideoChoices();
+      expect((videoRepeat.value, videoInOrder.value), (true, false), reason: 'kept');
+      var ended = 0;
+      final film = _Film(const Size(1920, 1080));
+      await tester.pumpWidget(app(MediaFrame(bar: AppBar(), child: VideoPage(open: () async => film, active: true, onEnded: () => ended++))));
+      await tester.pump();
+      await tester.pump();
+      for (var i = 0; i < 2; i++) {
+        film.finish();
+        await tester.pump();
+        expect((ended, film.value.isPlaying, film.value.position), (0, true, Duration.zero));
+        film.value = film.value.copyWith(isCompleted: false, position: const Duration(seconds: 5));
+        await tester.pump();
+      }
+      await chooseVideo(videoInOrder, true);
+      expect(videoRepeat.value, false);
+      film.finish();
+      await tester.pump();
+      expect((ended, film.value.isPlaying), (1, false));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('its menu turns one of the two off as the other goes on, and they are both seen to', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      addTearDown(() => videoRepeat.value = videoInOrder.value = false);
+      videoInOrder.value = true;
+      await tester.pumpWidget(app(const Scaffold(body: LockedVideoMenu())));
+      await tester.tap(find.byKey(const ValueKey('locked-video-menu')));
+      await tester.pumpAndSettle();
+      bool on(String label) => tester.widget<MenuTileButton>(find.byKey(ValueKey('menu-tile-$label'))).on;
+      expect((on('Play the next'), on('Repeat')), (true, false));
+      await tester.tap(find.text('Repeat'));
+      await tester.pumpAndSettle();
+      expect((on('Play the next'), on('Repeat')), (false, true));
+      expect((videoInOrder.value, videoRepeat.value), (false, true));
     });
 
     group('and the bars around it', () {
@@ -987,6 +1280,25 @@ void main() {
         expect(barShown(tester), isTrue);
         expect(lastMode(), 'SystemUiMode.edgeToEdge');
         await tester.pump(const Duration(seconds: 4));
+      });
+
+      testWidgets('stay while the film is paused', (tester) async {
+        final film = await open(tester);
+        await film.pause();
+        await tester.pump(const Duration(seconds: 10));
+        expect(barShown(tester), isTrue);
+      });
+
+      testWidgets('hide only after the finger leaves the seek bar', (tester) async {
+        await open(tester);
+        final finger = await tester.startGesture(tester.getCenter(find.byType(SeekBar)));
+        await tester.pump(const Duration(seconds: 4));
+        expect(barShown(tester), isTrue);
+        await finger.up();
+        await tester.pump(const Duration(milliseconds: 2900));
+        expect(barShown(tester), isTrue);
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(barShown(tester), isFalse);
       });
 
       testWidgets('come back when the film ends', (tester) async {
@@ -1444,7 +1756,7 @@ void main() {
 
     Future<void> flick(WidgetTester tester, Offset by) async {
       await tester.pumpWidget(app(const Scaffold(body: Align(alignment: Alignment.bottomCenter, child: MiniPlayer()))));
-      await tester.fling(find.text('song.wav'), by, 900);
+      await tester.fling(find.text('song'), by, 900);
       await tester.pumpAndSettle();
     }
 
@@ -1454,10 +1766,10 @@ void main() {
       FilesScreen folder() => FilesScreen(api: api, folderId: 'x', title: 'Songs', load: () async => []);
       await tester.pumpWidget(app(folder()));
       await tester.pumpAndSettle();
-      expect(find.descendant(of: find.byType(FilesScreen), matching: find.text('song.wav')), findsOneWidget, reason: 'on top of everything, as from the viewer');
+      expect(find.descendant(of: find.byType(FilesScreen), matching: find.text('song')), findsOneWidget, reason: 'on top of everything, as from the viewer');
       await tester.pumpWidget(app(Navigator(onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => folder()))));
       await tester.pumpAndSettle();
-      expect(find.text('song.wav'), findsNothing, reason: 'in a tab the dock shows it');
+      expect(find.text('song'), findsNothing, reason: 'in a tab the dock shows it');
       await tester.pump(const Duration(seconds: 2)); // the bar's first hint
     });
 
@@ -1482,7 +1794,7 @@ void main() {
 
     testWidgets('a slow swipe counts too: the speed can read as nothing', (tester) async {
       await tester.pumpWidget(app(const Scaffold(body: Align(alignment: Alignment.bottomCenter, child: MiniPlayer()))));
-      final finger = await tester.startGesture(tester.getCenter(find.text('song.wav')));
+      final finger = await tester.startGesture(tester.getCenter(find.text('song')));
       for (var i = 0; i < 10; i++) {
         await finger.moveBy(const Offset(-12, 0));
         await tester.pump(const Duration(milliseconds: 120));
@@ -1495,18 +1807,18 @@ void main() {
 
     testWidgets('the bar follows a finger down, comes back if let go early, and goes if let go far', (tester) async {
       await tester.pumpWidget(app(const Scaffold(body: Align(alignment: Alignment.bottomCenter, child: MiniPlayer()))));
-      final at = tester.getCenter(find.text('song.wav'));
+      final at = tester.getCenter(find.text('song'));
       final finger = await tester.startGesture(at);
       for (var i = 0; i < 5; i++) {
         await finger.moveBy(const Offset(0, 6)); // past the slop, then a little more
         await tester.pump(const Duration(milliseconds: 16));
       }
-      expect(tester.getCenter(find.text('song.wav')).dy, greaterThan(at.dy + 3), reason: 'it moves with the finger');
+      expect(tester.getCenter(find.text('song')).dy, greaterThan(at.dy + 3), reason: 'it moves with the finger');
       await tester.pump(const Duration(milliseconds: 300));
       await finger.up();
       await tester.pumpAndSettle();
       expect(music.calls, isEmpty);
-      expect(tester.getCenter(find.text('song.wav')).dy, closeTo(at.dy, 1), reason: 'back in place');
+      expect(tester.getCenter(find.text('song')).dy, closeTo(at.dy, 1), reason: 'back in place');
       final again = await tester.startGesture(at);
       for (var i = 0; i < 6; i++) {
         await again.moveBy(const Offset(0, 10));
@@ -1520,7 +1832,7 @@ void main() {
 
     testWidgets('a short movement is nothing', (tester) async {
       await tester.pumpWidget(app(const Scaffold(body: Align(alignment: Alignment.bottomCenter, child: MiniPlayer()))));
-      final finger = await tester.startGesture(tester.getCenter(find.text('song.wav')));
+      final finger = await tester.startGesture(tester.getCenter(find.text('song')));
       for (var i = 0; i < 6; i++) {
         await finger.moveBy(const Offset(-5, 0));
         await tester.pump(const Duration(milliseconds: 120));
@@ -1901,6 +2213,20 @@ void main() {
     await tester.tap(find.byTooltip('More actions'));
     await tester.pumpAndSettle();
     expect(find.text('Rename'), findsOneWidget, reason: 'one chosen: its own sheet');
+    // What is on the bar under the thumb is not in its sheet again (2026-12-23, the owner).
+    for (final twice in ['Share', 'Move to…', 'Copy to…', 'Move to trash']) {
+      expect(find.text(twice), findsNothing, reason: twice);
+    }
+    await tester.tapAt(const Offset(200, 20));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('b.txt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('More actions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Compress'), findsOneWidget, reason: 'two chosen');
+    for (final twice in ['Share', 'Move to…', 'Copy to…', 'Move to trash']) {
+      expect(find.text(twice), findsNothing, reason: twice);
+    }
   });
 
   testWidgets('many to the trash in My files: one request, gone at once, the refused back with why (K1770)', (tester) async {
@@ -2045,6 +2371,42 @@ void main() {
     expect(asked.any((p) => p.contains('/nodes/album')), true, reason: 'its own folder was asked for');
   });
 
+  testWidgets('what is written in a file or a photo is found too, under its own heading, once', (tester) async {
+    Map<String, Object?> file(String id, String name, String mime) => {'id': id, 'parent_id': 'docs', 'name': name, 'kind': 'file', 'size': 1, 'rev': 1, 'mtime': 0, 'mime': mime};
+    var inside = [
+      {'node': file('p1', 'IMG_4417.jpg', 'image/jpeg'), 'snippet': 'MARKET\nÇilek reçeli  89,90'},
+      {'node': file('n1', 'jam.txt', 'text/plain'), 'snippet': 'strawberry jam'},
+    ];
+    var named = [file('n1', 'jam.txt', 'text/plain')];
+    final client = MockClient((r) async {
+      if (r.url.path.endsWith('/search')) return http.Response(jsonEncode({'items': named, 'inside': inside}), 200, headers: {'content-type': 'application/json; charset=utf-8'});
+      return http.Response(jsonEncode({'items': []}), 200);
+    });
+    final opened = <String>[];
+    await tester.pumpWidget(app(Builder(builder: (c) => TextButton(onPressed: () => showSearch(context: c, delegate: FileSearch(Api('https://k', token: 't', client: client), (n) async => opened.add(n.id), (n) async {})), child: const Text('start')))));
+    await tester.tap(find.text('start'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'jam');
+    await tester.pumpAndSettle();
+    expect(find.text('Inside files'), findsOneWidget);
+    expect(find.text('MARKET Çilek reçeli 89,90'), findsOneWidget);
+    expect(find.text('jam.txt'), findsOneWidget, reason: 'found by its name: not said twice');
+    await tester.tap(find.text('IMG_4417.jpg'));
+    expect(opened, ['p1']);
+    // Found by its words alone: there is no "Nothing found".
+    named = [];
+    await tester.enterText(find.byType(TextField), 'jam ');
+    await tester.enterText(find.byType(TextField), 'jams');
+    await tester.pumpAndSettle();
+    expect(find.text('strawberry jam'), findsOneWidget);
+    // A server from before says nothing of it.
+    inside = [];
+    await tester.enterText(find.byType(TextField), 'other');
+    await tester.pumpAndSettle();
+    expect(find.text('Nothing found'), findsOneWidget);
+    expect(find.text('Inside files'), findsNothing);
+  });
+
   // From search to where a file lies, and back to the search as it was (the owner, 2026-12-09).
   testWidgets('Show in folder from search comes back to the search, its words and what it found', (tester) async {
     final client = MockClient((r) async {
@@ -2158,6 +2520,31 @@ void main() {
     await tester.pumpWidget(app(FilesScreen(key: UniqueKey(), api: api, folderId: 'root', title: 'My files', app: me)));
     await tester.pumpAndSettle();
     expect(find.text('Shared with me'), findsNothing, reason: 'nothing shared, nothing to show');
+  });
+
+  // The owner, 2026-12-22: not wanted there. The search is in the bar at the top.
+  testWidgets('My files has its search at the top alone', (tester) async {
+    final api = Api('https://k', client: MockClient((_) async => http.Response('{"items":[]}', 200)));
+    await tester.pumpWidget(app(FilesScreen(api: api, folderId: 'root', title: 'My files')));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(OutlinedButton, 'Search in KeptBox'), findsNothing);
+    await tester.tap(find.byTooltip('Search in KeptBox'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+  });
+
+  testWidgets('list pictures use the same corner radius as grid pictures', (tester) async {
+    final node = Node('pic', 'pic.jpg', false, 10, 'image/jpeg', 1, 0);
+    const picture = ColoredBox(color: Colors.grey);
+    await tester.pumpWidget(app(Scaffold(body: Column(children: [
+      SizedBox(width: 180, height: 180, child: FileCard(api: null, node: node, picture: picture, onTap: () {})),
+      for (final large in [false, true]) FileTile(api: null, node: node, picture: picture, large: large, onTap: () {}),
+    ]))));
+    BorderRadiusGeometry radius(Type kind, {int index = 0}) => tester.widget<ClipRRect>(
+      find.descendant(of: find.byType(kind).at(index), matching: find.byType(ClipRRect)).last,
+    ).borderRadius;
+    expect(radius(FileTile), radius(FileCard));
+    expect(radius(FileTile, index: 1), radius(FileCard));
   });
 
   testWidgets('on a grid card the heart is top left, away from a video\'s time top right', (tester) async {
@@ -2587,7 +2974,8 @@ void main() {
       expect(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Rotate')), findsNothing);
       // Rotate where Keep offline was, Move to trash where Rotate was (2026-12-08, the owner).
       final bar = [for (final b in tester.widgetList<IconButton>(find.descendant(of: find.byType(ViewerBar), matching: find.byType(IconButton)))) b.tooltip];
-      expect(bar, ['Add to favorites', 'Rotate', 'Open with another app', 'Move to trash', 'More actions']);
+      // Share where Open with was (2026-12-20, the owner); Open with is in More actions, which has Add to album first.
+      expect(bar, ['Add to favorites', 'Rotate', 'Share', 'Move to trash', 'More actions']);
     });
 
     testWidgets('a film turns from the bar below too', (tester) async {
@@ -2730,14 +3118,14 @@ void main() {
       await tester.tap(find.text('Upload to'));
       await tester.pumpAndSettle();
       expect(picks, 1);
-      expect(find.text('My files / Work / Docs'), findsOneWidget);
+      expect(find.text('My files › Work › Docs'), findsOneWidget);
       await tester.tap(find.text('Upload'));
       await tester.pumpAndSettle();
       await tester.runAsync(() => first);
       await tester.pumpAndSettle();
       receiveShared(context, api, 'root', [SharedFile('content://y', 'b.pdf')], pick: () async => null);
       await tester.pumpAndSettle();
-      expect(find.text('My files / Work / Docs'), findsOneWidget);
+      expect(find.text('My files › Work › Docs'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
     });
@@ -2943,7 +3331,7 @@ void main() {
     await tester.pump();
     // K719: filled is the folder's own shape in its colour, with no box round it.
     expect(boxOf(), isNull, reason: 'no box round a filled folder');
-    expect(tester.widget<Icon>(find.byIcon(Icons.folder_rounded)).color, KB.dark.accent, reason: 'the accent, not chosen too (2026-12-14)');
+    expect(tester.widget<Icon>(find.byIcon(Icons.folder_rounded)).color, const Color(0xFFF7BE31), reason: 'yellow unless chosen, whatever the accent (2026-12-21)');
     expect(find.byType(ShaderMask), findsNothing);
     await chooseFolderLook(FolderLook.gradient);
     await tester.pump();
@@ -2955,50 +3343,70 @@ void main() {
     await tester.pump();
     expect((await SharedPreferences.getInstance()).getInt('accent'), Accent.ember.index);
     expect((await SharedPreferences.getInstance()).getInt('folder-look'), FolderLook.filled.index);
-    expect(KB.light.withAccent(Accent.ember).accent, KB.light.withAccent(Accent.cOrange).accent, reason: 'an earlier accent drawn as its nearest in the balanced family (K910)');
-    // Not chosen: the balanced blue in the light, the vivid one in the dark (2026-12-14, the owner).
-    expect(KB.light.withAccent(Accent.blue).accent, KB.light.withAccent(Accent.cBlue).accent);
-    expect(KB.dark.withAccent(Accent.blue).accent, KB.dark.withAccent(Accent.bBlue).accent);
-    expect(KB.light.withAccent(Accent.bBlue).accent, const Color(0xFF0A6CFF), reason: 'the vivid blue, chosen, is vivid in the light too');
-    expect(KB.light.withAccent(Accent.bTeal).accent, const Color(0xFF0F9FB8), reason: 'the owner\'s vivid teal');
-    expect(KB.dark.withAccent(Accent.aBlue).accent, const Color(0xFF8AB4F8));
-    // Three families of eight, all different, each shown once (K910).
-    expect(accentFamilies.length, 3);
-    final all = [for (final (_, f) in accentFamilies) ...f];
-    expect(all.length, 24);
-    expect({for (final a in all) KB.light.withAccent(a).accent}.length, 24);
+    // Apple's system colours (the owner, 2026-12-21): every earlier accent drawn as its nearest.
+    expect(KB.light.withAccent(Accent.ember).accent, const Color(0xFFFF9500), reason: 'an earlier accent drawn as its nearest');
+    expect(KB.light.withAccent(Accent.bTeal).accent, const Color(0xFF30B0C7));
+    expect(KB.dark.withAccent(Accent.aBlue).accent, const Color(0xFF0A84FF));
+    expect(KB.light.withAccent(Accent.cYellow).accent, const Color(0xFFF7BE31), reason: 'the owner\'s yellow had the orange\'s place there');
+    // Not chosen: the system blue, a little lighter in the dark.
+    expect((KB.light.withAccent(Accent.blue).accent, KB.dark.withAccent(Accent.blue).accent), (const Color(0xFF007AFF), const Color(0xFF0A84FF)));
+    expect(accentChoices, hasLength(9));
+    expect({for (final a in accentChoices) KB.light.withAccent(a).accent}.length, 9, reason: 'all different');
+    for (final a in Accent.values) {
+      expect(accentChoices, contains(shownAccent(a, dark: false)), reason: '$a is drawn as one of those offered');
+    }
+    expect((KB.light.withAccent(Accent.iYellow).accent, KB.dark.withAccent(Accent.iYellow).accent), (const Color(0xFFF7BE31), const Color(0xFFF7BE31)));
+    for (final a in [Accent.iYellow, Accent.iGreen, Accent.iCyan, Accent.iOrange]) {
+      expect(KB.light.withAccent(a).ink.computeLuminance(), lessThan(.2), reason: '$a as words on a light page: darker, so it reads');
+    }
+    expect(KB.dark.withAccent(Accent.iYellow).ink, const Color(0xFFF7BE31));
     expect(Accent.values.take(4), [Accent.blue, Accent.plum, Accent.ember, Accent.graphite], reason: 'stored by position: the old ones keep theirs');
-    // The Style page, not a sheet: the family in use open, the others closed, and they open on a tap.
+    // The Style page, not a sheet: the nine all in view, no families to open.
     await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: const StyleScreen()));
     await tester.pumpAndSettle();
     expect(find.byType(StyleScreen), findsOneWidget);
     expect(find.text('Choose what Home shows'), findsNothing, reason: 'that is next to Style, in Appearance');
-    expect(find.text('Deep and clean'), findsOneWidget);
-    expect(find.text('Vivid'), findsOneWidget);
-    expect(find.text('Teal'), findsNothing, reason: 'an earlier accent in use (ember): no family of the three open');
-    await tester.tap(find.text('Vivid'));
+    expect(find.text('Vivid'), findsNothing);
+    for (final name in ['Blue', 'Indigo', 'Violet', 'Teal', 'Green', 'Yellow', 'Orange', 'Rose', 'Graphite']) {
+      expect(find.text(name), findsNWidgets(2), reason: '$name: as the accent, and as the folders\' colour');
+    }
+    final folders = find.byKey(const ValueKey('folder-colour'));
+    await tester.ensureVisible(find.descendant(of: folders, matching: find.text('Green'))); // under the accents
     await tester.pumpAndSettle();
-    expect(find.text('Teal'), findsOneWidget);
-    await tester.ensureVisible(find.text('Teal'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Teal'));
+    await tester.tap(find.descendant(of: folders, matching: find.text('Green')));
     await tester.pump();
-    expect(accentChoice.value, Accent.bTeal);
-    expect((await SharedPreferences.getInstance()).getInt('accent'), Accent.bTeal.index);
-    // One gradient, the gentle one.
+    expect((folderColour.value, accentChoice.value), (Accent.iGreen, Accent.ember), reason: 'the folders\' alone');
+    expect((await SharedPreferences.getInstance()).getInt('folder-colour'), Accent.iGreen.index);
+    await tester.ensureVisible(find.text('Teal').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Teal').first);
+    await tester.pump();
+    expect((accentChoice.value, folderColour.value), (Accent.iCyan, Accent.iGreen), reason: 'the accent alone');
+    expect((await SharedPreferences.getInstance()).getInt('accent'), Accent.iCyan.index);
+    // Two-tone comes first, and the gradient can still be chosen.
     await tester.scrollUntilVisible(find.text('Gradient'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.text('Gradient'), findsOneWidget);
     expect(find.text('Subtle gradient'), findsNothing);
+    expect(tester.getTopLeft(find.text('Two-tone')).dx, lessThan(tester.getTopLeft(find.text('Outline')).dx));
+    expect(find.bySemanticsLabel(RegExp('Two-tone')), findsWidgets, reason: 'read out by its name');
+    await tester.ensureVisible(find.text('Two-tone')); // the nine accents in view push the looks down
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Two-tone'));
+    await tester.pump();
+    expect(folderLook.value, FolderLook.twoTone);
+    expect((await SharedPreferences.getInstance()).getInt('folder-look'), 5); // Stored positions are stable.
     accentChoice.value = Accent.blue;
-    folderLook.value = FolderLook.gradient;
+    folderLook.value = FolderLook.twoTone;
+    folderColour.value = Accent.iYellow;
   });
 
-  // 2026-12-14, the owner: not chosen, the balanced blue in the light and the vivid one in the dark, and gradient
+  // 2026-12-14, the owner: not chosen, the balanced blue in the light and the vivid one in the dark, and two-tone
   // folders; "KeptBox's original blue" said nowhere. The swatch ticked is the blue on screen.
-  testWidgets('not chosen yet: the balanced blue in the light, the vivid one in the dark, gradient folders', (tester) async {
+  testWidgets('not chosen yet: the system blue, two-tone folders', (tester) async {
     Color? ticked() {
-      for (final e in find.ancestor(of: find.byIcon(LucideIcons.check), matching: find.byType(Container)).evaluate()) {
-        final d = (e.widget as Container).decoration;
+      // The swatch is an Ink, so the ripple shows on it (2026-12-20, the owner).
+      for (final e in find.ancestor(of: find.byIcon(LucideIcons.check), matching: find.byType(Ink)).evaluate()) { // the accent's is the first
+        final d = (e.widget as Ink).decoration;
         if (d is BoxDecoration && d.shape == BoxShape.circle && d.color != null) return d.color;
       }
       return null;
@@ -3006,31 +3414,28 @@ void main() {
 
     SharedPreferences.setMockInitialValues({});
     loadLook(await SharedPreferences.getInstance());
-    expect((accentChoice.value, folderLook.value), (Accent.blue, FolderLook.gradient));
+    expect((accentChoice.value, folderLook.value, folderColour.value), (Accent.blue, FolderLook.twoTone, Accent.iYellow)); // (2026-12-20 and 21, the owner)
     await tester.pumpWidget(MaterialApp(theme: themeOf(KB.light.withAccent(accentChoice.value), Brightness.light), home: const StyleScreen()));
     await tester.pumpAndSettle();
-    expect(ticked(), const Color(0xFF2F6FDB), reason: 'in the light the balanced blue, ticked in its open family');
+    expect(ticked(), const Color(0xFF007AFF), reason: 'in the light the system blue, ticked');
     // A fresh tree: a theme changing under it would still be half light on its first frame.
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark.withAccent(accentChoice.value), Brightness.dark), home: const StyleScreen()));
     await tester.pumpAndSettle();
-    expect(ticked(), const Color(0xFF3D93FF), reason: 'in the dark the vivid blue');
-    expect(find.text('Indigo'), findsOneWidget, reason: 'one family open: the vivid one');
+    expect(ticked(), const Color(0xFF0A84FF), reason: 'in the dark its dark self');
     SharedPreferences.setMockInitialValues({'accent': Accent.blue.index, 'folder-look': FolderLook.outline.index});
     loadLook(await SharedPreferences.getInstance());
     expect((accentChoice.value, folderLook.value), (Accent.blue, FolderLook.outline), reason: 'a look chosen stays');
-    SharedPreferences.setMockInitialValues({'accent': Accent.bBlue.index});
+    SharedPreferences.setMockInitialValues({'accent': Accent.bTeal.index, 'folder-colour': Accent.iPink.index});
     loadLook(await SharedPreferences.getInstance());
-    expect(accentChoice.value, Accent.bBlue, reason: 'the vivid blue chosen stays chosen, in the light too');
-    SharedPreferences.setMockInitialValues({'accent': Accent.bTeal.index});
-    loadLook(await SharedPreferences.getInstance());
-    expect(accentChoice.value, Accent.bTeal);
-    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: const StyleScreen()));
+    expect((accentChoice.value, folderColour.value), (Accent.bTeal, Accent.iPink), reason: 'one chosen before stays as stored');
+    folderColour.value = Accent.iYellow;
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark.withAccent(accentChoice.value), Brightness.dark), home: const StyleScreen()));
     await tester.pumpAndSettle();
     expect(find.textContaining('own blue'), findsNothing);
-    expect(find.text('Teal'), findsOneWidget, reason: 'the family of the accent in use open');
+    expect(ticked(), const Color(0xFF40C8E0), reason: 'and its nearest, the system teal, is ticked');
     accentChoice.value = Accent.blue;
-    folderLook.value = FolderLook.gradient;
+    folderLook.value = FolderLook.twoTone;
   });
 
   testWidgets('a very big folder: its first part at once, the rest as it comes, how far said (K819)', (tester) async {
@@ -3163,7 +3568,8 @@ void main() {
     expect(picked, ['deniz6']);
   });
 
-  testWidgets('a new text document is saved as a .txt where it was asked for (K1037)', (tester) async {
+  testWidgets('a new text document is saved as Markdown where it was asked for (K1037)', (tester) async {
+    SharedPreferences.setMockInitialValues({});
     final sent = <String>[];
     final client = MockClient((r) async {
       if (r.url.path.endsWith('/uploads') && r.method == 'POST') {
@@ -3178,8 +3584,12 @@ void main() {
     await tester.pumpWidget(app(Builder(builder: (c) => TextButton(onPressed: () => Navigator.push(c, MaterialPageRoute(builder: (_) => NewTextScreen(api: api, parent: 'root', saved: () => saved++))), child: const Text('start')))));
     await tester.tap(find.text('start'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'shopping');
-    await tester.enterText(find.byType(TextField).last, 'milk, bread');
+    await tester.tap(find.text('New document.md'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, 'Name'), 'shopping');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'milk, bread');
     await tester.runAsync(() async {
       await tester.tap(find.widgetWithText(FilledButton, 'Save'));
       for (var i = 0; i < 20 && saved == 0; i++) {
@@ -3190,7 +3600,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(saved, 1);
     final meta = {for (final p in sent.single.split(',')) p.split(' ').first: utf8.decode(base64.decode(p.split(' ').last))};
-    expect(meta['filename'], 'shopping.txt', reason: 'a name without an ending gets .txt');
+    expect(meta['filename'], 'shopping.md', reason: 'a name without an ending gets .md');
     expect(find.byType(NewTextScreen), findsNothing);
   });
 
@@ -3306,7 +3716,7 @@ void main() {
     expect(tester.getCenter(find.text('Administration')).dx, greaterThan(tester.getCenter(find.text('robin')).dx));
     expect((tester.getCenter(find.text('Administration')).dy - tester.getCenter(find.text('robin')).dy).abs(), lessThan(4), reason: 'on one line');
     // In this order (the last rows are a short scroll away on a phone, so the view is a tall one).
-    const rows = ['Automatic', 'Backup', 'Photos', 'Security', 'Appearance', 'Transfers', 'Shared with me', 'Shared links', 'On this phone', 'Recent', 'Clean up', 'Trash', 'WebDAV', 'Logs', 'Help and feedback', 'App version', 'Sign out'];
+    const rows = ['Automatic', 'Backup', 'Photos', 'Security', 'Appearance', 'WebDAV', 'Jobs', 'Shared with me', 'Shared links', 'On this phone', 'Recent', 'Clean up', 'Trash', 'Logs', 'Help and feedback', 'App version', 'Sign out'];
     for (var i = 1; i < rows.length; i++) {
       expect(y(rows[i]), greaterThan(y(rows[i - 1])), reason: '${rows[i]} after ${rows[i - 1]}');
     }
@@ -3314,7 +3724,7 @@ void main() {
     const pages = {
       'account-photos': ['Choose folders', 'On this day'],
       'account-security': ['Lock the app', 'Vault', 'Devices'],
-      'account-appearance': ['Style', 'Home'],
+      'account-appearance': ['Style', 'Home', 'Albums'],
     };
     for (final MapEntry(key: row, value: inside) in pages.entries) {
       for (final text in inside) {
@@ -3344,7 +3754,10 @@ void main() {
     await tester.tap(find.text('App version'));
     await tester.pumpAndSettle();
     expect(asked, contains('/api/v1/updates/app'));
-    expect(find.text('No newer version known.'), findsOneWidget);
+    expect(find.textContaining('No newer version known.'), findsOneWidget);
+    expect(find.text('What’s new'), findsOneWidget, reason: 'what this version brought, to read again');
+    await tester.tap(find.byKey(const ValueKey('whats-new-ok')));
+    await tester.pumpAndSettle();
     // A newer one known: said in the row, put away on Home or not.
     AppUpdate.instance
       ..newest = '9.9.9'
@@ -3373,5 +3786,63 @@ void main() {
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
     expect(on(), !before, reason: 'the page shows what was just chosen');
+  });
+
+  testWidgets('Photos settings: one chooses what is looked for in one\'s own photos, asked before what was found goes', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final sent = <String>[];
+    var refuse = false;
+    final api = Api('https://k', token: 't', client: MockClient((r) async {
+      if (r.url.path != '/api/v1/me/photo-reading') return http.Response('{"items":[]}', 200);
+      if (r.method == 'GET') return http.Response('{"people":{"on":true,"server":true},"texts":{"on":true,"server":false}}', 200);
+      if (refuse) return http.Response('{"error":{"code":"internal","message":"no"}}', 500);
+      sent.add(r.body);
+      return http.Response('', 204);
+    }));
+    final me = App(api: api, me: Me('robin', 'member', 1 << 30), connection: Connection(api, remote: api.base), signOut: () async {});
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.light, Brightness.light), home: AccountScreen(app: me)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('account-photos')));
+    await tester.pumpAndSettle();
+    final people = find.byKey(const ValueKey('reading-people')), texts = find.byKey(const ValueKey('reading-texts'));
+    bool on(Finder f) => tester.widget<Switch>(f).value;
+    expect([on(people), on(texts)], [true, true]);
+    expect(find.textContaining('The administrator has not turned this on.'), findsOneWidget);
+
+    await tester.tap(people);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('the names you gave them are deleted'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect((on(people), sent.length), (true, 0));
+
+    await tester.tap(people);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Turn off'));
+    await tester.pumpAndSettle();
+    expect((on(people), on(texts), sent.single), (false, true, '{"people":false}'));
+    await tester.tap(people); // on again without a question
+    await tester.pumpAndSettle();
+    expect((on(people), sent.last), (true, '{"people":true}'));
+
+    refuse = true;
+    await tester.tap(texts);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Turn off'));
+    await tester.pumpAndSettle();
+    expect((on(texts), sent.length), (true, 2), reason: 'what the server refused is not shown as done');
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('a notice that says why is read to its end, not cut after two lines', (tester) async {
+    tester.view
+      ..physicalSize = const Size(1080, 2400)
+      ..devicePixelRatio = 2.75;
+    addTearDown(tester.view.reset);
+    const why = 'Moved to the locked folder\nIts copy stays in this phone\'s gallery: KeptBox could not make sure that it holds the same file.';
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.light, Brightness.light), home: Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () => ScaffoldMessenger.of(c).showSnackBar(noticeBar(why, Notice.warning)), child: const Text('go'))))));
+    await tester.tap(find.text('go'));
+    await tester.pumpAndSettle();
+    expect(tester.renderObject<RenderParagraph>(find.descendant(of: find.text(why), matching: find.byType(RichText))).didExceedMaxLines, false);
   });
 }

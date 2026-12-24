@@ -47,6 +47,8 @@ test('tap opens, long press selects, the add button is within reach', async ({ p
 	await expect(page.getByRole('heading', { name: 'Phone one' })).toBeVisible();
 	await page.goBack();
 
+	// In a full run My files holds a hundred folders or more: the long press is pressed where the row is on screen.
+	await row('Phone one').scrollIntoViewIfNeeded();
 	const box = (await row('Phone one').boundingBox())!;
 	await longPress(page, box.x + 120, box.y + box.height / 2);
 	await expect(page.getByRole('toolbar', { name: 'Selection' })).toContainText('1 selected');
@@ -55,12 +57,49 @@ test('tap opens, long press selects, the add button is within reach', async ({ p
 	// A quarter smaller than it was (72 px), rows as tall as the app's (K726).
 	const add = (await page.getByRole('button', { name: 'Add' }).boundingBox())!;
 	expect(Math.round(add.width)).toBe(54);
-	expect(Math.round(box.height)).toBe(48); // the small list, as the app's (K810)
+	expect(Math.round(box.height)).toBe(48); // the small list, as the app's (K810; as it was, 2026-12-20)
 
 	await row('Phone two').tap(); // while selecting, a tap adds
 	await expect(page.getByRole('toolbar', { name: 'Selection' })).toContainText('2 selected');
 	await page.getByRole('button', { name: 'Clear selection' }).tap();
 	await expect(page.getByRole('toolbar', { name: 'Selection' })).toBeHidden();
+});
+
+test('small rows show immediate touch feedback and have a full-sized menu', async ({ page }) => {
+	const root = await signIn(page);
+	const make = async (parent: string, name: string) => {
+		const response = await page.request.post(`/api/v1/nodes/${parent}/children`, { data: { name, kind: 'dir', exist_ok: true } });
+		expect(response.ok()).toBeTruthy();
+		return (await response.json()).id;
+	};
+	const place = await make(root, 'Row feedback');
+	await make(place, 'First folder');
+	await make(place, 'Last folder');
+	await page.goto(`/folder/${place}`);
+	const first = page.getByRole('row').filter({ hasText: 'First folder' });
+	const last = page.getByRole('row').filter({ hasText: 'Last folder' });
+	await expect(first).toHaveCSS('border-bottom-width', '1px');
+	await expect(last).toHaveCSS('border-bottom-width', '0px');
+	await expect(first).toHaveCSS('-webkit-tap-highlight-color', 'rgba(0, 0, 0, 0)');
+	// The small list, its names semibold and 15 px, its picture 40 px: 14 and 36 read as cramped (2026-12-20,
+	// the owner); the large list is the roomy one.
+	await expect(first.locator('[data-name-text]')).toHaveCSS('font-weight', '600');
+	await expect(first.locator('[data-name-text]')).toHaveCSS('font-size', '15px');
+	await expect(first.locator('[data-name] svg[data-look]')).toHaveCSS('width', '34px'); // the folder at nearly the whole 40, as in the app
+
+	const box = (await first.boundingBox())!;
+	const cdp = await page.context().newCDPSession(page);
+	await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 130, y: box.y + box.height / 2 }] });
+	try {
+		const { background, line } = await first.evaluate((row) => {
+			const style = getComputedStyle(row);
+			return { background: style.backgroundColor, line: style.borderBottomColor };
+		});
+		expect(background).toBe(line);
+	} finally {
+		await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+	}
+	await expect(first).toHaveAttribute('aria-selected', 'false');
 });
 
 test('a finger holds a file, then carries it onto a folder', async ({ page }) => {
@@ -266,7 +305,7 @@ test('going to another folder while selecting stays there', async ({ page }) => 
 
 test('music from the side menu can be selected and acted on', async ({ page }) => {
 	await folderOf(page, 'Songs', 4, 'audio/mpeg', 'mp3');
-	await page.goto('/type/audio');
+	await page.goto('/type/audio?part=files');
 	await hold(page, rowOf(page, 0));
 	await expect(page.getByRole('toolbar', { name: 'Selection' })).toBeVisible();
 	await hold(page, rowOf(page, 2));

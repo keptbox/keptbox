@@ -3,7 +3,7 @@ import { t } from '#lib/i18n/index.svelte.ts';
 // (retry from the server's offset) and page reloads (adding the same file to
 // the same folder again continues where it stopped).
 
-import { api } from './api.ts';
+import { ApiError, api, type Node } from './api.ts';
 import { session } from './session.svelte.ts';
 import { FIRST_CHUNK, nextChunk } from './chunks.ts';
 import { serverName } from '#lib/names.ts';
@@ -17,6 +17,7 @@ export type UploadItem = {
 	sent: number;
 	speed?: number; // bytes per second, smoothed
 	status: UploadStatus;
+	waiting?: 'network' | 'server'; // it could not go on, and tries again by itself: for what (ADR 0067)
 	error?: string;
 	parentId: string;
 	batch?: number; // one of a folder or of many files, shown as one line
@@ -25,6 +26,19 @@ export type UploadItem = {
 
 /** A folder, or many files at once: one line in the tray, not thousands. */
 export type UploadBatch = { id: number; label: string; folder: boolean };
+
+/** So long, or until the browser says the network is back. */
+function pause(ms: number): Promise<void> {
+	return new Promise((done) => {
+		const over = () => {
+			clearTimeout(timer);
+			removeEventListener('online', over);
+			done();
+		};
+		const timer = setTimeout(over, ms);
+		addEventListener('online', over);
+	});
+}
 
 type Waiter = { resolve: (node: string) => void; reject: (e: Error) => void };
 
@@ -35,7 +49,8 @@ type Job = {
 	file: File;
 	parentId: string;
 	name: string;
-	onConflict: 'rename' | 'replace';
+	onConflict: 'rename' | 'replace' | 'replace_if_match';
+	revision?: Pick<Node, 'id' | 'rev'>;
 	url?: string;
 	xhr?: XMLHttpRequest;
 	mtime?: number; // the date the file keeps, if not now
@@ -79,7 +94,6 @@ function b64(s: string) {
 	return btoa(String.fromCharCode(...new TextEncoder().encode(s)));
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 class HttpError extends Error {
 	constructor(
@@ -102,8 +116,14 @@ export class Uploads {
 	batches = $state<UploadBatch[]>([]);
 	private nextBatch = 1;
 	private waiting: Job[] = []; // in the order they came; the first not started goes next
-	/** tus endpoint: the owner's, or a share link's (which ignores parent_id). */
-	constructor(private endpoint = '/api/v1/uploads') {}
+	/** tus endpoint: the owner's, or a share link's (which ignores parent_id). Public links keep
+	 * resume URLs in memory only so their token and file names are never left in localStorage. */
+	constructor(
+		private endpoint = '/api/v1/uploads',
+		private persist = true
+	) {}
+
+	private localUrls = new Map<string, string>();
 
 	private jobs = new Map<number, Job>();
 	private running = 0;
@@ -130,15 +150,15 @@ export class Uploads {
 	/** Uploads files; with replaceName, one file becomes a new version of that file. Many at once are one
 	 * line ([batch], or one made here), and go into the list in one step: one at a time, thousands of them
 	 * held the page for a minute. */
-	add(files: File[], parentId: string, replaceName?: string, extra: Pick<Job, 'mtime' | 'waiter'> = {}, batch?: number, replace?: Set<string>) {
+	add(files: File[], parentId: string, replaceName?: string, extra: Pick<Job, 'mtime' | 'waiter' | 'revision'> = {}, batch?: number, replace?: Set<string>) {
 		if (batch === undefined && files.length > 20) batch = this.batch(t('{n} files', { n: files.length }), false);
 		const fresh = files.map((file): UploadItem => ({ id: nextId++, name: replaceName ?? serverName(file.name), size: file.size, sent: 0, status: 'queued', parentId, batch }));
 		const from = this.items.length;
 		this.items.push(...fresh);
 		files.forEach((file, k) => {
 			const name = replaceName ?? serverName(file.name); // one the server takes (K1703)
-			const onConflict = replaceName || replace?.has(file.name) ? 'replace' : 'rename'; // [replace]: files of these names become new versions
-			const fingerprint = [this.endpoint, parentId, name, onConflict, file.size, file.lastModified].join('/');
+			const onConflict = extra.revision ? 'replace_if_match' : replaceName || replace?.has(file.name) ? 'replace' : 'rename'; // [replace]: files of these names become new versions
+			const fingerprint = [this.endpoint, parentId, name, onConflict, file.size, file.lastModified, ...(extra.revision ? [extra.revision.id, extra.revision.rev] : [])].join('/');
 			const job: Job = { item: this.items[from + k], file, parentId, name, onConflict, fingerprint, ...extra };
 			this.jobs.set(fresh[k].id, job);
 			this.waiting.push(job);
@@ -171,6 +191,12 @@ export class Uploads {
 		return new Promise((resolve, reject) => this.add([file], parentId, undefined, { mtime, waiter: { resolve, reject } }));
 	}
 
+	/** Writes an editor's new version only if the file it opened is still current. */
+	revise(file: File, node: Node): Promise<string> {
+		return new Promise((resolve, reject) =>
+			this.add([file], node.parent_id!, node.name, { revision: node, waiter: { resolve, reject } }));
+	}
+
 	/** Uploads files with relative paths ("A/B/c.txt"), creating folders as needed. */
 	async addTree(entries: { file: File; path: string }[], parentId: string) {
 		const folders = new Map<string, string>([['', parentId]]);
@@ -179,7 +205,22 @@ export class Uploads {
 			if (known) return known;
 			const slash = dir.lastIndexOf('/');
 			const parent = await ensure(slash < 0 ? '' : dir.slice(0, slash));
-			const node = await api.mkdir(parent, serverName(dir.slice(slash + 1)), true);
+			const name = serverName(dir.slice(slash + 1));
+			// Dropping a folder named "KeptBox Vault" at the top of My files must not put plain files
+			// into the vault's folder (where they would vanish and be wiped if the vault starts over).
+			if (parent === session.me?.root_id && name.toLowerCase() === 'keptbox vault') {
+				for (let i = 2; i < 10_000; i++) {
+					try {
+						const node = await api.mkdir(parent, `${name} (${i})`, false);
+						folders.set(dir, node.id);
+						return node.id;
+					} catch (e) {
+						if (e instanceof ApiError && e.status === 409) continue;
+						throw e;
+					}
+				}
+			}
+			const node = await api.mkdir(parent, name, true);
 			folders.set(dir, node.id);
 			return node.id;
 		};
@@ -287,14 +328,19 @@ export class Uploads {
 					job.waiter?.reject(new Error(job.item.error));
 					return;
 				}
-				await sleep(Math.min(30_000, 1000 * 2 ** (failures - 1)));
+				const refused = e instanceof HttpError;
+				if (!refused && !navigator.onLine) failures = 0; // no network at all says nothing about the file
+				job.item.waiting = refused ? 'server' : 'network';
+				job.item.speed = undefined;
+				await pause(Math.min(30_000, 1000 * 2 ** Math.max(0, failures - 1)));
+				job.item.waiting = undefined;
 			}
 		}
 	}
 
 	/** Returns the offset to continue from, creating the upload if needed. */
 	private async prepare(job: Job): Promise<number> {
-		job.url ??= loadStore()[job.fingerprint];
+		job.url ??= this.persist ? loadStore()[job.fingerprint] : this.localUrls.get(job.fingerprint);
 		if (job.url) {
 			const res = await fetch(job.url, { method: 'HEAD', headers: { 'Tus-Resumable': '1.0.0' } });
 			if (res.ok) {
@@ -310,15 +356,21 @@ export class Uploads {
 			headers: {
 				'Tus-Resumable': '1.0.0',
 				'Upload-Length': String(job.file.size),
-				'Upload-Metadata': `filename ${b64(job.name)},parent_id ${b64(job.parentId)},on_conflict ${b64(job.onConflict)}` + `,mtime ${b64(String(job.mtime ?? job.file.lastModified))}`
+				...(job.revision ? { 'If-Match': `"${job.revision.rev}"` } : {}),
+				'Upload-Metadata': `filename ${b64(job.name)},parent_id ${b64(job.parentId)},on_conflict ${b64(job.onConflict)}`
+					+ (job.revision ? `,replaces ${b64(job.revision.id)}` : `,mtime ${b64(String(job.mtime ?? job.file.lastModified))}`)
 			}
 		});
 		if (res.status !== 201) throw new HttpError(res.status, await errorMessage(res));
 		job.url = res.headers.get('Location')!;
 		job.node = res.headers.get('Kept-Node-Id') ?? undefined; // an empty file is done already
-		const store = loadStore();
-		store[job.fingerprint] = job.url;
-		saveStore(store);
+		if (this.persist) {
+			const store = loadStore();
+			store[job.fingerprint] = job.url;
+			saveStore(store);
+		} else {
+			this.localUrls.set(job.fingerprint, job.url);
+		}
 		job.item.sent = 0;
 		return 0;
 	}
@@ -373,9 +425,13 @@ export class Uploads {
 	}
 
 	private forget(job: Job) {
-		const store = loadStore();
-		delete store[job.fingerprint];
-		saveStore(store);
+		if (this.persist) {
+			const store = loadStore();
+			delete store[job.fingerprint];
+			saveStore(store);
+		} else {
+			this.localUrls.delete(job.fingerprint);
+		}
 		job.url = undefined;
 	}
 }

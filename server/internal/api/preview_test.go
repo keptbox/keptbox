@@ -114,16 +114,43 @@ func bombPNG(w, h uint32) string {
 	return b.String()
 }
 
+// A vault item is never offered for editing, in its folder or moved out of it: an editor would write plain text
+// over sealed bytes (review rev-editor2 finding 3, 2026-12-20). Text is still shown, as it was.
+func TestTextInTheVaultIsNotOfferedForEditing(t *testing.T) {
+	c := newClient(t)
+	root := c.setup()
+	folder := c.mkdir(root, "KeptBox Vault").ID
+	inside := c.tusUpload(folder, "plain.txt", "plain text in the vault's folder")
+	item := c.tusUpload(folder, "item.kbv", "bytes that happen to be text")
+	plain := c.tusUpload(root, "notes.txt", "an ordinary note")
+	c.expect(c.do("PUT", "/api/v1/me/vault", `{"header":"one","revision":0}`), 200)
+	c.expect(c.do("PUT", "/api/v1/me/vault/items/"+item, `{"meta":"m"}`), 204)
+	var n struct{ Rev int64 }
+	c.expect(c.do("GET", "/api/v1/nodes/"+item, ""), 200).json(&n)
+	c.expect(c.do("PATCH", "/api/v1/nodes/"+item, fmt.Sprintf(`{"parent_id":%q}`, root), "If-Match", fmt.Sprint(n.Rev)), 200)
+	for _, id := range []string{inside, item} {
+		if r := c.expect(c.do("GET", "/api/v1/nodes/"+id+"/text", ""), 200); r.Header.Get("Kept-Can-Edit") != "" {
+			t.Fatalf("%s: a vault item was offered for editing", id)
+		}
+	}
+	if r := c.expect(c.do("GET", "/api/v1/nodes/"+plain+"/text", ""), 200); r.Header.Get("Kept-Can-Edit") != "true" {
+		t.Fatal("an ordinary note lost its Edit")
+	}
+}
+
 func TestTextPreview(t *testing.T) {
 	c := newClient(t)
 	root := c.setup()
-	id := c.tusUpload(root, "script.go", "package main\n\n// héllo\n")
+	id := c.tusUpload(root, "script.go", "\xEF\xBB\xBFpackage main\r\n\n// héllo\r")
 	r := c.expect(c.do("GET", "/api/v1/nodes/"+id+"/text", ""), 200)
-	if string(r.body) != "package main\n\n// héllo\n" || !strings.HasPrefix(r.Header.Get("Content-Type"), "text/plain") {
+	if string(r.body) != "package main\r\n\n// héllo\r" || !strings.HasPrefix(r.Header.Get("Content-Type"), "text/plain") {
 		t.Fatalf("%q %s", r.body, r.Header.Get("Content-Type"))
 	}
 	if !strings.Contains(r.Header.Get("Content-Security-Policy"), "sandbox") {
 		t.Fatal("text must be sandboxed")
+	}
+	if r.Header.Get("Kept-UTF8-BOM") != "true" || r.Header.Get("Kept-Can-Edit") != "true" {
+		t.Fatalf("text headers: %v", r.Header)
 	}
 	bin := c.tusUpload(root, "data.bin", "\x00\x01\x02\x03binary")
 	c.expect(c.do("GET", "/api/v1/nodes/"+bin+"/text", ""), 415)
@@ -475,6 +502,26 @@ func TestThumbnailFromTheBrowser(t *testing.T) {
 
 	c.expect(c.do("POST", "/api/v1/auth/logout", ""), 204)
 	c.expect(c.do("PUT", url, jpegBytes(50, 50)), 401)
+}
+
+// The photos of an iPhone: its app reads them, the server cannot (ADR 0088). By the name's ending alone, so that a
+// picture the server reads itself is never replaced under another type.
+func TestAPhoneGivesAHeicItsPicture(t *testing.T) {
+	c := newClient(t)
+	root := c.setup()
+	for name, want := range map[string]int{"IMG_1.HEIC": 204, "b.heif": 204, "c.avif": 204, "d.jpg": 415, "heic": 415, "e.heic.txt": 415} {
+		id := c.tusUpload(root, name, "\x00\x00\x00\x18ftypheic")
+		var n node
+		c.expect(c.do("GET", "/api/v1/nodes/"+id, ""), 200).json(&n)
+		if r := c.do("PUT", fmt.Sprintf("/api/v1/nodes/%s/thumbnail?rev=%d", id, n.Rev), jpegBytes(1600, 1200)); r.StatusCode != want {
+			t.Errorf("%s: status %d, want %d", name, r.StatusCode, want)
+		}
+		if want == 204 {
+			if img, err := jpeg.Decode(bytes.NewReader(c.expect(c.do("GET", "/api/v1/nodes/"+id+"/thumbnail?size=2048", ""), 200).body)); err != nil || img.Bounds().Dx() != 1600 {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+	}
 }
 
 // A film that came without a picture (by WebDAV, a folder backup, the web) gets one from ffmpeg when the

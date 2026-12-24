@@ -55,28 +55,41 @@
 	}
 </script>
 
-<dialog bind:this={dialog} aria-label={t('Share album')} class="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-xl border border-line bg-bg p-0 text-fg shadow-pop backdrop:bg-black/40" oncancel={(e) => (e.preventDefault(), onclose())}>
+<dialog bind:this={dialog} aria-label={album.mine ? t('Share album') : t('Who is in this album')} class="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-xl border border-line bg-bg p-0 text-fg shadow-pop backdrop:bg-black/40" oncancel={(e) => (e.preventDefault(), onclose())}>
 	<div class="flex flex-col gap-3 p-5">
 		<div class="flex items-center gap-2">
-			<h2 class="me-auto truncate text-base font-semibold">{t('Share album')}</h2>
+			<h2 class="me-auto truncate text-base font-semibold">{album.mine ? t('Share album') : t('Who is in this album')}</h2>
 			<button type="button" class="grid size-8 place-items-center rounded-md text-muted hover:bg-hover" aria-label={t('Close')} onclick={onclose}><X size={18} /></button>
 		</div>
+		{#if album.mine}
 		<p class="text-sm text-muted">{t('They see this album only, and add their own photos to it when allowed.')}</p>
 		<div class="flex items-start gap-2">
 			<div class="min-w-0 flex-1"><PeopleField bind:people bind:typing /></div>
 			<button type="button" class="h-10 shrink-0 rounded-md bg-accent px-4 font-medium text-accent-fg" onclick={give}>{t('Share')}</button>
 		</div>
-		{#if members.length}
+		{/if}
+		{#if members.length || !album.mine}
 			<ul class="divide-y divide-line rounded-md border border-line" aria-label={t('Shared with')}>
+				{#if !album.mine}
+					<li class="flex items-center gap-3 px-3 py-2">
+						<span class="grid size-8 shrink-0 place-items-center rounded-full bg-subtle text-sm font-medium">{(album.owner.display_name || album.owner.username).slice(0, 1).toUpperCase()}</span>
+						<span class="min-w-0 flex-1 truncate">{album.owner.display_name || album.owner.username}</span>
+						<span class="text-sm text-muted">{t('Owner')}</span>
+					</li>
+				{/if}
 				{#each members as m (m.id)}
 					<li class="flex items-center gap-3 px-3 py-2">
 						<span class="grid size-8 shrink-0 place-items-center rounded-full bg-subtle text-sm font-medium">{(m.display_name || m.username).slice(0, 1).toUpperCase()}</span>
 						<span class="min-w-0 flex-1 truncate">{m.display_name || m.username}</span>
+						{#if !album.mine}
+							<span class="text-sm text-muted">{m.can_add ? t('Can add photos') : t('Only looks')}</span>
+						{:else}
 						<label class="flex items-center gap-2 text-sm text-muted">
 							<input type="checkbox" class="size-4 accent-accent" checked={m.can_add} onchange={(e) => canAdd(m, e.currentTarget.checked)} aria-label={t('{name} can add photos', { name: m.display_name || m.username })} />
 							{t('Can add photos')}
 						</label>
 						<button type="button" class="grid size-8 place-items-center rounded-md text-muted hover:bg-hover" aria-label={t('Remove {name}', { name: m.display_name || m.username })} onclick={() => out(m)}><X size={16} /></button>
+						{/if}
 					</li>
 				{/each}
 			</ul>

@@ -1,6 +1,6 @@
 # Kişiler ve depolama
 
-*Ayarlar → Hesap → Yönetim*, sunucuyu yöneten kişi için ayrılmış sayfadır.
+*Ayarlar → Hesap → Yönetim*, sunucuyu yöneten kişi için ayrılmış sayfadır; her konu için ayrı bir sekmesi vardır. İlki sunucunun ne yaptığını söyler: yüzlerde ve fotoğraflardaki yazılarda ne kadar ilerlediğini. Bu Android uygulamasında da vardır ve ikisini de açıp kapatır: adınızın yanındaki *Yönetim* seçeneğine dokunun.
 
 <Shot name="administration" alt="Yönetim sayfası: kişiler, diskler ve yedekler" />
 

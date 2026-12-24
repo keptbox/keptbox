@@ -1,5 +1,5 @@
 ---
-description: Wie es mit KeptBox weitergeht. Programme für Windows, macOS und Linux, Google Play, eine iPhone-App, Notizen und ein externes Sicherheitsaudit.
+description: Wie es mit KeptBox weitergeht. Dateien auf Abruf unter Windows, Google Play, eine iPhone-App, Notizen und ein externes Sicherheitsaudit.
 ---
 
 # Roadmap
@@ -14,6 +14,7 @@ Was KeptBox heute kann, was als Nächstes kommt – und wie du mitreden kannst. 
 - Die Web-App und die Android-App, in zehn Sprachen
 - Backup von Fotos und Ordnern vom Handy, Alben, die Karte, Personen auf Fotos
 - Teilen mit Personen und über Links, der Tresor, alte Versionen und Rewind
+- Das [Programm für deinen Computer](/use/computer), für Windows, macOS und Linux: Ordner werden auf dem Computer und auf dem Server gleich gehalten; unter Linux auch Dateien auf Abruf
 - Backups jede Nacht auf eine andere Festplatte oder an einen anderen Ort – und Updates, über die KeptBox dich informiert
 
 </div>
@@ -22,7 +23,7 @@ Was KeptBox heute kann, was als Nächstes kommt – und wie du mitreden kannst. 
 
 <div class="road next">
 
-- **Ein Programm für deinen Computer**, zuerst für Linux, dann für Windows und macOS. Es hält die Ordner, die du auswählst, auf Computer und Server gleich.
+- **Dateien auf Abruf unter Windows**, so wie unter Linux.
 - **Mehr Wege zur Installation**: über die App-Stores von CasaOS, Umbrel, Runtipi und Unraid.
 - **Google Play**, zusätzlich zum Download auf dieser Website.
 
@@ -32,7 +33,6 @@ Was KeptBox heute kann, was als Nächstes kommt – und wie du mitreden kannst. 
 
 <div class="road later">
 
-- **Dateien auf Abruf**: Alles auf dem Server siehst du auf deinem Computer – heruntergeladen wird es, sobald du es öffnest.
 - **Eine App für iPhone und iPad.**
 - **KeptNotes**: Notizen als einfache Markdown-Dateien in deinen eigenen Ordnern – so funktionieren auch Suche, Teilen, Backup und der Tresor damit.
 - **Ein Sicherheitsaudit durch eine externe Firma.**

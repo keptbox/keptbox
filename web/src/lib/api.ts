@@ -1,4 +1,6 @@
+import { asks } from '#lib/opening.svelte.ts';
 import { t } from '#lib/i18n/index.svelte.ts';
+import type { SongInfo } from '#lib/songs.ts';
 import { noFilters, searchQuery, type SearchFilters } from '#lib/searchFilters.ts';
 
 // Client for the KeptBox API (see api/openapi.yaml).
@@ -23,6 +25,23 @@ export type User = {
 };
 
 export type PhotoPlace = { id: string; rev: number; lat: number; lon: number };
+export type PhotoDetails = {
+	text?: string; // read in the picture (ADR 0071)
+	taken_at?: number;
+	width?: number;
+	height?: number;
+	make?: string;
+	model?: string;
+	lens?: string;
+	iso?: number;
+	f_number?: number;
+	exposure_time?: number;
+	focal_length?: number;
+	focal_length_35mm?: number;
+	lat?: number;
+	lon?: number;
+	duration_ms?: number;
+};
 export type Me = { user: User; root_id: string; used_bytes: number; disk_total?: number; disk_free?: number };
 
 export type Version = { id: string; rev: number; size: number; content_hash: string; created_at: number };
@@ -102,6 +121,8 @@ export type Node = {
 	name: string;
 	kind: 'file' | 'dir';
 	size: number;
+	/** A folder's size of before the last change: the new one comes from folderSizes. */
+	size_old?: boolean;
 	content_hash: string | null;
 	mime: string | null;
 	rev: number;
@@ -112,6 +133,7 @@ export type Node = {
 	taken_at?: number; // as the file says, likewise
 	favorite?: boolean; // the person asking marked it with a heart, likewise
 	thumbhash?: string; // a picture's colours in about 25 bytes, drawn while the picture comes
+	song?: SongInfo; // what a music file says about itself, in /files?type=audio (ADR 0077)
 	shared_by?: string; // only on this side: a folder someone shared that I keep among my files (K908)
 };
 
@@ -144,6 +166,15 @@ export type ImportJob = { kind: 'webdav' | 'takeout' | 'dropbox' | 'immich'; fro
 export type BackupStatus = { places: BackupPlaceStatus[]; hour: number; next: number };
 export type BackupSnapshot = { name: string; time: number };
 
+/** Many files changed or gone in a short time, not by one's own hand (ADR 0070). */
+/** What others sent through one's open links, by the folder it lies in, and not seen yet. */
+export interface Arrivals {
+	files: number;
+	at: number;
+	to: number;
+	folders: { id: string; name: string; files: number }[];
+}
+export type Alarm = { from: number; to: number; changed: number; deleted: number; via: { kind: 'desktop' | 'webdav' | 'link' | 'member' | 'disk'; name?: string; files: number }[] };
 export type Rollback = { items: { node: Node; action: 'version' | 'restore' | 'trash' }[]; unknown: Node[]; failed: number };
 
 /** A disk this person reaches (ADR 0044): one of their own files' top folders, or a shared one they were let into. */
@@ -209,7 +240,16 @@ export function setUnauthorizedHandler(fn: () => void) {
 	onUnauthorized = fn;
 }
 
-async function request<T>(
+async function request<T>(method: string, path: string, opts: Parameters<typeof ask>[2] = {}): Promise<T> {
+	const answered = method === 'GET' ? asks() : () => {};
+	try {
+		return await ask<T>(method, path, opts);
+	} finally {
+		answered();
+	}
+}
+
+async function ask<T>(
 	method: string,
 	path: string,
 	opts: { body?: unknown; headers?: Record<string, string>; signal?: AbortSignal } = {}
@@ -259,6 +299,8 @@ export type ShareLink = {
 	download_count: number;
 	max_upload_bytes: number | null;
 	uploaded_bytes: number;
+	open_count?: number; // by others; never by whom
+	opened_at?: number | null;
 	created_at: number;
 	recipient: string | null;
 	items?: string[]; // a link for several (K813)
@@ -270,7 +312,7 @@ export type Rights = { can_add: boolean; can_change: boolean; can_delete: boolea
 export type Member = { id: string; username: string; display_name: string } & Rights;
 // Albums (K301, ADR 0034): references to photos and videos, shared with accounts that may add or only look.
 export type AlbumOwner = { id: string; username: string; display_name: string };
-export type Album = { id: string; name: string; owner: AlbumOwner; mine: boolean; can_add: boolean; count: number; cover_id: string | null; members: number; created_at: number; updated_at: number };
+export type Album = { id: string; name: string; owner: AlbumOwner; mine: boolean; can_add: boolean; count: number; cover_id: string | null; covers?: string[]; members: number; created_at: number; updated_at: number };
 export type AlbumMember = AlbumOwner & { can_add: boolean };
 export type AlbumItem = Node & { added_by: string; added_at: number; mine: boolean };
 export type Person = { id: string; name: string; hidden: boolean; faces: number; photos: number; cover_face_id: string };
@@ -307,6 +349,20 @@ export type AdminFaces = {
 	download?: { file: string; done: number; total: number; error: string };
 	scanned?: number;
 	photos?: number;
+};
+
+// The text in photos (ADR 0071): whether it is on, and how many photos were read of how many.
+/** What is looked for in one's own photos (ADR 0082): one's choice, and whether the server does it at all. */
+export interface PhotoReading {
+	people: { on: boolean; server: boolean };
+	texts: { on: boolean; server: boolean };
+}
+export type AdminPhotoText = {
+	available: boolean;
+	on: boolean;
+	read: number;
+	photos: number;
+	download?: { file: string; done: number; total: number; error: string };
 };
 
 // The built-in SQLite, a PostgreSQL that runs already, or one KeptBox runs itself (ADR 0048).
@@ -422,13 +478,17 @@ export const api = {
 	adminMoveDatabase: (to: DatabaseKind, address: string, password: string) => request<undefined>('POST', '/admin/database', { body: { to, address, password } }),
 	adminFaces: () => request<AdminFaces>('GET', '/admin/faces'),
 	setAdminFaces: (model: 'off' | 'light' | 'arcface') => request<void>('PUT', '/admin/faces', { body: { model } }),
+	photoReading: () => request<PhotoReading>('GET', '/me/photo-reading'),
+	setPhotoReading: (choice: { people?: boolean; texts?: boolean }) => request<void>('PUT', '/me/photo-reading', { body: choice }),
+	adminPhotoText: () => request<AdminPhotoText>('GET', '/admin/photo-text'),
+	setAdminPhotoText: (on: boolean) => request<void>('PUT', '/admin/photo-text', { body: { on } }),
 	users: async () => (await request<{ items: AdminUser[] }>('GET', '/admin/users')).items,
 	createUser: (u: { username: string; email: string; display_name?: string; password: string; is_admin: boolean; quota_bytes: number | null }) =>
 		request<AdminUser>('POST', '/admin/users', { body: u }),
 	deleteUser: (id: string, username: string) => request<void>('DELETE', `/admin/users/${id}`, { body: { confirm: username } }),
 	updateUser: (id: string, c: UserChange) => request<AdminUser>('PATCH', `/admin/users/${id}`, { body: c }),
 
-	node: (id: string) => request<Node>('GET', `/nodes/${id}`),
+	node: (id: string, signal?: AbortSignal) => request<Node>('GET', `/nodes/${id}`, { signal }),
 	children: async (id: string) => (await request<{ items: Node[] }>('GET', `/nodes/${id}/children`)).items,
 	/** A part of a folder, with how many it holds (K819); a server from before sends it whole, without a total. */
 	/** The sizes of a folder's folders, for a listing that went without them (K902). */
@@ -437,6 +497,10 @@ export const api = {
 	path: async (id: string) => (await request<{ items: Node[] }>('GET', `/nodes/${id}/path`)).items,
 	mkdir: (parentId: string, name: string, existOk = false) =>
 		request<Node>('POST', `/nodes/${parentId}/children`, { body: { name, kind: 'dir', exist_ok: existOk } }),
+	/** Turns a photo by quarters to the right and then keeps only the crop, in parts of the picture as it is once turned.
+	 * It stays the same photo, with what it was among its versions (ADR 0066). */
+	editPhoto: (n: Node, turns: number, crop: { x: number; y: number; w: number; h: number } | null) =>
+		request<Node>('POST', `/nodes/${n.id}/edit`, { body: { turns, ...(crop && { crop }) }, headers: rev(n) }),
 	rename: (n: Node, name: string) => request<Node>('PATCH', `/nodes/${n.id}`, { body: { name }, headers: rev(n) }),
 	move: (n: Node, parentId: string) => request<Node>('PATCH', `/nodes/${n.id}`, { body: { parent_id: parentId }, headers: rev(n) }),
 	copy: (n: Node, parentId: string) => request<Node>('POST', `/nodes/${n.id}/copy`, { body: { parent_id: parentId } }),
@@ -455,6 +519,16 @@ export const api = {
 		});
 		return { trashed: new Set(r.trashed), refused: r.refused.map((x) => ({ ...x, message: t(x.message) })) };
 	},
+	/** Background cleaning of all duplicate groups: status, start, stop. */
+	duplicateCleaningStatus: async () => {
+		const r = await request<{ job: DuplicateCleanJob | null }>('GET', '/me/duplicates/cleaning');
+		return r.job ? { ...r.job, refused: r.job.refused.map((x) => ({ ...x, message: t(x.message) })) } : null;
+	},
+	startDuplicateCleaning: async (account: string, keep: string[] = []) => {
+		const r = await request<{ job: DuplicateCleanJob }>('POST', '/me/duplicates/cleaning', { body: { account, keep } });
+		return { ...r.job, refused: r.job.refused.map((x) => ({ ...x, message: t(x.message) })) };
+	},
+	stopDuplicateCleaning: () => request<void>('DELETE', '/me/duplicates/cleaning'),
 	// The same for bringing back, deleting for good, moving, marking and taking out of an album (K1774).
 	restoreMany: (list: Node[]) => inParts(list, '/trash/restore', 'restored', (part) => ({ ids: part.map((n) => n.id) })),
 	purgeMany: (list: Node[]) => inParts(list, '/trash/purge', 'purged', (part) => ({ ids: part.map((n) => n.id) })),
@@ -464,6 +538,7 @@ export const api = {
 
 	versions: async (id: string) => (await request<{ items: Version[] }>('GET', `/nodes/${id}/versions`)).items,
 	versionUrl: (id: string, vid: string) => `/api/v1/nodes/${id}/versions/${vid}/content`,
+	versionThumbnailUrl: (id: string, v: Version, size: ThumbSize = 256) => `/api/v1/nodes/${id}/versions/${v.id}/thumbnail?size=${size}&v=${v.rev}`,
 	restoreVersion: (n: Node, vid: string) => request<Node>('POST', `/nodes/${n.id}/versions/${vid}/restore`, { headers: rev(n) }),
 
 	search: (q: string, f: SearchFilters = noFilters) => request<{ items: Node[]; inside: ContentHit[] }>('GET', `/search?${searchQuery(q, f)}`),
@@ -480,7 +555,23 @@ export const api = {
 		return request<{ items: Node[]; more?: boolean }>('GET', `/files?${q}`);
 	},
 	storage: () => request<StorageReport>('GET', '/me/storage'),
-	duplicates: () => request<Duplicates>('GET', '/me/duplicates'),
+	duplicates: (offset = 0, limit = 200) =>
+		request<Duplicates>('GET', offset === 0 && limit === 200 ? '/me/duplicates' : `/me/duplicates?offset=${offset}&limit=${limit}`),
+	/** How many photos there are to look through for cleaning up (ADR 0068); null from a server without it. */
+	cleanPhotos: async () => {
+		try {
+			return await request<CleanTotals>('GET', '/me/clean-photos');
+		} catch (e) {
+			if (e instanceof ApiError && e.status === 404) return null;
+			throw e;
+		}
+	},
+	similarPhotos: (offset = 0, limit = 100) => request<{ groups: SimilarPhotos[]; total: number; more: boolean }>('GET', `/me/clean-photos?kind=similar&offset=${offset}&limit=${limit}`),
+	cleanList: (kind: 'blurred' | 'screenshots', offset = 0, limit = 100) => request<{ items: Node[]; total: number; more: boolean }>('GET', `/me/clean-photos?kind=${kind}&offset=${offset}&limit=${limit}`),
+	/** These stay, and are not offered for cleaning up again. */
+	keepPhotos: async (ids: string[]) => {
+		for (let i = 0; i < ids.length; i += 1000) await request('POST', '/me/clean-photos/keep', { body: { ids: ids.slice(i, i + 1000) } });
+	},
 	favorites: async () => (await request<{ items: Node[] }>('GET', '/me/favorites')).items,
 	setFavorite: (id: string, on: boolean) => request<void>(on ? 'PUT' : 'DELETE', `/nodes/${id}/favorite`),
 	searchUsers: async (q: string) => (await request<{ items: { id: string; username: string; display_name: string }[] }>('GET', `/users/search?q=${encodeURIComponent(q)}`)).items,
@@ -508,6 +599,11 @@ export const api = {
 	trashDays: async () => (await request<{ keep_days: number }>('GET', '/trash')).keep_days,
 	restore: (id: string) => request<Node>('POST', `/trash/${id}/restore`),
 	/** What Rewind may go back to, and the hours that had changes (K1201). */
+	arrivals: async () => (await request<{ arrivals: Arrivals | null }>('GET', '/me/arrivals')).arrivals,
+	arrivalsSeen: (to: number) => request<void>('POST', '/me/arrivals/seen', { body: { to } }),
+	alarm: async () => (await request<{ alarm: Alarm | null }>('GET', '/me/alarm')).alarm,
+	undoAlarm: (to: number, apply: boolean) => request<Rollback>('POST', '/me/alarm/undo', { body: { to, apply } }),
+	alarmSeen: (to: number) => request<void>('POST', '/me/alarm/seen', { body: { to } }),
 	rewindRange: () => request<{ from: number; changes: { at: number; count: number }[] }>('GET', '/me/rewind'),
 	/** A folder as it was at a date (K1137): what was there, a changed file with the version it had then. */
 	folderAt: (id: string, time: number) => request<{ items: RewindItem[]; path: Node[] }>('GET', `/nodes/${id}/at?time=${time}`),
@@ -536,6 +632,18 @@ export const api = {
 	/** Takes a member out; one's own id leaves it. */
 	// People found in one's photos (K1711, ADR 0039); available is false where the server cannot find faces.
 	people: (hidden = false) => request<{ available: boolean; off?: boolean; scanned: number; total: number; items: Person[] }>('GET', `/people${hidden ? '?hidden=1' : ''}`),
+	// The locked folder (ADR 0064): what is in it only while this session has it open.
+	lockedState: () => request<LockedState>('GET', '/locked'),
+	openLocked: (password: string) => request<LockedState>('POST', '/locked/open', { body: { password } }),
+	/** Also as the page goes away, when an ordinary request would be dropped. */
+	closeLocked: () => fetch('/api/v1/locked/close', { method: 'POST', keepalive: true }).then(() => {}, () => {}),
+	lockedItems: async (offset: number, limit: number) => {
+		const r = await request<{ items: Node[]; total: number }>('GET', `/locked/items?offset=${offset}&limit=${limit}`);
+		return { items: r.items, more: offset + r.items.length < r.total };
+	},
+	lockMany: (list: Node[]) => inParts(list, '/locked/items', 'locked', (part) => ({ ids: part.map((n) => n.id) })),
+	unlockMany: (list: Node[]) => inParts(list, '/locked/restore', 'restored', (part) => ({ ids: part.map((n) => n.id) })),
+	purgeLocked: (list: Node[]) => inParts(list, '/locked/purge', 'purged', (part) => ({ ids: part.map((n) => n.id) })),
 	personPhotos: (id: string, offset: number, limit: number) => request<{ items: Node[]; more?: boolean }>('GET', `/people/${id}/photos?offset=${offset}&limit=${limit}`),
 	updatePerson: (id: string, patch: { name?: string; hidden?: boolean }) => request<void>('PATCH', `/people/${id}`, { body: patch }),
 	mergePerson: (id: string, into: string) => request<void>('POST', `/people/${id}/merge`, { body: { into } }),
@@ -566,7 +674,7 @@ export const api = {
 	archiveEntryUrl: (id: string, path: string) => `/api/v1/nodes/${id}/archive/entry?path=${encodeURIComponent(path)}`,
 
 	/** The start of a text file, as plain text. Throws ApiError code "not_text" for binary files. */
-	async text(id: string, signal?: AbortSignal): Promise<{ text: string; truncated: boolean }> {
+	async text(id: string, signal?: AbortSignal): Promise<TextPreview> {
 		let res: Response;
 		try {
 			res = await fetch(`/api/v1/nodes/${id}/text`, { credentials: 'same-origin', signal });
@@ -578,7 +686,7 @@ export const api = {
 			const err = await res.json().catch(() => null);
 			throw new ApiError(res.status, err?.error?.code ?? 'http_error', t(err?.error?.message ?? res.statusText));
 		}
-		return { text: await res.text(), truncated: res.headers.get('Kept-Truncated') === 'true' };
+		return readTextPreview(res);
 	}
 };
 
@@ -587,7 +695,7 @@ export type PreviewKind = 'image' | 'video' | 'audio' | 'pdf' | 'archive' | 'off
 /** How the viewer shows a file. Anything else is tried as text and otherwise offered for download. */
 export function previewKind(n: Node): PreviewKind {
 	const m = n.mime ?? '';
-	if (/^image\/(jpeg|png|gif|webp|avif|bmp)$/.test(m)) return 'image';
+	if (/^image\/(jpeg|png|gif|webp|avif|bmp)$/.test(m) || isPhonePhoto(n)) return 'image';
 	if (m.startsWith('video/')) return 'video';
 	if (m.startsWith('audio/') || /\.(mp3|flac|wav|ogg|oga|m4a|aac|opus)$/i.test(n.name)) return 'audio';
 	if (m === 'application/pdf') return 'pdf';
@@ -603,20 +711,43 @@ export type StorageReport = {
 	largest_files: Node[];
 	largest_folders: { node: Node; bytes: number }[];
 	trash_bytes: number;
+	locked_bytes?: number;
 	free_bytes?: number; // of the disk the files are on, or what is left of a quota
 	total_bytes?: number;
 	quota?: boolean; // total_bytes is the person's quota, not a disk
 	limited_by_disk?: boolean; // the disk has less room left than the rest of the quota
 };
 
+export type CleanTotal = { count: number; bytes: number };
+export type CleanTotals = { similar: CleanTotal; blurred: CleanTotal; screenshots: CleanTotal; waiting: number };
+/** Photos nearly the same, as they were taken, which is best to keep, and those the person said stay. */
+export type SimilarPhotos = { best: string; items: Node[]; kept: string[] };
 export type DuplicateGroup = { size: number; wasted_bytes: number; copies: { node: Node; folder: string }[] };
 export type Duplicates = { groups: DuplicateGroup[]; total_groups: number; wasted_bytes: number };
+export type DuplicateCleanJob = {
+	state: 'running' | 'done' | 'stopped' | 'failed';
+	total_groups: number;
+	done_groups: number;
+	trashed: number;
+	freed_bytes: number;
+	skipped_groups: number;
+	refused_count: number;
+	refused: Refused[];
+	error?: string;
+	started_at: number;
+	finished_at?: number;
+};
 
 export type ActivityEntry = { seq: number; op: 'create' | 'update' | 'move' | 'trash' | 'restore' | 'purge'; at: number; node?: Node };
 
-/** Whether the server can make a thumbnail (matches the decoders it has). */
+/** An iPhone's own kind of photo: only Safari opens one. Its picture on the server is from the phone that sent it (ADR 0088). */
+export function isPhonePhoto(n: Node): boolean {
+	return n.kind === 'file' && (/^image\/hei[cf]$/.test(n.mime ?? '') || /\.hei[cf]$/i.test(n.name));
+}
+
+/** Whether the server can make a thumbnail (matches the decoders it has), or the phone gave it one. */
 export function hasThumbnail(n: Node): boolean {
-	return n.kind === 'file' && /^image\/(jpeg|png|gif|webp|bmp)$/.test(n.mime ?? '');
+	return n.kind === 'file' && (/^image\/(jpeg|png|gif|webp|bmp)$/.test(n.mime ?? '') || isPhonePhoto(n));
 }
 
 /** Whether the browser can show this file itself (matches the server's inline rules). */
@@ -640,10 +771,25 @@ export function linkUrl(l: ShareLink): string {
 // The viewer and the file list work the same for the owner and for someone
 // with a share link; only the URLs differ.
 
+export type TextPreview = { text: string; truncated: boolean; bom?: boolean; canEdit?: boolean };
+
+async function readTextPreview(res: Response): Promise<TextPreview> {
+	// The server already removed the BOM. Keep any following U+FEFF as text.
+	return {
+		text: new TextDecoder('utf-8', { ignoreBOM: true }).decode(await res.arrayBuffer()),
+		truncated: res.headers.get('Kept-Truncated') === 'true',
+		bom: res.headers.get('Kept-UTF8-BOM') === 'true',
+		canEdit: res.headers.get('Kept-Can-Edit') === 'true'
+	};
+}
+
+export type LockedState = { open: boolean; has_key: boolean; idle_seconds: number };
+
 export type FileSource = {
 	contentUrl(id: string, download?: boolean): string;
 	thumbnailUrl(n: Node, size?: ThumbSize): string;
-	text(id: string, signal?: AbortSignal): Promise<{ text: string; truncated: boolean }>;
+	photoDetails?(id: string, signal: AbortSignal): Promise<PhotoDetails>;
+	text(id: string, signal?: AbortSignal): Promise<TextPreview>;
 	archive(id: string, signal?: AbortSignal): Promise<ArchiveListing>;
 	archiveEntryUrl(id: string, path: string): string;
 	/** Readies a file whose address only exists once it is unpacked: the vault's. */
@@ -661,9 +807,20 @@ export type FileSource = {
 export const ownerSource: FileSource = {
 	contentUrl: api.contentUrl,
 	thumbnailUrl: api.thumbnailUrl,
+	photoDetails: (id, signal) => request<PhotoDetails>('GET', `/nodes/${id}/details`, { signal }),
 	text: (id, signal) => api.text(id, signal),
 	archive: api.archive,
 	archiveEntryUrl: api.archiveEntryUrl
+};
+
+/** What is in the locked folder, through its own routes (ADR 0064): nothing else gives it out. */
+export const lockedSource: FileSource = {
+	contentUrl: (id, download = false) => `/api/v1/locked/items/${id}/content${download ? '?download=1' : ''}`,
+	thumbnailUrl: (n, size = 256) => `/api/v1/locked/items/${n.id}/thumbnail?size=${size}`,
+	photoDetails: (id, signal) => request<PhotoDetails>('GET', `/locked/items/${id}/details`, { signal }),
+	text: () => Promise.reject(new ApiError(415, 'not_text', 'not shown here')),
+	archive: () => Promise.reject(new ApiError(415, 'not_archive', 'not shown here')),
+	archiveEntryUrl: () => ''
 };
 
 /** An album's photos, through its own routes (ADR 0034): someone else's is never reached as a node. */
@@ -672,6 +829,7 @@ export function albumSource(album: string): FileSource {
 	return {
 		contentUrl: (id, download = false) => `${at(id)}/content${download ? '?download=1' : ''}`,
 		thumbnailUrl: (n, size = 256) => `${at(n.id)}/thumbnail?size=${size}&v=${n.rev}`,
+		photoDetails: (id, signal) => request<PhotoDetails>('GET', `/albums/${album}/items/${id}/details`, { signal }),
 		text: () => Promise.reject(new ApiError(404, 'not_found', 'not in an album')),
 		archive: () => Promise.reject(new ApiError(404, 'not_found', 'not in an album')),
 		archiveEntryUrl: () => ''
@@ -723,7 +881,7 @@ export function publicApi(token: string) {
 				const err = await res.json().catch(() => null);
 				throw new ApiError(res.status, err?.error?.code ?? 'http_error', t(err?.error?.message ?? res.statusText));
 			}
-			return { text: await res.text(), truncated: res.headers.get('Kept-Truncated') === 'true' };
+			return readTextPreview(res);
 		},
 		archive: (id, signal) => publicRequest<ArchiveListing>(`${base}/nodes/${id}/archive`, { signal }),
 		archiveEntryUrl: (id, path) => `${base}/nodes/${id}/archive/entry?path=${encodeURIComponent(path)}`

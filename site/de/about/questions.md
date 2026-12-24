@@ -6,7 +6,7 @@ Ja. KeptBox ist freie Software unter der AGPL-3.0. Funktionen, die Menschen brau
 
 ### Gibt es eine App für das iPhone? Oder für meinen Computer? {#is-there-an-app-for-iphone-for-my-computer}
 
-Noch nicht. Auf dem iPhone nutzt du die Web-App im Browser. Auf dem Computer nutzt du die Web-App oder bindest deine Dateien als [Netzlaufwerk](/use/webdav) ein. Ein Desktop-Programm und eine iOS-App stehen auf der [Roadmap](/about/roadmap).
+Für Windows, macOS und Linux gibt es ein [Programm, das Ordner gleich hält](/use/computer). Auf dem iPhone nutzt du die Web-App im Browser; eine App steht auf der [Roadmap](/about/roadmap).
 
 ### Kann ich den Ordner weiterhin mit anderen Programmen nutzen? {#can-i-keep-using-the-folder-with-other-programs}
 
@@ -30,6 +30,6 @@ Uploads werden abgelehnt, noch bevor die Festplatte ganz voll ist. So bleibt die
 
 ### Wer macht es? {#who-makes-it}
 
-Ein Senior-Softwareentwickler und Claude, eine KI, als Team. Der Entwickler entscheidet, was KeptBox ist und wie es sich anfühlen soll, nutzt es jeden Tag auf einem echten Heimserver und echten Telefonen, testet jeden Build und weist zurück, was nicht gut genug ist. Claude schreibt den Großteil des Codes. KeptBox ist das Ergebnis von Hunderten solcher Durchgänge.
+Ein Senior-Softwareentwickler und Claude, eine KI, als Team. Der Entwickler entscheidet, was KeptBox ist und wie es sich anfühlen soll, nutzt es jeden Tag auf einem echten Heimserver und echten Telefonen, testet jeden Build und weist zurück, was nicht gut genug ist. KeptBox ist das Ergebnis von Hunderten solcher Durchgänge.
 
 Jede Änderung muss alle Tests bestehen, und jede Entscheidung ist [samt Begründung festgehalten](https://github.com/keptbox/keptbox/tree/main/docs/adr), damit du dir selbst ein Bild machen kannst.

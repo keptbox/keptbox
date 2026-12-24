@@ -1,11 +1,13 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'i18n.dart';
+import 'phone.dart' show onIOS;
 import 'ui/widgets.dart' show formatCount;
 
-const _backup = 1, _vault = 2, _transfers = 3, _heat = 4;
+const _backup = 1, _vault = 2, _transfers = 3, _heat = 4, _alarm = 5, _arrivals = 6, _week = 7;
 
 /// How often a notification saying how far something is changes: about once a second, so that it flows.
 /// Some phones blink their light at every change, however quiet the channel; whoever minds turns progress
@@ -30,7 +32,10 @@ class Notify {
   static Future<void> _init() async {
     if (_ready) return;
     await _plugin.initialize(
-      settings: const InitializationSettings(android: AndroidInitializationSettings('@drawable/ic_stat_keptbox')),
+      settings: const InitializationSettings(
+        android: AndroidInitializationSettings('@drawable/ic_stat_keptbox'),
+        iOS: DarwinInitializationSettings(requestAlertPermission: false, requestSoundPermission: false, requestBadgePermission: false), // asked by [ask], when there is a reason
+      ),
       onDidReceiveNotificationResponse: (r) => onNotificationTap?.call(r.payload),
     );
     _ready = true;
@@ -63,6 +68,7 @@ class Notify {
     try {
       await _init();
       await _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.requestNotificationsPermission();
+      await _plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>()?.requestPermissions(alert: true, sound: true);
     } on MissingPluginException {
       // Not on a phone.
     } on PlatformException {
@@ -107,14 +113,23 @@ class Notify {
   }
 
   static Future<void> _show(String title, String body, AndroidNotificationDetails details, {int id = _backup, String? payload}) async {
-    if (off) return;
+    if (off || onIOS && !iosShows(details)) return;
     try {
       await _init();
-      await _plugin.show(id: id, title: title, body: body, notificationDetails: NotificationDetails(android: details), payload: payload);
+      final loud = details.importance == Importance.high;
+      await _plugin.show(id: id, title: title, body: body, notificationDetails: NotificationDetails(
+        android: details,
+        iOS: DarwinNotificationDetails(presentSound: loud, presentBadge: false, presentBanner: loud, interruptionLevel: loud ? InterruptionLevel.active : InterruptionLevel.passive),
+      ), payload: payload);
     } catch (_) {
       // Not on a phone (a test: the plugin is not even set up), or not allowed. Never a reason to stop.
     }
   }
+
+  /// On an iPhone each word on how far something is would come as a notification of its own, and good news that takes
+  /// itself away on Android would stay: only what is to be looked at is shown there.
+  @visibleForTesting
+  static bool iosShows(AndroidNotificationDetails d) => !d.showProgress && !d.ongoing && d.timeoutAfter == null;
 
   static AndroidNotificationDetails _channel({bool ongoing = false, int? progress, int max = 100, int? goesAfter, bool unknown = false}) => AndroidNotificationDetails(
         'backup-progress', // the same as the Android side's. A new id: Android keeps a channel's settings for good
@@ -199,6 +214,45 @@ class Notify {
   /// A run the person started goes on, unless it gets much hotter: they should know.
   static Future<void> warm(double celsius) => _show(t('The phone is getting hot'), t('{n} °C. Backup goes on because you started it.', {'n': celsius.round()}), _channel(goesAfter: 10000), id: _heat, payload: 'backup');
 
+  /// Many files changed or gone at once (ADR 0070): the one notification that makes a sound.
+  static Future<void> alarm(String title, String body) {
+    alarmed?.call(title);
+    return _show(
+        title,
+        body,
+        AndroidNotificationDetails('warnings', t('Warnings'),
+            icon: '@drawable/ic_stat_keptbox', importance: Importance.high, priority: Priority.high, category: AndroidNotificationCategory.error, styleInformation: BigTextStyleInformation(body)),
+        id: _alarm,
+        payload: 'alarm',
+      );
+  }
+
+  /// Once a week, what the backup did (ADR 0081): quiet, as the backup's own.
+  static Future<void> week(String title, String body) {
+    weekly?.call(title, body);
+    return _show(title, body, _channel(), id: _week, payload: 'backup');
+  }
+
+  /// For tests: told of each summary.
+  @visibleForTesting
+  static void Function(String title, String body)? weekly;
+
+  /// Others sent files through an open link (ADR 0079). It stays until it is looked at.
+  static Future<void> arrivals(String title, String body) {
+    arrived?.call(title, body);
+    return _show(title, body, AndroidNotificationDetails('arrivals', t('Files through your links'), icon: '@drawable/ic_stat_keptbox', category: AndroidNotificationCategory.social), id: _arrivals, payload: 'arrivals');
+  }
+
+  static Future<void> arrivalsSeen() => clear(id: _arrivals);
+
+  /// For tests: told of each of those.
+  @visibleForTesting
+  static void Function(String title, String body)? arrived;
+
+  /// For tests: told of each warning.
+  @visibleForTesting
+  static void Function(String title)? alarmed;
+
   /// A move into or out of the vault, which goes on while the app is in the background and locks
   /// the vault when it ends. The name of the file is not shown: the vault's names are private.
   static Future<void> vaultMoving(int i, int n, double part) =>
@@ -211,7 +265,12 @@ class Notify {
       : _show(t('Moved to the vault: {n}', {'n': moved}), '', _channel(goesAfter: 6000), id: _vault);
   }
 
+  /// For tests: told of each one taken away.
+  @visibleForTesting
+  static void Function(int id)? cleared;
+
   static Future<void> clear({int id = _backup}) async {
+    cleared?.call(id);
     if (off) return;
     try {
       await _init();

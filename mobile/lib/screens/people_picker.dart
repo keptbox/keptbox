@@ -139,7 +139,7 @@ class _PeoplePickerState extends State<PeoplePicker> {
                     CircleAvatar(
                       radius: 17,
                       backgroundColor: context.kb.accentSoft,
-                      child: Text((p.displayName.isEmpty ? p.username : p.displayName).characters.first.toUpperCase(), style: context.type.labelLarge?.copyWith(color: context.kb.accent)),
+                      child: Text((p.displayName.isEmpty ? p.username : p.displayName).characters.first.toUpperCase(), style: context.type.labelLarge?.copyWith(color: context.kb.ink)),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -148,7 +148,7 @@ class _PeoplePickerState extends State<PeoplePicker> {
                         Text('@${p.username}', maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodySmall),
                       ]),
                     ),
-                    Icon(LucideIcons.plus, size: 18, color: context.kb.accent),
+                    Icon(LucideIcons.plus, size: 18, color: context.kb.ink),
                   ]),
                 ),
               ),

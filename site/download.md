@@ -1,6 +1,6 @@
 ---
 aside: false
-description: "Download KeptBox: the Android app (APK), the server for Linux and Raspberry Pi, and the Docker image. Free and open source."
+description: "Download KeptBox: the Android app (APK), the desktop program for Windows, macOS and Linux, the server for Linux and Raspberry Pi, and the Docker image. Free and open source."
 ---
 
 # Download
@@ -33,7 +33,33 @@ tells you itself when a new version is out.
 
 Every version, with its checksums and what is new in it: [Releases](https://github.com/keptbox/keptbox/releases).
 
-## On a computer or an iPhone
+## The program for your computer
 
-Use the web app: open your server's address in a browser. On a computer you can also have your files as a [network drive](/use/webdav). Programs
-for computers and an iOS app are [on the way](/about/roadmap).
+Keeps folders on your computer the same as on your server.
+
+**Windows** 10 and newer:
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe">KeptBox-Setup.exe</a>
+</p>
+
+**macOS** 13 and newer, Apple and Intel:
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg">KeptBox.dmg</a>
+</p>
+
+**Linux:**
+
+<p class="buttons">
+<a class="kb-button big brand" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.AppImage">AppImage</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-amd64.deb">.deb</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.rpm">.rpm</a>
+<a class="kb-button big" href="https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.pkg.tar.zst">Arch</a>
+</p>
+
+The AppImage runs on any Linux. [Which one is for you, and how to install it](/use/computer)
+
+## On an iPhone
+
+Use the web app: open your server's address in a browser. An iOS app is [on the way](/about/roadmap).

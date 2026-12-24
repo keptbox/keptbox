@@ -65,6 +65,26 @@ func (e *Engine) publish(done bool) {
 		}
 	}
 	e.seen.Store(&look{base: base, skipped: skipped, done: done, online: online, clouds: clouds})
+	e.fresh.Clear()
+}
+
+// live sets an entry the view must see before the batch that changes it publishes. The caller holds mu.
+func (e *Engine) live(p string, b Entry) {
+	e.base[p] = b
+	e.fresh.Store(p, b)
+}
+
+// follow keeps what the view sees of p true to the base, when the view has it ahead of the look. The caller
+// holds mu.
+func (e *Engine) follow(p string) {
+	if _, ok := e.fresh.Load(p); !ok {
+		return
+	}
+	if b, ok := e.base[p]; ok {
+		e.fresh.Store(p, b)
+	} else {
+		e.fresh.Delete(p)
+	}
 }
 
 func relOf(root, p string) string {
@@ -259,6 +279,9 @@ var ErrNotThereYet = errors.New("this is not on the server yet")
 
 // node is what the last pass knew rel to be there, from its look.
 func (e *Engine) node(rel string) (Entry, bool) {
+	if b, ok := e.fresh.Load(rel); ok {
+		return b.(Entry), true
+	}
 	lk := e.seen.Load()
 	if lk == nil {
 		return Entry{}, false

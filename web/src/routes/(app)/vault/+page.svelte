@@ -333,8 +333,13 @@
 			confirm: t('Delete for good')
 		});
 		if (!ok) return;
-		for (const f of list) await vault.remove(f).catch((e) => toasts.error(e));
 		selected = new Set();
+		try {
+			const refused = await vault.remove(list);
+			if (refused.length) toasts.error(new Error(refused.length === 1 ? t('1 not deleted: {why}', { why: refused[0].message }) : t('{n} not deleted: {why}', { n: refused.length, why: refused[0].message })));
+		} catch (e) {
+			toasts.error(e);
+		}
 	}
 
 	async function takeOut(list: VaultFile[]) {

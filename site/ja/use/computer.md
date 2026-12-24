@@ -1,0 +1,73 @@
+---
+description: "Windows、macOS、Linux パソコンのフォルダーを KeptBox サーバー上のフォルダーと同じ状態に保ちます：デスクトッププログラムをインストールし、フォルダーを選び、必要なときだけファイルをダウンロードできます。"
+---
+
+# パソコンで使う
+
+デスクトッププログラムは、パソコン上のフォルダーとサーバー上のフォルダーを双方向で同じ状態に保ちます。Intel または AMD プロセッサーの Windows と Linux の PC、および Mac 向けです。Web アプリもあるほか、ファイルを[ネットワークドライブ](/use/webdav)としても利用できます。
+
+<Shot name="computer" alt="ファイルを同じ状態に保っているデスクトッププログラム" />
+
+## Windows にインストール {#install-it-on-windows}
+
+Windows 10 以降向けです。
+
+1. [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe) をダウンロードして開きます。
+2. Windows はまだこのインストーラーを認識せず、「Windows が PC を保護しました」と表示します。**詳細情報** をクリックしてから **実行** をクリックします。
+3. KeptBox はあなたのアカウントにインストールされて開きます。管理者権限は必要ありません。
+
+## Mac にインストール {#install-it-on-a-mac}
+
+macOS 13 以降、Apple プロセッサーまたは Intel プロセッサーの Mac 向けです。
+
+1. [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg) をダウンロードして開き、**KeptBox** を **Applications** にドラッグします。
+2. アプリケーションから KeptBox を開きます。macOS はまだこれを認識せず、開けなかったと表示します。*ゴミ箱に移動* ではなく **完了** をクリックします。
+3. **システム設定 → プライバシーとセキュリティ** を開き、*「KeptBox」はブロックされました* までスクロールして **このまま開く** をクリックします。必要なのは一度だけです。
+
+## Linux にインストール {#install-it}
+
+| システム | ファイル | 方法 |
+|---|---|---|
+| すべての Linux | [KeptBox-x86_64.AppImage](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.AppImage) | 実行可能にして開く |
+| Debian 12、Ubuntu 22.04、Mint 21 以降 | [KeptBox-amd64.deb](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-amd64.deb) | `sudo apt install ./KeptBox-amd64.deb` |
+| Fedora、RHEL 9 以降 | [KeptBox-x86_64.rpm](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.rpm) | `sudo dnf install ./KeptBox-x86_64.rpm` |
+| openSUSE | [KeptBox-x86_64.rpm](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.rpm) | `sudo zypper install --allow-unsigned-rpm ./KeptBox-x86_64.rpm` |
+| Arch、Manjaro、EndeavourOS | [KeptBox-x86_64.pkg.tar.zst](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.pkg.tar.zst) | `sudo pacman -U KeptBox-x86_64.pkg.tar.zst` |
+
+<strong>AppImage</strong> は、インストールせずに実行できる単一のファイルです。長期間置いておける場所、たとえばホームフォルダー内の <em>Applications</em> フォルダーに置いてください。右クリックしてプロパティを開き、プログラムとして実行できるようにします（または `chmod +x KeptBox-x86_64.AppImage`）。あとはダブルクリックするだけです。メニューにも自動で追加されます。FUSE が不足していると表示されますか？`fuse3` をインストールするか、`--appimage-extract-and-run` を付けて起動してください。
+
+## 開始 {#start}
+
+1. KeptBox を開き、サーバーのアドレスと自分のアカウントでサインインします。
+2. 同期する内容を選びます。すべてのファイルか、一部のフォルダーです。
+3. ウィンドウを閉じます。KeptBox は時計の横のトレイで動き続けます（Mac ではメニューバー）。これからはパソコンの起動時に自動で始まります。設定でこれをオフにできます。
+
+**サーバーのディスクが複数ありますか？** フォルダの保存先は **サーバー上のディスク** から選びます。ディスクが接続されていない間、そのフォルダは待機し、どちら側のファイルも削除されません。
+
+パソコンで変更した内容は約 2 秒後にサーバーに反映され、その逆も同様です。<strong>Folders</strong> ではサブフォルダーを除外できます。除外したサブフォルダーはサーバーに残り、ここでは容量を使いません。
+
+<strong>Files on demand</strong>（Linux）はすべてのファイルを表示し、開いたファイルだけをダウンロードします。`fuse3` が必要です。フォルダーを追加するときに有効にするか、後から <strong>フォルダ</strong> で有効にできます。
+
+## ファイルマネージャーで {#in-your-file-manager}
+
+**Windows と Mac では**、設定に 2 つのスイッチがあります：
+
+- **ファイルの状態アイコン**：緑のチェックはサーバー上、青い矢印はそこへ送信中、赤は保存できないことを示します。Mac では macOS が一度だけシステム設定で確認します。右クリックメニューにも KeptBox のメニューがあります。Windows では管理者が一度だけ許可します。アイコンが表示されない場合はサインアウトしてサインインし直してください。
+- **ディスクのように表示**：KeptBox のフォルダをエクスプローラーの左側と「PC」に、Mac では Finder のサイドバーに表示します。
+
+<strong>Dolphin では</strong>、KDE のファイルマネージャー上で各ファイルがサーバーにあるかどうかが表示され、右クリックメニューに KeptBox のメニューが表示されます。<strong>Settings → Show in Dolphin</strong> で有効にします。KDE Plasma 6 が必要です。
+
+## 新しいバージョン {#new-versions}
+
+KeptBox は 1 日 1 回 GitHub で新しいバージョンを確認し、ウィンドウに表示します。設定でこの機能をオフにするか、**Look now** をクリックできます。何も自動ではインストールされません：
+
+- AppImage は、署名が確認された後に <strong>Install</strong> をクリックすると置き換えられます。その後、<strong>Start again</strong> をクリックします。
+- Windows の場合、Mac の場合、またパッケージの場合も、<strong>ダウンロード</strong> をクリックするとリリースのページが開きます。最初と同じように新しいものをインストールしてください。
+
+## 削除 {#remove-it}
+
+Windows の場合：**設定 → アプリ → インストール済みのアプリ → KeptBox → アンインストール**。
+
+Mac の場合：設定で **起動時に開始** と **ディスクのように表示** をオフにし、メニューバーから KeptBox を終了して、アプリケーションからゴミ箱へ移動します。
+
+Linux の場合：`sudo apt remove keptbox-desktop`、`sudo dnf remove keptbox-desktop`、`sudo zypper remove keptbox-desktop`、または `sudo pacman -R keptbox-desktop`。AppImage を削除します。同期したフォルダーは、パソコン上でもサーバー上でもそのまま残ります。設定は `~/.config/KeptBox`、Windows では `%AppData%\KeptBox`、Mac では `~/Library/Application Support/KeptBox` にあります。

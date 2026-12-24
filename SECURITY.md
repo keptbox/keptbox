@@ -26,8 +26,8 @@ Only the latest release gets fixes until there is a 1.0.
 
 ## What has been checked, and by whom
 
-- KeptBox is made by one software engineer and an AI (Claude), working as a team. Each part is attacked by its own tests when it is
-  written, and the server and the vault have had full reviews by that team ([docs/reviews](docs/reviews)).
+- Each part is attacked by its own tests when it is written, and the server and the vault have had full reviews by those who make
+  KeptBox ([docs/reviews](docs/reviews); [how it is made](https://keptbox.github.io/keptbox/about/questions)).
   **An audit by an outside party has not been done yet.** It is on the roadmap.
 - The vault's design is in docs/adr/0017-vault.md, 0019 and 0029, for anyone who wants to check it. A cryptographer's eyes on it
   are very welcome.

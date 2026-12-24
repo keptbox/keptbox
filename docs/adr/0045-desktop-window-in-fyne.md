@@ -51,3 +51,5 @@ change), when asked, and every 30 seconds for the server's side.
   differs.
 - **A local page in the browser**: a tab is not a program.
 - **Gio**: fine, and lighter, but every widget made by hand.
+
+*The window was made new on 2026-12-22, and big uploads go on after a restart: [ADR 0072](0072-the-desktop-window-made-new.md).*

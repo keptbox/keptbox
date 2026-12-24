@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -5,6 +6,7 @@ import 'package:keptbox_folders/keptbox_folders.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../album_state.dart';
 import '../api.dart';
 import '../backup_monitor.dart';
 import '../data_limit.dart';
@@ -12,10 +14,16 @@ import '../pool.dart';
 import '../camera_backup.dart';
 import '../folder_backup.dart';
 import '../i18n.dart';
+import '../locked.dart' show LockedAssets;
 import '../notify.dart';
 import '../phone.dart';
-import '../phone_albums.dart' show albumsAsAlbumsKey;
+import '../shared_place.dart';
+import '../phone_albums.dart' show albumsAsAlbumsKey, emptyAlbumsKey;
+import '../share_in.dart' show platform;
 import '../vault_key.dart';
+import '../waits.dart';
+import '../week.dart';
+import 'night_backup.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'actions.dart' show pickFolderAt;
@@ -34,7 +42,7 @@ class _Last {
   static MobileData data = MobileData();
   static List<WatchedFolder> folders = [];
   static BackupTiming? timing;
-  static bool canDrop = false, exact = true, instant = true, charging = false, asAlbums = true;
+  static bool canDrop = false, exact = true, instant = true, charging = false, asAlbums = true, emptyAlbums = false;
   static int sdk = 99, width = 3;
   static List<Album> albums = [];
   static Set<String>? chosen;
@@ -57,10 +65,12 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
   bool maker = false; // the phone's maker has a page of its own for it
   bool wasGoing = false, charging = false;
   bool asAlbums = true; // the phone's albums become albums on the server (K1713)
+  bool emptyAlbums = false; // those with nothing in them too
   BackupTiming? cameraTiming; // null: as they come
   bool canDrop = false; // this phone may back up into the vault while it is locked
   bool instant = true, exact = true;
   int sdk = 99;
+  bool refreshOn = true, lowPower = false; // iOS: Background App Refresh, Low Power Mode
   int width = 3; // files at once
   List<Album> albums = [];
   Set<String>? chosen;
@@ -92,6 +102,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
       instant = _Last.instant;
       charging = _Last.charging;
       asAlbums = _Last.asAlbums;
+      emptyAlbums = _Last.emptyAlbums;
       width = _Last.width;
       albums = _Last.albums;
       chosen = _Last.chosen;
@@ -135,11 +146,13 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
     final p = await SharedPreferences.getInstance();
     final found = await watchedFolders(), saved = await loadRules(), timing = await loadCameraTiming(), dataNow = await loadMobileData();
     final drops = await DropperStore(widget.app.me.rootId).load() != null;
-    var exactNow = true, sdkNow = 99;
+    var exactNow = true, sdkNow = 99, refreshNow = true, lowNow = false;
     try {
       final state = await Folders.phoneState();
       exactNow = state['exact'] ?? true;
       sdkNow = state['sdk'] ?? 99;
+      refreshNow = state['backgroundRefresh'] ?? true;
+      lowNow = state['lowPower'] ?? false;
     } on Exception {
       // Not on a phone.
     }
@@ -152,9 +165,12 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
         canDrop = drops;
         exact = exactNow;
         sdk = sdkNow;
+        refreshOn = refreshNow;
+        lowPower = lowNow;
         instant = p.getBool(instantKey) ?? true;
         charging = p.getBool(chargingKey) ?? false;
         asAlbums = p.getBool(albumsAsAlbumsKey) ?? true;
+        emptyAlbums = p.getBool(emptyAlbumsKey) ?? false;
         width = (p.getInt(uploadWidthKey) ?? defaultUploadWidth).clamp(1, maxUploadWidth); // what the uploads really use
       });
       _Last.ready = true;
@@ -168,6 +184,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
       _Last.instant = instant;
       _Last.charging = charging;
       _Last.asAlbums = asAlbums;
+      _Last.emptyAlbums = emptyAlbums;
       _Last.width = width;
     }
     if (p.getBool(enabledKey) ?? false) {
@@ -213,6 +230,38 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
     await p.setBool('background-asked', true);
     if (mounted) _explainBackground();
   }
+
+  /// What iOS allows, said plainly (ADR 0088).
+  void _explainIos() => showPanel(context, (c) => Padding(
+        padding: const EdgeInsets.fromLTRB(22, 4, 22, 18),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(t('Backups on iPhone'), style: c.type.titleMedium),
+          const SizedBox(height: 8),
+          Text(t('While KeptBox is open, backups run at once. When it is closed, iOS decides when KeptBox may run: mostly at night, while the phone charges and is on Wi-Fi, and less often for an app that is seldom opened.'), style: c.type.bodyMedium),
+          const SizedBox(height: 8),
+          Text(t('Leaving the app during a backup gives it about half a minute to finish what it is sending. The rest goes on later, from where it stopped.'), style: c.type.bodyMedium),
+          const SizedBox(height: 8),
+          Text(t('Only folders chosen in Files can be backed up: iOS does not let apps read the folders of other apps, such as WhatsApp\'s.'), style: c.type.bodyMedium),
+          if (!refreshOn) ...[
+            const SizedBox(height: 8),
+            Text(t('Background App Refresh is off for KeptBox, so iOS does not run backups in the background. Turn it on in Settings.'), style: c.type.bodyMedium?.copyWith(color: c.kb.warning)),
+          ],
+          if (lowPower) ...[
+            const SizedBox(height: 8),
+            Text(t('Low Power Mode is on: iOS holds background work back until it is off.'), style: c.type.bodyMedium),
+          ],
+          if (!refreshOn) ...[
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: () {
+                Navigator.pop(c);
+                platform.invokeMethod('openSettings').catchError((_) => null);
+              },
+              child: Text(t('Open Settings')),
+            ),
+          ],
+        ]),
+      ));
 
   void _explainBackground() => showPanel(context, (c) => Padding(
         padding: const EdgeInsets.fromLTRB(22, 4, 22, 18),
@@ -291,18 +340,21 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
 
   /// Where a folder or album goes: a folder of My files picked by browsing, or, for the vault, a
   /// path typed in (the vault's folders are only known while it is open).
-  Future<String?> _placeFor(bool vault, String now) async {
+  /// [folder]: the name of the phone's folder that goes there; null for photos. Into a shared folder it goes as one of
+  /// that name, not over what others put there.
+  Future<String?> _placeFor(bool vault, String now, {String? folder}) async {
     if (vault) {
       final typed = await askText(context, title: t('Folder in the vault'), label: t('Path, like Backups/Signal'), confirm: t('Save'), value: now);
       final clean = typed?.split('/').map((p) => p.trim()).where((p) => p.isNotEmpty).join('/');
       return clean == null || clean.isEmpty ? null : clean;
     }
-    final picked = await pickFolderAt(context, widget.app, title: t('Back up into…'), action: t('Back up here'));
+    final picked = await pickFolderAt(context, widget.app, title: t('Back up into…'), action: t('Back up here'), shared: (r) => r.add && (folder == null || r.change));
     if (picked == null) return null;
     if (picked.$2.isEmpty) {
       if (mounted) say(context, t('Choose a folder inside My files.'), kind: Notice.warning);
       return null;
     }
+    if (folder != null && SharedPlace.of(picked.$2) != null) return sharedPlace(picked.$1, SharedPlace.of(picked.$2)!.label, below: folder);
     return picked.$2;
   }
 
@@ -329,14 +381,18 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
   String _folderState(WatchedFolder f) {
     final last = f.lastRun;
     if (f.paused) return t('Off');
-    if (f.unfinished) return t('Stopped before it was through');
-    if (last == null) return t('Not backed up yet');
-    return t('Last backup {when}', {'when': timeAgo(last)});
+    final wait = monitor.foldersWait.where((x) => x.$1.uri == f.uri).firstOrNull?.$2;
+    return [
+      f.unfinished ? t('Stopped before it was through') : last == null ? t('Not backed up yet') : t('Last backup {when}', {'when': timeAgo(last)}),
+      if (wait != null) waitText(wait),
+    ].join(' · ');
   }
 
   /// A choice among a few, as a small pill: several fit on one line.
   Widget _pill(BuildContext c, String label, bool on, VoidCallback tap) => Tap(
         onTap: tap,
+        inkOnTop: true,
+        borderRadius: BorderRadius.circular(20),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
@@ -383,6 +439,8 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                     next.contains(d) ? next.remove(d) : next.add(d);
                     if (next.isNotEmpty) save(days(on: next));
                   },
+                  inkOnTop: true,
+                  borderRadius: BorderRadius.circular(8),
                   child: Container(
                     margin: const EdgeInsets.symmetric(horizontal: 2),
                     height: 36,
@@ -515,6 +573,19 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                   },
                 ),
               ),
+            if (albums.isNotEmpty && asAlbums)
+              Row2(
+                icon: LucideIcons.album,
+                title: t('Create empty albums too'),
+                trailing: Switch(
+                  key: const ValueKey('empty-albums'),
+                  value: emptyAlbums,
+                  onChanged: (v) async {
+                    setState(() => emptyAlbums = _Last.emptyAlbums = v);
+                    await (await SharedPreferences.getInstance()).setBool(emptyAlbumsKey, v);
+                  },
+                ),
+              ),
           ]),
           GroupHead(t('When')),
           RowGroup([
@@ -597,9 +668,9 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
             RowGroup([
               Row2(
                 icon: f.toVault ? LucideIcons.lock : LucideIcons.folderInput,
-                title: '${f.toVault ? t('Vault') : t('My files')} / ${f.place}',
+                title: f.toVault ? '${t('Vault')} / ${f.place}' : placeText(f.place),
                 onTap: () async {
-                  final to = await _placeFor(f.toVault, f.place);
+                  final to = await _placeFor(f.toVault, f.place, folder: f.name);
                   if (to != null) await save(f.copyWith(dest: to));
                 },
               ),
@@ -776,7 +847,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                     ),
                   ),
                 ),
-                Row2(
+                if (!onIOS) Row2( // an iPhone shows none
                   icon: LucideIcons.bellRing,
                   title: t('Progress in notifications'),
                   subtitle: t('How far a backup or a transfer is, about every second. Some phones flash their light with each change: then turn it off, and only what is done or needs a look is said.'),
@@ -786,6 +857,22 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                       value: on.data ?? true,
                       onChanged: (v) async {
                         await Notify.setProgressWanted(v);
+                        set(() {});
+                      },
+                    ),
+                  ),
+                ),
+                Row2(
+                  icon: LucideIcons.calendarCheck,
+                  title: t('Weekly summary'),
+                  subtitle: t('Once a week: what was backed up, and what was not.'),
+                  trailing: FutureBuilder<bool>(
+                    future: BackupWeek.wanted(),
+                    builder: (_, on) => Switch(
+                      key: const ValueKey('week'),
+                      value: on.data ?? true,
+                      onChanged: (v) async {
+                        await BackupWeek.setWanted(v);
                         set(() {});
                       },
                     ),
@@ -892,19 +979,29 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
   Future<void> _albums() async {
     final before = {...?chosen};
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => _AlbumsPage(
+      builder: (_) => BackupAlbumsPage(
+        monitor: monitor,
+        state: _albumState,
+        onCheck: () async {
+          await askCheckAgain();
+          monitor.run(widget.app.api, widget.app.me.rootId, photosNow: true, phone: phone);
+        },
         albums: albums,
         chosen: chosen ?? albums.map((a) => a.id).toSet(),
         onChange: _choose,
         places: phone.albumDestinations,
         onPlace: (a) async {
           final to = await _placeFor(false, '');
-          if (to != null) await phone.setAlbumDestination(a.id, to);
+          if (to == null) return;
+          await phone.setAlbumDestination(a.id, to);
+          if (mounted) say(context, t('What is not backed up yet goes there.'), kind: Notice.info);
         },
       ),
     ));
     if (monitor.enabled && !before.containsAll(chosen ?? const {})) monitor.run(widget.app.api, widget.app.me.rootId, photosNow: true, phone: phone);
   }
+
+  Future<AlbumState> _albumState(Album a) async => albumState(a, sent: await phone.sent(), locked: (await LockedAssets.all()).keys.toSet(), rules: await loadRules());
 
   String _chosenText() {
     final ids = chosen;
@@ -1050,8 +1147,12 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
             // The first time only: the phone's own settings, a moment away, before anything is drawn.
             if (!_Last.ready) return const SizedBox();
             final warnings = [
-              if (!free && monitor.active) Row2(icon: LucideIcons.batteryWarning, title: t('Android may stop backups'), color: context.kb.warning, onTap: _explainBackground),
-              if (!exact && (cameraTiming != null || folders.isNotEmpty))
+              if (onIOS && monitor.active)
+                refreshOn
+                    ? Row2(key: const ValueKey('ios-background'), icon: LucideIcons.info, title: t('iOS decides when backups run in the background'), onTap: _explainIos)
+                    : Row2(key: const ValueKey('ios-background'), icon: LucideIcons.batteryWarning, title: t('Background App Refresh is off for KeptBox'), color: context.kb.warning, onTap: _explainIos),
+              if (!free && monitor.active && !onIOS) Row2(icon: LucideIcons.batteryWarning, title: t('Android may stop backups'), color: context.kb.warning, onTap: _explainBackground),
+              if (!exact && !onIOS && (cameraTiming != null || folders.isNotEmpty))
                 Row2(
                   icon: LucideIcons.alarmClock,
                   color: context.kb.warning,
@@ -1070,10 +1171,9 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
               if (live == null || live.looking) BackupLine(always: true, trouble: true, monitor: monitor, onTap: () {}),
               if (live != null && !live.looking)
                 // Everything on its way is one tap from its progress.
-                Tap(
+                Panel(
                   onTap: () => TransfersScreen.open(Navigator.of(context, rootNavigator: true)),
-                  label: t('Transfers'),
-                  child: Panel(child: BackupRunPanel(live: live)),
+                  child: Semantics(label: t('Jobs'), child: BackupRunPanel(live: live)),
                 ),
               if (live != null) ...[
                 const SizedBox(height: 10),
@@ -1094,10 +1194,18 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                   icon: const Icon(LucideIcons.refreshCw, size: 18),
                   label: Text(t('Back up everything now')),
                 ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: const ValueKey('night'),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                  onPressed: () => Navigator.of(context, rootNavigator: true).push(NightBackupScreen.route(widget.app)),
+                  icon: const Icon(LucideIcons.moon, size: 18),
+                  label: Text(t('Night backup')),
+                ),
                 if (last != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 10),
-                    child: Text(t('Last backup {when}', {'when': timeAgo(last.$1)}), textAlign: TextAlign.center, style: context.type.bodySmall),
+                    child: Text([t('Last backup {when}', {'when': timeAgo(last.$1)}), if (last.$2.already > 0) t('{n} were on the server already and were not sent again', {'n': '${last.$2.already}'})].join('\n'), textAlign: TextAlign.center, style: context.type.bodySmall),
                   ),
               ],
               GroupHead(t('For all of them')),
@@ -1117,7 +1225,6 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
 /// One of several to choose from, in a panel.
 Widget choiceRow(BuildContext c, String label, bool on, VoidCallback tap) => Tap(
       onTap: tap,
-      scale: .985,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
         child: Row(children: [
@@ -1339,7 +1446,7 @@ class _SentRowState extends State<SentRow> {
             dimension: 44,
             // Into the vault: the lock, not what it was, here outside the vault.
             child: sealed
-                ? ColoredBox(color: context.kb.accent.withValues(alpha: .12), child: Icon(LucideIcons.lock, size: 20, color: context.kb.accent, semanticLabel: t('In the vault')))
+                ? ColoredBox(color: context.kb.accent.withValues(alpha: .12), child: Icon(LucideIcons.lock, size: 20, color: context.kb.ink, semanticLabel: t('In the vault')))
                 : FutureBuilder(
                     future: picture,
                     builder: (_, shot) => shot.data != null
@@ -1366,7 +1473,7 @@ class _SentRowState extends State<SentRow> {
         if (there) IconButton(tooltip: t('Show in folder'), icon: Icon(LucideIcons.folderOpen, size: 19, color: context.kb.faint), onPressed: widget.onFolder),
       ]),
     );
-    return there || sealed ? Tap(onTap: widget.onOpen, scale: .985, child: row) : row;
+    return there || sealed ? Tap(onTap: widget.onOpen, child: row) : row;
   }
 }
 
@@ -1490,32 +1597,97 @@ class BackupRunPanel extends StatelessWidget {
         Icon(LucideIcons.chevronRight, size: 18, color: context.kb.faint),
       ]),
       const SizedBox(height: 4),
-      Text(what, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodySmall?.copyWith(color: context.kb.muted)),
+      Text(live.away ? waitText(const Wait(Why.server)) : what, maxLines: live.away ? 2 : 1, overflow: TextOverflow.ellipsis, style: context.type.bodySmall?.copyWith(color: live.away ? context.kb.warning : context.kb.muted)),
     ]);
   }
 }
 
 /// Albums are recognised by their pictures, not by their names.
-class _AlbumsPage extends StatefulWidget {
-  const _AlbumsPage({required this.albums, required this.chosen, required this.onChange, required this.places, required this.onPlace});
+/// The phone's albums: which are backed up, where each goes, and how far each is.
+class BackupAlbumsPage extends StatefulWidget {
+  const BackupAlbumsPage({super.key, required this.monitor, required this.state, required this.onCheck, required this.albums, required this.chosen, required this.onChange, required this.places, required this.onPlace});
   final List<Album> albums;
   final Set<String> chosen;
   final Future<void> Function(Set<String>) onChange;
   final Future<Map<String, String>> Function() places;
   final Future<void> Function(Album) onPlace; // asks where an album goes
+  final BackupMonitor monitor;
+  final Future<AlbumState> Function(Album) state;
+  final Future<void> Function() onCheck; // looks at every photo again
   @override
-  State<_AlbumsPage> createState() => _AlbumsPageState();
+  State<BackupAlbumsPage> createState() => _AlbumsPageState();
 }
 
-class _AlbumsPageState extends State<_AlbumsPage> {
+class _AlbumsPageState extends State<BackupAlbumsPage> {
   late Set<String> chosen = {...widget.chosen};
   final covers = <String, Future<Uint8List?>>{};
   Map<String, String> places = {};
+  final states = <String, AlbumState>{};
+  bool counting = false, again = false; // the phone's lists are gone through once at a time
+  bool wentOn = false;
 
   @override
   void initState() {
     super.initState();
     _places();
+    widget.monitor.addListener(_ran);
+    _count();
+  }
+
+  @override
+  void dispose() {
+    widget.monitor.removeListener(_ran);
+    super.dispose();
+  }
+
+  // Anew when a run has begun or ended; in the middle of one it says how far it is itself.
+  void _ran() {
+    if (widget.monitor.running == wentOn) return;
+    setState(() => wentOn = widget.monitor.running);
+    _count();
+  }
+
+  Future<void> _count() async {
+    if (counting) {
+      again = true;
+      return;
+    }
+    counting = true;
+    do {
+      again = false;
+      for (final a in widget.albums.where((a) => chosen.contains(a.id)).toList()) {
+        try {
+          final s = await widget.state(a);
+          if (!mounted) return;
+          setState(() => states[a.id] = s);
+        } on Exception {
+          // One the phone will not list: its number alone.
+        }
+      }
+    } while (again && mounted);
+    counting = false;
+  }
+
+  Future<void> _check() async {
+    if (!await askSure(context,
+        title: t('Check all photos again?'), body: t('Each photo is looked for on your server. What is missing there is sent again, also what you deleted there.'), confirm: t('Check again'))) {
+      return;
+    }
+    await widget.onCheck();
+    if (mounted) say(context, t('Checking. The Backup page shows how far it is.'), kind: Notice.info);
+  }
+
+  Widget _state(Album a) {
+    final s = states[a.id], small = context.type.bodySmall;
+    if (s == null || s.all == 0 || !chosen.contains(a.id)) return Text(formatCount(a.count), style: small);
+    if (s.there >= s.all) {
+      return Row(children: [
+        Icon(LucideIcons.circleCheck, size: 13, color: context.kb.success),
+        const SizedBox(width: 4),
+        Flexible(child: Text('${formatCount(s.all)} · ${t('All backed up')}', maxLines: 1, overflow: TextOverflow.ellipsis, style: small)),
+      ]);
+    }
+    return Text(t('{n} of {all} backed up', {'n': formatCount(s.there), 'all': formatCount(s.all)}), style: small);
   }
 
   Future<void> _places() async {
@@ -1527,6 +1699,7 @@ class _AlbumsPageState extends State<_AlbumsPage> {
     setState(() => chosen = ids);
     await widget.onChange(ids);
     await _places();
+    unawaited(_count());
   }
 
   Widget _cover(Album a) => ClipRRect(
@@ -1555,13 +1728,15 @@ class _AlbumsPageState extends State<_AlbumsPage> {
       ),
       body: ListView.builder(
         padding: EdgeInsets.fromLTRB(Gap.screen, 6, Gap.screen, navRoom(context) + 90),
-        itemCount: widget.albums.length,
+        itemCount: widget.albums.length + 1,
         itemBuilder: (_, i) {
-          final a = widget.albums[i], on = chosen.contains(a.id);
+          if (i == 0) {
+            return Row2(key: const ValueKey('check-again'), icon: LucideIcons.refreshCw, title: t('Check all again'), onTap: wentOn || chosen.isEmpty ? null : _check);
+          }
+          final a = widget.albums[i - 1], on = chosen.contains(a.id);
           void toggle() => _set(on ? ({...chosen}..remove(a.id)) : {...chosen, a.id});
           return Tap(
             onTap: toggle,
-            scale: .985,
             label: a.name,
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 7),
@@ -1571,7 +1746,7 @@ class _AlbumsPageState extends State<_AlbumsPage> {
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodyLarge),
-                    Text('${a.count}', style: context.type.bodySmall),
+                    _state(a),
                     // Where it goes, and a way to change it, once it is chosen.
                     if (on)
                       Tap(
@@ -1582,9 +1757,9 @@ class _AlbumsPageState extends State<_AlbumsPage> {
                         child: Padding(
                           padding: const EdgeInsets.only(top: 2),
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            Icon(LucideIcons.folderInput, size: 13, color: context.kb.accent),
+                            Icon(LucideIcons.folderInput, size: 13, color: context.kb.ink),
                             const SizedBox(width: 4),
-                            Flexible(child: Text('${t('My files')} / ${places[a.id] ?? cameraFolder}', maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.labelMedium?.copyWith(color: context.kb.accent))),
+                            Flexible(child: Text(placeText(places[a.id] ?? cameraFolder), maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.labelMedium?.copyWith(color: context.kb.ink))),
                           ]),
                         ),
                       ),

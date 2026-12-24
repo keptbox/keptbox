@@ -132,8 +132,8 @@ class _LoginScreenState extends State<LoginScreen> {
                       padding: const EdgeInsets.only(top: 8),
                       // A note, not an error: it may be on purpose, and the sign-in still works.
                       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Padding(padding: const EdgeInsets.only(top: 2, right: 6), child: Icon(LucideIcons.info, size: 15, color: kb.accent)),
-                        Expanded(child: Text(t('This address is not encrypted: your password and files could be read on the way. Use https.'), style: context.type.bodySmall?.copyWith(color: kb.accent))),
+                        Padding(padding: const EdgeInsets.only(top: 2, right: 6), child: Icon(LucideIcons.info, size: 15, color: kb.ink)),
+                        Expanded(child: Text(t('This address is not encrypted: your password and files could be read on the way. Use https.'), style: context.type.bodySmall?.copyWith(color: kb.ink))),
                       ]),
                     ),
                   const SizedBox(height: 12),

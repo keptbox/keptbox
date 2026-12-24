@@ -9,10 +9,12 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../api.dart';
+import '../chores.dart';
 import '../disks.dart';
 import '../favorites.dart';
 import '../i18n.dart';
 import '../offline.dart';
+import '../phone_match.dart';
 import '../share_in.dart' show platform;
 import '../transfers.dart';
 import '../ui/theme.dart';
@@ -23,7 +25,9 @@ import 'free_up.dart';
 import 'actions.dart' show pickFolder;
 import 'people_filter.dart';
 import 'phone_files.dart' show SavedScreen;
-import 'photos.dart' show dayOf;
+import 'clean_photos.dart';
+import 'phone_largest.dart';
+import 'photos.dart' show dayOf, PhotoSource, PhotosScreen;
 import 'viewer.dart' show openFile;
 import 'shell.dart' show App, guard, navRoom, notBack, say, Notice, noticeBar;
 import '../media_exclusions.dart';
@@ -216,7 +220,7 @@ class _EmptyTrashButtonState extends State<EmptyTrashButton> {
     final sure = await askSure(context, title: t('Empty the trash?'), body: t('All {n} items will be deleted permanently. This cannot be undone.', {'n': widget.count}), confirm: t('Empty trash'), danger: true);
     if (!sure || !mounted) return;
     setState(() => busy = true);
-    final done = await guard(context, widget.api.emptyTrash);
+    final done = await guard(context, () => Chores.instance.run(ChoreKind.emptyTrash, 0, (_) => widget.api.emptyTrash()));
     deletedNow.value++;
     Transfers.instance.arrived.value++;
     if (!mounted) return;
@@ -413,7 +417,9 @@ class _TrashListState extends State<_TrashList> {
       onPopInvokedWithResult: (popped, _) {
         if (!popped) setState(chosen.clear);
       },
-      child: _body(context, items),
+      child: Column(children: [
+        Expanded(child: _body(context, items)),
+      ]),
     );
   }
 
@@ -445,8 +451,9 @@ class _TrashListState extends State<_TrashList> {
     }
     return ListView(padding: _listPadding(context), children: [
       _top(context, items),
-      for (final n in items)
+      for (final (i, n) in items.indexed)
         FileTile(
+          divideAfter: i < items.length - 1,
           api: api,
           node: n,
           large: view.large,
@@ -513,7 +520,7 @@ class ExcludedFoldersScreen extends StatefulWidget {
 
   /// The folders this phone's camera backup sends photos to, their IDs: suggested first for Photos. Tests
   /// give their own.
-  static Future<Set<String>> Function() backedUp = () async => (await RealPhone().placeIds()).values.toSet();
+  static Future<Set<String>> Function() backedUp = () async => {for (final id in (await RealPhone().placeIds()).values) if (id.isNotEmpty) id};
   @override
   State<ExcludedFoldersScreen> createState() => _ExcludedFoldersScreenState();
 }
@@ -671,7 +678,7 @@ class _ExcludedFoldersScreenState extends State<ExcludedFoldersScreen> {
       subtitle: [s.phone ? t('Backed up from this phone') : t('{count} photos and videos', {'count': '${f.items}'}), if (where.isNotEmpty) where].join(' · '),
       chevron: false,
       onTap: () => _open(f.node.id, f.node.name),
-      trailing: IconButton(tooltip: t('Add {name}', {'name': f.node.name}), icon: Icon(LucideIcons.plus, size: 20, color: context.kb.accent), onPressed: () => _saveKept([...(kept ?? []).map((k) => k.id), f.node.id])),
+      trailing: IconButton(tooltip: t('Add {name}', {'name': f.node.name}), icon: Icon(LucideIcons.plus, size: 20, color: context.kb.ink), onPressed: () => _saveKept([...(kept ?? []).map((k) => k.id), f.node.id])),
     );
   }
 
@@ -870,6 +877,25 @@ class FavoritesScreen extends StatelessWidget {
         load: () async => (await Favorites.instance.list(app.api)).where(Favorites.instance.of).toList(),
         empty: (t('Files you mark with a heart show up here.'), LucideIcons.heart),
         reloadOn: Favorites.instance,
+        extra: IconButton(
+          tooltip: t('Photos'),
+          icon: const Icon(LucideIcons.images),
+          onPressed: () => Navigator.push(context, MaterialPageRoute(
+            builder: (_) => PhotosScreen(
+              app: app,
+              source: PhotoSource(
+                zoomKey: 'favorite-columns',
+                title: t('Favorites'),
+                changes: Favorites.instance,
+                load: (_) async {
+                  final all = await Favorites.instance.list(app.api);
+                  return all.where((n) => Favorites.instance.of(n) && const {Kind.image, Kind.video}.contains(kindOf(n))).toList()
+                    ..sort((a, b) => b.when.compareTo(a.when));
+                },
+              ),
+            ),
+          )),
+        ),
       );
 }
 
@@ -962,7 +988,7 @@ class _RecentScreenState extends State<RecentScreen> {
   Widget _heading(BuildContext c, dynamic e) => Padding(
         padding: const EdgeInsets.fromLTRB(Gap.screen, 16, Gap.screen, 4),
         // Another year says which.
-        child: Text(_day(e).year == DateTime.now().year ? dayOf(c, _day(e)) : MaterialLocalizations.of(c).formatFullDate(_day(e)), style: c.type.titleSmall?.copyWith(color: c.kb.muted)),
+        child: Text(_day(e).year == DateTime.now().year ? dayOf(MaterialLocalizations.of(c), _day(e)) : MaterialLocalizations.of(c).formatFullDate(_day(e)), style: c.type.titleSmall?.copyWith(color: c.kb.muted)),
       );
 
   Widget _kinds(BuildContext c) => SizedBox(
@@ -1170,8 +1196,8 @@ Future<void> openLinkFile(BuildContext context, Api api, String token, Node n) a
         onAction: () async {
           final at = await platform.invokeMethod<String>('saveToDownloads', {'path': file.path, 'name': safeName(n.name), 'mime': n.mime});
           if (at != null) {
-            await SavedFiles.add(SavedFile(n.name, n.size, n.mime, at, DateTime.now().millisecondsSinceEpoch));
-            if (context.mounted) say(context, t('Saved to Downloads'), kind: Notice.success);
+            await SavedFiles.add(SavedFile.of(n, at));
+            if (context.mounted) say(context, savedIn.said, kind: Notice.success);
           }
         },
       ));
@@ -1220,9 +1246,10 @@ class LinkFolderScreen extends StatelessWidget {
 /// what it sent as its name.
 String deviceName(String agent) {
   if (agent.isEmpty) return t('Unknown device');
-  final phone = RegExp(r'^KeptBox Android \((.+); (Android [^)]+)\)$').firstMatch(agent);
+  final phone = RegExp(r'^KeptBox (?:Android|iOS) \((.+); ((?:Android|iOS) [^)]+)\)$').firstMatch(agent);
   if (phone != null) return '${phone[1]} · ${phone[2]}';
   if (agent == 'KeptBox Android') return t('KeptBox app on Android');
+  if (agent == 'KeptBox iOS') return t('KeptBox app on iOS');
   final browser = [for (final (k, v) in const [('Edg/', 'Edge'), ('OPR/', 'Opera'), ('Firefox/', 'Firefox'), ('Chrome/', 'Chrome'), ('Safari/', 'Safari')]) if (agent.contains(k)) v].firstOrNull;
   final system = [for (final (k, v) in const [('Android', 'Android'), ('iPhone', 'iPhone'), ('Windows', 'Windows'), ('Mac OS', 'macOS'), ('Linux', 'Linux')]) if (agent.contains(k)) v].firstOrNull;
   if (browser != null) return system == null ? browser : t('{browser} on {system}', {'browser': browser, 'system': system});
@@ -1240,32 +1267,56 @@ class CleanupScreen extends StatefulWidget {
 
 class _CleanupScreenState extends State<CleanupScreen> {
   Duplicates? found;
+  String? _account;
+  int _loadSeq = 0;
+  final _pageOffsets = <DuplicateGroup, int>{};
   Map<String, dynamic>? report;
   String? error;
-  bool busy = false;
+  bool busy = false, stopping = false, loadingMore = false;
   int cache = 0, saved = 0, shown = _dozen;
   static const _dozen = 12;
   final keep = <String, String>{}; // a group: the copy that stays
+  int? _movedSoFar; // an older server's clean-up, page by page: how many went so far
+  DuplicateCleanJob? cleanJob;
+  Timer? _cleanPoll;
+  int _dismissedCleanAt = 0;
+
+  bool get _cleaning => cleanJob?.running ?? false;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _checkCleanJob();
+  }
+
+  @override
+  void dispose() {
+    _cleanPoll?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
+    final mine = ++_loadSeq;
     unawaited(_loadPhone());
     unawaited(_loadTrash());
     try {
+      final account = await widget.api.currentAccountId();
       final now = await widget.api.duplicates();
-      if (mounted) {
+      if (mounted && mine == _loadSeq) {
         setState(() {
+          if (_account != account) {
+            keep.clear();
+            shown = _dozen;
+          }
+          _account = account;
+          _pageOffsets.clear();
           found = now;
           error = null;
         });
       }
     } on ApiError catch (e) {
-      if (mounted) setState(() => error = e.message);
+      if (mounted && mine == _loadSeq) setState(() => error = e.message);
     }
     // The ring is a picture of it: the rest of the page does not wait for it, nor fail with it.
     try {
@@ -1363,10 +1414,7 @@ class _CleanupScreenState extends State<CleanupScreen> {
     await DefaultCacheManager().emptyCache();
     await thumbCache.emptyCache();
     await viewCache.emptyCache();
-    final shared = Directory('${(await getTemporaryDirectory()).path}/share_plus');
-    if (await shared.exists()) await shared.delete(recursive: true);
-    final files = Directory('${(await getTemporaryDirectory()).path}/files');
-    if (await files.exists()) await files.delete(recursive: true);
+    await CacheLimit.instance.clearCopies();
     await _loadPhone();
     if (mounted) say(context, t('Cache cleared'), kind: Notice.success);
   }
@@ -1377,15 +1425,21 @@ class _CleanupScreenState extends State<CleanupScreen> {
   }
 
   // Asked again first: a copy trashed elsewhere since this was read must not leave none behind.
+  /// A photo of the phone may have been paired with a copy that went: it takes the one that stayed.
+  void _pairAgain() => unawaited(PhoneMatch.instance.run(widget.api, byHand: true));
+
   Future<void> _clean(List<DuplicateGroup> groups) async {
     setState(() => busy = true);
     var moved = 0, bytes = 0;
     List<Refused> refused = const [];
     await guard(context, () async {
-      final now = await widget.api.duplicates();
+      final pages = <DuplicateGroup>[];
+      for (final offset in {for (final g in groups) _pageOffsets[g] ?? 0}) {
+        pages.addAll((await widget.api.duplicates(offset: offset)).groups);
+      }
       final wanted = {for (final g in groups) for (final c in g.copies) c.node.id: _kept(g)};
       final asked = <(String, List<Node>)>[];
-      for (final g in now.groups) {
+      for (final g in pages) {
         final stays = wanted[g.copies.first.node.id];
         if (stays == null || !g.copies.any((c) => c.node.id == stays)) continue;
         asked.add((stays, [for (final c in g.copies) if (c.node.id != stays) c.node]));
@@ -1412,12 +1466,215 @@ class _CleanupScreenState extends State<CleanupScreen> {
             ? t('1 kept: {why}', {'why': refused.first.message})
             : t('{n} kept: {why}', {'n': refused.length, 'why': refused.first.message});
     if (went != null || kept != null) say(context, [?went, ?kept].join('\n'), kind: kept == null ? Notice.success : Notice.warning, long: kept != null);
+    _pairAgain();
+    await _load();
+  }
+
+  /// Every group, on a server without the clean-up in the background: a page of groups at a time, each compared
+  /// byte for byte by the server as before, until none is left (the owner, 2026-12-20: of 4210 only the first
+  /// page of 200 went, and nothing said how far it was). The copy that stays is the one chosen, or the first.
+  Future<void> _cleanByPages() async {
+    setState(() {
+      busy = true;
+      _movedSoFar = 0;
+    });
+    var moved = 0, bytes = 0, skip = 0;
+    final kept = <String, Refused>{}; // by file: one asked about again is still one
+    // Each group is asked about once, known by the copy that stays (never moved, so the same after). A group
+    // with a copy kept back stays in the list, and the server sorts by what is wasted, so it moves down: the
+    // list is read again from the top after each round, past the groups already asked about, never by a count
+    // that a moved group would make skip one not yet seen.
+    final asked = <String>{};
+    String? stale; // a page with only groups asked about already, as it came
+    await guard(context, () async {
+      while (mounted) {
+        final page = await widget.api.duplicates(offset: skip, limit: 200);
+        if (page.groups.isEmpty) break;
+        final fresh = [for (final g in page.groups) if (!asked.contains(_kept(g))) g];
+        if (fresh.isEmpty) {
+          // Further down, where a server that pages (0.9.1 on) has more. One before that always gives the first
+          // 200, offset or not: the same page again ends it.
+          final same = page.groups.map(_kept).join(' ');
+          if (same == stale) break;
+          stale = same;
+          skip += page.groups.length;
+          continue;
+        }
+        stale = null;
+        final round = [for (final g in fresh) (_kept(g), [for (final c in g.copies) if (c.node.id != _kept(g)) c.node])];
+        asked.addAll(round.map((g) => g.$1));
+        final r = await widget.api.cleanDuplicates(round);
+        for (final x in r.refused) {
+          kept[x.id] = x;
+        }
+        for (final (_, remove) in round) {
+          for (final n in remove) {
+            if (r.trashed.contains(n.id)) {
+              moved++;
+              bytes += n.size;
+            }
+          }
+        }
+        skip = 0;
+        if (mounted) setState(() => _movedSoFar = moved);
+      }
+    });
+    if (!mounted) return;
+    setState(() {
+      busy = false;
+      _movedSoFar = null;
+    });
+    final went = moved > 0 ? t('{n} moved to the trash. {size} comes back when they leave it.', {'n': moved, 'size': formatSize(bytes)}) : null;
+    final refused = kept.values.toList();
+    final stayed = refused.isEmpty
+        ? null
+        : refused.length == 1
+            ? t('1 kept: {why}', {'why': refused.first.message})
+            : t('{n} kept: {why}', {'n': refused.length, 'why': refused.first.message});
+    if (went != null || stayed != null) say(context, [?went, ?stayed].join('\n'), kind: stayed == null ? Notice.success : Notice.warning, long: stayed != null);
+    _pairAgain();
     await _load();
   }
 
   Future<void> _cleanAll(Duplicates d) async {
+    final account = _account;
+    if (account == null) return;
     final sure = await askSure(context, title: t('Move the extra copies to the trash?'), body: t('One copy of each stays, the one chosen here. From the trash they can still be restored.'), confirm: t('Move to trash'));
-    if (sure) await _clean(d.groups);
+    if (!sure || !mounted || account != _account) return;
+    setState(() => busy = true);
+    DuplicateCleanJob? started;
+    var supported = true;
+    await guard(context, () async {
+      try {
+        started = await widget.api.startDuplicateCleaning(account: account, keep: keep.values.toList());
+        if (started == null) supported = false;
+      } on ApiError catch (e) {
+        if (e.status != 409 || e.code != 'account_changed') rethrow;
+        if (!mounted) return;
+        setState(() {
+          found = null;
+          _account = null;
+          cleanJob = null;
+          _dismissedCleanAt = 0;
+        });
+        say(context, t('Another account signed in. Reloading the list.'), kind: Notice.warning);
+        await _load();
+      }
+    });
+    if (!mounted) return;
+    setState(() => busy = false);
+    if (!supported) {
+      await _cleanByPages();
+      return;
+    }
+    if (started == null) {
+      await _checkCleanJob();
+      return;
+    }
+    setState(() {
+      cleanJob = started;
+      _dismissedCleanAt = 0;
+    });
+    if (started!.running) {
+      _cleanPoll?.cancel();
+      _cleanPoll = Timer(const Duration(milliseconds: 400), () => _checkCleanJob(wasRunning: true));
+    } else {
+      await _finishCleanJob(started!);
+    }
+  }
+
+  Future<void> _checkCleanJob({bool wasRunning = false}) async {
+    _cleanPoll?.cancel();
+    DuplicateCleanJob? next = cleanJob;
+    try {
+      next = await widget.api.duplicateCleaningStatus();
+    } on ApiError {
+      if (mounted && (wasRunning || _cleaning)) {
+        _cleanPoll = Timer(const Duration(seconds: 1), () => _checkCleanJob(wasRunning: true));
+      }
+      return;
+    }
+    if (!mounted) return;
+    final finishedNow = (wasRunning || _cleaning) && next != null && !next.running;
+    setState(() {
+      cleanJob = next;
+      if (next == null || !next.running) stopping = false;
+    });
+    if (next != null && next.running) {
+      _cleanPoll = Timer(const Duration(milliseconds: 600), () => _checkCleanJob(wasRunning: true));
+      return;
+    }
+    if (finishedNow) await _finishCleanJob(next);
+  }
+
+  Future<void> _finishCleanJob(DuplicateCleanJob done) async {
+    if (!mounted) return;
+    if (done.state == 'stopped' && (done.error?.isNotEmpty ?? false)) {
+      // The result banner shows the reason on its own.
+      _pairAgain();
+      await _load();
+      return;
+    }
+    if (done.state == 'failed') {
+      say(context, done.error != null && done.error!.isNotEmpty ? t(done.error!) : t('Something went wrong'), kind: Notice.error, long: true);
+    } else {
+      final went = done.trashed > 0
+          ? (done.state == 'stopped'
+              ? t('Stopped. {n} moved to the trash. {size} comes back when they leave it.', {'n': done.trashed, 'size': formatSize(done.freedBytes)})
+              : t('{n} moved to the trash. {size} comes back when they leave it.', {'n': done.trashed, 'size': formatSize(done.freedBytes)}))
+          : null;
+      final why = done.refused.isNotEmpty ? done.refused.first.message : '';
+      final kept = done.refusedCount == 0
+          ? null
+          : done.refusedCount == 1
+              ? t('1 kept: {why}', {'why': why})
+              : t('{n} kept: {why}', {'n': done.refusedCount, 'why': why});
+      if (went != null || kept != null) say(context, [?went, ?kept].join('\n'), kind: kept == null ? Notice.success : Notice.warning, long: kept != null);
+    }
+    _pairAgain();
+    await _load();
+  }
+
+  Future<void> _stopCleaning() async {
+    if (!_cleaning || stopping) return;
+    setState(() => stopping = true);
+    final sent = await guard(context, () => widget.api.stopDuplicateCleaning());
+    if (!mounted) return;
+    if (!sent) setState(() => stopping = false);
+    await _checkCleanJob(wasRunning: true);
+  }
+
+  Future<void> _showMore(Duplicates d) async {
+    if (loadingMore) return;
+    final nextShown = shown + _dozen;
+    if (nextShown > d.groups.length && d.groups.length < d.total) {
+      setState(() => loadingMore = true);
+      try {
+        final page = await widget.api.duplicates(offset: d.groups.length, limit: 200);
+        if (!mounted) return;
+        if (found != d) {
+          setState(() => loadingMore = false);
+          return;
+        }
+        for (final g in page.groups) {
+          _pageOffsets[g] = d.groups.length;
+        }
+        final seen = {for (final g in d.groups) g.key};
+        final merged = [...d.groups, for (final g in page.groups) if (!seen.contains(g.key)) g];
+        setState(() {
+          found = Duplicates(merged, page.total, page.wastedBytes);
+          shown = nextShown;
+          loadingMore = false;
+        });
+      } on ApiError catch (e) {
+        if (mounted) {
+          setState(() => loadingMore = false);
+          say(context, e.message, kind: Notice.error);
+        }
+      }
+      return;
+    }
+    setState(() => shown = nextShown);
   }
 
   void _files(String title, String sort, String order, bool descending) => Navigator.push(
@@ -1450,7 +1707,6 @@ class _CleanupScreenState extends State<CleanupScreen> {
                     Expanded(
                       child: Tap(
                         onTap: () => openFile(context, widget.api, [copy.node], copy.node),
-                        scale: .985,
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(0, 6, 14, 6),
                           child: Row(children: [
@@ -1462,7 +1718,7 @@ class _CleanupScreenState extends State<CleanupScreen> {
                                 Text(copy.folder.isEmpty ? t('My files') : '${t('My files')} / ${copy.folder.replaceAll('/', ' / ')}', maxLines: 1, overflow: TextOverflow.ellipsis, style: c.type.bodySmall),
                               ]),
                             ),
-                            if (copy.node.id == stays) Padding(padding: const EdgeInsets.only(left: 8), child: Text(t('Stays'), style: c.type.labelMedium?.copyWith(color: c.kb.accent))),
+                            if (copy.node.id == stays) Padding(padding: const EdgeInsets.only(left: 8), child: Text(t('Stays'), style: c.type.labelMedium?.copyWith(color: c.kb.ink))),
                           ]),
                         ),
                       ),
@@ -1471,7 +1727,7 @@ class _CleanupScreenState extends State<CleanupScreen> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
                   child: FilledButton(
-                    onPressed: busy
+                    onPressed: busy || _cleaning
                         ? null
                         : () {
                             Navigator.pop(c);
@@ -1490,8 +1746,7 @@ class _CleanupScreenState extends State<CleanupScreen> {
   Widget _group(DuplicateGroup g) {
     final pictures = g.copies.take(3).toList();
     return Tap(
-      onTap: busy ? null : () => _choose(g),
-      scale: .985,
+      onTap: busy || _cleaning ? null : () => _choose(g),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(Gap.screen, 7, Gap.screen, 7),
         child: Row(children: [
@@ -1531,11 +1786,33 @@ class _CleanupScreenState extends State<CleanupScreen> {
             padding: const EdgeInsets.symmetric(horizontal: Gap.screen),
             child: RowGroup([
               Row2(icon: LucideIcons.smartphone, title: t('Free up space'), subtitle: t('Photos, videos, downloads and backed-up folders that are safe on your server'), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FreeUpScreen(api: widget.api)))),
+              ListenableBuilder(
+                listenable: PhoneMatch.instance,
+                builder: (_, _) {
+                  final m = PhoneMatch.instance;
+                  return Row2(
+                    key: const ValueKey('match-row'),
+                    icon: LucideIcons.imagePlus,
+                    title: t('Find photos that are in both places'),
+                    subtitle: m.going
+                        ? (m.total == 0 ? t('Looking through the phone…') : t('Comparing with your server: {done} of {total}', {'done': m.done, 'total': m.total}))
+                        : m.failed
+                            ? t('Could not compare now. Try again later.')
+                            : m.ran
+                                ? [t('{n} found', {'n': m.found}), if (m.other > 0) t('{n} are as large as a file on the server but not the same', {'n': m.other})].join(' · ')
+                                : t('Each is then shown once, as backed up. Nothing is uploaded.'),
+                    trailing: m.going ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)) : null,
+                    onTap: m.going ? null : () => unawaited(m.run(widget.api, byHand: true)),
+                  );
+                },
+              ),
+              Row2(key: const ValueKey('phone-largest-row'), icon: LucideIcons.arrowDownWideNarrow, title: t('Largest on this phone'), subtitle: t('Photos and videos, to delete from the phone alone'), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PhoneLargestScreen(api: widget.api)))),
               Row2(key: const ValueKey('cache-row'), icon: LucideIcons.layers, title: t('Cache'), subtitle: formatSize(cache), onTap: _cachePanel),
-              Row2(icon: LucideIcons.download, title: t('Saved in Downloads/KeptBox'), subtitle: formatSize(saved), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SavedScreen(api: widget.api)))),
+              Row2(icon: LucideIcons.download, title: savedIn.said, subtitle: formatSize(saved), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SavedScreen(api: widget.api)))),
               Row2(icon: LucideIcons.cloudDownload, title: t('Kept offline'), subtitle: formatSize(Offline.instance.bytes), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SavedScreen(api: widget.api)))),
             ]),
           ),
+          if (widget.app case final app?) CleanPhotosRows(app: app),
           _title(t('On the server')),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Gap.screen),
@@ -1556,6 +1833,68 @@ class _CleanupScreenState extends State<CleanupScreen> {
               ]),
             ),
           _title(t('Identical files')),
+          if (_cleaning && cleanJob != null)
+            Container(
+              key: const ValueKey('duplicates-cleaning'),
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(Gap.screen, 0, Gap.screen, 10),
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+              decoration: BoxDecoration(color: context.kb.raised, borderRadius: BorderRadius.circular(14)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(
+                  cleanJob!.totalGroups == 0
+                      ? t('Cleaning up extra copies…')
+                      : t('Cleaning up extra copies: {done} of {total} groups · {size} freed', {'done': cleanJob!.doneGroups, 'total': cleanJob!.totalGroups, 'size': formatSize(cleanJob!.freedBytes)}),
+                  style: context.type.titleSmall,
+                ),
+                const SizedBox(height: 2),
+                Text(t('This goes on by itself on your server. You can use the app as usual, or close it.'), style: context.type.bodySmall),
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: LinearProgressIndicator(
+                    value: cleanJob!.totalGroups == 0 ? null : (cleanJob!.doneGroups / cleanJob!.totalGroups).clamp(0.0, 1.0),
+                    minHeight: 6,
+                    backgroundColor: context.kb.line,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: stopping ? null : _stopCleaning,
+                  icon: const Icon(LucideIcons.square, size: 15),
+                  label: Text(stopping ? t('Stopping…') : t('Stop')),
+                ),
+              ]),
+            )
+          else if (cleanJob != null && !cleanJob!.running && (cleanJob!.finishedAt ?? 0) != _dismissedCleanAt && (cleanJob!.state == 'failed' || cleanJob!.state == 'stopped' || cleanJob!.refusedCount > 0))
+            Container(
+              key: const ValueKey('duplicates-result'),
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(Gap.screen, 0, Gap.screen, 10),
+              padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+              decoration: BoxDecoration(color: context.kb.raised, borderRadius: BorderRadius.circular(14)),
+              child: Row(children: [
+                Expanded(
+                  child: Text(
+                    cleanJob!.state == 'failed'
+                        ? t('Last clean-up failed: {why}', {'why': cleanJob!.error != null && cleanJob!.error!.isNotEmpty ? t(cleanJob!.error!) : t('Something went wrong')})
+                        : cleanJob!.state == 'stopped'
+                            ? (cleanJob!.error?.isNotEmpty ?? false)
+                                ? t(cleanJob!.error!)
+                                : t('Last clean-up stopped at {done} of {total} groups ({size} freed).', {'done': cleanJob!.doneGroups, 'total': cleanJob!.totalGroups, 'size': formatSize(cleanJob!.freedBytes)})
+                            : cleanJob!.refusedCount == 1
+                                ? t('1 kept: {why}', {'why': cleanJob!.refused.isNotEmpty ? cleanJob!.refused.first.message : ''})
+                                : t('{n} kept: {why}', {'n': cleanJob!.refusedCount, 'why': cleanJob!.refused.isNotEmpty ? cleanJob!.refused.first.message : ''}),
+                    style: context.type.bodySmall,
+                  ),
+                ),
+                IconButton(
+                  tooltip: t('Close'),
+                  icon: const Icon(LucideIcons.x, size: 16),
+                  onPressed: () => setState(() => _dismissedCleanAt = cleanJob?.finishedAt ?? 0),
+                ),
+              ]),
+            ),
           if (error != null && d == null)
             Padding(padding: const EdgeInsets.symmetric(horizontal: Gap.screen), child: Text(error!, style: context.type.bodySmall))
           else if (d == null)
@@ -1569,13 +1908,16 @@ class _CleanupScreenState extends State<CleanupScreen> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(Gap.screen, 0, Gap.screen, 8),
-              child: OutlinedButton.icon(onPressed: busy ? null : () => _cleanAll(d), icon: Icon(LucideIcons.trash2, size: 17, color: context.kb.danger), label: Text(busy ? t('Moving…') : t('Clean up all'), style: TextStyle(color: context.kb.danger))),
+              child: OutlinedButton.icon(onPressed: busy || _cleaning ? null : () => _cleanAll(d), icon: Icon(LucideIcons.trash2, size: 17, color: context.kb.danger), label: Text((_movedSoFar ?? 0) > 0 ? t('{n} moved so far…', {'n': _movedSoFar!}) : busy || _cleaning ? t('Moving…') : t('Clean up all'), style: TextStyle(color: context.kb.danger))),
             ),
             for (final g in d.groups.take(shown)) _group(g),
-            if (d.groups.length > shown)
+            if (d.total > min(shown, d.groups.length))
               Padding(
                 padding: const EdgeInsets.fromLTRB(Gap.screen, 8, Gap.screen, 0),
-                child: OutlinedButton(onPressed: () => setState(() => shown += _dozen), child: Text(t('Show more ({n} left)', {'n': d.groups.length - shown}))),
+                child: OutlinedButton(
+                  onPressed: loadingMore ? null : () => _showMore(d),
+                  child: Text(loadingMore ? t('Loading more…') : t('Show more ({n} left)', {'n': d.total - min(shown, d.groups.length)})),
+                ),
               ),
           ],
         ]),
@@ -1600,6 +1942,8 @@ class _SpaceRing extends StatelessWidget {
       (t('Videos'), _of(const ['videos']), kindColor(Kind.video)),
       (t('Files'), _of(const ['audio', 'documents', 'archives']), kindColor(Kind.pdf)),
       (t('Other'), _of(const ['other']), kb.faint),
+      // Only once something is in it: a server from before it says nothing.
+      if (((report['locked_bytes'] as int?) ?? 0) > 0) (t('Locked folder'), report['locked_bytes'] as int, kindColor(Kind.folder)),
       (t('Trash'), (report['trash_bytes'] as int?) ?? 0, kb.muted),
     ];
     final all = parts.fold<int>(0, (n, p) => n + p.$2);

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'api.dart';
+import 'locked_phone.dart';
 import 'offline.dart';
 import 'phone_copies.dart';
 import 'transfers.dart';
@@ -9,12 +10,13 @@ import 'transfers.dart';
 /// kept offline, one saved to Downloads, or a file of the phone's own (a photo it took, a song it
 /// has) of the same name and size. Null when it has none.
 Future<File?> localCopy(Node n) async {
-  if (n.isDir) return null;
+  if (n is LockedCopy) return n.file; // in the locked folder, and on this phone
+  if (n.isDir || n.locked) return null;
   if (Offline.instance.fileOf(n) case final kept?) return kept;
-  if (Offline.instance.onPhone(n)) {
+  if (Offline.instance.hasCopy(n)) {
     try {
-      for (final s in await SavedFiles.all()) {
-        if (s.name != n.name || s.size != n.size) continue;
+      for (final s in await SavedFiles.all(includeChosen: true)) {
+        if (!s.matches(n)) continue;
         if (await SavedFiles.path(s) case final at?) return File(at);
       }
     } catch (_) {

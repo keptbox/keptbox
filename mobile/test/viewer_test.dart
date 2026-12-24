@@ -1,3 +1,4 @@
+import 'dart:ui' show Tristate;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show File;
@@ -9,6 +10,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:keptbox/api.dart';
 import 'package:keptbox/phone_delete.dart';
+import 'package:keptbox/offline.dart';
+import 'package:keptbox/phone_media.dart';
 import 'package:pdfrx/pdfrx.dart' show PdfViewerController;
 import 'package:keptbox/connection.dart';
 import 'package:keptbox/favorites.dart';
@@ -24,6 +27,10 @@ import 'package:keptbox/share_in.dart' show platform;
 import 'package:keptbox/ui/theme.dart';
 import 'package:keptbox/ui/thumbhash.dart';
 import 'package:keptbox/ui/widgets.dart';
+import 'package:keptbox/phone.dart' show onIOS;
+import 'package:keptbox/phone_words.dart';
+import 'package:keptbox/screens/sections.dart' show deviceName;
+import 'package:keptbox/transfers.dart' show savedIn;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart' show VideoViewType;
@@ -37,12 +44,26 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
+PhonePhoto _phone(String asset, {bool video = false}) =>
+    PhonePhoto(asset, video ? 'p$asset.mp4' : 'p$asset.jpg', 10, 0, video ? 'video/mp4' : 'image/jpeg', 'cam', 1, video);
+
+PhoneActions _actions({PhotoBadge? Function(PhonePhoto)? badge, Future<bool> Function(PhonePhoto)? delete, Future<bool> Function(PhonePhoto)? lock, String Function(Node)? tile, Future<Node?> Function(PhonePhoto)? served}) => PhoneActions(
+      served: served,
+      badge: badge ?? (_) => PhotoBadge.notBackedUp,
+      delete: delete ?? (_) async => false,
+      upload: (_) async => null,
+      lock: lock ?? (_) async => false,
+      tile: tile ?? (n) => n.id,
+    );
+
 Node _file(String id, {bool favorite = false}) => Node(id, '$id.jpg', false, 10, 'image/jpeg', 1, 0, favorite: favorite);
 
 void main() {
   const size = Size(400, 800);
   // No phone here: nothing has an original on it, so a delete asks nothing of the phone (K1765).
-  setUp(() => PhoneDelete.instance = PhoneDelete()..originals = ((_) async => const {}));
+  setUp(() => PhoneDelete.instance = PhoneDelete()
+    ..originals = ((_) async => const {})
+    ..present = ((assets) async => {for (final a in assets) a: 10}));
   tearDown(() => PhoneDelete.instance = PhoneDelete());
   final modes = <String>[];
 
@@ -84,6 +105,27 @@ void main() {
   });
 
   group('a tap in a viewer', () {
+    // The owner, 2026-12-22: the bars and the date of an open photo stay until a tap takes them away.
+    testWidgets('the dated bars of a photo stay until they are tapped away', (tester) async {
+      screen(tester);
+      await tester.pumpWidget(_app(ImageScreen(api: server([]), images: [_file('idle')])));
+      expect(find.text('1 January 1970'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 20));
+      expect(opacityOfBars(tester), 1);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('an open server viewer updates when the file is saved', (tester) async {
+      screen(tester);
+      final node = _file('saved-preview');
+      addTearDown(() => Offline.instance.noteSaved([]));
+      await tester.pumpWidget(_app(ImageScreen(api: server([]), images: [node])));
+      expect(find.bySemanticsLabel('On this phone'), findsNothing);
+      Offline.instance.noteSaved([Offline.savedKey(node.name, node.size)]);
+      await tester.pump();
+      expect(find.bySemanticsLabel('On this phone'), findsOneWidget);
+    });
+
     testWidgets('takes the bars away and leaves the picture where it was', (tester) async {
       screen(tester);
       await tester.pumpWidget(_app(ImageScreen(api: server([]), images: [_file('tap1')])));
@@ -132,6 +174,27 @@ void main() {
     });
   });
 
+  // Fading away under TalkBack, the buttons could not be found, or went while they were being read out.
+  testWidgets('a film that plays puts the bars away after three seconds; not one that is paused, nor for a screen reader', (tester) async {
+    Future<bool> shownAfterAWhile({bool reader = false, bool playing = true}) async {
+      await tester.pumpWidget(_app(Builder(
+        builder: (c) => MediaQuery(
+          data: MediaQuery.of(c).copyWith(accessibleNavigation: reader),
+          child: MediaFrame(key: UniqueKey(), bar: AppBar(), child: const SizedBox.expand()),
+        ),
+      )));
+      final frame = tester.state<MediaFrameState>(find.byType(MediaFrame))..film(const Object(), () => playing);
+      await tester.pump(const Duration(milliseconds: 2900));
+      expect(frame.shown, true);
+      await tester.pump(const Duration(milliseconds: 200));
+      return frame.shown;
+    }
+
+    expect(await shownAfterAWhile(), false);
+    expect(await shownAfterAWhile(playing: false), true);
+    expect(await shownAfterAWhile(reader: true), true);
+  });
+
   group('the bars of a picture', () {
     testWidgets('rotate turns the one in view, and only in the view', (tester) async {
       screen(tester);
@@ -142,7 +205,7 @@ void main() {
       await tester.tap(find.byTooltip('Rotate'));
       await tester.pump();
       expect(tester.widget<RotatedBox>(find.byType(RotatedBox).first).quarterTurns, 1);
-      expect(seen.where((r) => r.method != 'GET'), isEmpty); // nothing is saved
+      expect(seen.where((r) => !const ['GET', 'HEAD'].contains(r.method)), isEmpty); // nothing is saved
 
       await tester.fling(find.byType(PageView), const Offset(-300, 0), 1000);
       await _settle(tester);
@@ -183,70 +246,200 @@ void main() {
       expect(find.text('Open with another app'), findsNothing);
     });
 
-    testWidgets('the menu at the top has what was asked for, and Download is gone', (tester) async {
+    testWidgets('the photo viewer loads EXIF and its folder only when Details opens', (tester) async {
       screen(tester);
-      await tester.pumpWidget(_app(ImageScreen(api: server([]), images: [_file('menu1')])));
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.tap(find.byTooltip('More actions').last); // the top one: a body comes before its bar
+      final seen = <String>[];
+      final result = Completer<http.Response>();
+      final api = Api('https://k', client: MockClient((r) async {
+        seen.add(r.url.path);
+        if (r.url.path == '/api/v1/nodes/photo/details') return result.future;
+        if (r.url.path == '/api/v1/nodes/folder') {
+          return http.Response('{"id":"folder","kind":"dir","name":"Camera","mtime":0,"rev":1,"size":0}', 200);
+        }
+        return http.Response('', 404);
+      }));
+      final photo = Node('photo', 'photo.jpg', false, 10, 'image/jpeg', 1, 0, parentId: 'folder');
+      await tester.pumpWidget(_app(ImageScreen(api: api, images: [photo])));
       await _settle(tester);
-      for (final item in ['Send', 'Keep offline', 'Save as…', 'Print', 'Add to home screen']) {
-        expect(find.text(item), findsOneWidget, reason: item);
+      expect(seen, isNot(contains('/api/v1/nodes/photo/details')));
+      await tester.tap(find.byTooltip('Details'));
+      await _settle(tester);
+      expect(find.text('Loading details…'), findsOneWidget);
+      result.complete(http.Response(jsonEncode({
+        'taken_at': DateTime.utc(2025, 8, 12, 14, 30).millisecondsSinceEpoch,
+        'width': 4000, 'height': 3000, 'make': 'Canon', 'model': 'EOS R', 'lens': 'RF 26',
+        'iso': 100, 'f_number': 1.8, 'exposure_time': 1 / 120, 'focal_length': 26,
+        'focal_length_35mm': 35, 'lat': 0, 'lon': -26.5, 'text': 'MARKET\nTOPLAM 297,65',
+      }), 200));
+      await _settle(tester);
+      expect(tester.widget<SelectableText>(find.byKey(const ValueKey('photo-text'))).data, 'MARKET\nTOPLAM 297,65');
+      for (final field in ['Text in the photo', 'Copy', 'Taken', 'Name', 'Size', '4000 × 3000 (12 MP)', 'Canon EOS R', 'RF 26',
+        'ISO 100', 'f/1.8', '1/120 s', '26 mm (35 mm)', '0, -26.5', 'Camera']) {
+        expect(find.text(field), findsWidgets, reason: field);
       }
-      expect(find.text('Download'), findsNothing);
-      expect(find.text('Send to another app'), findsNothing);
+      expect(find.text('Duration'), findsNothing);
+      expect(seen.where((p) => p.endsWith('/details')), ['/api/v1/nodes/photo/details']);
     });
 
-    testWidgets('a text has no Print among its actions', (tester) async {
+    testWidgets('a phone video reads its details locally, without a server', (tester) async {
       screen(tester);
-      await tester.pumpWidget(_app(Scaffold(body: MoreFileActions(api: server([]), node: Node('t', 'a.txt', false, 1, 'text/plain', 1, 0)))));
-      await tester.tap(find.byTooltip('More actions'));
-      await _settle(tester);
-      expect(find.text('Print'), findsNothing);
-      expect(find.text('Send'), findsOneWidget);
+      final calls = <MethodCall>[];
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        calls.add(call);
+        return {'width': 1920, 'height': 1080, 'duration_ms': 90000, 'folder': 'Screenshots'};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+      final video = PhonePhoto('42', 'clip.mp4', 100, 1, 'video/mp4', 'screens', 1, true);
+      await tester.pumpWidget(_app(Scaffold(body: Builder(builder: (c) => TextButton(
+        onPressed: () => showDetails(c, video), child: const Text('Open details'),
+      )))));
+      await tester.tap(find.text('Open details'));
+      await tester.pumpAndSettle();
+      expect(calls.single.method, 'mediaDetails');
+      expect(calls.single.arguments, {'id': '42', 'video': true});
+      expect(find.text('1920 × 1080 (2.07 MP)'), findsOneWidget);
+      expect(find.text('1:30'), findsOneWidget);
+      expect(find.text('Screenshots'), findsOneWidget);
+      expect(find.text('Taken'), findsNothing);
+      expect(find.text('Lens'), findsNothing);
     });
+
+    // 2026-12-23, the owner: the same choices were in the menu at the top and in the sheet from the bar below.
+    // The top one has what is done with the picture on the screen, the bar and its sheet what is done with the file.
+    for (final (name, node) in [('a photo', Node('menu1', 'menu1.jpg', false, 10, 'image/jpeg', 1, 0, parentId: 'f')), ('a film', Node('menu2', 'film.mp4', false, 10, 'video/mp4', 1, 0, parentId: 'f')), ('a text', Node('menu3', 'a.txt', false, 1, 'text/plain', 1, 0, parentId: 'f'))]) {
+      testWidgets('$name has each choice in one place: at the top, on the bar or in its sheet', (tester) async {
+        screen(tester);
+        final api = server([]);
+        final before = App.current;
+        App.current = App(api: api, me: Me('robin', 'root', 1 << 30), connection: Connection(api, remote: api.base), signOut: () async {});
+        addTearDown(() => App.current = before);
+        await tester.pumpWidget(_app(name == 'a text' ? TextScreen(api: api, node: node) : ImageScreen(api: api, images: [node, _file('beside')])));
+        await tester.pump(const Duration(milliseconds: 300));
+        // One name for one thing, however it is put.
+        const same = {'Remove from favorites': 'Favorite', 'Add to favorites': 'Favorite', 'Open with another app': 'Open with', 'Keep offline': 'Offline'};
+        String plain(String s) => same[s] ?? s;
+        final places = <List<String>>[
+          for (final bar in [find.byType(AppBar), find.byType(ViewerBar)])
+            [for (final b in tester.widgetList<IconButton>(find.descendant(of: bar, matching: find.byType(IconButton)))) if (b.tooltip case final tip? when tip != 'More actions') plain(tip)],
+        ];
+        final top = find.byType(MoreFileActions);
+        if (find.descendant(of: top, matching: find.byTooltip('More actions')).evaluate().isNotEmpty) {
+          await tester.tap(top);
+          await _settle(tester);
+          places.add([for (final x in tester.widgetList<Text>(find.descendant(of: find.byWidgetPredicate((w) => w is PopupMenuItem), matching: find.byType(Text)))) plain(x.data!)]);
+          await tester.tapAt(const Offset(5, 300));
+          await _settle(tester);
+        }
+        await tester.tap(find.descendant(of: find.byType(ViewerBar), matching: find.byTooltip('More actions')));
+        await _settle(tester);
+        final sheet = find.byType(BottomSheet);
+        places.add([
+          for (final a in tester.widgetList<SheetTopAction>(find.descendant(of: sheet, matching: find.byType(SheetTopAction)))) plain(a.label),
+          for (final a in tester.widgetList<SheetItem>(find.descendant(of: sheet, matching: find.byType(SheetItem)))) plain(a.label),
+          for (final b in tester.widgetList<IconButton>(find.descendant(of: sheet, matching: find.byType(IconButton)))) ?b.tooltip,
+        ]);
+        final all = [for (final p in places) ...p];
+        expect([for (final x in all.toSet()) if (all.where((y) => y == x).length > 1) x], isEmpty, reason: '$places');
+        // And nothing got lost.
+        for (final item in ['Favorite', 'Share', 'Offline', 'Save as…', 'Open with', 'Add to home screen', 'Show in folder', 'Rename', 'Move to…', 'Copy to…', 'Move to trash', 'Details', if (name != 'a text') ...['Add to album', 'Slideshow', 'Rotate'], if (name == 'a photo') 'Print']) {
+          expect(all, contains(item), reason: '$places');
+        }
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 1));
+      });
+    }
   });
 
-  testWidgets('a film\'s More actions has the small window and the screen off, ticked as chosen (K722)', (tester) async {
+  testWidgets('a film\'s More actions begins with four buttons, coloured as chosen (K722, the owner, 2026-12-23)', (tester) async {
     screen(tester);
     SharedPreferences.setMockInitialValues({});
-    videoPip.value = false;
-    videoAway.value = false;
-    await tester.pumpWidget(_app(Scaffold(body: MoreFileActions(api: server([]), node: Node('v', 'film.mp4', false, 1, 'video/mp4', 1, 0)))));
+    final all = [videoPip, videoAway, videoInOrder, videoRepeat];
+    void off() {
+      for (final v in all) {
+        v.value = false;
+      }
+    }
+
+    off();
+    addTearDown(off);
+    var slides = 0;
+    await tester.pumpWidget(_app(Scaffold(body: Align(alignment: Alignment.topRight, child: MoreFileActions(api: server([]), onSlides: () => slides++, node: Node('v', 'film.mp4', false, 1, 'video/mp4', 1, 0))))));
     await tester.tap(find.byTooltip('More actions'));
     await _settle(tester);
-    Finder row(String label) => find.ancestor(of: find.text(label), matching: find.byType(InkWell)).first;
-    Switch switchOf(String label) => tester.widget<Switch>(find.descendant(of: row(label), matching: find.byType(Switch)));
-    expect(switchOf('Small window when I leave').value, false);
-    await tester.tap(find.text('Small window when I leave'));
+    final handle = tester.ensureSemantics();
+    bool? on(String label) => tester.getSemantics(find.bySemanticsLabel(label)).flagsCollection.isToggled == Tristate.isTrue;
+    // Side by side, above the rest of the menu.
+    final tops = {for (final label in ['Small window', 'In the background', 'Play the next', 'Repeat']) tester.getTopLeft(find.byKey(ValueKey('menu-tile-$label'))).dy};
+    expect(tops, hasLength(1));
+    expect(tops.single, lessThan(tester.getTopLeft(find.text('Slideshow')).dy));
+    expect(on('Small window when I leave'), false);
+    await tester.tap(find.byKey(const ValueKey('menu-tile-Small window')));
     await _settle(tester);
     expect(videoPip.value, true);
     expect((await SharedPreferences.getInstance()).getBool('video-pip'), true);
-    // The menu stays open, the switch flipped in place, so the change is seen (K909).
-    expect(find.text('Small window when I leave'), findsOneWidget);
-    expect(switchOf('Small window when I leave').value, true);
-    await tester.tap(find.text('Keep playing with the screen off'));
+    // The menu stays open and the button is coloured, so the change is seen (K909).
+    expect(on('Small window when I leave'), true);
+    await tester.tap(find.byKey(const ValueKey('menu-tile-In the background')));
     await _settle(tester);
-    expect(videoAway.value, true);
-    expect((await SharedPreferences.getInstance()).getBool('video-away'), true);
-    // An icon at the start of each line, the switch at the end, on when chosen (K807).
-    expect(find.descendant(of: row('Keep playing with the screen off'), matching: find.byIcon(LucideIcons.monitorOff)), findsOneWidget);
-    expect(switchOf('Keep playing with the screen off').value, true);
-    expect(find.descendant(of: find.widgetWithText(PopupMenuItem<String>, 'Send'), matching: find.byType(Switch)), findsNothing);
-    await tester.tapAt(const Offset(5, 5));
+    expect((videoAway.value, (await SharedPreferences.getInstance()).getBool('video-away')), (true, true));
+    // The next one or the same again: not both.
+    await tester.tap(find.byKey(const ValueKey('menu-tile-Play the next')));
     await _settle(tester);
-    // Opened again it says the same.
+    expect((on('Play videos one after another'), on('Repeat this video')), (true, false));
+    await tester.tap(find.text('Repeat'));
+    await _settle(tester);
+    expect((on('Play videos one after another'), on('Repeat this video')), (false, true));
+    await tester.tapAt(const Offset(5, 500));
+    await _settle(tester);
+    // Opened again it says the same, and the rest of the menu is there.
     await tester.tap(find.byTooltip('More actions'));
     await _settle(tester);
-    expect(switchOf('Small window when I leave').value, true);
-    await tester.tapAt(const Offset(5, 5));
+    expect((on('Small window when I leave'), on('Repeat this video')), (true, true));
+    handle.dispose();
+    await tester.tap(find.text('Slideshow'));
     await _settle(tester);
+    expect(slides, 1);
     // Not on what is not a film.
-    await tester.pumpWidget(_app(Scaffold(body: MoreFileActions(api: server([]), node: Node('t', 'a.txt', false, 1, 'text/plain', 1, 0)))));
+    await tester.pumpWidget(_app(Scaffold(body: MoreFileActions(api: server([]), node: Node('t', 'a.pdf', false, 1, 'application/pdf', 1, 0)))));
     await tester.tap(find.byTooltip('More actions'));
     await _settle(tester);
-    expect(find.text('Small window when I leave'), findsNothing);
-    videoPip.value = false;
-    videoAway.value = false;
+    expect(find.byKey(const ValueKey('menu-tile-Small window')), findsNothing);
+  });
+
+  // The owner, 2026-12-23: a film that is on the phone alone had no such menu.
+  // And for both, what else can be done is behind one button: the top of the picture was crowded.
+  testWidgets('what is on the phone alone has one menu at the top: a film\'s with the four buttons, a photo\'s without', (tester) async {
+    screen(tester);
+    SharedPreferences.setMockInitialValues({});
+    videoPip.value = videoAway.value = false;
+    addTearDown(() => videoPip.value = videoAway.value = false);
+    for (final video in [true, false]) {
+      await tester.pumpWidget(_app(ImageScreen(key: ValueKey(video), api: server([]), images: [_phone('77', video: video), _phone('78')], phone: _actions())));
+      await _settle(tester);
+      final menu = find.byKey(const ValueKey('phone-file-menu'));
+      expect(menu, findsOneWidget);
+      expect(find.byTooltip('Slideshow'), findsNothing);
+      expect(find.byTooltip('Move to locked folder'), findsNothing);
+      await tester.tap(menu);
+      await _settle(tester);
+      expect(find.text('Slideshow'), findsOneWidget);
+      expect(find.text('Move to locked folder'), findsOneWidget);
+      expect(find.text('Sleep timer'), video ? findsOneWidget : findsNothing);
+      if (!video) {
+        expect(find.byKey(const ValueKey('menu-tile-In the background')), findsNothing);
+        await tester.tapAt(const Offset(5, 500));
+        await _settle(tester);
+        continue;
+      }
+      await tester.tap(find.byKey(const ValueKey('menu-tile-In the background')));
+      await _settle(tester);
+      expect(videoAway.value, true);
+      await tester.tapAt(const Offset(5, 500));
+      await _settle(tester);
+    }
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
   });
 
   testWidgets('a PDF\'s zoom bar: out, the page, in, fit to width; down in the file bar\'s place full screen (K816)', (tester) async {
@@ -314,12 +507,12 @@ void main() {
     Future<void> open(WidgetTester tester, Api api, VoidCallback changed) async {
       screen(tester);
       tester.view.physicalSize = const Size(600, 1400);
-      await tester.pumpWidget(_app(Builder(
+      await tester.pumpWidget(_app(Scaffold(body: Builder(
         builder: (c) => TextButton(
           onPressed: () => Navigator.push(c, MaterialPageRoute(builder: (_) => Scaffold(body: Center(child: ViewerBar(api: api, node: _file('bin1'), changed: changed))))),
           child: const Text('start'),
         ),
-      )));
+      ))));
       await tester.tap(find.text('start'));
       await _settle(tester);
       await tester.tap(find.byTooltip('More actions'));
@@ -363,13 +556,13 @@ void main() {
       for (final (gone, next) in [('b', 'c.jpg'), ('c', 'a.jpg')]) {
         await tester.tap(find.byTooltip('Move to trash'));
         await _settle(tester);
-        expect(seen.where((r) => r.method != 'GET').last.url.path, contains(gone));
+        expect(seen.where((r) => !const ['GET', 'HEAD'].contains(r.method)).last.url.path, contains(gone));
         expect(at(tester), next);
       }
       await tester.tap(find.byTooltip('Move to trash'));
       await _settle(tester);
       expect(find.byType(ImageScreen), findsNothing);
-      expect(seen.where((r) => r.method != 'GET'), hasLength(3));
+      expect(seen.where((r) => !const ['GET', 'HEAD'].contains(r.method)), hasLength(3));
     });
 
     testWidgets('a picture the server keeps stays on screen', (tester) async {
@@ -378,6 +571,19 @@ void main() {
       await _settle(tester);
       expect(at(tester), 'a.jpg');
       expect(find.text('1 / 2'), findsOneWidget);
+    });
+
+    testWidgets('the next one is there before the server has answered; one it keeps comes back', (tester) async {
+      final wait = Completer<void>();
+      await pictures(tester, [_file('a'), _file('b'), _file('c')], start: 1, status: 500, wait: wait);
+      await tester.tap(find.byTooltip('Move to trash'));
+      await _settle(tester);
+      expect(at(tester), 'c.jpg');
+      expect(find.text('2 / 2'), findsOneWidget);
+      wait.complete();
+      await _settle(tester);
+      expect(at(tester), 'b.jpg');
+      expect(find.text('2 / 3'), findsOneWidget);
     });
 
     testWidgets('pressed twice, one picture goes, not two', (tester) async {
@@ -389,7 +595,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       wait.complete();
       await _settle(tester);
-      expect(seen.where((r) => r.method != 'GET'), hasLength(1));
+      expect(seen.where((r) => !const ['GET', 'HEAD'].contains(r.method)), hasLength(1));
       expect(at(tester), 'b.jpg');
     });
 
@@ -410,6 +616,534 @@ void main() {
       expect(at(tester), 'b.jpg');
     });
 
+    // The owner, 2026-12-23: a photo marked as backed up had three buttons, "Backed up" among them and dead.
+    testWidgets('a photo of the phone that is backed up has the bar of the server\'s photos, once the server has named it', (tester) async {
+      screen(tester);
+      final answer = Completer<Node?>();
+      var asked = 0, went = 0;
+      PhoneDelete.instance
+        ..sdk = (() async => 33)
+        ..originals = (nodes) async => {'theirs': '77'};
+      await tester.pumpWidget(_app(ImageScreen(api: server([]), images: [_phone('77'), _phone('78')], phone: _actions(
+        badge: (p) => p.asset == '77' ? PhotoBadge.backedUp : PhotoBadge.notBackedUp,
+        served: (p) {
+          asked++;
+          expect(p.asset, '77');
+          return answer.future;
+        },
+      ), onChanged: () => went++)));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Backed up'), findsOneWidget, reason: 'until it has answered');
+      answer.complete(_file('theirs'));
+      await _settle(tester);
+      expect(find.text('Backed up'), findsNothing);
+      for (final tip in ['Add to favorites', 'Rotate', 'Share', 'Move to trash']) {
+        expect(find.byTooltip(tip), findsOneWidget, reason: tip);
+      }
+      expect(tester.widget<Icon>(find.descendant(of: find.byTooltip('Move to trash'), matching: find.byType(Icon))).color, const Color(0xFFFF8A80), reason: 'red, as for one on the phone alone');
+      await tester.tap(find.byTooltip('Move to trash'));
+      await _settle(tester);
+      expect(find.byKey(const ValueKey('delete-both')), findsOneWidget, reason: 'it is on both: it is asked from where');
+      await tester.tap(find.byKey(const ValueKey('delete-keptbox-only')));
+      await _settle(tester);
+      expect((asked, went > 0), (1, true));
+      expect(find.text('Upload'), findsOneWidget, reason: 'the next one, which is on the phone alone');
+    });
+
+    testWidgets('deleted from the phone only, it is the server\'s from then on, and stays on the screen', (tester) async {
+      screen(tester);
+      final removed = <String>[];
+      PhoneDelete.instance
+        ..sdk = (() async => 33)
+        ..originals = ((_) async => {if (removed.isEmpty) 'theirs': '77'})
+        ..read = ((_) async => (sha256: 'a' * 64, size: 10))
+        ..release = (() async {})
+        ..remove = (assets, _) async {
+          removed.addAll(assets);
+          return assets.length;
+        };
+      final api = Api('https://k', token: 't', client: MockClient((r) async => r.url.path.endsWith('/files/compare') ? http.Response('{"items":[{"id":"theirs","state":"same"}]}', 200) : http.Response('{}', 404)));
+      await tester.pumpWidget(_app(ImageScreen(api: api, images: [_phone('77'), _phone('78')], phone: _actions(
+        badge: (p) => p.asset == '77' ? PhotoBadge.backedUp : PhotoBadge.notBackedUp,
+        served: (_) async => _file('theirs'),
+      ))));
+      await _settle(tester);
+      expect(find.byType(NameTitle), findsNothing, reason: 'the phone\'s, so far');
+      await tester.tap(find.byTooltip('Move to trash'));
+      await _settle(tester);
+      await tester.tap(find.byKey(const ValueKey('delete-phone-only')));
+      await _settle(tester);
+      expect(removed, ['77']);
+      expect(at(tester), 'theirs.jpg', reason: 'the file on the phone is no more');
+      expect(find.byTooltip('Rotate'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('turned, the phone\'s picture turns, and Save keeps it in KeptBox', (tester) async {
+      screen(tester);
+      final sent = <http.Request>[];
+      final api = Api('https://k', token: 't', client: MockClient((r) async {
+        sent.add(r);
+        if (r.method == 'POST' && r.url.path.endsWith('/nodes/theirs/edit')) {
+          return http.Response(jsonEncode({'id': 'theirs', 'parent_id': 'root', 'name': 'turned.jpg', 'kind': 'file', 'size': 12, 'mime': 'image/jpeg', 'rev': 2, 'mtime': 1}), 200);
+        }
+        return http.Response('{}', 404);
+      }));
+      await tester.pumpWidget(_app(ImageScreen(api: api, images: [_phone('77'), _phone('78')], phone: _actions(
+        badge: (p) => p.asset == '77' ? PhotoBadge.backedUp : PhotoBadge.notBackedUp,
+        served: (_) async => _file('theirs'),
+      ))));
+      await _settle(tester);
+      Iterable<int> turns() => tester.widgetList<RotatedBox>(find.descendant(of: find.byType(PageView), matching: find.byType(RotatedBox))).map((b) => b.quarterTurns);
+      expect(turns(), isNot(contains(1)));
+      await tester.tap(find.byTooltip('Rotate'));
+      await _settle(tester);
+      expect(turns(), contains(1), reason: 'the picture on the screen is the phone\'s: it is that one that turns');
+      await tester.tap(find.text('Save'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await _settle(tester);
+      await tester.pump(const Duration(seconds: 6));
+      await _settle(tester);
+      expect(jsonDecode(sent.firstWhere((r) => r.url.path.endsWith('/edit')).body)['turns'], 1);
+      expect(at(tester), 'turned.jpg', reason: 'the server\'s, as it is now');
+      expect(turns(), isNot(contains(1)), reason: 'and not turned twice');
+    });
+
+    testWidgets('and one whose copy is gone from the server can be uploaded', (tester) async {
+      screen(tester);
+      var there = true;
+      await tester.pumpWidget(_app(ImageScreen(api: server([]), images: [_phone('77')], phone: _actions(
+        badge: (_) => there ? PhotoBadge.backedUp : PhotoBadge.notBackedUp,
+        served: (_) async {
+          there = false;
+          return null;
+        },
+      ))));
+      await _settle(tester);
+      expect(find.text('Upload'), findsOneWidget);
+      expect(find.text('Backed up'), findsNothing);
+    });
+
+    testWidgets('a phone-only viewer stays open when Android denies deletion', (tester) async {
+      screen(tester);
+      var answered = 0;
+      PhoneDelete.instance
+        ..sdk = (() async => 33)
+        ..remove = (assets, toTrash) async {
+          expect(assets, ['77']);
+          expect(toTrash, isTrue);
+          return ++answered == 1 ? 0 : 1;
+        };
+      final photo = _phone('77');
+      await tester.pumpWidget(_app(Scaffold(body: Builder(builder: (context) => TextButton(
+        onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ImageScreen(
+          api: server([]), images: [photo], phone: _actions(delete: (_) => deletePhotos(context, server([]), [], {'phone:77': '77'})),
+        ))),
+        child: const Text('Open photo'),
+      )))));
+      await tester.tap(find.text('Open photo'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      expect(find.text('From this phone'), findsNothing);
+      expect(find.byType(ImageScreen), findsOneWidget);
+      expect(answered, 1);
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ImageScreen), findsNothing);
+      expect(answered, 2);
+    });
+
+    // The owner, 2026-12-22: "I swipe, two or three go, then one does not". What a finger does on a real phone: it
+    // jumps far between two frames, comes down again while the page still moves, stops before it is lifted.
+    group('pulled down it closes, pulled up it says what it is', () {
+      const behind = Key('behind');
+      Future<void> open(WidgetTester tester, {List<Node>? images}) async {
+        screen(tester);
+        await tester.pumpWidget(_app(Builder(builder: (c) => Scaffold(key: behind, body: TextButton(
+          onPressed: () => Navigator.of(c).push(PageRouteBuilder<void>(pageBuilder: (_, _, _) => ImageScreen(api: server(<http.Request>[]), images: images ?? [_file('d1'), _file('d2'), _file('d3')], start: 1))),
+          child: const Text('open'),
+        )))));
+        await tester.tap(find.text('open'));
+        await _settle(tester);
+        expect(find.byKey(behind), findsNothing, reason: 'covered: not drawn');
+      }
+
+      Future<TestGesture> pull(WidgetTester tester, List<Offset> steps) async {
+        final g = await tester.startGesture(tester.getCenter(find.byType(PageView)));
+        for (final s in steps) {
+          await g.moveBy(s);
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        return g;
+      }
+
+      List<Offset> down(double by, [int steps = 10]) => [for (var i = 0; i < steps; i++) Offset(0, by / steps)];
+
+      testWidgets('down: the picture goes with the finger, what is behind shows, and it closes', (tester) async {
+        await open(tester);
+        final before = tester.getCenter(find.byType(PageView));
+        final g = await pull(tester, down(200));
+        expect(tester.getCenter(find.byType(PageView)).dy, greaterThan(before.dy + 100));
+        expect(tester.getRect(find.byType(PageView)).width, lessThan(400), reason: 'smaller');
+        expect(find.byKey(behind), findsOneWidget);
+        expect(tester.widget<Scaffold>(find.descendant(of: find.byType(MediaFrame), matching: find.byType(Scaffold)).first).backgroundColor!.a, lessThan(.8), reason: 'seen through the black');
+        await g.up();
+        await _settle(tester);
+        expect(find.byType(ImageScreen), findsNothing);
+      });
+
+      testWidgets('a short quick one closes it too', (tester) async {
+        await open(tester);
+        await tester.fling(find.byType(PageView), const Offset(0, 65), 1500);
+        await _settle(tester);
+        expect(find.byType(ImageScreen), findsNothing);
+      });
+
+      testWidgets('a little, or down and up again: it stays, and covers what is behind as before', (tester) async {
+        await open(tester);
+        final before = tester.getRect(find.byType(PageView));
+        for (final steps in [down(60), [...down(200), ...down(-150)]]) {
+          final g = await pull(tester, steps);
+          await tester.pump(const Duration(milliseconds: 300)); // no throw
+          await g.up();
+          await _settle(tester);
+          expect(find.byType(ImageScreen), findsOneWidget);
+          expect(tester.getRect(find.byType(PageView)), before);
+          expect(find.byKey(behind), findsNothing);
+        }
+      });
+
+      testWidgets('taken away in the middle of it: as before', (tester) async {
+        await open(tester);
+        final g = await pull(tester, down(200));
+        await g.cancel();
+        await _settle(tester);
+        expect(find.byType(ImageScreen), findsOneWidget);
+        expect(find.byKey(behind), findsNothing);
+      });
+
+      testWidgets('up: what the photo is', (tester) async {
+        await open(tester);
+        final g = await pull(tester, down(-120));
+        await g.up();
+        await _settle(tester);
+        expect(find.byType(ImageScreen), findsOneWidget);
+        expect(find.text('d2.jpg'), findsWidgets);
+        expect(find.byType(BottomSheet), findsOneWidget);
+      });
+
+      testWidgets('zoomed, a finger moves the picture; two fingers never close it', (tester) async {
+        await open(tester);
+        tester.state<ZoomBoxState>(find.byType(ZoomBox).first).doubleTap(const Offset(200, 100));
+        await tester.pump();
+        final g = await pull(tester, down(250));
+        await g.up();
+        await _settle(tester);
+        expect(find.byType(ImageScreen), findsOneWidget);
+        tester.state<ZoomBoxState>(find.byType(ZoomBox).first).doubleTap(const Offset(200, 100));
+        await tester.pump();
+        final c = tester.getCenter(find.byType(PageView));
+        final a = await tester.startGesture(c - const Offset(30, 0)), b = await tester.startGesture(c + const Offset(30, 0));
+        for (var i = 0; i < 10; i++) {
+          await a.moveBy(const Offset(0, 25));
+          await b.moveBy(const Offset(0, 25));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await a.up();
+        await b.up();
+        await _settle(tester);
+        expect(find.byType(ImageScreen), findsOneWidget);
+      });
+    });
+
+    group('slideshow', () {
+      final awake = <Object?>[];
+      Future<void> start(WidgetTester tester, {List<Node>? images, int at = 0}) async {
+        screen(tester);
+        awake.clear();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(platform, (call) async {
+          if (call.method == 'keepAwake') awake.add(call.arguments);
+          return null;
+        });
+        addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(platform, null));
+        await tester.pumpWidget(_app(ImageScreen(api: server(<http.Request>[]), images: images ?? [_file('s1'), _file('s2'), _file('s3')], start: at)));
+        await _settle(tester);
+        await tester.tap(find.byType(MoreFileActions).first);
+        await _settle(tester);
+        await tester.tap(find.text('Slideshow'));
+        await _settle(tester);
+      }
+
+      int at(WidgetTester tester) => tester.widget<PageView>(find.byType(PageView)).controller!.page!.round();
+      bool bars(WidgetTester tester) => tester.state<MediaFrameState>(find.byType(MediaFrame)).shown;
+
+      testWidgets('goes on by itself, round to the first, without the bars and with the screen on', (tester) async {
+        await start(tester, at: 1);
+        expect((at(tester), bars(tester)), (1, false));
+        expect(awake, [true]);
+        await tester.pump(ImageScreen.slideTime);
+        await _settle(tester);
+        expect(at(tester), 2);
+        await tester.pump(ImageScreen.slideTime);
+        await _settle(tester);
+        expect(at(tester), 0);
+      });
+
+      testWidgets('a tap ends it, and so does leaving', (tester) async {
+        await start(tester);
+        await tester.tapAt(tester.getCenter(find.byType(PageView)));
+        await _settle(tester);
+        expect((bars(tester), awake.join()), (true, 'truefalse'));
+        await tester.pump(ImageScreen.slideTime * 3);
+        await _settle(tester);
+        expect(at(tester), 0);
+        await tester.tap(find.byType(MoreFileActions).first);
+        await _settle(tester);
+        await tester.tap(find.text('Slideshow'));
+        await _settle(tester);
+        await tester.pumpWidget(const SizedBox());
+        expect(awake, [true, false, true, false]);
+      });
+
+      testWidgets('pulled up for the details, it stays at that photo', (tester) async {
+        await start(tester);
+        final g = await tester.startGesture(tester.getCenter(find.byType(PageView)));
+        for (var i = 0; i < 10; i++) {
+          await g.moveBy(const Offset(0, -12));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await g.up();
+        await _settle(tester);
+        expect(find.byType(BottomSheet), findsOneWidget);
+        await tester.pump(ImageScreen.slideTime * 3);
+        await _settle(tester);
+        expect(at(tester), 0);
+      });
+
+      testWidgets('a zoomed picture stays until it is as it was; a swipe gives the next its whole time', (tester) async {
+        await start(tester);
+        tester.state<ZoomBoxState>(find.byType(ZoomBox).first).doubleTap(const Offset(200, 100));
+        await tester.pump(ImageScreen.slideTime * 3);
+        await _settle(tester);
+        expect(at(tester), 0);
+        tester.state<ZoomBoxState>(find.byType(ZoomBox).first).doubleTap(const Offset(200, 100));
+        await tester.pump(ImageScreen.slideTime - const Duration(seconds: 2));
+        await tester.fling(find.byType(PageView), const Offset(-200, 0), 1500);
+        await _settle(tester); // 1.2 s of its own
+        expect(at(tester), 1);
+        await tester.pump(ImageScreen.slideTime - const Duration(milliseconds: 1900));
+        expect(at(tester), 1, reason: 'not the rest of the one before');
+        await tester.pump(const Duration(seconds: 1));
+        await _settle(tester);
+        expect(at(tester), 2);
+      });
+
+      testWidgets('one photo alone has none', (tester) async {
+        screen(tester);
+        await tester.pumpWidget(_app(ImageScreen(api: server(<http.Request>[]), images: [_file('s1')])));
+        await _settle(tester);
+        await tester.tap(find.byType(MoreFileActions).first);
+        await _settle(tester);
+        expect(find.text('Slideshow'), findsNothing);
+      });
+    });
+
+    group('every swipe turns the page', () {
+      late double width;
+      Future<void> open(WidgetTester tester, {int start = 2, int many = 9}) async {
+        screen(tester);
+        await tester.pumpWidget(_app(ImageScreen(api: server(<http.Request>[]), images: [for (var i = 1; i <= many; i++) _file('w$i')], start: start)));
+        await _settle(tester);
+        width = tester.getSize(find.byType(PageView)).width;
+      }
+
+      int at(WidgetTester tester) => tester.widget<PageView>(find.byType(PageView)).controller!.page!.round();
+      // [steps]: how far the finger is seen to go each time, a frame apart.
+      Future<void> swipe(WidgetTester tester, List<Offset> steps, {Duration rest = Duration.zero}) async {
+        final g = await tester.createGesture();
+        await g.down(tester.getCenter(find.byType(PageView)), timeStamp: tester.binding.clock.now().difference(DateTime(2015)));
+        for (final s in steps) {
+          await tester.pump(const Duration(milliseconds: 16));
+          await g.moveBy(s, timeStamp: tester.binding.clock.now().difference(DateTime(2015)));
+        }
+        if (rest > Duration.zero) {
+          await tester.pump(rest);
+          await g.moveBy(Offset.zero, timeStamp: tester.binding.clock.now().difference(DateTime(2015)));
+        }
+        await g.up(timeStamp: tester.binding.clock.now().difference(DateTime(2015)));
+      }
+
+      testWidgets('a quick one, far from one frame to the next, and one in an arc', (tester) async {
+        await open(tester);
+        await swipe(tester, const [Offset(-60, 4), Offset(-60, 4)]);
+        await _settle(tester);
+        expect(at(tester), 3);
+        await swipe(tester, const [Offset(-9, 25), Offset(-12, 20), Offset(-40, 5), Offset(-40, 0)]);
+        await _settle(tester);
+        expect(at(tester), 4);
+        await swipe(tester, const [Offset(70, -10), Offset(70, -10)]);
+        await _settle(tester);
+        expect(at(tester), 3);
+        await swipe(tester, const [Offset(-70, 0)]); // short, and all of it in one frame
+        await _settle(tester);
+        expect(at(tester), 4);
+      });
+
+      testWidgets('one after the other, faster than a page comes to rest', (tester) async {
+        await open(tester);
+        for (var i = 0; i < 4; i++) {
+          await swipe(tester, const [Offset(-20, 0), Offset(-25, 0), Offset(-25, 0)]);
+          await tester.pump(const Duration(milliseconds: 40));
+        }
+        await _settle(tester);
+        expect(at(tester), 6);
+        await swipe(tester, const [Offset(-20, 0), Offset(-25, 0), Offset(-25, 0)]);
+        await tester.pump(const Duration(milliseconds: 40));
+        await swipe(tester, const [Offset(20, 0), Offset(25, 0), Offset(25, 0)]);
+        await _settle(tester);
+        expect(at(tester), 6, reason: 'on and back');
+      });
+
+      testWidgets('nine as fast as the frames come; the page may lag far behind', (tester) async {
+        await open(tester, many: 14);
+        for (var i = 0; i < 9; i++) {
+          await swipe(tester, const [Offset(-30, 0), Offset(-45, 0)]);
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await _settle(tester);
+        expect(at(tester), 11);
+      });
+
+      testWidgets('one leaves and the next comes down in the same late frame', (tester) async {
+        await open(tester);
+        final c = tester.getCenter(find.byType(PageView));
+        var ms = 1000;
+        List<PointerEvent> finger(int id) => [
+              PointerDownEvent(pointer: id, position: c, timeStamp: Duration(milliseconds: ms += 30)),
+              for (var i = 1; i <= 3; i++) PointerMoveEvent(pointer: id, position: c - Offset(30.0 * i, 0), delta: const Offset(-30, 0), timeStamp: Duration(milliseconds: ms += 10)),
+              PointerUpEvent(pointer: id, position: c - const Offset(90, 0), timeStamp: Duration(milliseconds: ms += 5)),
+            ];
+        final all = [...finger(71), ...finger(72)];
+        all.take(6).forEach(tester.binding.handlePointerEvent); // the first, whole, and the second's touch
+        await tester.pump(const Duration(milliseconds: 16));
+        all.skip(6).forEach(tester.binding.handlePointerEvent);
+        await _settle(tester);
+        expect(at(tester), 4);
+      });
+
+      testWidgets('a slow one that stops before the finger leaves needs a quarter of the way, not half', (tester) async {
+        await open(tester);
+        await swipe(tester, [for (var i = 0; i < 10; i++) Offset(-width * .3 / 10, 0)], rest: const Duration(milliseconds: 300));
+        await _settle(tester);
+        expect(at(tester), 3);
+        await swipe(tester, [for (var i = 0; i < 10; i++) Offset(-width * .12 / 10, 0)], rest: const Duration(milliseconds: 300));
+        await _settle(tester);
+        expect(at(tester), 3, reason: 'hardly moved');
+        await swipe(tester, [...[for (var i = 0; i < 10; i++) Offset(-width * .05, 0)], const Offset(60, 0), const Offset(60, 0)]);
+        await _settle(tester);
+        expect(at(tester), 3, reason: 'thrown back: it stays');
+      });
+
+      testWidgets('a tap while the page moves does not take it back', (tester) async {
+        await open(tester);
+        await swipe(tester, const [Offset(-20, 0), Offset(-25, 0), Offset(-25, 0)]);
+        await tester.pump(const Duration(milliseconds: 40));
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.tapAt(tester.getCenter(find.byType(PageView)));
+        await _settle(tester);
+        expect(at(tester), 3);
+      });
+
+      testWidgets('two fingers that hardly moved apart do not hold it; zoomed, it turns at the edge alone', (tester) async {
+        await open(tester);
+        final box = tester.state<ZoomBoxState>(find.byType(ZoomBox).first);
+        box.view.value = Matrix4.diagonal3Values(1.04, 1.04, 1);
+        await tester.pump();
+        await swipe(tester, const [Offset(-60, 4), Offset(-60, 4)]);
+        await _settle(tester);
+        expect(at(tester), 3);
+
+        final next = tester.state<ZoomBoxState>(find.byType(ZoomBox).first)..doubleTap(Offset(width / 2, 100));
+        await _settle(tester);
+        await swipe(tester, const [Offset(-40, 0), Offset(-40, 0), Offset(-10, 0)]);
+        await _settle(tester);
+        expect((at(tester), next.zoomed), (3, true), reason: 'it goes over the picture');
+        next.view.value = Matrix4.identity()..setTranslationRaw(-width * 1.5, -100, 0)..multiply(Matrix4.diagonal3Values(2.5, 2.5, 1));
+        await tester.pump();
+        await swipe(tester, const [Offset(-40, 0), Offset(-60, 0), Offset(-60, 0)]);
+        await _settle(tester);
+        expect(at(tester), 4);
+      });
+
+      testWidgets('two fingers still zoom', (tester) async {
+        await open(tester);
+        final c = tester.getCenter(find.byType(PageView));
+        final a = await tester.startGesture(c - const Offset(30, 0)), b = await tester.startGesture(c + const Offset(30, 0));
+        for (var i = 0; i < 6; i++) {
+          await a.moveBy(const Offset(-12, 0));
+          await b.moveBy(const Offset(12, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await a.up();
+        await b.up();
+        await _settle(tester);
+        expect((at(tester), tester.state<ZoomBoxState>(find.byType(ZoomBox).first).zoomed), (2, true));
+      });
+    });
+
+    // The owner, 2026-12-22: from a photo of the phone a swipe went nowhere, and from one of the server past them.
+    testWidgets('photos of the phone and of the server are swiped through as they lie, each with its own bar', (tester) async {
+      screen(tester);
+      final seen = <http.Request>[], went = <String>[], pictures = <String>{};
+      final was = thumbnailOf;
+      thumbnailOf = (api, node, size) {
+        pictures.add(node.id);
+        return MemoryImage(base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='));
+      };
+      addTearDown(() => thumbnailOf = was);
+      final live = ValueNotifier<List<Node>>([_file('a'), _phone('77'), _phone('78'), _file('b')]);
+      await tester.pumpWidget(_app(ImageScreen(api: server(seen), images: live.value, start: 1, following: live, phone: _actions(
+        delete: (p) async {
+          went.add(p.asset);
+          return true;
+        },
+        tile: (n) => n.id == 's78' ? 'phone:78' : n.id,
+      ))));
+      await _settle(tester);
+      Future<void> swipe(double dx) async {
+        await tester.fling(find.byType(PageView), Offset(dx, 0), 1000);
+        await _settle(tester);
+      }
+
+      expect(find.text('p77.jpg'), findsWidgets);
+      expect(find.text('2 / 4'), findsOneWidget);
+      expect(find.byType(ViewerBar), findsNothing);
+      expect(find.text('Upload'), findsOneWidget);
+      await swipe(300);
+      expect(find.text('a.jpg'), findsWidgets);
+      expect((find.byType(ViewerBar).evaluate().length, find.text('Upload').evaluate().length), (1, 0));
+      await swipe(-300);
+      await tester.tap(find.text('Upload'));
+      await _settle(tester);
+      expect((find.text('Upload').evaluate().length, find.byIcon(LucideIcons.cloudCheck).evaluate().length), (0, 1));
+      await swipe(-300);
+      expect(find.text('p78.jpg'), findsWidgets);
+      expect((find.text('Upload').evaluate().length, find.byIcon(LucideIcons.cloudCheck).evaluate().length), (1, 0), reason: 'the bar of this one, not of the one before');
+
+      // The server's copy of it takes its place in the list: nothing moves under the one who looks.
+      live.value = [_file('new'), _file('a'), _phone('77'), _file('s78'), _file('b')];
+      await _settle(tester);
+      expect((find.text('p78.jpg').evaluate().isNotEmpty, find.text('4 / 5').evaluate().length), (true, 1));
+      await tester.tap(find.text('Delete'));
+      await _settle(tester);
+      expect(went, ['78']);
+      expect(find.text('b.jpg'), findsWidgets, reason: 'on to the next one');
+      expect(pictures, {'a', 'b'}, reason: 'nor for a picture, ahead of time either');
+      expect(seen.where((r) => r.url.toString().contains('phone')), isEmpty, reason: 'the server knows nothing of an id of the phone');
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('a kept film or picture has the same bar', (tester) async {
       screen(tester);
       await tester.pumpWidget(_app(LocalViewer(file: File('/nowhere.jpg'), name: 'k.jpg', kind: Kind.image, api: server([]), node: _file('k'))));
@@ -420,11 +1154,52 @@ void main() {
       expect(tester.widget<RotatedBox>(find.byType(RotatedBox).first).quarterTurns, 1);
     });
 
-    testWidgets('stays when the server refuses', (tester) async {
+    // The owner, 2026-12-21: Share, Upload, Delete from the left; the locked folder at the top right.
+    testWidgets('a photo of this phone alone: its bar in order, and Share hands over the gallery\'s own address', (tester) async {
+      final sent = <Map>[];
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        if (call.method == 'shareTargets') return [{'label': 'Mail', 'target': 'mail/Send', 'icon': null}];
+        if (call.method == 'shareFiles') sent.add(call.arguments as Map);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+      for (final video in [false, true]) {
+        final did = <String>[];
+        screen(tester);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(_app(ImageScreen(api: server([]), images: [_phone('77', video: video)], phone: _actions(
+          lock: (_) async {
+            did.add('lock');
+            return false;
+          },
+        ))));
+        await tester.pump(const Duration(milliseconds: 100));
+        final at = [for (final word in ['Share', 'Upload', 'Delete']) tester.getCenter(find.text(word))];
+        expect((at[0].dx < at[1].dx, at[1].dx < at[2].dx), (true, true));
+        expect({for (final p in at) p.dy}, hasLength(1));
+        expect(at[1].dx, closeTo(size.width / 2, 1), reason: 'Upload in the middle');
+        final more = tester.getCenter(find.byTooltip('More actions'));
+        expect((more.dx > tester.getCenter(find.byTooltip('Details')).dx, more.dy < 100), (true, true), reason: 'top right');
+        await tester.tap(find.byTooltip('More actions'));
+        await _settle(tester);
+        await tester.tap(find.text('Move to locked folder'));
+        await _settle(tester);
+        expect(did, ['lock']);
+        await tester.tap(find.text('Share'));
+        await _settle(tester);
+        await tester.tap(find.text('Mail'));
+        await _settle(tester);
+        expect(sent.removeLast()['items'], ['content://media/external/${video ? 'video' : 'images'}/media/77'], reason: 'Android refuses a path that is not the app\'s own');
+      }
+    });
+
+    testWidgets('closes at once, and says so when the server keeps the file', (tester) async {
       var told = 0;
       await open(tester, server([], status: 500), () => told++);
-      expect(told, 0);
-      expect(find.byType(ViewerBar), findsOneWidget);
+      expect(told, 0, reason: 'the list behind has it still');
+      expect(find.byType(ViewerBar), findsNothing);
+      expect(find.byType(SnackBar), findsOneWidget);
     });
   });
 
@@ -447,13 +1222,31 @@ void main() {
     expect(find.byType(IconButton), findsNothing);
   });
 
-  testWidgets('switching tabs leaves no grey wash on their row in the light theme (K1106)', (tester) async {
-    await tester.pumpWidget(_app(DefaultTabController(length: 2, child: Scaffold(appBar: AppBar(bottom: const TabBar(tabs: [Tab(text: 'Links'), Tab(text: 'People')])), body: const TabBarView(children: [SizedBox(), SizedBox()])))));
-    final theme = Theme.of(tester.element(find.byType(TabBar))).tabBarTheme;
-    for (final s in [{WidgetState.pressed}, {WidgetState.hovered}, {WidgetState.focused}, {WidgetState.selected, WidgetState.pressed}]) {
-      expect(theme.overlayColor?.resolve(s), Colors.transparent, reason: '$s');
+  testWidgets('tabs have a quiet ripple when pressed in both themes', (tester) async {
+    for (final (kb, brightness, splash, highlight) in [
+      (KB.light, Brightness.light, .08, .05),
+      (KB.dark, Brightness.dark, .10, .06),
+    ]) {
+      await tester.pumpWidget(MaterialApp(
+        theme: themeOf(kb, brightness),
+        home: DefaultTabController(length: 2, child: Scaffold(
+          appBar: AppBar(bottom: const TabBar(tabs: [Tab(text: 'Links'), Tab(text: 'People')])),
+          body: const TabBarView(children: [SizedBox(), SizedBox()]),
+        )),
+      ));
+      await tester.pumpAndSettle();
+      final theme = Theme.of(tester.element(find.byType(TabBar)));
+      expect(theme.splashFactory, InkRipple.splashFactory); // (2026-12-20, the owner)
+      expect(theme.splashColor, kb.text.withValues(alpha: splash)); // (2026-12-20, the owner)
+      expect(theme.highlightColor, kb.text.withValues(alpha: highlight)); // (2026-12-20, the owner)
+      final overlay = theme.tabBarTheme.overlayColor!;
+      for (final states in [{WidgetState.pressed}, {WidgetState.selected, WidgetState.pressed}]) {
+        expect(overlay.resolve(states), theme.splashColor, reason: '$states'); // (2026-12-20, the owner)
+      }
+      for (final states in [{WidgetState.hovered}, {WidgetState.focused}]) {
+        expect(overlay.resolve(states), Colors.transparent, reason: '$states');
+      }
     }
-    expect(theme.splashFactory, NoSplash.splashFactory);
   });
 
   testWidgets('a notice goes with a swipe sideways', (tester) async {
@@ -498,8 +1291,8 @@ void main() {
       for (final item in top) {
         expect(tester.getCenter(find.text(item)).dy, closeTo(y, 1), reason: '$item beside Share');
       }
-      // One Share for people and links; sending the file to an app is Send (K811).
-      for (final item in ['Send', 'Open with', 'Rename', 'Move to trash']) {
+      expect(find.text('Send'), findsNothing);
+      for (final item in ['Open with', 'Rename', 'Move to trash']) {
         expect(find.text(item), findsOneWidget, reason: item);
         expect(tester.getCenter(find.text(item)).dy, greaterThan(y), reason: '$item under the main ones');
       }
@@ -523,6 +1316,37 @@ void main() {
       await _settle(tester);
       final call = asked.where((c) => c.method == 'addShortcut').single;
       expect(call.arguments, {'id': 'd7', 'name': 'Holidays', 'dir': true}); // a folder: opened with no server (K1305)
+    });
+
+    testWidgets('an iPhone: nothing for its home screen, and what is saved is in the Files app', (tester) async {
+      onIOS = true;
+      addTearDown(() => onIOS = false);
+      expect(savedIn.said, contains('Files app'));
+      await open(tester, Node('d7', 'Holidays', true, 0, null, 1, 0));
+      expect(find.text('Rename'), findsOneWidget);
+      expect(find.text('Add to home screen'), findsNothing);
+      onIOS = false;
+      expect(savedIn.said, contains('Downloads/KeptBox'));
+    });
+
+    test('an iPhone: asked with Face ID, and what leaves its photos stays in Recently Deleted', () {
+      addTearDown(() => onIOS = false);
+      for (final ios in [true, false]) {
+        onIOS = ios;
+        final w = phoneWords;
+        for (final s in [w.lockWhen, w.askFinger, w.askLock, w.useFinger, w.vaultOpens, w.askedOnce]) {
+          expect(s.contains('Face ID'), ios, reason: s);
+          expect(s.toLowerCase().contains('fingerprint'), !ios, reason: s);
+        }
+        for (final s in [w.galleryLeaves, w.leavesGallery]) {
+          expect(s.contains('Recently Deleted'), ios, reason: s);
+        }
+        for (final s in [w.galleryLeaves, w.leavesGallery, w.bothTrashes, w.noLock]) {
+          expect(s.contains('Android'), !ios && s != w.noLock, reason: s);
+        }
+      }
+      expect(deviceName('KeptBox iOS (iPhone 17; iOS 26.3)'), 'iPhone 17 · iOS 26.3');
+      expect(deviceName('KeptBox Android (Xiaomi 21081111RG; Android 11)'), 'Xiaomi 21081111RG · Android 11');
     });
 
     testWidgets('a folder is shared from one Share, and has not what only a file can do', (tester) async {
@@ -642,15 +1466,6 @@ void main() {
       expect(find.byKey(const ValueKey('show-in-photos')), findsNothing);
     });
 
-    testWidgets("a viewer's ⋮ says first where the file lies, opened from Photos too (K1707)", (tester) async {
-      final api = Api('https://k', token: 't', client: MockClient((r) async => http.Response(jsonEncode({'items': []}), 200)));
-      await tester.pumpWidget(_app(Scaffold(appBar: AppBar(actions: [MoreFileActions(api: api, node: Node('p', 'p.jpg', false, 1, 'image/jpeg', 1, 0, parentId: 'cam'))]))));
-      await tester.tap(find.byTooltip('More actions'));
-      await tester.pumpAndSettle();
-      expect(find.text('Show in folder'), findsOneWidget);
-      expect(tester.getTopLeft(find.text('Show in folder')).dy, lessThan(tester.getTopLeft(find.text('Send')).dy), reason: 'first');
-    });
-
     testWidgets('leaves the trash to the screen behind', (tester) async {
       var asked = 0;
       await open(tester, _file('sheet2'), trash: () async => asked++);
@@ -708,6 +1523,9 @@ void main() {
       await tester.pumpWidget(_app(Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () => shareSheet(c, api, n), child: const Text('start'))))));
       await tester.tap(find.text('start'));
       await _settle(tester);
+      expect(find.text('Link'), findsOneWidget);
+      await tester.tap(find.text('Link'));
+      await _settle(tester);
     }
 
     Future<void> open(WidgetTester tester, Api api, Node n, {String? fragment}) async {
@@ -721,12 +1539,234 @@ void main() {
     final folder = Node('dir1', 'Family', true, 0, null, 1, 0);
     Iterable<String> sent(List<http.Request> seen, String end) => seen.where((r) => r.method == 'POST' && r.url.path.endsWith(end)).map((r) => jsonDecode(r.body)['username'] as String);
     Finder box() => find.widgetWithText(TextField, 'Name or username');
+    // The switch on the row that says [label], on the link page.
+    Switch toggle(WidgetTester tester, String label) => tester.widget<Switch>(find.descendant(
+      of: find.ancestor(of: find.text(label), matching: find.byType(Row)).first, matching: find.byType(Switch)));
+    Future<void> peopleOf(WidgetTester tester, Api api, Node n) async {
+      screen(tester);
+      tester.view.physicalSize = const Size(420, 1200);
+      await tester.pumpWidget(_app(Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () => shareSheet(c, api, n), child: const Text('start'))))));
+      await tester.tap(find.text('start'));
+      await _settle(tester);
+      await tester.tap(find.text('People'));
+      await _settle(tester);
+    }
+
+    testWidgets('the switches change only the chosen public link and revocation needs confirmation', (tester) async {
+      final seen = <http.Request>[];
+      final api = Api('https://k', token: 't', client: MockClient((r) async {
+        seen.add(r);
+        if (r.method == 'GET') {
+          return http.Response(jsonEncode({'items': [
+            {'id': 'personal', 'node_id': 's', 'recipient': 'ali', 'url': '/s/private'},
+            {'id': 'other', 'items': ['other', 'secret'], 'url': '/s/other'},
+          ]}), 200);
+        }
+        if (r.method == 'POST') return http.Response('{"id":"new","url":"/s/abc","allow_download":true}', 201);
+        return http.Response('{}', 200);
+      }));
+      // From Share, Link makes the link at once when none is live (the owner, 2026-12-20): ali's own link and one
+      // for other items are not it.
+      await sheet(tester, api, _file('s'));
+      expect(find.text('ali'), findsNothing, reason: 'people are on their own page');
+      Future<void> tap(String label) async {
+        await tester.ensureVisible(find.text(label));
+        await tester.tap(find.text(label));
+        await _settle(tester);
+      }
+
+      expect(seen.where((r) => r.method == 'POST').single.url.path, '/api/v1/nodes/s/links');
+      expect(jsonDecode(seen.last.body), {'allow_download': true, 'allow_upload': false});
+      expect(find.text('https://k/s/abc'), findsOneWidget);
+      expect(find.text('Copy'), findsOneWidget);
+      expect(find.text('Share'), findsOneWidget);
+      expect(toggle(tester, 'Allow downloading').onChanged, isNull);
+      await tap('Require password');
+      await tester.enterText(find.widgetWithText(TextField, 'Password'), 'abc');
+      await tap('Save');
+      expect(seen.where((r) => r.method == 'PATCH'), isEmpty);
+      expect(find.text('At least 4 characters'), findsOneWidget);
+      await tap('Require password');
+      await tester.enterText(find.widgetWithText(TextField, 'Password'), 'abcd');
+      await tap('Save');
+      expect(jsonDecode(seen.last.body), {'password': 'abcd'});
+      await tap('Require password');
+      expect(jsonDecode(seen.last.body), {'password': ''});
+      await tap('Set expiry date');
+      await tap('OK');
+      expect(jsonDecode(seen.last.body)['expires_at'], greaterThan(DateTime.now().millisecondsSinceEpoch));
+      await tap('Set expiry date');
+      expect(jsonDecode(seen.last.body), {'expires_at': null});
+      expect(seen.where((r) => r.method == 'PATCH').map((r) => r.url.path), List.filled(4, '/api/v1/links/new'));
+      await tap('Turn off link');
+      expect(find.text('Turn off this link?'), findsOneWidget);
+      await tap('Cancel');
+      expect(seen.where((r) => r.method == 'DELETE'), isEmpty);
+      await tap('Turn off link');
+      await tap('Turn off');
+      expect(seen.singleWhere((r) => r.method == 'DELETE').url.path, '/api/v1/links/new');
+      expect(find.text('https://k/s/abc'), findsNothing);
+      expect(find.text('Create link'), findsOneWidget, reason: 'not made again by itself');
+      expect(seen.where((r) => r.method == 'POST'), hasLength(1));
+    });
+
+    testWidgets('People has who has it, and taking their access away', (tester) async {
+      final seen = <http.Request>[];
+      final api = Api('https://k', token: 't', client: MockClient((r) async {
+        seen.add(r);
+        if (r.method == 'GET') return http.Response(jsonEncode({'items': [{'id': 'personal', 'node_id': 's', 'recipient': 'ali', 'url': '/s/private'}]}), 200);
+        return http.Response('{}', 200);
+      }));
+      await peopleOf(tester, api, _file('s'));
+      expect(find.text('Share with people'), findsOneWidget);
+      expect(find.text('Who has it'), findsOneWidget);
+      expect(find.textContaining('/s/'), findsNothing, reason: 'no link here: that is the link page');
+      await tester.tap(find.text('ali'));
+      await _settle(tester);
+      await tester.tap(find.text("Take away ali's access"));
+      await _settle(tester);
+      expect(seen.lastWhere((r) => r.method == 'DELETE').url.path, '/api/v1/links/personal');
+      expect(seen.where((r) => r.method == 'POST'), isEmpty, reason: 'People makes no link');
+    });
+
+    testWidgets('a vault link keeps its fragment on the phone and offers no account invite', (tester) async {
+      screen(tester);
+      tester.view.physicalSize = const Size(420, 1200);
+      final seen = <http.Request>[];
+      final api = routes(seen);
+      await tester.pumpWidget(_app(Scaffold(body: Builder(builder: (c) => TextButton(
+        onPressed: () => linkPage(c, api, [_file('vault')], fragment: 'key', thumbnail: const Icon(Icons.lock)),
+        child: const Text('start'),
+      )))));
+      await tester.tap(find.text('start'));
+      await _settle(tester);
+      expect(seen.where((r) => r.method == 'POST'), isEmpty, reason: 'not from Share: nothing made by itself');
+      await tester.tap(find.text('Create link'));
+      await _settle(tester);
+      expect(find.text('https://k/s/tok#key'), findsOneWidget);
+      expect(find.text('Invited'), findsNothing);
+      expect(seen.any((r) => r.body.contains('key') || r.url.toString().contains('key')), isFalse);
+    });
+
+    testWidgets('a rejected download change leaves the existing upload link private', (tester) async {
+      final requests = <http.Request>[];
+      final api = Api('https://k', client: MockClient((r) async {
+        requests.add(r);
+        if (r.method == 'PATCH') return http.Response('{"error":{"code":"bad_request","message":"Denied"}}', 400);
+        if (r.url.path.endsWith('/members')) return http.Response('{"items":[]}', 200);
+        return http.Response('{"items":[{"id":"drop","node_id":"dir1","url":"/s/drop","allow_download":false,"allow_upload":true}]}', 200);
+      }));
+      await sheet(tester, api, folder);
+      await tester.tap(find.text('Allow downloading'));
+      await _settle(tester);
+      expect(find.text('Anyone with this link will be able to see and download what is in the folder.'), findsOneWidget);
+      expect(requests.where((r) => r.method == 'PATCH'), isEmpty);
+      await tester.tap(find.text('Cancel'));
+      await _settle(tester);
+      expect(requests.where((r) => r.method == 'PATCH'), isEmpty);
+      await tester.tap(find.text('Allow downloading'));
+      await _settle(tester);
+      await tester.tap(find.widgetWithText(TextButton, 'Allow downloading'));
+      await _settle(tester);
+      expect(requests.last.url.path, '/api/v1/links/drop');
+      expect(jsonDecode(requests.last.body), {'allow_download': true});
+      expect(find.text('Denied'), findsOneWidget);
+      expect(toggle(tester, 'Allow downloading').value, isFalse);
+      expect(requests.where((r) => r.method == 'POST'), isEmpty, reason: 'a live link is there: none made');
+    });
+
+    testWidgets('all matching links are shown and revoking one leaves the other enabled', (tester) async {
+      final direct = {'id': 'one', 'node_id': 's', 'name': 'Family', 'url': '/s/one', 'allow_download': true};
+      final several = {'id': 'set', 'node_id': 'a', 'items': ['a', 'b', 's'], 'url': '/s/set', 'allow_download': true};
+      final revoked = <String>[];
+      final api = Api('https://k', client: MockClient((r) async {
+        if (r.method == 'DELETE') revoked.add(r.url.pathSegments.last);
+        if (r.url.path == '/api/v1/links') {
+          expect(r.method, 'GET', reason: 'a second link must never be created by the switch');
+          return http.Response(jsonEncode({'items': [several, direct]}), 200);
+        }
+        return http.Response('{"items":[]}', 200);
+      }));
+      await sheet(tester, api, _file('s'));
+      expect(find.byKey(const ValueKey('set')), findsOneWidget);
+      expect(find.byKey(const ValueKey('one')), findsOneWidget);
+      expect(find.text('Link for 3 items'), findsOneWidget);
+      expect(find.text('Family'), findsOneWidget);
+      final off = find.descendant(of: find.byKey(const ValueKey('set')), matching: find.text('Turn off link'));
+      await tester.ensureVisible(off);
+      await tester.tap(off);
+      await _settle(tester);
+      expect(revoked, isEmpty, reason: 'asked first');
+      await tester.tap(find.text('Turn off'));
+      await _settle(tester);
+      expect(revoked, ['set']);
+      expect(find.byKey(const ValueKey('set')), findsNothing);
+      expect(find.byKey(const ValueKey('one')), findsOneWidget, reason: 'the other stays');
+    });
+
+    testWidgets('a Favorite from a shared folder can go to an app but cannot get a link', (tester) async {
+      screen(tester);
+      final asked = <String>[];
+      final api = Api('https://k', client: MockClient((r) async {
+        asked.add(r.url.path);
+        if (r.url.path.endsWith('/favorites')) return http.Response(jsonEncode({'items': [_file('theirs').toJson()]}), 200);
+        return http.Response('{"items":[{"id":"team","name":"Team","kind":"dir","parent_id":"their-root"}]}', 200);
+      }));
+      final favorite = (await api.favorites()).single;
+      await tester.pumpWidget(_app(Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () => shareSheet(c, api, favorite), child: const Text('start'))))));
+      await tester.tap(find.text('start'));
+      await _settle(tester);
+      expect(find.text('Only your server files can have a link.'), findsOneWidget);
+      await tester.tap(find.text('Link'));
+      await _settle(tester);
+      expect(find.text('Enable share link'), findsNothing);
+      expect(find.text('More'), findsOneWidget);
+      expect(asked, ['/api/v1/me/favorites', '/api/v1/nodes/theirs/path']);
+    });
+
+    testWidgets('ended and exhausted links show their status and allow a new link', (tester) async {
+      final requests = <http.Request>[];
+      final api = Api('https://k', client: MockClient((r) async {
+        requests.add(r);
+        if (r.method == 'POST') return http.Response('{"id":"fresh","url":"/s/fresh","allow_download":true}', 201);
+        return http.Response(jsonEncode({'items': r.url.path == '/api/v1/links' ? [
+          {'id': 'expired', 'node_id': 's', 'url': '/s/expired', 'expires_at': 1},
+          {'id': 'used', 'node_id': 's', 'url': '/s/used', 'max_downloads': 1, 'download_count': 1, 'open_count': 3, 'opened_at': DateTime(2026, 12, 20, 9).millisecondsSinceEpoch},
+        ] : []}), 200);
+      }));
+      // None live: from Share a new one is made at once, and the ended ones are still listed, as ended.
+      await sheet(tester, api, _file('s'));
+      expect(requests.where((r) => r.method == 'POST').single.url.path, '/api/v1/nodes/s/links');
+      expect(find.text('https://k/s/fresh'), findsOneWidget);
+      expect(find.text('Copy'), findsOneWidget, reason: 'only the live one');
+      await tester.ensureVisible(find.textContaining('1 of 1 downloads'));
+      expect(find.text('Ended'), findsOneWidget);
+      expect(find.textContaining('1 of 1 downloads'), findsOneWidget);
+      expect(find.textContaining('Opened 3×, last on Sun, Dec 20'), findsOneWidget);
+    });
+
+    testWidgets('a full upload-only link has ended and can be replaced', (tester) async {
+      final requests = <http.Request>[];
+      final api = Api('https://k', client: MockClient((r) async {
+        requests.add(r);
+        if (r.method == 'POST') return http.Response('{"id":"fresh","url":"/s/fresh","allow_download":true}', 201);
+        return http.Response(jsonEncode({'items': r.url.path == '/api/v1/links' ? [
+          {'id': 'full', 'node_id': 'dir1', 'url': '/s/full', 'allow_upload': true, 'allow_download': false,
+            'max_upload_bytes': 100, 'uploaded_bytes': 100},
+        ] : []}), 200);
+      }));
+      await sheet(tester, api, folder);
+      expect(requests.where((r) => r.method == 'POST').single.url.path, '/api/v1/nodes/dir1/links');
+      expect(find.text('https://k/s/fresh'), findsOneWidget);
+      expect(find.text('Copy'), findsOneWidget, reason: 'only the new one');
+      await tester.ensureVisible(find.text('Ended'));
+      expect(find.text('Ended'), findsOneWidget);
+    });
 
     testWidgets('one Share: matches start at two letters, and the one picked has it at once (K811)', (tester) async {
       final seen = <http.Request>[];
-      await sheet(tester, routes(seen, found: [{'username': 'ali', 'display_name': 'Ali Veli'}]), _file('s1'));
-      expect(find.text('People'), findsOneWidget);
-      expect(find.text('Link'), findsOneWidget);
+      await peopleOf(tester, routes(seen, found: [{'username': 'ali', 'display_name': 'Ali Veli'}]), _file('s1'));
+      expect(find.text('Share with people'), findsOneWidget);
       expect(find.text('Nobody else has it yet.'), findsOneWidget);
       await tester.enterText(box(), 'a');
       await _settle(tester);
@@ -747,7 +1787,7 @@ void main() {
 
     testWidgets('with the keyboard up a match takes the first tap (K803)', (tester) async {
       final seen = <http.Request>[];
-      await sheet(tester, routes(seen, found: [{'username': 'ali', 'display_name': 'Ali Veli'}]), _file('s1k'));
+      await peopleOf(tester, routes(seen, found: [{'username': 'ali', 'display_name': 'Ali Veli'}]), _file('s1k'));
       tester.view.viewInsets = const FakeViewPadding(bottom: 450);
       addTearDown(tester.view.resetViewInsets);
       await tester.enterText(box(), 'al');
@@ -759,7 +1799,7 @@ void main() {
 
     testWidgets('a wrong name is said, and comes back to be corrected', (tester) async {
       final seen = <http.Request>[];
-      await sheet(tester, routes(seen, unknown: {'nobody'}), _file('s2'));
+      await peopleOf(tester, routes(seen, unknown: {'nobody'}), _file('s2'));
       await tester.enterText(box(), 'nobody');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await _settle(tester);
@@ -777,7 +1817,7 @@ void main() {
 
     testWidgets('in a folder someone new may see and download only, and is told how to give more (K811, K906)', (tester) async {
       final seen = <http.Request>[];
-      await sheet(tester, routes(seen), folder);
+      await peopleOf(tester, routes(seen), folder);
       await tester.enterText(box(), 'ali');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await _settle(tester);
@@ -791,7 +1831,14 @@ void main() {
 
     testWidgets('several chosen: asked first, then one link for all of them (K813)', (tester) async {
       final seen = <http.Request>[];
-      final api = routes(seen);
+      final api = Api('https://k', client: MockClient((r) async {
+        seen.add(r);
+        if (r.url.path.endsWith('/shared-by-me')) {
+          return http.Response('{"items":[{"recipient":"ali","node_id":"m1"},{"recipient":"unrelated","node_id":"other"}]}', 200);
+        }
+        if (r.method == 'POST') return http.Response('{"id":"s1","url":"/s/tok","allow_download":true}', 201);
+        return http.Response('{"items":[]}', 200);
+      }));
       screen(tester);
       tester.view.physicalSize = const Size(420, 1200);
       final chosen = [_file('m1'), _file('m2'), Node('d9', 'Trip', true, 0, null, 1, 0)];
@@ -799,19 +1846,18 @@ void main() {
       await tester.tap(find.text('start'));
       await _settle(tester);
       expect(seen, isEmpty, reason: 'nothing downloaded or asked before a choice');
-      expect(find.text('Share 3 items'), findsOneWidget);
-      expect(find.textContaining('Send the files'), findsOneWidget);
+      expect(find.text('Share'), findsOneWidget);
+      expect(find.text('More'), findsOneWidget);
       expect(find.text('Folders go by link: an app takes files only.'), findsOneWidget);
-      await tester.tap(find.text('One link for all of them'));
+      await tester.tap(find.text('Link'));
       await _settle(tester);
-      expect(find.text('One link for 3 items'), findsOneWidget);
+      expect(find.text('3 items'), findsOneWidget);
+      expect(find.text('ali'), findsNothing, reason: 'who has them is on the People page');
       expect(find.text('Upload only'), findsNothing, reason: 'for viewing only');
-      await tester.tap(find.widgetWithText(FilledButton, 'Create link'));
-      await _settle(tester);
       final made = seen.singleWhere((r) => r.method == 'POST' && r.url.path == '/api/v1/links');
       expect(jsonDecode(made.body)['items'], ['m1', 'm2', 'd9']);
       expect(jsonDecode(made.body)['allow_download'], isTrue);
-      expect(find.text('Your link is ready'), findsOneWidget);
+      expect(find.text('https://k/s/tok'), findsOneWidget);
     });
 
     testWidgets('several chosen go to someone on this server, each of them (K907)', (tester) async {
@@ -823,9 +1869,10 @@ void main() {
       await tester.pumpWidget(_app(Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () => shareChosen(c, api, chosen), child: const Text('start'))))));
       await tester.tap(find.text('start'));
       await _settle(tester);
-      await tester.tap(find.text('With people on this server'));
+      await tester.tap(find.text('People'));
       await _settle(tester);
-      expect(find.text('Share 2 items with people'), findsOneWidget);
+      expect(find.text('Share with people'), findsOneWidget);
+      expect(find.text('2 items'), findsOneWidget);
       await tester.enterText(box(), 'al');
       await _settle(tester);
       await tester.tap(find.text('Ali Veli'));
@@ -846,16 +1893,62 @@ void main() {
       expect(jsonDecode(second.body), containsPair('can_add', true));
     });
 
+    // The owner, 2026-12-20: the Share sheet offers apps, a link and a person side by side.
+    testWidgets('People on the Share sheet goes straight to the people on this server, for one and for several', (tester) async {
+      final seen = <http.Request>[];
+      final api = routes(seen, found: [{'username': 'ali', 'display_name': 'Ali Veli'}]);
+      screen(tester);
+      tester.view.physicalSize = const Size(420, 1200);
+      final chosen = [_file('p1'), _file('p2')];
+      await tester.pumpWidget(_app(Scaffold(body: Builder(builder: (c) => Column(children: [
+        TextButton(onPressed: () => shareChosen(c, api, chosen), child: const Text('several')),
+        TextButton(onPressed: () => shareSheet(c, api, _file('p3')), child: const Text('one')),
+      ])))));
+      await tester.tap(find.text('several'));
+      await _settle(tester);
+      expect(find.text('Link'), findsOneWidget);
+      await tester.tap(find.text('People'));
+      await _settle(tester);
+      expect(find.text('Share with people'), findsOneWidget, reason: 'a page of its own');
+      expect(find.text('2 items'), findsOneWidget);
+      expect(find.textContaining('/s/'), findsNothing, reason: 'no link on it');
+      await tester.enterText(box(), 'al');
+      await _settle(tester);
+      await tester.tap(find.text('Ali Veli'));
+      await _settle(tester);
+      expect(seen.where((r) => r.method == 'POST' && r.url.path.endsWith('/shares')).map((r) => r.url.path),
+        ['/api/v1/nodes/p1/shares', '/api/v1/nodes/p2/shares']);
+      await tester.tap(find.byType(CloseButton));
+      await _settle(tester);
+
+      await tester.tap(find.text('one'));
+      await _settle(tester);
+      await tester.tap(find.text('People'));
+      await _settle(tester);
+      expect(find.text('Share with people'), findsOneWidget);
+      expect(find.text('Who has it'), findsOneWidget);
+      expect(find.text('Each of them goes to whoever you pick, as if shared one by one.'), findsNothing);
+    });
+
+    testWidgets('People is not offered for what is not mine to share', (tester) async {
+      screen(tester);
+      tester.view.physicalSize = const Size(420, 1200);
+      await tester.pumpWidget(_app(Scaffold(body: Builder(builder: (c) => TextButton(
+        onPressed: () => shareSheet(c, routes([]), _file('p4'), canLink: false), child: const Text('start'))))));
+      await tester.tap(find.text('start'));
+      await _settle(tester);
+      expect(find.text('Link'), findsOneWidget);
+      expect(find.text('People'), findsNothing);
+    });
+
     testWidgets('its Link part lists the links and makes a new one', (tester) async {
       final seen = <http.Request>[];
       await sheet(tester, routes(seen), _file('s3'));
-      await tester.tap(find.text('Link'));
-      await _settle(tester);
       await tester.tap(find.text('New link'));
       await _settle(tester);
       await tester.tap(find.widgetWithText(FilledButton, 'Create link'));
       await _settle(tester);
-      expect(seen.where((r) => r.method == 'POST' && r.url.path.endsWith('/links')), hasLength(1));
+      expect(seen.where((r) => r.method == 'POST' && r.url.path.endsWith('/links')), hasLength(2), reason: 'the one Link made at once, and this one');
       expect(find.text('Your link is ready'), findsOneWidget);
     });
 

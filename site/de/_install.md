@@ -149,7 +149,7 @@ den Datenordner nicht empfohlen.
 <!-- #region first-steps -->
 
 1. Öffne die Adresse. Beim ersten Besuch wirst du aufgefordert, das **Administratorkonto zu erstellen**, und danach, wie Gesichter auf Fotos gefunden werden sollen (die passende Option für den Arbeitsspeicher des Servers ist bereits vorausgewählt).
-2. Füge unter *Einstellungen → Konto → Verwaltung → Person hinzufügen* die Personen hinzu, die Zugang haben sollen –
+2. Füge unter *Einstellungen → Konto → Verwaltung → Personen → Person hinzufügen* die Personen hinzu, die Zugang haben sollen –
    auf Wunsch mit einem Speicherkontingent. Niemand kann sich selbst registrieren.
 3. Optional: Füge einen **Passkey** (*Einstellungen → Konto → Passkeys*) hinzu, um dich mit Fingerabdruck oder
    Telefon anzumelden. Dafür brauchst du HTTPS mit einem Domainnamen: siehe [Von außen erreichbar machen](#3-reaching-it-from-outside).
@@ -297,7 +297,7 @@ durch die Kopie aus Schritt 1. Bei PostgreSQL ist die Kopie eine `.keptdump.gz`-
 
 <!-- #region backups-web -->
 
-Ein Administrator legt unter *Verwaltung → Sicherungsorte* die Ziele fest: eine weitere Festplatte an diesem Server oder
+Ein Administrator legt unter *Verwaltung → Speicher und Sicherung* die Ziele fest: eine weitere Festplatte an diesem Server oder
 einen der rund 70 Cloud-Dienste von [rclone](https://rclone.org). Danach schaltet jede Person ihre eigene Sicherung unter
 *Einstellungen → Dateien → Sicherung* ein und wählt den Ort. Die Sicherungen laufen jede Nacht zu der vom Administrator
 gewählten Uhrzeit (standardmäßig 03:00 Uhr in der Ortszeit des Servers) und übertragen nur, was neu ist oder sich
@@ -308,7 +308,7 @@ und geänderte Dateien werden 30 Tage lang aufbewahrt. Eine Verschlüsselung ist
 immer verschlüsselt – mit einer Passphrase, die nur du kennst.
 
 **Andere Clouds.** Führe einmalig `rclone config` auf dem Server aus, und zwar als der Benutzer, unter dem KeptBox läuft.
-Der Dienst erscheint dann unter Verwaltung → Sicherungsorte → Andere Cloud. rclone spricht direkt mit dem Dienst, sodass
+Der Dienst erscheint dann unter Verwaltung → Speicher und Sicherung → Andere Cloud. rclone spricht direkt mit dem Dienst, sodass
 nichts als Festplatte eingebunden werden muss.
 
 **Dateien zurückholen.** Wähle im Fenster „Sicherung“ die Option „Wiederherstellen“ und ein Datum. Die Dateien erscheinen als
@@ -329,7 +329,7 @@ KeptBox fragt einmal am Tag bei GitHub nach, ob eine neuere Version erschienen i
 Einrichtung oder auf der Verwaltungsseite abgeschaltet (oder startest mit `KEPT_UPDATE_URL=off`). Dabei werden keine
 Daten über deinen Server übertragen: GitHub sieht lediglich, dass irgendein Server gefragt hat, und von welcher Adresse.
 Administratoren sehen eine neue Version als dezenten Hinweis neben der Versionsnummer unten in der Seitenleiste sowie
-unter *Verwaltung → Updates*. Nur ein Sicherheitsupdate erscheint als Leiste oben auf jeder Seite. Akzeptiert werden
+unter *Verwaltung → Server → Updates*. Nur ein Sicherheitsupdate erscheint als Leiste oben auf jeder Seite. Akzeptiert werden
 ausschließlich Versionen, die mit dem in KeptBox eingebauten Schlüssel signiert sind.
 
 Mit Docker aktualisierst du das Image im Ordner deiner `compose.yml`:
@@ -454,7 +454,7 @@ Die Dateien bleiben im Datenordner; nur Konten, Freigaben und Einstellungen wand
 werden beim ersten Start fest miteinander verknüpft: Eine Datenbank aus einem anderen Ordner – oder eine leere, wo zuvor eine
 war – verhindert den Start mit einer Meldung (`--new-data` verknüpft beide neu).
 
-Später zwischen beiden wechseln: Auf der Verwaltungsseite unter „Datenbank“, bestätigt mit deinem Passwort. Der Server startet
+Später zwischen beiden wechseln: Auf der Verwaltungsseite unter „Server → Datenbank“, bestätigt mit deinem Passwort. Der Server startet
 neu, kopiert alle Daten, während keine Anfragen bedient werden, prüft jede Tabelle und arbeitet erst danach mit der Kopie; die
 bisherige Datenbank bleibt unangetastet (die SQLite-Datei wandert nach `.kept/backups/`). Schlägt der Wechsel fehl, bleibt
 die bisherige Datenbank aktiv und die Verwaltungsseite zeigt den Grund. Ist `KEPT_DATABASE` gesetzt, ändere es stattdessen
@@ -484,11 +484,23 @@ Auf einem Raspberry Pi (arm64) ohne Docker lädt KeptBox nichts selbst herunter:
 starte KeptBox anschließend neu:
 `sudo apt install ffmpeg poppler-utils python3-opencv`.
 
-Die Einrichtung fragt, wie Gesichter gefunden werden sollen, und auf der Verwaltungsseite gibt es dieselbe Auswahl unter Gesichter auf Fotos: *Aus*, *Leicht (SFace)*, frei für jede Nutzung, etwa 0,5 GB Arbeitsspeicher beim Einlesen neuer Fotos, oder *Genauer (ArcFace)*, das Personen besser auseinanderhält, etwa 1,2 GB und 174 MB mehr zum Herunterladen, seine Gewichte sind nur für nichtkommerzielle Nutzung freigegeben. Die passende Option für den Arbeitsspeicher des Servers ist bereits vorausgewählt: Aus unter 3 GB, Leicht unter 8 GB, ArcFace ab 8 GB. Der Speicher wird 5 Minuten nach dem letzten neuen Foto wieder freigegeben.
+Die Einrichtung fragt, wie Gesichter gefunden werden sollen, und auf der Verwaltungsseite gibt es dieselbe Auswahl unter *Fotos und Suche*, ebenso in der Android-App unter Verwaltung: *Aus*, *Leicht (SFace)*, frei für jede Nutzung, etwa 0,5 GB Arbeitsspeicher beim Einlesen neuer Fotos, oder *Genauer (ArcFace)*, das Personen besser auseinanderhält, etwa 1,2 GB und 174 MB mehr zum Herunterladen, seine Gewichte sind nur für nichtkommerzielle Nutzung freigegeben. Die passende Option für den Arbeitsspeicher des Servers ist bereits vorausgewählt: Aus unter 3 GB, Leicht unter 8 GB, ArcFace ab 8 GB. Der Speicher wird 5 Minuten nach dem letzten neuen Foto wieder freigegeben.
 
 Mit `KEPT_HELPERS=off` wird nichts heruntergeladen; dann nutzt KeptBox, was auf dem System vorhanden ist (`ffmpeg`, `pdftoppm`,
-`python3` mit OpenCV 4.8 oder neuer für die bessere Gesichtserkennung), und mit `KEPT_FACES_PYTHON` lässt sich ein anderes
+`python3` mit OpenCV 4.8 oder neuer für die bessere Gesichtserkennung, 4.10 oder neuer für Text), und mit `KEPT_FACES_PYTHON` lässt sich ein anderes
 Python angeben.
+
+### Text auf Fotos {#text-in-photos}
+
+Aus, bis du es einschaltest: *Verwaltung → Fotos und Suche*. KeptBox liest dann, was auf Fotos geschrieben steht, etwa auf Belegen, Schildern und
+Screenshots, damit die Suche sie findet. Gelesen wird auf deinem Server, mit demselben Python und OpenCV wie bei den Gesichtern; `KEPT_FACES=off` lässt
+beides weg.
+
+- Es lädt einmalig 13 MB von Hugging Face herunter, geprüft gegen eine in KeptBox hinterlegte SHA-256-Prüfsumme.
+- Es braucht beim Lesen 0,4 bis 0,7 GB Arbeitsspeicher, nicht gleichzeitig mit den Gesichtern, und gibt ihn danach wieder frei.
+- Ein Foto braucht auf vier Prozessoren etwa eine Sekunde, länger, wenn es voller Text ist: Eine große Mediathek dauert Stunden, auf einem kleinen Rechner auch Tage. Wer den Server in der Zeit nutzt, kommt zuerst dran. Neue Fotos werden gelesen, sobald sie da sind.
+- Nur Sprachen mit lateinischen Buchstaben. Der Tresor und der gesperrte Ordner werden nie gelesen.
+- Schaltest du es wieder aus, wird nichts weiter gelesen; was vorher gelesen wurde, wird weiterhin gefunden.
 
 <!-- #endregion faces -->
 
@@ -496,7 +508,7 @@ Python angeben.
 
 <!-- #region disks -->
 
-Am einfachsten geht das in der Web-App: *Verwaltung → Festplatten → Festplatte einbinden*. Du wählst einen Ordner unter
+Am einfachsten geht das in der Web-App: *Verwaltung → Speicher und Sicherung → Festplatte einbinden*. Du wählst einen Ordner unter
 `/mnt`, `/media`, `/run/media` oder `/srv` (weitere Pfade legst du mit `KEPT_DISK_ROOTS` fest, getrennt durch `:`), bestimmst,
 wie er erscheint (als ein gemeinsamer Ordner mit den vorhandenen Dateien der Festplatte oder als je ein eigener Ordner pro
 Person), wer darauf zugreifen darf, ob nur gelesen oder auch geschrieben werden darf, und ein Limit für Schreibberechtigte.
@@ -517,7 +529,7 @@ sudo mkdir /mnt/remote && sudo chown "$USER" /mnt/remote
 rclone mount myremote: /mnt/remote --vfs-cache-mode writes --daemon
 ```
 
-Dann binde `/mnt/remote` unter *Verwaltung → Festplatten* ein. Solange die Einhängung fehlt, ist der Ordner leer: Die Festplatte gilt dann als nicht verbunden, und nichts darauf zählt als gelöscht. Änderungen auf der anderen Seite werden beim nächsten Scan gesehen, nicht binnen Sekunden, und große Ordner listen sich langsamer als auf einer Festplatte des Servers. Damit sie bei jedem Start eingehängt wird, starte dasselbe `rclone mount` ohne `--daemon` aus einem systemd-Dienst, der vor KeptBox startet.
+Dann binde `/mnt/remote` unter *Verwaltung → Speicher und Sicherung* ein. Solange die Einhängung fehlt, ist der Ordner leer: Die Festplatte gilt dann als nicht verbunden, und nichts darauf zählt als gelöscht. Änderungen auf der anderen Seite werden beim nächsten Scan gesehen, nicht binnen Sekunden, und große Ordner listen sich langsamer als auf einer Festplatte des Servers. Damit sie bei jedem Start eingehängt wird, starte dasselbe `rclone mount` ohne `--daemon` aus einem systemd-Dienst, der vor KeptBox startet.
 
 #### Festplatten und der systemd-Dienst {#disks-and-the-systemd-service}
 

@@ -1,32 +1,5 @@
 <script lang="ts" module>
-	import {
-		AppWindow,
-		BookOpen,
-		CalendarDays,
-		Captions,
-		Contact,
-		Database,
-		Disc3,
-		File,
-		FileArchive,
-		FileAudio,
-		FileCode,
-		FileImage,
-		FileKey,
-		FileSpreadsheet,
-		FileText,
-		FileTerminal,
-		FileType2,
-		FileVideo,
-		Folder,
-		Magnet,
-		Mail,
-		MapPinned,
-		Package,
-		Presentation,
-		Type
-	} from '@lucide/svelte';
-	import type { Component } from 'svelte';
+	import { Folder } from '@lucide/svelte';
 
 	export type FileKind =
 		| 'folder' | 'pdf' | 'image' | 'video' | 'audio' | 'archive' | 'doc' | 'word' | 'sheet' | 'slides' | 'book'
@@ -68,22 +41,17 @@
 		return byExt[ext] ?? 'other';
 	}
 
-	const icons: Record<FileKind, Component> = {
-		folder: Folder, pdf: FileText, image: FileImage, video: FileVideo, audio: FileAudio,
-		archive: FileArchive, doc: FileText, word: FileType2, sheet: FileSpreadsheet, slides: Presentation, book: BookOpen,
-		code: FileCode, script: FileTerminal, app: AppWindow, package: Package, disk: Disc3, font: Type,
-		data: Database, key: FileKey, mail: Mail, calendar: CalendarDays, contact: Contact, subtitle: Captions,
-		torrent: Magnet, map: MapPinned, other: File
-	};
-
-	const colors: Record<FileKind, string> = {
-		folder: 'var(--kc-type-folder)', pdf: 'var(--kc-type-pdf)', image: 'var(--kc-type-image)',
-		video: 'var(--kc-type-video)', audio: 'var(--kc-type-audio)', archive: 'var(--kc-type-archive)',
-		doc: 'var(--kc-type-text)', word: 'var(--kc-type-word)', sheet: 'var(--kc-type-sheet)', slides: 'var(--kc-type-slides)', book: 'var(--kc-type-doc)',
-		code: 'var(--kc-type-code)', script: 'var(--kc-type-code)', app: 'var(--kc-type-video)', package: 'var(--kc-type-archive)',
-		disk: 'var(--kc-type-audio)', font: 'var(--kc-type-pdf)', data: 'var(--kc-type-code)', key: 'var(--kc-type-archive)',
-		mail: 'var(--kc-type-doc)', calendar: 'var(--kc-type-pdf)', contact: 'var(--kc-type-image)', subtitle: 'var(--kc-type-text)',
-		torrent: 'var(--kc-type-video)', map: 'var(--kc-type-image)', other: 'var(--kc-faint)'
+	// Each type's colour and the few letters on its page (the owner's choice, 2026-12-21: files in colour by
+	// type, as in the picture he chose). The same as the app's (file_badge.dart). Music and films have a sign
+	// drawn, not a letter, as there.
+	const badges: Record<Exclude<FileKind, 'folder'>, [string, string]> = {
+		pdf: ['#e5483b', 'PDF'], sheet: ['#1e9e5a', 'XLS'], word: ['#2f74e0', 'DOC'], audio: ['#f08a24', '♪'],
+		video: ['#8a4fe0', '▶'], image: ['#14a3b8', 'IMG'], archive: ['#a0703c', 'ZIP'], slides: ['#e8622c', 'PPT'],
+		doc: ['#6b7785', 'TXT'], book: ['#c2577a', 'BOOK'], code: ['#475569', '</>'], script: ['#334155', '>_'],
+		app: ['#3aa757', 'APP'], package: ['#8d6e63', 'PKG'], disk: ['#607d8b', 'ISO'], font: ['#b4532a', 'Aa'],
+		data: ['#5c6bc0', 'DB'], key: ['#b8860b', 'KEY'], mail: ['#0e8fd6', 'MAIL'], calendar: ['#d9480f', 'CAL'],
+		contact: ['#00897b', 'VCF'], subtitle: ['#78909c', 'SUB'], torrent: ['#43a047', 'TOR'], map: ['#2e7d32', 'MAP'],
+		other: ['#8e959e', '']
 	};
 </script>
 
@@ -92,13 +60,28 @@
 
 	// look: drawn so whatever was chosen, for showing the choices.
 	let { kind, size = 20, look }: { kind: FileKind; size?: number; look?: FolderLook } = $props();
-	const Icon = $derived(icons[kind]);
+	const badge = $derived(kind === 'folder' ? null : badges[kind]);
 	// A folder's fill, as chosen on the settings page (K606); the gradient is defined once in the root layout.
 	const shown = $derived(look ?? fileView.folderLook);
-	const fill = $derived(kind !== 'folder' || shown === 'outline' ? 'none' : shown === 'gradient' ? 'url(#kb-folder-shade)' : colors.folder);
+	const fill = $derived(shown === 'outline' ? 'none' : shown === 'gradient' ? 'url(#kb-folder-shade)' : 'var(--kc-type-folder)');
 	const opacity = $derived(shown === 'filled' || shown === 'gradient' ? 1 : 0.15);
 	// Filled or shaded, the shape needs no edge of its own (K719): the edge showed round the fill.
-	const solid = $derived(kind === 'folder' && (shown === 'filled' || shown === 'gradient'));
+	const solid = $derived(shown === 'filled' || shown === 'gradient');
 </script>
 
-<Icon {size} strokeWidth={solid ? 0 : 1.8} color={solid ? 'none' : colors[kind]} {fill} fill-opacity={opacity} aria-hidden="true" data-look={kind === 'folder' ? shown : undefined} />
+{#if badge}
+	<svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" data-type={kind}>
+		<path fill={badge[0]} d="M6 2h8l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z" />
+		<path fill="#fff" opacity=".45" d="M14 2v4a1 1 0 0 0 1 1h4Z" />
+		{#if badge[1] === '▶'}<path fill="#fff" d="M9.5 12 15.5 15.5 9.5 19Z" />
+		{:else if badge[1] === '♪'}<g fill="#fff"><ellipse cx="8.9" cy="18" rx="2" ry="1.6" /><ellipse cx="14.4" cy="16.7" rx="2" ry="1.6" /><path d="M9.8 10.5 16.4 9V16.7H15.3V11.7L10.9 12.7V18H9.8Z" /></g>
+		{:else if badge[1]}<text x="11.5" y="17.5" font-size={badge[1].length > 3 ? 4.6 : 5.6} font-weight="700" fill="#fff" text-anchor="middle">{badge[1]}</text>{/if}
+	</svg>
+{:else if shown === 'two-tone'}
+	<svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" data-look={shown}>
+		<path fill="var(--kc-type-folder)" d="M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z" />
+		<path fill="hsl(from var(--kc-type-folder) h calc(s * 1.08) calc(l + 10))" d="M2 11a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z" />
+	</svg>
+{:else}
+	<Folder {size} strokeWidth={solid ? 0 : 1.8} color={solid ? 'none' : 'var(--kc-type-folder)'} {fill} fill-opacity={opacity} aria-hidden="true" data-look={shown} />
+{/if}

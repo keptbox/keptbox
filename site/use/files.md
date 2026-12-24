@@ -35,12 +35,14 @@ On a Mac, use ⌘ in place of Ctrl.
 Pictures, video, music, PDF, text, zip files, and Word, Excel and PowerPoint files open in the browser. They are shown,
 not edited: to change a document, download it, or open it through [WebDAV](/use/webdav).
 
+A Markdown note (`.md`) is shown laid out, one written in Obsidian too: its links to other notes, pictures, tables and callouts work.
+
 ## Finding them
 
 <Shot name="search" alt="Search results by name, and inside files" />
 
-Search looks at names, and inside text files, Word and OpenDocument files, and PDFs that contain text. A scanned page is
-a picture, so its words are not found. Accents do not matter: `cicek` finds `çiçek`. Files in the
+Search looks at names, and inside text files, Word and OpenDocument files, and PDFs that contain text. A scanned page or
+a photo is a picture: its words are found once the administrator has turned on [reading text in photos](/run/faces#text-in-photos). Accents do not matter: `cicek` finds `çiçek`. Files in the
 [vault](/use/vault) are never searched by the server, which cannot read them.
 
 ## Where the room goes

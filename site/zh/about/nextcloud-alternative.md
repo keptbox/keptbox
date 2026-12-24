@@ -16,7 +16,7 @@ description: 想找一个免费、可自托管的 Nextcloud 替代方案，用�
 ## 这些情况下，Nextcloud 更适合你 {#nextcloud-suits-you-better-if}
 
 - 你想要日历、联系人、聊天、视频通话，或者一起编辑文档。这些 KeptBox 都没有。
-- 你现在就需要 iPhone 应用，或者能和 Windows、macOS 同步的程序。KeptBox 有 Web 应用和 Android 应用，也能当[网络驱动器](/use/webdav)用；其他功能[即将推出](/about/roadmap)。
+- 你现在就需要 iPhone 应用。KeptBox 有网页应用、Android 应用和[电脑端程序](/use/computer)；iPhone 应用[即将推出](/about/roadmap)。
 - 你是在为几百人的组织运行它，或者想购买支持服务。
 
 Nextcloud 是个好项目，已经发展了很多年。你试用的时候，两个也可以一起运行。

@@ -54,3 +54,28 @@ func TestDeleteVaultStartsOver(t *testing.T) {
 	}
 	c.expect(c.do("PUT", "/api/v1/me/vault", `{"header":"fresh","revision":0}`), 200)
 }
+
+// Starting the vault over never takes a folder of the vault's name that holds anything but sealed files: it
+// is someone's own, made before there was a vault or by hand, in any case of its name.
+func TestDeleteVaultLeavesAFolderOfOwnFiles(t *testing.T) {
+	for _, name := range []string{"keptbox vault", "KeptBox Vault"} {
+		t.Run(name, func(t *testing.T) {
+			c := newClient(t)
+			root := c.setup()
+			folder := c.mkdir(root, name).ID
+			inner := c.mkdir(folder, "2019").ID
+			scan := c.tusUpload(inner, "scan.pdf", "the family's scans")
+			sealed := c.tusUpload(folder, "a.kbv", "ciphertext")
+			c.expect(c.do("PUT", "/api/v1/me/vault", `{"header":"one","revision":0}`), 200)
+			c.expect(c.do("PUT", "/api/v1/me/vault/items/"+sealed, `{"meta":"m1"}`), 204)
+			c.expect(c.do("POST", "/api/v1/me/vault/delete", `{"password":"correct horse battery"}`), 204)
+			for _, id := range []string{folder, inner, scan} {
+				c.expect(c.do("GET", "/api/v1/nodes/"+id, ""), 200)
+			}
+			if got := string(c.expect(c.do("GET", "/api/v1/nodes/"+scan+"/content", ""), 200).body); got != "the family's scans" {
+				t.Fatalf("scan: %q", got)
+			}
+			c.expect(c.do("GET", "/api/v1/nodes/"+sealed, ""), 404) // the sealed file still goes
+		})
+	}
+}

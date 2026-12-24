@@ -92,7 +92,7 @@ Si el disco volvió a conectarse en otra ruta, indica dónde están ahora los da
 
 ## Cambiar la base de datos {#change-the-database}
 
-La forma sencilla es desde *Administración → Base de datos* en la aplicación web. A mano, con el servidor detenido:
+La forma sencilla es desde *Administración → Servidor → Base de datos* en la aplicación web. A mano, con el servidor detenido:
 
 ```sh
 sudo -u kept kept database copy --data-dir /srv/kept --to postgres://kept:password@localhost/kept

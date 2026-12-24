@@ -35,12 +35,14 @@ Mac'te Ctrl yerine ⌘ kullanın.
 Resimler, videolar, müzikler, PDF, metin, zip dosyaları ile Word, Excel ve PowerPoint dosyaları tarayıcıda açılır. Yalnızca
 görüntülenirler, düzenlenmezler: bir belgede değişiklik yapmak için onu indirin veya [WebDAV](/use/webdav) üzerinden açın.
 
+Bir Markdown notu (`.md`), Obsidian'da yazılmış olanlar da dahil, biçimlendirilmiş olarak gösterilir: diğer notlara bağlantıları, resimleri, tabloları ve çağrı kutuları çalışır.
+
 ## Dosya arama {#finding-them}
 
 <Shot name="search" alt="Ada ve dosya içeriğine göre arama sonuçları" />
 
 Arama; dosya adlarına, metin dosyalarına, Word ve OpenDocument belgelerine ve metin içeren PDF'lerin içine bakar. Taranmış
-bir sayfa resimdir, bu yüzden içindeki kelimeler bulunmaz. Harflerdeki nokta ve aksanlar fark etmez: `cicek` araması `çiçek` sonucunu bulur.
+bir sayfa ya da bir fotoğraf resimdir: sözcükleri, yönetici [fotoğraflardaki yazıları okumayı](/run/faces#text-in-photos) açtığında bulunur. Harflerdeki nokta ve aksanlar fark etmez: `cicek` araması `çiçek` sonucunu bulur.
 [Kasadaki](/use/vault) dosyalar sunucu tarafından okunamadığı için hiç aranmaz.
 
 ## Alanı ne kaplıyor {#where-the-room-goes}

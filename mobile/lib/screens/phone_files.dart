@@ -12,13 +12,17 @@ import '../i18n.dart';
 import '../offline.dart';
 import '../share_in.dart' show platform;
 import '../transfers.dart';
+import '../ui/file_badge.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'files.dart';
+import 'share_targets.dart';
+import 'share_sheet.dart' show linkPage;
 import 'home.dart' show timeAgo;
 import 'sections.dart' show emptyList, formatDate;
 import 'shell.dart' show App, guard, navRoom, say, Notice;
-import 'viewer.dart' show LocalViewer, NowPlaying;
+import 'player.dart';
+import 'viewer.dart' show LocalViewer;
 
 /// One thing on this phone: a kept file or folder, or a file saved to Downloads.
 class _Item {
@@ -51,7 +55,7 @@ class _Item {
   bool get isFolder => root?.isDir ?? false;
 
   /// As a file of the server, to be drawn as My files draws one.
-  Node get node => Node(kept?.id ?? root?.id ?? key, name, isFolder, size ?? 0, kept?.mime ?? saved?.mime, kept?.rev ?? 0, when);
+  Node get node => kept?.node(when: when) ?? Node(root?.id ?? key, name, isFolder, size ?? 0, saved?.mime, 0, when);
 
   /// The same thing as the player knows it.
   String get songId => kept?.id ?? key;
@@ -92,6 +96,7 @@ class _SavedScreenState extends State<SavedScreen> {
     view.load();
     _load();
     SortOrder.instance.addListener(_resort);
+    SavedFiles.changes.addListener(_load);
     SortOrder.instance.load();
   }
 
@@ -102,12 +107,13 @@ class _SavedScreenState extends State<SavedScreen> {
   @override
   void dispose() {
     SortOrder.instance.removeListener(_resort);
+    SavedFiles.changes.removeListener(_load);
     scroll.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
-    final all = widget.folder == null ? await SavedFiles.all() : <SavedFile>[];
+    final all = widget.folder == null ? await SavedFiles.all(includeChosen: true) : <SavedFile>[];
     if (mounted) setState(() => files = all);
   }
 
@@ -170,7 +176,7 @@ class _SavedScreenState extends State<SavedScreen> {
     final onlyHere = {for (final y in songs) if (y.saved != null) y.songId};
     if (!mounted) return;
     await guard(context, () => Music.instance.play(widget.api, [for (final y in songs) y.song], x.song, local: local, onlyHere: onlyHere));
-    if (mounted) await showPanel(context, (_) => const NowPlaying());
+    if (mounted) await openPlayer(context);
   }
 
   Future<void> _gone(SavedFile f) async {
@@ -188,7 +194,7 @@ class _SavedScreenState extends State<SavedScreen> {
       if (at == null) return _gone(f);
       if (!mounted) return;
       // Over everything, the tab bar too, as a file opened from My files: the film has its bar.
-      await Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(builder: (_) => LocalViewer(file: File(at), name: f.name, kind: kind)));
+      await Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(builder: (_) => LocalViewer(file: File(at), name: f.name, kind: kind, date: DateTime.fromMillisecondsSinceEpoch(f.date ?? f.when))));
       return;
     }
     if (await SavedFiles.open(f)) return;
@@ -200,7 +206,14 @@ class _SavedScreenState extends State<SavedScreen> {
   Future<void> _share(List<_Item> chosen) async {
     final addresses = [for (final x in chosen) ?_address(x)];
     if (addresses.isEmpty) return;
-    await guard(context, () => platform.invokeMethod('shareFiles', {'items': addresses}));
+    final api = widget.api;
+    final files = [for (final x in chosen) if (_address(x) != null) x.node];
+    final own = api != null && chosen.every((x) => x.kept != null) && files.every((n) => n.canOwnLink);
+    await shareTargets(context, files,
+      link: own ? () => linkPage(context, api, files, open: true) : null,
+      checkLink: own ? () => api.canLinkNodes(files) : null,
+      prepare: (send, _, _) => send(addresses),
+    );
   }
 
   Future<void> _openWith(_Item x) async {
@@ -213,7 +226,7 @@ class _SavedScreenState extends State<SavedScreen> {
   Future<void> _saveAs(_Item x) async {
     final f = x.kept;
     if (f == null) return;
-    await guard(context, () => platform.invokeMethod('saveAs', {'path': o.pathOf(f).path, 'name': f.name, 'mime': f.mime}));
+    await guard(context, () => Transfers.instance.saveCopyAs(f.node(), () async => o.pathOf(f)));
   }
 
   // A file of a kept folder stays with the folder: the folder is what was asked for.
@@ -349,7 +362,8 @@ class _SavedScreenState extends State<SavedScreen> {
   }
 
   // The rows and tiles of My files, with the phone's own pictures: every list of files alike.
-  Widget _tile(_Item x, bool chosen) => FileTile(
+  Widget _tile(_Item x, bool chosen, {required bool divideAfter}) => FileTile(
+        divideAfter: divideAfter,
         api: null,
         node: x.node,
         picture: _picture(x, 0, fill: true),
@@ -376,7 +390,7 @@ class _SavedScreenState extends State<SavedScreen> {
   void _details(_Item x) {
     final root = x.root, checked = root?.checked;
     final rows = <(String, String)>[
-      (t('Where'), x.saved != null ? t('In Downloads') : x.root != null ? t('Kept offline') : t('Kept with its folder')),
+      (t('Where'), x.saved != null ? savedIn.where : x.root != null ? t('Kept offline') : t('Kept with its folder')),
       (t('Size'), formatSize(x.size ?? 0)),
       if (root != null && root.isDir) (t('Files'), '${o.filesOf(root.id).length}'),
       if (root != null) (t('Updated'), checked == null ? t('Not updated yet') : timeAgo(DateTime.fromMillisecondsSinceEpoch(checked))),
@@ -447,7 +461,7 @@ class _SavedScreenState extends State<SavedScreen> {
 
   Widget _body(List<_Item> all) {
     if (all.isEmpty && (query ?? '').trim().isNotEmpty) return emptyList(t('Nothing found'), LucideIcons.search);
-    if (all.isEmpty) return emptyList(t('What you save goes to Downloads/KeptBox, and is listed here. It opens without a connection.'), LucideIcons.download);
+    if (all.isEmpty) return emptyList(savedIn.empty, LucideIcons.download);
     Widget place(int i, Widget child) => MetaData(metaData: i, behavior: HitTestBehavior.opaque, child: child);
     final Widget shown;
     if (view.grid) {
@@ -465,7 +479,7 @@ class _SavedScreenState extends State<SavedScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.only(top: 4, bottom: navRoom(context) + 40),
         itemCount: all.length,
-        itemBuilder: (_, i) => place(i, _tile(all[i], selected.contains(all[i].key))),
+        itemBuilder: (_, i) => place(i, _tile(all[i], selected.contains(all[i].key), divideAfter: i < all.length - 1)),
       );
     }
     return PinchColumns(
@@ -558,14 +572,11 @@ class _PhonePicture extends StatelessWidget {
   Widget _fallback(BuildContext context) => fill
       ? Container(
           decoration: BoxDecoration(color: context.kb.raised, borderRadius: BorderRadius.circular(5.5)),
-          child: LayoutBuilder(builder: (_, box) {
-            final (icon, color) = iconOf(item.kind, item.name);
-            return Center(child: Icon(icon, size: box.biggest.shortestSide * .36, color: color));
-          }),
+          child: LayoutBuilder(builder: (_, box) => Center(child: FileBadge(item.kind, name: item.name, size: box.biggest.shortestSide * .6))),
         )
       : Glyph(item.kind, size: size, name: item.name);
 
-  Widget _frame(Widget picture) => fill ? ClipRRect(borderRadius: BorderRadius.circular(5.5), child: picture) : ClipRRect(borderRadius: BorderRadius.circular(size > 44 ? 12 : 8), child: SizedBox.square(dimension: size, child: picture));
+  Widget _frame(Widget picture) => ClipRRect(borderRadius: BorderRadius.circular(filePictureRadius), child: fill ? picture : SizedBox.square(dimension: size, child: picture));
 
   @override
   Widget build(BuildContext context) {
@@ -575,8 +586,8 @@ class _PhonePicture extends StatelessWidget {
       return _frame(Image.file(local, fit: BoxFit.cover, cacheWidth: pixels, errorBuilder: (c, _, _) => _fallback(c)));
     }
     if (kept != null && api != null && (item.kind == Kind.video || item.kind == Kind.pdf)) {
-      final node = Node(kept.id, kept.name, false, kept.size, kept.mime, kept.rev, 0);
-      return Preview(api: api!, node: node, size: size == 0 ? 44 : size, fill: fill, radius: fill ? 5.5 : (size > 44 ? 12 : 8));
+      final node = kept.node();
+      return Preview(api: api!, node: node, size: size == 0 ? 44 : size, fill: fill, radius: filePictureRadius);
     }
     if (saved != null && (item.kind == Kind.image || item.kind == Kind.video || item.kind == Kind.pdf)) {
       return FutureBuilder(
@@ -592,8 +603,8 @@ class _PhonePicture extends StatelessWidget {
 Future<void> openKept(BuildContext context, OfflineFile f, {Api? api}) async {
   final file = Offline.instance.pathOf(f), kind = kindOfName(f.name, f.mime ?? '');
   if (const [Kind.image, Kind.pdf, Kind.text, Kind.video].contains(kind)) {
-    final node = api == null ? null : Node(f.id, f.name, false, f.size, f.mime, f.rev, 0);
-    await Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(builder: (_) => LocalViewer(file: file, name: f.name, kind: kind, api: api, node: node)));
+    final node = api == null ? null : f.node();
+    await Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(builder: (_) => LocalViewer(file: file, name: f.name, kind: kind, api: api, node: node, date: f.date == null ? null : DateTime.fromMillisecondsSinceEpoch(f.date!))));
   } else {
     if (!await openOutside(file, mime: f.mime) && context.mounted) say(context, t('No app on this phone opens this file.'), kind: Notice.warning);
   }

@@ -90,7 +90,7 @@ func TestAClearPictureIsNotCopiedWhole(t *testing.T) {
 	src := tmpFile(t, "clear.png", encodePNG(img))
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	if _, err := render(src, 256); err != nil {
+	if _, err := render(context.Background(), src, 256); err != nil {
 		t.Fatal(err)
 	}
 	runtime.ReadMemStats(&after)
@@ -102,7 +102,8 @@ func TestAClearPictureIsNotCopiedWhole(t *testing.T) {
 	for i := 0; i < len(half.Pix); i += 4 {
 		half.Pix[i], half.Pix[i+3] = 255, 128
 	}
-	made, _, err := decodeUpright(tmpFile(t, "half.png", encodePNG(half)))
+	made, _, done, err := decodeUpright(context.Background(), tmpFile(t, "half.png", encodePNG(half)))
+	defer done()
 	if err != nil {
 		t.Fatal(err)
 	}

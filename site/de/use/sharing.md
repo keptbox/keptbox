@@ -15,7 +15,10 @@ Alle, die den Link haben, können ihn öffnen – ganz ohne Konto. Du kannst ihn
 - ein **Download-Limit** oder bei einem Briefkasten eine Obergrenze dafür, wie viel hochgeladen werden darf.
 
 Änderst du das später, bleibt die Adresse gleich. Deaktivierst du den Link, funktioniert er sofort nicht mehr. **Geteilte Links**
-im Menü zeigt alle deine Links.
+im Menü zeigt alle deine Links und wie oft jeder geöffnet wurde. Deine eigenen Besuche zählen nicht, und es wird nichts darüber aufbewahrt, wer
+gekommen ist.
+
+Wenn Dateien über einen Link **Nur Hochladen** kommen, sagt dir KeptBox Bescheid: oben auf der Seite im Web, in der App auf der Startseite und in einer Benachrichtigung. **Öffnen** bringt dich zum Ordner.
 
 Wer den Link bekommt, muss deinen Server erreichen können. Ist er nur in deinem Heimnetz oder in Tailscale erreichbar,
 klappt das nicht – siehe [Zugriff von außen](/start/outside).
@@ -25,6 +28,8 @@ klappt das nicht – siehe [Zugriff von außen](/start/outside).
 Tippe einen Namen ein und klicke auf **Teilen**. Eine Datei können sie ansehen und herunterladen. Bei einem Ordner wählst du zusätzlich aus, ob sie
 **hinzufügen**, **bearbeiten** oder **löschen** dürfen. Sie finden alles unter **Mit mir geteilt**. Was sie löschen, landet in deinem Papierkorb, nicht in ihrem –
 du kannst es also zurückholen.
+
+In der App legt **+** Dinge direkt in Ordnern oder Alben ab, die jemand mit dir teilt – auch ein neues Foto aus der Kamera: Wähle oben im Menü, wohin sie sollen.
 
 ## Alben {#albums}
 

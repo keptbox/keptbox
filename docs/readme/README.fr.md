@@ -99,8 +99,8 @@ Pas de Docker, ou vous souhaitez y accéder depuis l'extérieur de chez vous ? *
 | | |
 |---|---|
 | **Fichiers** | Envois de fichiers de toute taille avec reprise automatique, recherche par nom et dans le contenu des documents, favoris. Les fichiers PDF, Word, Excel, PowerPoint, vidéos, musiques et archives s'ouvrent directement dans le navigateur. |
-| **Photos** | Par date, sur une carte, en albums et par personnes. La détection des visages se fait sur votre propre serveur, si vous l'activez (cela demande davantage de mémoire). |
-| **Téléphone** | Sauvegarde automatique, fichiers conservés hors ligne, coffre-fort et partage, dans l'application Android. |
+| **Photos** | Par date, sur une carte, en albums et par personnes. La recherche trouve les mots écrits sur une photo. Les visages et les mots sont lus sur votre propre serveur, si vous l'activez (cela demande davantage de mémoire). |
+| **Téléphone** | Sauvegarde automatique, fichiers conservés hors ligne, un dossier verrouillé, le coffre-fort, la musique et le partage, dans l'application Android. |
 | **Partage** | Liens avec mot de passe et date d'expiration, dossiers et albums partagés avec d'autres personnes, et liens permettant à d'autres de déposer des fichiers. |
 | **Administration** | Plusieurs disques, sauvegarde chiffrée vers un second disque, mises à jour signées, WebDAV pour votre gestionnaire de fichiers et rclone. SQLite intégré, ou PostgreSQL si vous préférez. |
 
@@ -110,7 +110,10 @@ Pas de Docker, ou vous souhaitez y accéder depuis l'extérieur de chez vous ? *
 |---|---|
 | **Web** | Tout, dans n'importe quel navigateur. Inclus avec le serveur. |
 | **Android** | L'APK est disponible sur la page [Releases](https://github.com/keptbox/keptbox/releases/latest), et Obtainium le maintient à jour. F-Droid et Google Play arrivent bientôt. |
-| **Ordinateur, iOS** | En cours de développement. En attendant : l'application web, et WebDAV sur Windows, macOS et Linux. |
+| **Linux** | Garde les dossiers identiques sur votre ordinateur, avec fichiers à la demande : AppImage, .deb, .rpm et Arch, sur la page [Releases](https://github.com/keptbox/keptbox/releases/latest). [Comment l'installer](https://keptbox.github.io/keptbox/use/computer) |
+| **Windows** | Le programme de synchronisation pour Windows 10 et plus récent, avec des icônes d'état sur vos fichiers : [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
+| **macOS** | Le programme de synchronisation pour macOS 13 et plus récent, Apple et Intel : [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
+| **iOS** | En cours de développement. En attendant : l'application web. |
 
 <p>
   <a href="https://github.com/keptbox/keptbox/releases/latest"><img src="https://img.shields.io/badge/Get%20it%20on-GitHub-181717?style=for-the-badge&logo=github" alt="Télécharger sur GitHub" height="40"></a>
@@ -141,14 +144,12 @@ Quelque chose ne fonctionne pas ou manque ? [Signalez un problème](https://gith
 
 ## La suite
 
-Synchronisation sur ordinateur pour Linux, puis Windows et macOS · une application iOS · F-Droid et Google Play · un audit de sécurité externe ·
+Fichiers à la demande sur Windows · une application iOS · F-Droid et Google Play · un audit de sécurité externe ·
 des notes enregistrées en simples fichiers. Dans l'ordre, et pour donner votre avis : [la feuille de route](https://keptbox.github.io/keptbox/fr/about/roadmap).
 
 ## Qui le développe
 
-Un ingénieur logiciel senior et Claude, une IA, en équipe. L'ingénieur décide de ce qu'est KeptBox et de son expérience d'utilisation, l'utilise chaque jour sur
-un vrai serveur domestique et de vrais téléphones, et rejette tout ce qui n'est pas à la hauteur. Claude écrit la majeure partie du code. Chaque modification, quel qu'en soit
-l'auteur, passe par les mêmes tests et revues, et tout est ici pour être lu et exécuté.
+Un ingénieur logiciel senior, qui décide de ce qu'est KeptBox et de son expérience d'utilisation, l'utilise chaque jour sur un vrai serveur domestique et de vrais téléphones. Chaque modification passe par les mêmes tests et revues, et tout est ici pour être lu et exécuté.
 
 Envie de le compiler vous-même ? Avec Go 1.27+, Node.js 24+ et pnpm, `make build` produit `./bin/kept`. Pour contribuer : [CONTRIBUTING.md](../../CONTRIBUTING.md).
 

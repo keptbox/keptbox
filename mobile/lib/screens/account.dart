@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,19 +10,25 @@ import '../backup_monitor.dart';
 import '../connection.dart';
 import '../i18n.dart';
 import '../offline.dart';
+import '../phone_words.dart';
+import '../tailnet.dart';
 import '../transfers.dart';
 import '../main.dart' show AppTheme, themeChoice;
 import 'home.dart' show timeAgo;
 import 'home_settings.dart';
+import 'albums_settings.dart';
 import 'style.dart';
 import '../share_in.dart' show platform;
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../whats_new.dart';
 import 'backup.dart';
 import 'sections.dart';
+import 'server_page.dart';
 import 'links.dart';
 import 'transfers_screen.dart';
 import 'shell.dart';
+import 'locked.dart' show openLocked;
 import 'vault.dart';
 import 'webdav.dart';
 import 'logs.dart';
@@ -76,7 +85,7 @@ class _AccountScreenState extends State<AccountScreen> {
       return;
     }
     final found = await u.check(widget.app.api);
-    if (!found && mounted) say(context, t('No newer version known.'));
+    if (!found && mounted) await WhatsNew.show(context, note: t('No newer version known.'));
   }
 
   final _pages = ValueNotifier(0);
@@ -103,7 +112,12 @@ class _AccountScreenState extends State<AccountScreen> {
         ),
       ));
 
-  void _photos() => _subject(t('Photos'), (_) => [
+  void _photos() {
+    unawaited(widget.app.api.photoReading().then((got) => mounted && got['people'] is Map && got['texts'] is Map ? setState(() => reading = got) : null, onError: (_) {}));
+    _photoSettings();
+  }
+
+  void _photoSettings() => _subject(t('Photos'), (_) => [
         RowGroup([
           Row2(
             icon: LucideIcons.folderCog,
@@ -123,8 +137,32 @@ class _AccountScreenState extends State<AccountScreen> {
               },
             ),
           ),
+          if (reading case final now?) ...[
+            _read(now, 'people', LucideIcons.users, t('People in photos'), t('Groups the faces in your photos, so that you can name them.'),
+                t('The people found in your photos and the names you gave them are deleted. The photos stay.')),
+            _read(now, 'texts', LucideIcons.scanText, t('Text in photos'), t('Search finds your photos by what is written in them.'),
+                t('The text read in your photos is deleted. The photos stay.')),
+          ],
         ]),
       ]);
+
+  // What is looked for in one's own photos (ADR 0082). Null until the server said, or from an older one.
+  Map<String, dynamic>? reading;
+
+  Widget _read(Map<String, dynamic> now, String kind, IconData icon, String title, String about, String gone) => Row2(
+        icon: icon,
+        title: title,
+        subtitle: now[kind]['server'] == true ? about : '$about ${t('The administrator has not turned this on.')}',
+        trailing: Switch(
+          key: ValueKey('reading-$kind'),
+          value: now[kind]['on'] == true,
+          onChanged: (on) async {
+            if (!on && !await askSure(context, title: t('Turn off {name}?', {'name': title}), body: gone, confirm: t('Turn off'), danger: true)) return;
+            if (!mounted || !await guard(context, () => widget.app.api.setPhotoReading(kind, on)) || !mounted) return;
+            setState(() => now[kind]['on'] = on);
+          },
+        ),
+      );
 
   /// Which of the server's two addresses is used: under the name, always in sight (the owner, 2026-12-13).
   Widget _connection() => ListenableBuilder(
@@ -153,6 +191,8 @@ class _AccountScreenState extends State<AccountScreen> {
                         button: true,
                         child: Tap(
                           onTap: () => pick(o),
+                          inkOnTop: true,
+                          borderRadius: BorderRadius.circular(8),
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 160),
                             height: 32,
@@ -186,7 +226,7 @@ class _AccountScreenState extends State<AccountScreen> {
                         style: context.type.bodySmall,
                       ),
                     ),
-                    Text(t('Change'), style: context.type.labelMedium?.copyWith(color: kb.accent)),
+                    Text(t('Change'), style: context.type.labelMedium?.copyWith(color: kb.ink)),
                   ]),
                 ),
               ),
@@ -200,7 +240,7 @@ class _AccountScreenState extends State<AccountScreen> {
           Row2(
             icon: LucideIcons.fingerprintPattern,
             title: t('Lock the app'),
-            subtitle: t('Fingerprint or PIN when it opens'),
+            subtitle: phoneWords.lockWhen,
             trailing: Switch(
               value: locked,
               onChanged: (v) async {
@@ -211,6 +251,7 @@ class _AccountScreenState extends State<AccountScreen> {
             ),
           ),
           Row2(icon: LucideIcons.lock, title: t('Vault'), subtitle: t('Encrypted on this phone'), onTap: () => openVault(context, widget.app)),
+          Row2(key: const ValueKey('account-locked'), icon: LucideIcons.folderLock, title: t('Locked folder'), subtitle: t('Photos and videos behind this phone\'s lock'), onTap: () => openLocked(context, widget.app)),
           Row2(icon: LucideIcons.smartphone, title: t('Devices'), subtitle: t('Where you are signed in'), onTap: () => _open(DevicesScreen(api: widget.app.api))),
         ]),
       ]);
@@ -223,10 +264,11 @@ class _AccountScreenState extends State<AccountScreen> {
           ),
           // What Home shows, next to how the app looks (K1744).
           Row2(key: const ValueKey('account-home'), icon: LucideIcons.layoutDashboard, title: t('Home'), subtitle: t('What it shows, and Mine\'s tiles'), onTap: () => _open(const HomeSettingsScreen())),
+          Row2(key: const ValueKey('account-albums'), icon: LucideIcons.bookImage, title: t('Albums'), subtitle: t('Choose what Albums shows'), onTap: () => _open(const AlbumsSettingsScreen())),
         ]),
       ]);
 
-  /// Who is signed in, and the way to the server's own pages for whoever runs it. How much room is used is on Home.
+  /// Who is signed in, and for whoever runs the server the way to what it does. How much room is used is on Home.
   Widget _who(BuildContext context) {
     final kb = context.kb, me = widget.app.me;
     return Row(children: [
@@ -242,16 +284,18 @@ class _AccountScreenState extends State<AccountScreen> {
       // Someone else's account says nothing of it.
       if (me.isAdmin)
         Tap(
-          onTap: () => platform.invokeMethod('openBrowser', '${widget.app.api.base}/admin'),
+          onTap: () => _open(ServerPage(app: widget.app)),
           label: t('Administration'),
+          inkOnTop: true,
+          borderRadius: BorderRadius.circular(20),
           child: Container(
             margin: const EdgeInsets.only(left: 10),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(color: kb.accentSoft, borderRadius: BorderRadius.circular(20)),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Text(t('Administration'), style: context.type.labelLarge?.copyWith(color: kb.accent)),
+              Text(t('Administration'), style: context.type.labelLarge?.copyWith(color: kb.ink)),
               const SizedBox(width: 6),
-              Icon(LucideIcons.externalLink, size: 13, color: kb.accent),
+              Icon(LucideIcons.chevronRight, size: 14, color: kb.ink),
             ]),
           ),
         ),
@@ -262,12 +306,14 @@ class _AccountScreenState extends State<AccountScreen> {
   Widget build(BuildContext context) {
     final app = widget.app, monitor = BackupMonitor.instance;
     return Scaffold(
-      body: ListView(padding: EdgeInsets.fromLTRB(Gap.screen, MediaQuery.paddingOf(context).top + 14, Gap.screen, navRoom(context) + 20), children: [
+      body: SafeArea(bottom: false, child: ListView(padding: EdgeInsets.fromLTRB(Gap.screen, 14, Gap.screen, navRoom(context) + 20), children: [
         _who(context),
         const SizedBox(height: 16),
         _connection(),
-        const SizedBox(height: 14),
-        // The app's settings, a subject a row, each saying how it stands.
+        const SizedBox(height: 18),
+        // The app's settings, a subject a row, each saying how it stands. Each group says what it is (the owner,
+        // 2026-12-23: a jumble without).
+        GroupTitle(t('Settings')),
         RowGroup([
           ListenableBuilder(
             listenable: monitor,
@@ -282,13 +328,15 @@ class _AccountScreenState extends State<AccountScreen> {
           Row2(key: const ValueKey('account-photos'), icon: LucideIcons.images, title: t('Photos'), subtitle: t('Which folders it shows, and memories'), onTap: _photos),
           Row2(key: const ValueKey('account-security'), icon: LucideIcons.shieldCheck, title: t('Security'), subtitle: t('App lock, vault, devices'), onTap: _security),
           Row2(key: const ValueKey('account-appearance'), icon: LucideIcons.palette, title: t('Appearance'), subtitle: t('Theme, and what Home shows'), onTap: _appearance),
+          Row2(icon: LucideIcons.hardDrive, title: t('WebDAV'), subtitle: t('Connect file managers and players'), onTap: () => _open(WebDavScreen(app: app))),
         ]),
-        const SizedBox(height: 14),
+        const SizedBox(height: 18),
         // Places, not settings: a group of their own. Not on top of My files: that page is for the folders (ADR 0061).
+        GroupTitle(t('Your files')),
         RowGroup([
           ListenableBuilder(
             listenable: Listenable.merge([Transfers.instance, monitor, Offline.instance]),
-            builder: (context, _) => Row2(icon: LucideIcons.arrowUpDown, title: t('Transfers'), subtitle: TransfersScreen.summary(), onTap: () => TransfersScreen.open(Navigator.of(context, rootNavigator: true))),
+            builder: (context, _) => Row2(icon: LucideIcons.arrowUpDown, title: t('Jobs'), subtitle: TransfersScreen.summary(), onTap: () => TransfersScreen.open(Navigator.of(context, rootNavigator: true))),
           ),
           Row2(icon: LucideIcons.users, title: t('Shared with me'), onTap: () => _open(SharedScreen(api: app.api, app: app))),
           Row2(icon: LucideIcons.link, title: t('Shared links'), onTap: () => _open(LinksScreen(api: app.api))),
@@ -297,9 +345,9 @@ class _AccountScreenState extends State<AccountScreen> {
           Row2(icon: LucideIcons.brushCleaning, title: t('Clean up'), onTap: () => _open(CleanupScreen(api: app.api, app: app))),
           Row2(icon: LucideIcons.trash2, title: t('Trash'), onTap: () => _open(TrashScreen(api: app.api))),
         ]),
-        const SizedBox(height: 14),
+        const SizedBox(height: 18),
+        GroupTitle(t('Help')),
         RowGroup([
-          Row2(icon: LucideIcons.hardDrive, title: t('WebDAV'), subtitle: t('Connect file managers and players'), onTap: () => _open(WebDavScreen(app: app))),
           logsRow(context),
           Row2(key: const ValueKey('account-help'), icon: LucideIcons.circleHelp, title: t('Help and feedback'), subtitle: t('Report a problem or suggest an idea'), onTap: _help),
           // Which app this is, and a newer one when there is (2026-12-06): asked again with a tap.
@@ -322,7 +370,7 @@ class _AccountScreenState extends State<AccountScreen> {
         RowGroup([
           Row2(icon: LucideIcons.logOut, title: t('Sign out'), color: context.kb.danger, chevron: false, onTap: app.signOut),
         ]),
-      ]),
+      ])),
     );
   }
 }
@@ -408,6 +456,7 @@ class _AddressesState extends State<ServerAddresses> {
           if (note != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(note!, style: context.type.bodySmall?.copyWith(color: context.kb.warning))),
           const SizedBox(height: 16),
           FilledButton(onPressed: busy ? null : _save, child: Text(t('Save'))),
+          if (Platform.isAndroid) const TailnetSettings(),
         ]),
       );
 }

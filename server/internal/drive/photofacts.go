@@ -19,6 +19,7 @@ type photoFacts struct {
 	hasPlace bool
 	duration int64 // milliseconds, videos only
 	made     int64 // Unix milliseconds, videos only
+	sealed   bool  // the vault's: nothing is kept of it, not even the date in its name
 }
 
 // readPhotoFacts finds the EXIF block of a JPEG. Anyone can upload anything: every
@@ -208,6 +209,18 @@ func (d *Drive) IndexPhotos(ctx context.Context) (int, error) {
 			if err := ctx.Err(); err != nil {
 				return done, err
 			}
+			in, err := d.InVault(ctx, n.OwnerID, n.ID)
+			if errors.Is(err, ErrNotFound) {
+				continue // inside a trashed folder: read when it comes back
+			}
+			if err != nil {
+				return done, err
+			}
+			if in {
+				// No date, place or length for the vault's pictures: Photos never shows them (K813).
+				nodes, read = append(nodes, n), append(read, photoFacts{sealed: true})
+				continue
+			}
 			f, _, err := d.Open(ctx, n.OwnerID, n.ID)
 			if errors.Is(err, ErrNotFound) {
 				continue // inside a trashed folder: read when it comes back
@@ -257,7 +270,7 @@ func storeFacts(ctx context.Context, tx *sql.Tx, n Node, f photoFacts) error {
 		day = int(made.Month())*100 + made.Day() // On this day shows videos too (2026-11-12)
 	}
 	// With nothing inside the file, the date in its name, which is still when it was taken.
-	if taken == nil {
+	if taken == nil && !f.sealed {
 		if when, ok := takenFromName(n.Name, time.Now()); ok {
 			taken = when.UnixMilli()
 			day = int(when.Month())*100 + when.Day()

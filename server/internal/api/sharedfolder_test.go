@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"net/url"
@@ -51,6 +52,11 @@ func TestMemberWorksInsideTheFolder(t *testing.T) {
 	if got := string(m.expect(m.do("GET", "/api/v1/nodes/"+e.inside+"/content", ""), 200).body); got != "the plan" {
 		t.Fatalf("content: %q", got)
 	}
+	// Its sum, for a phone that backs up into the folder and asks whether it is there already; not a stranger.
+	if got := string(m.expect(m.do("GET", "/api/v1/nodes/"+e.inside+"/sha256", ""), 200).body); !strings.Contains(got, fmt.Sprintf("%x", sha256.Sum256([]byte("the plan")))) {
+		t.Fatalf("sha256: %s", got)
+	}
+	e.stranger.expect(e.stranger.do("GET", "/api/v1/nodes/"+e.inside+"/sha256", ""), 404)
 	// A new file, by the usual upload.
 	added := m.tusUpload(e.sub.ID, "from-member.txt", "hello from the member")
 	if got := string(e.owner.expect(e.owner.do("GET", "/api/v1/nodes/"+added+"/content", ""), 200).body); got != "hello from the member" {
@@ -101,7 +107,7 @@ func TestOnlyTheOwnerChangesTheFolderItself(t *testing.T) {
 func TestMemberCannotGetOutOfTheFolder(t *testing.T) {
 	e := newShared(t)
 	m, priv := e.member, e.private
-	for _, path := range []string{"", "/content", "/thumbnail", "/text", "/archive", "/versions", "/path", "/trash"} {
+	for _, path := range []string{"", "/content", "/sha256", "/thumbnail", "/text", "/archive", "/versions", "/path", "/trash"} {
 		if r := m.do("GET", "/api/v1/nodes/"+priv+path, ""); r.StatusCode != 404 {
 			t.Errorf("GET %s: %d", path, r.StatusCode)
 		}

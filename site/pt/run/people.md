@@ -1,6 +1,7 @@
 # Pessoas e armazenamento
 
-*Configurações → Conta → Administração* é a página de quem administra o servidor.
+*Configurações → Conta → Administração* é a página de quem administra o servidor, com uma aba para cada assunto. A primeira diz o que o servidor está
+fazendo: como estão os rostos e o texto nas fotos. O aplicativo Android também tem isso e liga e desliga os dois: toque em *Administração* ao lado do seu nome.
 
 <Shot name="administration" alt="A página Administração: pessoas, discos e backups" />
 

@@ -39,6 +39,39 @@ void main() {
     expect(asked, isEmpty);
   });
 
+  test('what the backup in the background wrote is seen, and not written over', () async {
+    await copies.note('mine', '1');
+    final background = PhoneCopies()..place = (() async => dir);
+    await background.note('its', '2'); // within the same second
+    expect((await copies.knownAsset('its'), await copies.knownAsset('mine')), ('2', '1'));
+    await background.noteAll({'more': '3'});
+    await copies.note('last', '4');
+    expect(await background.knownIds(), {'mine', 'its', 'more', 'last'});
+    expect(await (PhoneCopies()..place = (() async => dir)).knownIds(), {'mine', 'its', 'more', 'last'});
+    await copies.forget(); // signed out
+    expect(await background.knownIds(), isEmpty);
+    expect([for (final f in dir.listSync()) f.path.split('/').last], isNot(contains(contains('.new'))));
+  });
+
+  test('two that write at once lose nothing', () async {
+    await Future.wait([for (var i = 0; i < 20; i++) copies.note('n$i', 'a$i')]);
+    expect(await (PhoneCopies()..place = (() async => dir)).knownIds(), hasLength(20));
+  });
+
+  test('durable receipts exclude viewer guesses and remember a trashed copy', () async {
+    await copies.noteAll({'guess': '12'});
+    await copies.writeReceipts({'backed': (asset: '13', size: 10)});
+    final otherProcess = PhoneCopies()..place = (() async => dir);
+    expect(await otherProcess.receipts({}), {'backed': (asset: '13', size: 10)});
+    await otherProcess.writeReceipts({'backed': null});
+    expect(await copies.receipts({'backed': (asset: '13', size: 10)}), isEmpty);
+    expect(await copies.receipts({}, keepTrashed: true), {'backed': (asset: '13', size: 10)});
+    await otherProcess.writeReceipts({'backed': (asset: '13', size: 10)});
+    expect(await copies.receipts({}), {'backed': (asset: '13', size: 10)});
+    await copies.forget();
+    expect(await otherProcess.receipts({}), isEmpty);
+  });
+
   test('one from before is found by name and size once, and then remembered', () async {
     assets['8'] = await photo('b.jpg', 20);
     expect(await copies.fileOf(node('n2', 'b.jpg', 20)), isNotNull);
@@ -92,5 +125,25 @@ void main() {
       expect(list.map((n) => n.id), ['n1']);
       expect(asked, isEmpty);
     });
+  });
+
+  test('receipts are read on from where they were left, also those another process wrote', () async {
+    final reader = PhoneCopies()..place = copies.place, writer = PhoneCopies()..place = copies.place;
+    final file = File('${(await copies.place()).path}/photo-receipts.jsonl');
+    await writer.writeReceipts({'a': (asset: '1', size: 1)});
+    expect((await reader.receipts({})).keys, ['a']);
+    // What was read once is not looked at again: spoiled on the disk, it is still known.
+    final text = await file.readAsString();
+    await file.writeAsString(text.replaceAll('"a"', '"z"'));
+    await writer.writeReceipts({'b': (asset: '2', size: 2)});
+    expect((await reader.receipts({})).keys, ['a', 'b']);
+    // A line that is being written is read when it is whole.
+    await file.writeAsString('\n["c","3"', mode: FileMode.append);
+    expect((await reader.receipts({})).keys, ['a', 'b']);
+    await file.writeAsString(',3]\n', mode: FileMode.append);
+    expect((await reader.receipts({}))['c'], (asset: '3', size: 3));
+    await writer.forget();
+    await writer.writeReceipts({'d': (asset: '4', size: 4)});
+    expect((await reader.receipts({})).keys, ['d'], reason: 'another account began again');
   });
 }

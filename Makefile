@@ -1,4 +1,4 @@
-.PHONY: dev-server dev-web test test-server test-web build build-arm64 web image audit desktop
+.PHONY: dev-server dev-web test test-server test-web build build-arm64 web image audit desktop desktop-packages
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 # The public keys releases are signed with, if not the built-in one: see docs/adr/0024-kept-update.md.
@@ -34,6 +34,10 @@ build-arm64:
 # The desktop client (ADR 0033, ADR 0045): CGO and OpenGL, built on the system it is for.
 desktop:
 	cd server && CGO_ENABLED=1 go build -trimpath -ldflags "$(LDFLAGS)" -o ../bin/keptbox-desktop ./cmd/keptbox-desktop
+
+# As an AppImage, a .deb, an .rpm and Arch's package, for every Linux still looked after (ADR 0083): only podman is needed.
+desktop-packages:
+	UPDATE_KEYS="$(UPDATE_KEYS)" tools/desktop-packages.sh "$(VERSION)" bin/desktop
 
 image:
 	docker build -f deploy/Dockerfile --build-arg VERSION=$(VERSION) -t keptbox:$(VERSION) .

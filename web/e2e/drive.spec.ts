@@ -175,21 +175,22 @@ test('a file uploaded into a long folder is shown and lit up', async () => {
 	await page.goto('/');
 });
 
-// The owner (2026-12-06): a ".key" showed a slides icon. Keys, scripts and other everyday kinds have their own.
+// The owner (2026-12-06): a ".key" showed a slides icon. Keys, scripts and other everyday kinds have their own:
+// since 2026-12-21 a page in the type's colour with its letters on it.
 test('keys, scripts and other kinds have icons of their own', async () => {
 	const me = await (await page.request.get('/api/v1/me')).json();
 	const dir = await (await page.request.post(`/api/v1/nodes/${me.root_id}/children`, { data: { name: 'Kinds 55', kind: 'dir' } })).json();
 	await page.goto(`/folder/${dir.id}`);
 	const kinds: Record<string, string> = {
-		'signing.key': 'file-key', 'server.pem': 'file-key', 'deploy.sh': 'file-terminal', 'party.ics': 'calendar-days',
-		'mum.vcf': 'contact', 'film.srt': 'captions', 'walk.gpx': 'map-pinned', 'letter.eml': 'mail', 'deck.pptx': 'presentation'
+		'signing.key': 'KEY', 'server.pem': 'KEY', 'deploy.sh': '>_', 'party.ics': 'CAL',
+		'mum.vcf': 'VCF', 'film.srt': 'SUB', 'walk.gpx': 'MAP', 'letter.eml': 'MAIL', 'deck.pptx': 'PPT'
 	};
 	await page.locator('input[type=file][multiple]:not([accept])').setInputFiles(
 		Object.keys(kinds).map((name) => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(name) }))
 	);
 	await uploadsDone();
 	await page.getByRole('region', { name: 'Uploads' }).getByRole('button', { name: 'Close' }).click();
-	for (const [name, icon] of Object.entries(kinds)) await expect(row(name).locator(`svg.lucide-${icon}`)).toHaveCount(1);
+	for (const [name, letters] of Object.entries(kinds)) await expect(row(name).locator('svg[data-type] text')).toHaveText(letters);
 	await page.goto('/');
 });
 
@@ -417,7 +418,8 @@ test('shares a folder with a stranger', async ({ browser }) => {
 	await srow('site').click();
 	await expect(srow('index.md')).toBeVisible();
 	await srow('index.md').click();
-	await expect(stranger.getByRole('dialog', { name: 'index.md' }).getByText('# site')).toBeVisible();
+	// Markdown opens as a preview, its heading a heading (text editor, 2026-12-20).
+	await expect(stranger.getByRole('dialog', { name: 'index.md' }).getByRole('heading', { name: 'site', exact: true })).toBeVisible();
 	await stranger.keyboard.press('Escape');
 	// The stranger is not signed in: the owner's app stays closed.
 	await stranger.goto('/');
@@ -484,6 +486,7 @@ test('administration: add a person, they sign in, then get disabled', async ({ b
 	await page.getByRole('button', { name: /^Account/ }).click();
 	await page.getByRole('menuitem', { name: 'Administration' }).click();
 	await expect(page.getByRole('heading', { name: 'Administration' })).toBeVisible();
+	await page.getByRole('tab', { name: 'People', exact: true }).click();
 
 	await page.getByRole('button', { name: 'Add person' }).click();
 	const add = page.getByRole('dialog', { name: 'Add person' });
@@ -711,6 +714,7 @@ test('search filters narrow the results and live in the address', async () => {
 
 	// No name, only a size: everything that big.
 	await box.fill('');
+	await expect(page).not.toHaveURL(/\/search/); // an empty box goes back first; filters chosen before that were overtaken by it
 	await page.getByTestId('search-filters').click();
 	await dialog.getByRole('button', { name: 'Clear filters' }).click();
 	await dialog.getByLabel('At least').selectOption({ label: '1 MB' });
@@ -800,7 +804,7 @@ test('files by type, the storage report and recent activity', async () => {
 	// own, and the Map is its own page there, under Photos, no longer a tab (K1729).
 	const byType = page.getByRole('list', { name: 'Files by type' });
 	await expect(byType.getByRole('link', { name: 'Videos' })).toHaveCount(0);
-	await expect(byType.getByRole('link')).toHaveText(['Photos', 'Map', 'Audio and music', 'Documents', 'Archives']);
+	await expect(byType.getByRole('link')).toHaveText(['Photos', 'Map', 'Locked folder', 'Audio and music', 'Documents', 'Archives']);
 	await expect(page.getByRole('link', { name: 'Map', exact: true })).toHaveCount(1); // the side menu's alone
 	const tabs = page.getByRole('navigation', { name: 'Photos' });
 	await expect(tabs.getByRole('link')).toHaveText(['All', 'Photos', 'Videos', 'Albums']);
@@ -910,7 +914,10 @@ test('folders can be sorted and filtered, and the choice is remembered', async (
 	expect(await hint.getAttribute('src')).toMatch(/^data:image\/png;base64,/);
 	expect(await hint.evaluate((el) => getComputedStyle(el.nextElementSibling!).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
 
-	await page.getByRole('combobox', { name: 'Show' }).selectOption('images');
+	// Each kind once: "Photos" stood there twice, and the first of them matched no file (the owner, 2026-12-23).
+	const kinds = await page.getByRole('combobox', { name: 'Show' }).locator('option').allTextContents();
+	expect(kinds).toEqual(['All', 'Folders', 'Photos', 'Videos', 'Audio and music', 'Documents', 'Archives', 'Other files']);
+	await page.getByRole('combobox', { name: 'Show' }).selectOption({ label: 'Photos' });
 	await expect(row('c-photo.png')).toBeVisible();
 	await expect(row('b-large.txt')).toHaveCount(0);
 	await page.getByRole('combobox', { name: 'Show' }).selectOption('videos');
@@ -994,27 +1001,27 @@ test('an accent colour is remembered, and custom CSS reaches every page', async 
 	await page.goto('/');
 	const accent = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--kc-accent').trim()).catch(() => ''); // the page may be reloading
 	const blue = await accent();
-	// Not chosen: the balanced blue in the light (2026-12-14, the owner), and the menu says so.
-	expect(blue).toBe('#2f6fdb');
-	// Chosen in Settings, among three families (K910); the theme menu leads there.
+	// Not chosen: Apple's system blue (2026-12-21, the owner), and the menu says so.
+	expect(blue).toBe('#007aff');
+	// Chosen in Settings; the theme menu leads there.
 	await page.getByRole('button', { name: 'Theme' }).click();
 	await page.getByRole('menuitem', { name: 'Accent colour…' }).click();
 	await expect(page).toHaveURL(/\/settings#appearance$/);
-	await expect(page.getByRole('combobox', { name: 'Accent colour' })).toBeInViewport(); // scrolled there (K1008)
-	await expect(page.getByRole('combobox', { name: 'Accent colour' })).toHaveValue('c-blue');
-	await page.getByRole('combobox', { name: 'Accent colour' }).selectOption('a-violet');
+	const colours = page.getByRole('radiogroup', { name: 'Accent colour' });
+	await expect(colours).toBeInViewport(); // scrolled there (K1008)
+	await expect(colours.getByRole('radio', { name: 'Blue' })).toBeChecked();
+	await colours.getByRole('radio', { name: 'Violet' }).check();
 	await expect.poll(accent).not.toBe(blue);
 	await page.reload();
-	await expect(page.locator('html')).toHaveAttribute('data-accent', 'a-violet');
-	// An accent stored before is drawn as its nearest in the balanced family.
-	await page.evaluate(() => localStorage.setItem('kept-accent', 'plum'));
-	await page.reload();
-	await expect(page.getByRole('combobox', { name: 'Accent colour' })).toHaveValue('c-violet');
-	// The vivid blue chosen in the light is kept, and drawn as its light self.
-	await page.getByRole('combobox', { name: 'Accent colour' }).selectOption('b-blue');
-	await expect.poll(accent).toBe('#0a6cff');
-	await page.reload();
-	await expect(page.locator('html')).toHaveAttribute('data-accent', 'b-blue');
+	await expect(page.locator('html')).toHaveAttribute('data-accent', 'i-purple');
+	// An accent stored before is drawn as its nearest, on the page from its first paint and in the menu.
+	for (const [kept, now, name, colour] of [['plum', 'i-purple', 'Violet', '#af52de'], ['ember', 'i-orange', 'Orange', '#ff9500'], ['a-orange', 'i-yellow', 'Yellow', '#f7be31'], ['b-orange', 'i-orange', 'Orange', '#ff9500'], ['c-graphite', 'i-gray', 'Graphite', '#8e8e93'], ['b-blue', 'i-blue', 'Blue', '#007aff']]) {
+		await page.evaluate((kept) => localStorage.setItem('kept-accent', kept), kept);
+		await page.reload();
+		await expect(page.locator('html')).toHaveAttribute('data-accent', now);
+		await expect(colours.getByRole('radio', { name })).toBeChecked();
+		await expect.poll(accent).toBe(colour);
+	}
 	// An old stored 'blue' means not chosen: the ground's own blue again, for the custom CSS below to reach.
 	await page.evaluate(() => localStorage.setItem('kept-accent', 'blue'));
 	await page.reload();
@@ -1022,7 +1029,7 @@ test('an accent colour is remembered, and custom CSS reaches every page', async 
 	await expect.poll(accent).toBe(blue);
 	await page.goto('/');
 
-	await page.goto('/admin');
+	await page.goto('/admin#server');
 	const css = page.getByRole('textbox', { name: 'Custom CSS' });
 	await css.fill(':root { --kc-accent: #123456; }');
 	await page.getByRole('button', { name: 'Save and reload' }).click();
@@ -1066,7 +1073,7 @@ test('in the dark the files are a panel of their own', async () => {
 // The face model is the administrator's (K1716): two to choose from, the light one first; the test server
 // finds no faces (KEPT_FACES=off), and says so, yet the choice is kept for when it does.
 test('the administrator chooses the face model', async () => {
-	await page.goto('/admin');
+	await page.goto('/admin#photos');
 	const faces = page.getByRole('region', { name: 'Faces in photos' });
 	await expect(faces).toContainText('Not ready yet');
 	const group = faces.getByRole('radiogroup', { name: 'Face model' });
@@ -1116,7 +1123,7 @@ test('the administrator moves the database to the other kind', async () => {
 		state = { kind: 'postgres', address: 'postgres://kept:***@db/kept', given: false, last_move: { at: Date.now(), from: 'sqlite', to: 'postgres', rows: 42 } };
 		await r.fulfill({ status: 202 });
 	});
-	await page.goto('/admin');
+	await page.goto('/admin#server');
 	const section = page.getByRole('region', { name: 'Database' });
 	await expect(section).toContainText('In use: the built-in one (SQLite), in the data folder.');
 	await expect(section.getByRole('radio', { name: /^Built in/ })).toContainText('In use');
@@ -1152,7 +1159,8 @@ test('the administrator moves the database into the PostgreSQL KeptBox runs', as
 		state = { kind: 'managed', given: false, managed: { available: true, version: 17 }, last_move: { at: Date.now(), from: 'sqlite', to: 'managed', rows: 42 } };
 		await r.fulfill({ status: 202 });
 	});
-	await page.goto('/admin');
+	await page.goto('/admin#server');
+	await page.reload(); // the same address: asked anew
 	const section = page.getByRole('region', { name: 'Database' });
 	await section.getByRole('radio', { name: /^PostgreSQL/ }).click();
 	await expect(section.getByRole('radio', { name: /^KeptBox sets it up/ })).toBeChecked();
@@ -1563,13 +1571,13 @@ test('music plays as a queue and keeps playing while browsing', async () => {
 
 	await row('song a.wav').click();
 	const bar = page.getByRole('region', { name: 'Music player' });
-	await expect(bar).toContainText('song a.wav');
+	await expect(bar).toContainText('song a');
 	await expect(bar.getByRole('button', { name: 'Pause' })).toBeVisible(); // it really started
 	await bar.getByRole('button', { name: 'Next' }).click();
-	await expect(bar).toContainText('song b.wav');
+	await expect(bar).toContainText('song b');
 
 	await page.getByRole('link', { name: 'Trash' }).click(); // another page
-	await expect(bar).toContainText('song b.wav');
+	await expect(bar).toContainText('song b');
 	await expect(bar.getByRole('button', { name: 'Pause' })).toBeVisible();
 	await bar.getByRole('button', { name: 'Close player' }).click();
 	await expect(bar).toBeHidden();
@@ -1645,25 +1653,32 @@ test('all files can be exported as one zip', async () => {
 });
 
 test('an account is deleted only after typing its name', async () => {
-	const res = await page.request.post('/api/v1/admin/users', { data: { username: 'tmpuser', email: 'tmp@example.com', password: 'a long enough password' } });
+	const res = await page.request.post('/api/v1/admin/users', { data: { username: 'ilkan.tmp', display_name: 'Someone Else', email: 'tmp@example.com', password: 'a long enough password' } });
 	expect(res.ok()).toBeTruthy();
-	await page.goto('/admin');
-	const open = () => page.getByRole('button', { name: 'Edit tmpuser' }).click();
-	await open();
+	await page.goto('/admin#people');
+	const there = page.getByRole('button', { name: /^Edit (ilkan\.tmp|Someone Else)/ });
+	await there.click();
 	await page.getByRole('button', { name: 'Delete account…' }).click();
 	await page.getByRole('dialog').filter({ hasText: 'all their files' }).getByRole('button', { name: 'Continue' }).click();
 	const typed = page.getByRole('dialog').filter({ hasText: 'Confirm deletion' });
-	await typed.getByRole('textbox').fill('wrong');
-	await typed.getByRole('button', { name: 'Delete forever' }).click();
-	await expect(page.getByText('Nothing was deleted')).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Edit tmpuser' })).toBeVisible();
+	// What to type stands there to be read, not only for screen readers (2026-12-22).
+	expect((await typed.getByText('Type ilkan.tmp to delete this account').first().boundingBox())!.width).toBeGreaterThan(100);
+	for (const wrong of ['wrong', 'Someone Else', 'ilkan', 'ilkantmp']) {
+		await typed.getByRole('textbox').fill(wrong);
+		await typed.getByRole('button', { name: 'Delete forever' }).click();
+		await expect(typed.getByText('Nothing was deleted')).toBeVisible(); // and it can be put right on the spot
+	}
+	await typed.getByRole('button', { name: 'Cancel' }).click();
+	await expect(there).toBeVisible();
 
-	await open();
+	await there.click();
 	await page.getByRole('button', { name: 'Delete account…' }).click();
 	await page.getByRole('dialog').filter({ hasText: 'all their files' }).getByRole('button', { name: 'Continue' }).click();
-	await typed.getByRole('textbox').fill('tmpuser');
+	await expect(typed.getByText('Nothing was deleted')).toHaveCount(0);
+	// As a phone's keyboard writes it in Turkish: a capital with its dot, and a space at the end.
+	await typed.getByRole('textbox').fill('İlkan.tmp ');
 	await typed.getByRole('button', { name: 'Delete forever' }).click();
-	await expect(page.getByRole('button', { name: 'Edit tmpuser' })).toHaveCount(0);
+	await expect(there).toHaveCount(0);
 });
 
 test('a folder can be left out of a kind\'s list, and the files stay', async () => {
@@ -1675,7 +1690,7 @@ test('a folder can be left out of a kind\'s list, and the files stay', async () 
 		const made = await page.request.post('/api/v1/uploads', { headers: { 'Tus-Resumable': '1.0.0', 'Upload-Length': String(data.length), 'Upload-Metadata': `filename ${b64(name)},parent_id ${b64(parent)}` } });
 		await page.request.patch(made.headers()['location'], { headers: { 'Tus-Resumable': '1.0.0', 'Upload-Offset': '0', 'Content-Type': 'application/offset+octet-stream' }, data });
 	}
-	await page.goto('/type/audio');
+	await page.goto('/type/audio?part=files');
 	await expect(page.getByText('memo-1.mp3')).toBeVisible();
 	await page.getByRole('button', { name: 'Choose folders' }).click();
 	const box = page.getByRole('dialog', { name: 'Choose folders' });
@@ -1709,7 +1724,7 @@ test('a kind\'s list can be kept to only some folders, and back to all', async (
 		const made = await page.request.post('/api/v1/uploads', { headers: { 'Tus-Resumable': '1.0.0', 'Upload-Length': String(data.length), 'Upload-Metadata': `filename ${b64(name)},parent_id ${b64(parent)}` } });
 		await page.request.patch(made.headers()['location'], { headers: { 'Tus-Resumable': '1.0.0', 'Upload-Offset': '0', 'Content-Type': 'application/offset+octet-stream' }, data });
 	}
-	await page.goto('/type/audio');
+	await page.goto('/type/audio?part=files');
 	await expect(page.getByText('other-show.mp3')).toBeVisible();
 	await page.getByRole('button', { name: 'Choose folders' }).click();
 	const box = page.getByRole('dialog', { name: 'Choose folders' });

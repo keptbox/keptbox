@@ -18,8 +18,8 @@ class Toasts {
 	}
 
 	// Done, with a way back for a while: the button runs undo and the message goes (K1736, K1737).
-	undoable(message: string, label: string, undo: () => void) {
-		this.show(message, 'success', 9000, { label, run: undo });
+	undoable(message: string, label: string, undo: () => void): number {
+		return this.show(message, 'success', 9000, { label, run: undo });
 	}
 
 	success(message: string) {

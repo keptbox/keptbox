@@ -12,20 +12,29 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
+import '../phone_words.dart';
+import '../text_drafts.dart';
 import '../audio.dart';
 import '../backup_log.dart';
 import '../camera_backup.dart' show cameraFolder;
 import '../connection.dart';
 import '../disks.dart';
 import '../i18n.dart';
+import '../locked.dart' show LockedBackup, LockedMoves;
 import '../offline.dart';
 import '../phone.dart' show realName;
+import '../songs.dart';
+import '../put_where.dart';
 import '../share_in.dart' show askSameNames, platform;
+import '../shared_place.dart' show SharedPlace;
 import '../pool.dart';
 import '../backup_monitor.dart';
+import '../by_hand.dart';
 import '../transfers.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'locked.dart' show sayLocked;
+import 'folder_picker.dart' show pickFolderAt;
 import 'files.dart';
 import 'my_files.dart';
 import 'new_text.dart';
@@ -33,7 +42,10 @@ import 'home.dart';
 import 'photos.dart';
 import 'transfers_screen.dart';
 import 'account.dart';
-import 'viewer.dart';
+import 'music.dart' show SongCover;
+import 'player.dart';
+import 'share_targets.dart' show warmShareTargets;
+import '../on_screen_timer.dart';
 
 /// Room left for the floating navigation at the bottom of every list, before the shell has measured it.
 const navSpace = 72.0;
@@ -62,6 +74,9 @@ class App {
   /// A folder someone shared with me, while it is on screen, from whichever tab it was opened: what
   /// is added then goes there, not to my own files.
   String? sharedHere;
+
+  /// A photo or a film to show in its place among all of them: the Photos tab comes forward and goes to it.
+  final photo = ValueNotifier<Node?>(null);
 }
 
 /// Shows a short message. It reaches the screen even if the page that asked has gone.
@@ -226,7 +241,7 @@ class _NoticeContent extends StatelessWidget {
       child: Row(children: [
         Icon(icon, size: 19, color: solid ? Colors.white : color),
         const SizedBox(width: 10),
-        Expanded(child: Text(message, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.type.bodyMedium?.copyWith(color: ink, fontWeight: solid ? FontWeight.w500 : null))),
+        Expanded(child: Text(message, maxLines: 8, overflow: TextOverflow.ellipsis, style: context.type.bodyMedium?.copyWith(color: ink, fontWeight: solid ? FontWeight.w500 : null))),
         if (action case final label?)
           TextButton(
             style: TextButton.styleFrom(foregroundColor: solid ? Colors.white : color, textStyle: context.type.labelLarge?.copyWith(fontWeight: FontWeight.w700)),
@@ -297,13 +312,17 @@ Future<void> uploadInto(BuildContext context, Api api, String folder) async {
   final files = picked.where((f) => f.path != null).toList();
   final replace = await askSameNames(context, api, folder, [for (final f in files) f.name]);
   if (replace == null || !context.mounted) return;
-  final went = await guard(context, () => Transfers.instance.queue(files, width, (f) => Transfers.instance.upload(api, File(f.path!), folder, name: f.name, replace: replace.contains(f.name))));
+  final went = await guard(context, () async => Transfers.instance.uploadAll(api, [
+        for (final f in files) ?await HandFile.of(File(f.path!), folder, f.name, replace: replace.contains(f.name)),
+      ], width));
   if (context.mounted) _uploaded(context, went, files.length);
 }
 
 /// Picks photos and videos in the phone's own gallery view, where they can be recognised. What the
 /// picker hands over are copies, so they go when they have been sent.
-Future<void> uploadMedia(BuildContext context, Api api, String folder) async {
+///
+/// For an [album] they go to the Camera folder of one's own, and from there into it: an album holds what its people have.
+Future<void> uploadMedia(BuildContext context, Api api, String folder, {String? album}) async {
   // Android copies every one chosen before handing them over, which takes a while for thousands: said
   // from the start, under the picker, so the screen it leaves for is not silent.
   final messages = ScaffoldMessenger.maybeOf(context);
@@ -317,32 +336,40 @@ Future<void> uploadMedia(BuildContext context, Api api, String folder) async {
   // Asked for a handful, where a photo picked twice is likely a slip; thousands start at once, and one
   // of a name that is there goes beside it as before.
   var replace = <String>{};
-  if (picked.length <= 200) {
+  if (picked.length <= 200 && album == null) {
     final names = [for (final f in picked) await realName(f.name)];
     if (!context.mounted) return;
     final asked = await askSameNames(context, api, folder, names);
     if (asked == null || !context.mounted) return;
     replace = asked;
   }
-  final went = await guard(context, () => Transfers.instance.queue(picked, width, (f) async {
-        final name = await realName(f.name);
-        await Transfers.instance.upload(api, File(f.path), folder, name: name, removeAfter: true, replace: replace.contains(name));
-      }));
+  final went = await guard(context, () async {
+    final files = <HandFile>[];
+    for (final f in picked) {
+      final name = await realName(f.name);
+      if (await HandFile.of(File(f.path), folder, name, removeAfter: true, replace: replace.contains(name), album: album) case final file?) files.add(file);
+    }
+    await Transfers.instance.uploadAll(api, files, width);
+  });
   if (context.mounted) _uploaded(context, went, picked.length);
 }
 
 /// Takes a photo or a video with the phone's camera. It goes into the folder open in Files, as an
 /// upload from there would; from anywhere else, to the Camera folder.
-Future<void> capture(BuildContext context, App app, {bool video = false, String? into}) async {
+/// [to]: somewhere else chosen for it, a shared folder or an album.
+Future<void> capture(BuildContext context, App app, {bool video = false, String? into, PutWhere? to}) async {
   final picker = ImagePicker();
   final shot = await (video ? picker.pickVideo(source: ImageSource.camera) : picker.pickImage(source: ImageSource.camera));
   if (shot == null || !context.mounted) return;
   final done = await guard(context, () async {
-    final folder = into ?? (await app.api.mkdir(app.me.rootId, cameraFolder, existOk: true)).id;
-    await Transfers.instance.upload(app.api, File(shot.path), folder, name: shot.name, removeAfter: true);
+    final folder = to != null && !to.album ? to.id : into ?? await cameraOf(app);
+    await Transfers.instance.upload(app.api, File(shot.path), folder, name: shotName(shot.path, video: video), removeAfter: true, album: to != null && to.album ? to.id : null);
   });
-  if (done && context.mounted) say(context, into == null ? t('Saved to the Camera folder') : t('Saved here'), kind: Notice.success);
+  if (done && context.mounted) say(context, to != null ? t('Saved to {name}', {'name': to.name}) : into == null ? t('Saved to the Camera folder') : t('Saved here'), kind: Notice.success);
 }
+
+/// The Camera folder among one's own files, made if missing.
+Future<String> cameraOf(App app) async => (await app.api.mkdir(app.me.rootId, cameraFolder, existOk: true)).id;
 
 /// The optional lock on the whole app: the phone's fingerprint or PIN, when the app opens and after
 /// a while away. It keeps a borrowed phone out; what is in the vault has its own key.
@@ -442,7 +469,7 @@ class _AppLockState extends State<AppLock> with WidgetsBindingObserver {
     setState(() => asking = true);
     bool? passed;
     try {
-      passed = await platform.invokeMethod<bool>('askIdentity', {'title': 'KeptBox', 'subtitle': t('Use your fingerprint or the phone\'s lock.'), 'cancel': t('Cancel')});
+      passed = await platform.invokeMethod<bool>('askIdentity', {'title': 'KeptBox', 'subtitle': phoneWords.askLock, 'cancel': t('Cancel')});
     } on PlatformException {
       passed = false;
     } on MissingPluginException {
@@ -465,6 +492,8 @@ class _AppLockState extends State<AppLock> with WidgetsBindingObserver {
     if (state != AppLifecycleState.resumed) {
       // Not only in the background: with a film in its small window the app is never quite there.
       left ??= DateTime.now();
+      // Closed, though the app lives on for a transfer: opened again it asks at once.
+      if (state == AppLifecycleState.detached) left = DateTime(0);
       _tell();
       return;
     }
@@ -503,12 +532,16 @@ class _AppLockState extends State<AppLock> with WidgetsBindingObserver {
 class Shell extends StatefulWidget {
   const Shell({super.key, required this.app});
   final App app;
+
+  /// Begins with one thing: upload, search or text. Null while nobody is signed in.
+  static void Function(String what)? ask;
   @override
   State<Shell> createState() => _ShellState();
 }
 
 class _ShellState extends State<Shell> with WidgetsBindingObserver {
   int tab = 0;
+  // Home, Files, Photos, Settings.
   final navigators = List.generate(4, (_) => GlobalKey<NavigatorState>());
   final seen = <int>{0}; // a tab is built when first opened
   final dock = ValueNotifier(0.0); // how tall the bar at the bottom is, measured; 0 until it is
@@ -519,26 +552,59 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     widget.app.connection.addListener(_lineChanged);
     _lineChanged();
-    _keepUp();
-    Disks.instance.load(widget.app.api); // known before Home asks, so that it shows one look, not two (ADR 0044)
+    Shell.ask = _asked;
+    widget.app.photo.addListener(_toPhoto);
+    unawaited(platform.invokeMethod('launcherActions', {'upload': t('Upload'), 'search': t('Search'), 'text': t('New text document')}).catchError((_) => null));
+    unawaited(warmShareTargets()); // the apps to share a photo with, before the first Share (2026-12-20)
     // At start the home page says it in its own banner; the notice is for a line lost on the way.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _started = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _started = true;
+      unawaited(_restoreText());
+    });
+  }
+
+  Future<void> _restoreText() async {
+    try {
+      final app = widget.app;
+      final draft = await TextDraft.latest(app.me.rootId);
+      if (draft == null) return;
+      await AppLock.passed();
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      await Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<bool>(
+        builder: (_) => NewTextScreen(api: app.api, parent: draft.parent, existing: draft.node,
+          fromStartup: true, saved: () => Transfers.instance.arrived.value++),
+      ));
+    } on Exception {
+      // A draft can still be offered when the editor is next opened.
+    }
   }
 
   Timer? _asking;
   bool _wasAway = false;
   DateTime? _left; // when the app went from the screen
-  bool _started = false;
+  bool _started = false, _saidAway = false, _begun = false;
 
   // With the server away it keeps asking, and everything on screen loads again the moment it answers.
   void _lineChanged() {
     final c = widget.app.connection;
+    if (c.connecting) {
+      _wasAway = true; // what is on screen loads again when it is there
+      return;
+    }
+    if (!_begun) {
+      _begun = true;
+      _keepUp();
+      Disks.instance.load(widget.app.api); // known before Home asks, so that it shows one look, not two (ADR 0044)
+    }
     if (c.unreachable) {
       // Said once, calmly: the app goes on with what is on the phone (K1401).
-      if (!_wasAway && mounted && _started) say(context, t('Offline. Files on this phone still open.'), kind: Notice.info);
+      if (!_wasAway && mounted && _started) {
+        say(context, t('Offline. Files on this phone still open.'), kind: Notice.info);
+        _saidAway = true;
+      }
       _wasAway = true;
       if (_asking == null) {
-        _asking = Timer.periodic(const Duration(seconds: 15), (_) => c.apply());
+        _asking = OnScreenTimer.periodic(const Duration(seconds: 15), (_) => c.apply(), away: const Duration(minutes: 5)); // a transfer may wait for it
         unawaited(c.apply()); // once more at once, with more time to answer
       }
       return;
@@ -548,14 +614,18 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     if (_wasAway) {
       _wasAway = false;
       Transfers.instance.arrived.value++;
-      if (mounted) say(context, t('Connected again.'), kind: Notice.success);
+      BackupMonitor.instance.reached(); // a backup that waited for the server
+      if (mounted && _saidAway) say(context, t('Connected again.'), kind: Notice.success);
+      _saidAway = false;
     }
   }
 
   @override
   void dispose() {
     _asking?.cancel();
+    if (Shell.ask == _asked) Shell.ask = null;
     widget.app.connection.removeListener(_lineChanged);
+    widget.app.photo.removeListener(_toPhoto);
     WidgetsBinding.instance.removeObserver(this);
     dock.dispose();
     super.dispose();
@@ -567,6 +637,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       _left ??= DateTime.now();
       return;
     }
+    // Left with back, Android ends the activity while the app lives on (the player keeps it). The one it comes back in does not
+    // know yet that back is ours, and the first press closed the app from any tab.
+    unawaited(SystemNavigator.setFrameworkHandlesBack(true));
     widget.app.connection.cameBack(_left == null ? Duration.zero : DateTime.now().difference(_left!));
     _left = null;
     _keepUp();
@@ -574,8 +647,15 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   // What is kept offline comes on Wi-Fi only: a kept folder can be big.
   Future<void> _keepUp() async {
+    LockedMoves.said = sayLocked;
+    final me = widget.app.me;
+    unawaited(LockedMoves.instance.goOn(widget.app.api, me.rootId, me.username));
+    unawaited(LockedBackup.instance.goOn(widget.app.api, me.rootId, me.username));
     // Back up now pressed, all or a folder's own, and the app left before its run began: it begins now, with
     // what was asked, which the run reads back (K1601, K1701). One cut off in the middle goes on too.
+    BackupMonitor.instance.reaches = widget.app.connection.answers;
+    unawaited(Transfers.instance.goOn(widget.app.api));
+    unawaited(goOnByHand(widget.app.api, me.rootId));
     unawaited(BackupMonitor.instance.goOn(widget.app.api, widget.app.me.rootId));
     if ((await Connectivity().checkConnectivity()).contains(ConnectivityResult.wifi)) await Offline.instance.sync(widget.app.api, auto: true);
   }
@@ -583,7 +663,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   void _go(int i) {
     HapticFeedback.selectionClick();
     if (i == tab) {
-      navigators[i].currentState?.popUntil((r) => r.isFirst);
+      final pages = navigators[i].currentState;
+      if (pages == null) return;
+      pages.canPop() ? pages.popUntil((r) => r.isFirst) : _toTop(pages.context);
       return;
     }
     setState(() {
@@ -593,29 +675,55 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     Transfers.instance.arrived.value++; // what is shown is fresh when it comes into view
   }
 
+  // The tab's own button, on its first page: back to the top. Far down it jumps most of the way, or thousands of
+  // photos would be drawn on the way there.
+  void _toTop(BuildContext page) {
+    final width = MediaQuery.sizeOf(context).width;
+    void look(Element e) {
+      if (e.widget case Offstage(offstage: true)) return;
+      if (e case StatefulElement(state: final ScrollableState s) when axisDirectionToAxis(s.axisDirection) == Axis.vertical) {
+        final at = s.position, box = e.renderObject;
+        if (!at.hasContentDimensions || at.pixels <= at.minScrollExtent || box is! RenderBox || !box.hasSize) return;
+        final left = box.localToGlobal(Offset.zero).dx;
+        if (left < -1 || left >= width - 1) return; // a page beside this one keeps its place
+        final near = at.minScrollExtent + at.viewportDimension * 2;
+        if (at.pixels > near) at.jumpTo(near);
+        unawaited(at.animateTo(at.minScrollExtent, duration: const Duration(milliseconds: 250), curve: Curves.easeOut));
+        return;
+      }
+      e.visitChildren(look);
+    }
+
+    (page as Element).visitChildren(look);
+  }
+
+  // Show in Photos, from wherever its sheet was open.
+  void _toPhoto() {
+    if (widget.app.photo.value == null || !mounted) return;
+    Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
+    navigators[2].currentState?.popUntil((r) => r.isFirst);
+    if (tab != 2) _go(2);
+  }
+
+  // From a long press on the app's icon: what the plus and Home's search do.
+  void _asked(String what) {
+    switch (what) {
+      case 'home':
+        if (tab != 0) _go(0);
+      case 'search':
+        showSearch(context: context, delegate: fileSearch(context, widget.app));
+      case 'text':
+        _newText(widget.app.me.rootId);
+      case 'upload':
+        _add();
+    }
+  }
+
+  Future<void> _newText(String into) => Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(builder: (_) => NewTextScreen(api: widget.app.api, parent: into, saved: () => Transfers.instance.arrived.value++)));
+
   Future<void> _add() {
     final app = widget.app, target = app.sharedHere ?? (tab == 1 ? app.folder.value : app.me.rootId);
-    return showPanel(
-      context,
-      (c) {
-        void go(Future<void> Function() work) {
-          Navigator.pop(c);
-          work();
-        }
-
-        final into = tab == 1 || app.sharedHere != null ? target : null;
-        return AddSheet(
-          photos: () => go(() => uploadMedia(context, app.api, target)),
-          camera: () => go(() => capture(context, app, into: into)),
-          files: () => go(() => uploadInto(context, app.api, target)),
-          folder: () => go(() => newFolderIn(context, app.api, target)),
-          text: () => go(() async {
-            await Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(builder: (_) => NewTextScreen(api: app.api, parent: target, saved: () => Transfers.instance.arrived.value++)));
-          }),
-          video: () => go(() => capture(context, app, video: true, into: into)),
-        );
-      },
-    );
+    return showPanel(context, (c) => AddPanel(app: app, target: target, here: tab == 1 || app.sharedHere != null, outside: context, text: _newText));
   }
 
   Future<void> _back() async {
@@ -653,7 +761,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                   return MediaQuery(data: mq.copyWith(padding: mq.padding.copyWith(bottom: bottom), viewPadding: mq.viewPadding.copyWith(bottom: max(mq.viewPadding.bottom, bottom))), child: tabs!);
                 },
                 child: Stack(children: [
-                  for (var i = 0; i < 4; i++)
+                  for (var i = 0; i < navigators.length; i++)
                     Offstage(
                       offstage: tab != i,
                       child: TickerMode(
@@ -666,20 +774,20 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                 ]),
               ),
             ),
-            Positioned(left: 0, right: 0, bottom: 0, child: _Measured(onHeight: (h) => dock.value = h, child: _Dock(key: const ValueKey('dock'), tab: tab, onTab: _go, onAdd: _add))),
+            Positioned(left: 0, right: 0, bottom: 0, child: Measured(onHeight: (h) => dock.value = h, child: _Dock(key: const ValueKey('dock'), tab: tab, onTab: _go, onAdd: _add))),
           ]),
         ),
       );
 }
 
 /// Says how tall its child is laid out, after each change.
-class _Measured extends SingleChildRenderObjectWidget {
-  const _Measured({required this.onHeight, super.child});
+class Measured extends SingleChildRenderObjectWidget {
+  const Measured({super.key, required this.onHeight, super.child});
   final ValueChanged<double> onHeight;
   @override
   RenderObject createRenderObject(BuildContext context) => _MeasuredBox(onHeight);
   @override
-  void updateRenderObject(BuildContext context, _MeasuredBox box) => box.onHeight = onHeight;
+  void updateRenderObject(BuildContext context, RenderObject renderObject) => (renderObject as _MeasuredBox).onHeight = onHeight;
 }
 
 class _MeasuredBox extends RenderProxyBox {
@@ -705,9 +813,27 @@ class _Dock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        ListenableBuilder(listenable: Music.instance, builder: (_, _) => Music.instance.current == null ? const SizedBox() : MiniPlayer(key: ValueKey(Music.instance.playing))),
+        ListenableBuilder(listenable: Music.instance, builder: (_, _) => Music.instance.shown == null ? const SizedBox() : MiniPlayer(key: ValueKey(Music.instance.playing))),
         _Nav(tab: tab, onTab: onTab, onAdd: onAdd),
       ]);
+}
+
+/// "1:04 / 4:12". Nothing until the song says how long it is.
+class _SongClock extends StatelessWidget {
+  const _SongClock({required this.music});
+  final Music music;
+  @override
+  Widget build(BuildContext context) => StreamBuilder<Duration>(
+        stream: music.positions,
+        builder: (context, at) => switch (music.length) {
+          final all? when all > Duration.zero => Text(
+              '${formatDuration(at.data ?? Duration.zero)} / ${formatDuration(all)}',
+              maxLines: 1,
+              style: context.type.bodySmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+            ),
+          _ => const SizedBox(),
+        },
+      );
 }
 
 class _SongProgress extends StatelessWidget {
@@ -758,12 +884,12 @@ class _Nav extends StatelessWidget {
       child: Tap(
         onTap: () => onTab(i),
         label: label,
-        scale: .94,
         child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
           AnimatedContainer(duration: const Duration(milliseconds: 200), width: on ? 18 : 0, height: 2, margin: const EdgeInsets.only(bottom: 7), color: context.kb.accent),
           Icon(icon, size: 22, color: color),
           const SizedBox(height: 4),
-          Text(label, maxLines: 1, overflow: TextOverflow.clip, style: context.type.labelSmall?.copyWith(color: color, fontWeight: on ? FontWeight.w600 : FontWeight.w500)),
+          // A long word in a narrow place is drawn smaller, not cut.
+          FittedBox(fit: BoxFit.scaleDown, child: Text(label, maxLines: 1, style: context.type.labelSmall?.copyWith(color: color, fontWeight: on ? FontWeight.w600 : FontWeight.w500))),
         ]),
       ),
     );
@@ -788,7 +914,8 @@ class _Nav extends StatelessWidget {
                       child: Tap(
                         onTap: onAdd,
                         label: t('Add'),
-                        scale: .92,
+                        inkOnTop: true,
+                        borderRadius: BorderRadius.circular(13),
                         child: Container(width: 46, height: 46, decoration: BoxDecoration(color: context.kb.text, borderRadius: BorderRadius.circular(13)), child: Icon(LucideIcons.plus, color: context.kb.bg)),
                       ),
                     ),
@@ -824,7 +951,7 @@ class TransferBar extends StatelessWidget {
           _hidden.retainAll(ids); // what has ended is forgotten
           final first = items.firstOrNull, others = items.length + kept.length - 1;
           final fraction = first?.fraction ?? Offline.instance.progress[kept.first.id] ?? 0, percent = (fraction * 100).round();
-          final lift = MediaQuery.paddingOf(context).bottom + navSpace + 12 + (Music.instance.current == null ? 0 : 62);
+          final lift = MediaQuery.paddingOf(context).bottom + navSpace + 12 + (Music.instance.shown == null ? 0 : 62);
           return Positioned(
             left: 12,
             right: 12,
@@ -876,7 +1003,7 @@ class LonePlayer extends StatelessWidget {
     if (Navigator.of(context) != Navigator.of(context, rootNavigator: true)) return const SizedBox.shrink();
     return ListenableBuilder(
       listenable: Music.instance,
-      builder: (_, _) => Music.instance.current == null ? const SizedBox.shrink() : SafeArea(top: false, child: MiniPlayer(key: ValueKey(Music.instance.playing))),
+      builder: (_, _) => Music.instance.shown == null ? const SizedBox.shrink() : SafeArea(top: false, child: MiniPlayer(key: ValueKey(Music.instance.playing))),
     );
   }
 }
@@ -964,10 +1091,10 @@ class _MiniPlayerState extends State<MiniPlayer> with TickerProviderStateMixin {
               onVerticalDragStart: (_) => settle.stop(),
               onVerticalDragUpdate: (d) => setState(() => dy = max(-6, dy + d.delta.dy)),
               onVerticalDragEnd: (d) => _endDown(d.primaryVelocity ?? 0, height),
-              child: Tap(
-                onTap: () => showPanel(context, (_) => const NowPlaying()),
-                scale: .99,
-                child: _Glass(
+              child: _Glass(
+                child: Tap(
+                  onTap: () => openPlayer(context),
+                  borderRadius: BorderRadius.circular(14),
                   child: Stack(children: [
                     Padding(
                     padding: const EdgeInsets.fromLTRB(10, 5, 4, 5),
@@ -979,15 +1106,24 @@ class _MiniPlayerState extends State<MiniPlayer> with TickerProviderStateMixin {
                             child: Opacity(
                               opacity: (1 - dx.abs() / (box.maxWidth * .6)).clamp(0, 1).toDouble(),
                               child: Row(children: [
-                                const Glyph(Kind.audio, size: 38),
+                                SongCover(api: music.api, node: song, size: 42),
                                 const SizedBox(width: 12),
-                                Expanded(child: Text(song.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodyMedium?.copyWith(fontWeight: FontWeight.w500))),
+                                Expanded(
+                                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                    Text(song.songTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
+                                    // Where it is and how long, over the line that shows the same (the owner, 2026-12-23).
+                                    Row(children: [
+                                      Expanded(child: Text(song.songArtist, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodySmall)),
+                                      const SizedBox(width: 8),
+                                      _SongClock(music: music),
+                                    ]),
+                                  ]),
+                                ),
                               ]),
                             ),
                           ),
                         ),
                       ),
-                      IconButton(tooltip: t('Previous'), onPressed: music.previous, icon: const Icon(LucideIcons.skipBack, size: 20)),
                       IconButton(tooltip: t(music.playing ? 'Pause' : 'Play'), onPressed: music.toggle, icon: Icon(music.playing ? LucideIcons.pause : LucideIcons.play, size: 22)),
                       IconButton(tooltip: t('Next'), onPressed: music.next, icon: const Icon(LucideIcons.skipForward, size: 20)),
                     ]),
@@ -1005,11 +1141,108 @@ class _MiniPlayerState extends State<MiniPlayer> with TickerProviderStateMixin {
   }
 }
 
-/// What the Add button offers: the main three side by side on top, the rest under a title each (K1136), as
+/// The + menu, with where it goes on top (ADR 0080; the owner, 2026-12-23: take a picture straight into the folder shared
+/// at home, with nothing to move after): the page one is on, the places used last, those shared with one, any other.
+class AddPanel extends StatefulWidget {
+  const AddPanel({super.key, required this.app, required this.target, required this.here, required this.outside, required this.text});
+  final App app;
+  final String target; // the folder on screen, or the top of My files
+  final bool here; // it is a folder on screen
+  final BuildContext outside; // the page under it: this one is closed when the work begins
+  final Future<void> Function(String into) text;
+  @override
+  State<AddPanel> createState() => _AddPanelState();
+}
+
+class _AddPanelState extends State<AddPanel> {
+  PutWhere? to; // null: the page
+  List<PutWhere> recent = const [];
+  List<PutWhere>? others;
+
+  @override
+  void initState() {
+    super.initState();
+    PutWhere.recent().then((r) {
+      if (mounted) setState(() => recent = r);
+    });
+    PutWhere.ofOthers(widget.app.api).then((o) {
+      if (mounted) setState(() => others = o);
+    });
+  }
+
+  Future<void> _other() async {
+    final picked = await pickFolderAt(context, widget.app, title: t('Upload to…'), action: t('Choose this folder'), shared: (r) => r.add);
+    if (picked == null || !mounted) return;
+    final shared = SharedPlace.of(picked.$2);
+    final name = shared?.label.split(' › ').last ?? picked.$2.split('/').last;
+    final w = PutWhere(picked.$1, name.isEmpty ? t('My files') : name, shared: shared != null);
+    setState(() {
+      if (!recent.any(w.same)) recent = [w, ...recent];
+      to = w;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = widget.app, api = app.api, out = widget.outside, w = to;
+    final folder = w == null || w.album ? widget.target : w.id;
+    void go(Future<void> Function() work) {
+      Navigator.pop(context);
+      if (w != null) unawaited(w.remember());
+      work();
+    }
+
+    Widget chip(Key key, IconData? icon, String name, bool on, VoidCallback pick) => Padding(
+          padding: const EdgeInsetsDirectional.only(end: 8),
+          child: ChoiceChip(
+            key: key,
+            showCheckmark: false,
+            avatar: icon == null ? null : Icon(icon, size: 16, color: on ? context.kb.accent : context.kb.muted),
+            label: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 170), child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+            selected: on,
+            onSelected: (_) => pick(),
+          ),
+        );
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsetsDirectional.fromSTEB(Gap.screen, 2, Gap.screen - 8, 6),
+        child: Row(children: [
+          chip(const ValueKey('to-here'), LucideIcons.folder, widget.here && widget.target != app.me.rootId ? t('This folder') : t('My files'), w == null, () => setState(() => to = null)),
+          for (final p in PutWhere.offered(recent, others)) chip(ValueKey('to-${p.id}'), p.album ? LucideIcons.images : p.shared ? LucideIcons.users : LucideIcons.folder, p.name, p.same(w), () => setState(() => to = p)),
+          chip(const ValueKey('to-other'), LucideIcons.ellipsis, t('Other…'), false, _other),
+        ]),
+      ),
+      if (w != null && w.album)
+        AddSheet(
+          photos: () => go(() async {
+            String? camera;
+            if (await guard(out, () async => camera = await cameraOf(app)) && out.mounted) await uploadMedia(out, api, camera!, album: w.id);
+          }),
+          camera: () => go(() => capture(out, app, to: w)),
+          video: () => go(() => capture(out, app, video: true, to: w)),
+        )
+      else
+        AddSheet(
+          photos: () => go(() => uploadMedia(out, api, folder)),
+          camera: () => go(() => capture(out, app, into: widget.here ? widget.target : null, to: w)),
+          files: () => go(() => uploadInto(out, api, folder)),
+          folder: () => go(() => newFolderIn(out, api, folder)),
+          text: () => go(() => widget.text(folder)),
+          video: () => go(() => capture(out, app, video: true, into: widget.here ? widget.target : null, to: w)),
+        ),
+    ]);
+  }
+}
+
+/// What may be added. An album takes pictures only: [files], [folder] and [text] are null there.
+///
+/// The main three side by side on top, the rest under a title each (K1136), as
 /// pCloud has it.
 class AddSheet extends StatelessWidget {
-  const AddSheet({super.key, required this.photos, required this.camera, required this.files, required this.folder, required this.text, required this.video});
-  final VoidCallback photos, camera, files, folder, text, video;
+  const AddSheet({super.key, required this.photos, required this.camera, required this.video, this.files, this.folder, this.text});
+  final VoidCallback photos, camera, video;
+  final VoidCallback? files, folder, text;
 
   @override
   Widget build(BuildContext context) {
@@ -1025,13 +1258,15 @@ class AddSheet extends StatelessWidget {
           SheetTopAction(LucideIcons.images, t('Photos'), photos, primary: true),
           SheetTopAction(LucideIcons.video, t('Video'), video),
           SheetTopAction(LucideIcons.camera, t('Camera'), camera),
-          SheetTopAction(LucideIcons.upload, t('Files'), files),
+          if (files case final go?) SheetTopAction(LucideIcons.upload, t('Files'), go),
         ]),
       ),
-      Divider(height: 1, color: context.kb.line),
-      group(t('Create')),
-      SheetItem(dense: true, icon: LucideIcons.folderPlus, label: t('New folder'), onTap: folder),
-      SheetItem(dense: true, icon: LucideIcons.filePlus, label: t('New text document'), onTap: text),
+      if (folder != null || text != null) ...[
+        Divider(height: 1, color: context.kb.line),
+        group(t('Create')),
+        if (folder case final go?) SheetItem(dense: true, icon: LucideIcons.folderPlus, label: t('New folder'), onTap: go),
+        if (text case final go?) SheetItem(dense: true, icon: LucideIcons.filePlus, label: t('New text document'), onTap: go),
+      ],
       const SizedBox(height: 8),
     ]);
   }

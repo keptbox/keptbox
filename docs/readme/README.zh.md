@@ -99,8 +99,8 @@ docker compose up -d
 | | |
 |---|---|
 | **文件** | 支持任意大小文件的断点续传、按文件名与文档内容搜索以及收藏夹。PDF、Word、Excel、PowerPoint、视频、音乐和压缩包均可直接在浏览器中打开。 |
-| **照片** | 按日期、地图、相册和人物浏览。人脸识别在你自己的服务器上运行，需要时手动开启（会占用更多内存）。 |
-| **手机** | 通过 Android 应用实现自动备份、文件离线保存、加密保险库与分享功能。 |
+| **照片** | 按日期、地图、相册和人物浏览。搜索能找到照片里写下的文字。人脸和文字都在你自己的服务器上识别，需要时手动开启（会占用更多内存）。 |
+| **手机** | 通过 Android 应用实现自动备份、文件离线保存、锁定文件夹、保险库、音乐与分享功能。 |
 | **分享** | 支持设置密码和有效期的分享链接、与他人共享文件夹与相册，以及供他人上传文件的链接。 |
 | **运行与维护** | 支持多硬盘、加密备份至第二块硬盘、签名校验更新，支持 WebDAV（可接入文件管理器与 rclone）。内置 SQLite，也可按需使用 PostgreSQL。 |
 
@@ -110,7 +110,10 @@ docker compose up -d
 |---|---|
 | **Web** | 完整功能，任意浏览器均可使用，随服务端内置提供。 |
 | **Android** | APK 可在 [Releases](https://github.com/keptbox/keptbox/releases/latest) 页面下载，可通过 Obtainium 保持自动更新。F-Droid 和 Google Play 即将上线。 |
-| **桌面端、iOS** | 开发中。在此之前，可使用 Web 应用，以及在 Windows、macOS 和 Linux 上通过 WebDAV 访问。 |
+| **Linux** | 在你的电脑上让文件夹保持一致，并支持按需文件：提供 AppImage、.deb、.rpm 和 Arch 安装包，见 [Releases](https://github.com/keptbox/keptbox/releases/latest) 页面。[安装方法](https://keptbox.github.io/keptbox/use/computer) |
+| **Windows** | 适用于 Windows 10 及更新版本的同步程序，可在文件上显示状态图标：[KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe)。 |
+| **macOS** | 适用于 macOS 13 及更新版本的同步程序，支持 Apple 和 Intel 芯片：[KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg)。 |
+| **iOS** | 开发中。在此之前请使用 Web 应用。 |
 
 <p>
   <a href="https://github.com/keptbox/keptbox/releases/latest"><img src="https://img.shields.io/badge/Get%20it%20on-GitHub-181717?style=for-the-badge&logo=github" alt="在 GitHub 获取" height="40"></a>
@@ -136,11 +139,11 @@ KeptBox 支持英语、土耳其语、阿拉伯语、中文、法语、德语、
 
 ## 后续计划
 
-桌面同步（先支持 Linux，随后支持 Windows 和 macOS）· iOS 应用 · F-Droid 和 Google Play · 外部安全审计 · 以普通文件形式保存的笔记功能。查看先后顺序以及如何参与讨论：[路线图](https://keptbox.github.io/keptbox/zh/about/roadmap)。
+Windows 上的按需文件 · iOS 应用 · F-Droid 和 Google Play · 外部安全审计 · 以普通文件形式保存的笔记功能。查看先后顺序以及如何参与讨论：[路线图](https://keptbox.github.io/keptbox/about/roadmap)。
 
 ## 开发团队
 
-由一名资深软件工程师与 AI 助手 Claude 组成团队协作开发。工程师决定 KeptBox 的定位与使用体验，每天在真实的家庭服务器和手机上实际使用，并将不够好的部分打回重做；Claude 负责编写大部分代码。无论出自谁手，每一项变更都要经过完全相同的测试与审查，而且所有内容都在这里公开，可供查阅和运行。
+由一名资深软件工程师决定 KeptBox 的定位与使用体验，并每天在真实的家庭服务器和手机上实际使用。每一项变更都要经过完全相同的测试与审查，而且所有内容都在这里公开，可供查阅和运行。
 
 想自行构建？安装 Go 1.27+、Node.js 24+ 和 pnpm 后，运行 `make build` 即可生成 `./bin/kept`。如需修改代码，请参阅 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
 

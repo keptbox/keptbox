@@ -13,6 +13,7 @@ import 'fake_phone.dart';
 const anyNetwork = MediaRules(photosOnData: true, videosOnData: true);
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   group('a few at a time', () {
     test('never more than asked, and all of them', () async {
       var now = 0, most = 0;
@@ -69,6 +70,7 @@ void main() {
               kv.split(' ').first: utf8.decode(base64.decode(kv.split(' ').last)),
           };
       final api = Api('https://k', token: 't', client: MockClient((r) async {
+        if (nothingThere(r.url) case final said?) return http.Response(said, 200);
         final path = r.url.path;
         if (path.endsWith('/children') && r.method == 'GET') return http.Response(jsonEncode({'items': []}), 200);
         if (path.endsWith('/children')) {
@@ -94,7 +96,7 @@ void main() {
           'old': [item('o0'), item('o1')],
         }
         ..destinations = {'shots': 'Phone/Shots'};
-      final res = await runCameraBackup(api, phone, 'root', rules: anyNetwork, width: 3);
+      final res = await runCameraBackup(api, phone, 'root', rules: anyNetwork, width: 3, sum: (f) async => f.readAsStringSync());
       expect(res.sent, 7);
       expect(into, {for (var i = 0; i < 5; i++) 's$i.jpg': 'Phone/Shots', 'o0.jpg': 'Camera', 'o1.jpg': 'Camera'});
       expect(folders.values.toSet(), {'Phone', 'Phone/Shots', 'Camera'}); // each made once

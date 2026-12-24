@@ -92,7 +92,7 @@ Disk başka bir yoldan geri geldiyse klasör yerine `--found /new/path/keptbox` 
 
 ## Veritabanını değiştirin {#change-the-database}
 
-Kolay yolu web uygulamasında *Yönetim → Veritabanı* sayfasıdır. Sunucu durdurulmuşken elle yapmak için:
+Kolay yolu web uygulamasında *Yönetim → Sunucu → Veritabanı* sayfasıdır. Sunucu durdurulmuşken elle yapmak için:
 
 ```sh
 sudo -u kept kept database copy --data-dir /srv/kept --to postgres://kept:password@localhost/kept

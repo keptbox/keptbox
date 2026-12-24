@@ -17,6 +17,8 @@ If you lose both the password and the recovery key, the files are gone for good.
 ## Use it
 
 - The vault opens with its password, or with a passkey or your fingerprint once you have turned that on.
+- Photos and films open in the same viewer as everywhere else. In the app a film also plays in a small window or in the
+  background, and the phone then says only that something from the vault is playing, not what.
 - **What you delete there is gone.** It does not go to the trash, where nobody could open it.
 - Moving a file in encrypts it and then deletes the original and its versions. Copies from before, such as in a backup, stay as they
   were: it is safe from now on, not before.

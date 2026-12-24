@@ -113,4 +113,5 @@ export const serverMessages = [
 	message('the user\'s folder is missing on disk; is the storage mounted?'),
 	message('unknown kind of file'),
 	message('this is not the same as the one kept, byte for byte; it was not moved'),
+	message('cleaning up extra copies is already running; wait for it or stop it'),
 ];

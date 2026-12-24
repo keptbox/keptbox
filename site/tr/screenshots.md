@@ -49,6 +49,10 @@ fotoğraflar [Unsplash](https://unsplash.com) üzerinden alınmıştır.
 
 <Shot name="administration" alt="Yönetim sayfası: kişiler, diskler ve yedekler" />
 
+## Bilgisayarda {#on-the-computer}
+
+<Shot name="computer" alt="Dosyaları aynı tutarken masaüstü programı" />
+
 ## Telefonda {#on-the-phone}
 
 <div class="phones">

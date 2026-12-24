@@ -27,9 +27,9 @@ async function put(name: string, text: string, parent = root, replace = false): 
 	return done.headers()['kept-node-id'];
 }
 
-async function putBytes(name: string, data: Buffer) {
+async function putBytes(name: string, data: Buffer, parent = root) {
 	const b64 = (s: string) => Buffer.from(s).toString('base64');
-	const made = await page.request.post('/api/v1/uploads', { headers: { 'Tus-Resumable': '1.0.0', 'Upload-Length': String(data.length), 'Upload-Metadata': `filename ${b64(name)},parent_id ${b64(root)}` } });
+	const made = await page.request.post('/api/v1/uploads', { headers: { 'Tus-Resumable': '1.0.0', 'Upload-Length': String(data.length), 'Upload-Metadata': `filename ${b64(name)},parent_id ${b64(parent)}` } });
 	const done = await page.request.patch(made.headers()['location'], { headers: { 'Tus-Resumable': '1.0.0', 'Upload-Offset': '0', 'Content-Type': 'application/offset+octet-stream' }, data });
 	expect(done.status()).toBe(204);
 }
@@ -91,6 +91,34 @@ async function sortBy(p: Page, label: string) {
 	await p.getByRole('menuitemradio', { name: label }).click();
 	await p.keyboard.press('Escape');
 }
+
+test('the folder to move to is found by its name, and its path leads back up', async () => {
+	const outer = await folder('Outer place'), inner = (await (await page.request.post(`/api/v1/nodes/${outer}/children`, { data: { name: 'Inner place', kind: 'dir' } })).json()).id as string;
+	const taken = await folder('Taken along');
+	await page.request.post(`/api/v1/nodes/${taken}/children`, { data: { name: 'Own place', kind: 'dir' } });
+	await page.goto('/');
+	await act('Taken along', 'Move to…');
+	const dialog = page.getByRole('dialog', { name: 'Move to…' });
+	const list = dialog.getByRole('list', { name: 'Folders' });
+	await dialog.getByRole('searchbox', { name: 'Find a folder' }).fill('place');
+	// Where each is stands below its name; what lies inside the folder being moved is not offered.
+	await expect(list.getByRole('button', { name: 'Inner place' })).toContainText('My files › Outer place');
+	await expect(list.getByRole('button', { name: 'Own place' })).toHaveCount(0);
+	await expect(dialog.getByRole('button', { name: 'Move here' })).toBeDisabled();
+	// Escape leaves the search, not the chooser.
+	await page.keyboard.press('Escape');
+	await expect(list.getByRole('button', { name: 'Outer place' })).toBeVisible();
+	await dialog.getByRole('searchbox', { name: 'Find a folder' }).fill('inner');
+	await list.getByRole('button', { name: 'Inner place' }).click();
+	const path = dialog.getByRole('navigation', { name: 'Breadcrumb' });
+	await expect(path.locator('[aria-current]')).toHaveText('Inner place');
+	await path.getByRole('button', { name: 'Outer place' }).click();
+	await list.getByRole('button', { name: 'Inner place' }).click();
+	await expect(list).toContainText('No folders here');
+	await dialog.getByRole('button', { name: 'Move here' }).click();
+	await expect(page.getByText('Moved 1 items')).toBeVisible();
+	expect(await names(inner)).toContain('Taken along');
+});
 
 test('a file can be copied and moved to a folder chosen from a list', async () => {
 	const place = await folder('Destination');
@@ -330,8 +358,8 @@ test('Word, Excel and PowerPoint are previewed in the browser, safely, with thei
 	await putBytes('deck-k1743.pptx', pptx);
 	await page.goto('/');
 	// Their own icons, in their own colours.
-	for (const [name, color] of [['report-k1743.docx', 'word'], ['money-k1743.xlsx', 'sheet'], ['deck-k1743.pptx', 'slides']]) {
-		await expect(row(name).locator(`svg[stroke="var(--kc-type-${color})"]`).first()).toBeAttached();
+	for (const [name, type, colour] of [['report-k1743.docx', 'word', '#2f74e0'], ['money-k1743.xlsx', 'sheet', '#1e9e5a'], ['deck-k1743.pptx', 'slides', '#e8622c']]) {
+		await expect(row(name).locator(`svg[data-type="${type}"] path[fill="${colour}"]`)).toBeAttached();
 	}
 	const title = await page.title();
 	const openFile = async (name: string) => {
@@ -389,7 +417,7 @@ test('Photos as one grid by size; the own photos of an album have the bar of Pho
 	await expect(page.locator('[data-photo-grid] [data-node]').first()).toHaveAttribute('data-node', big);
 	await page.getByRole('button', { name: 'Descending order' }).click();
 	await expect(page.locator('[data-photo-grid] [data-node]').last()).toHaveAttribute('data-node', big);
-	await page.getByRole('radiogroup', { name: 'Layout' }).getByRole('radio', { name: 'By day' }).click();
+	await page.getByRole('radiogroup', { name: 'Layout' }).getByRole('radio', { name: 'Day' }).click();
 	await expect(page.locator('h2[data-day]').first()).toBeVisible();
 
 	// An album: one's own photos chosen have Photos' bar; taken out at once, back with Undo, nothing sent.
@@ -438,14 +466,53 @@ test('Photos as one grid by size; the own photos of an album have the bar of Pho
 	expect((await page.request.get(`/api/v1/nodes/${big}`)).status()).toBe(200);
 });
 
-test('the admin page on the whole width, and the search of the shared pages in sight (K1739, K1741)', async () => {
+// 2026-12-23, the owner: the administration was one long page where the text in photos was not found, and nothing
+// said what the server was doing.
+test('administration has a tab for each subject, and says first what the server is doing', async () => {
+	let read = 1200;
+	await page.route('**/api/v1/admin/photo-text', (r) => (r.request().method() === 'GET' ? r.fulfill({ json: { available: true, on: true, read, photos: 4800 } }) : r.fallback()));
+	await page.route('**/api/v1/admin/faces', (r) => (r.request().method() === 'GET' ? r.fulfill({ json: { available: true, opencv: '5', model: 'off', scanned: 0, photos: 4800 } }) : r.fallback()));
 	await page.goto('/admin');
+	const tab = (name: string) => page.getByRole('tab', { name, exact: true });
+	await expect(tab('Overview')).toHaveAttribute('aria-selected', 'true');
+	const work = page.getByRole('region', { name: 'What the server is doing' });
+	await expect(work.getByRole('button', { name: /Text in photos/ })).toContainText('Working: 1,200 of 4,800 photos read');
+	await expect(work.getByRole('button', { name: /Faces in photos/ })).toContainText('Off');
+	read = 4800; // followed while it works
+	await expect(work.getByRole('button', { name: /Text in photos/ })).toContainText('Done: all 4,800 photos read', { timeout: 9000 });
+	// From there to where it is turned on and off.
+	await work.getByRole('button', { name: /Text in photos/ }).click();
+	await expect(tab('Photos and search')).toHaveAttribute('aria-selected', 'true');
+	await expect(page).toHaveURL(/#photos$/);
+	const cards = (await page.locator('[data-admin-cards] > section').evaluateAll((all) => all.map((e) => e.getAttribute('aria-label')))) as string[];
+	expect(cards).toEqual(['Faces in photos', 'Text in photos']);
+	await page.reload();
+	await expect(tab('Photos and search')).toHaveAttribute('aria-selected', 'true');
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+	for (const [name, there] of [['People', 'Add person'], ['Storage and backup', 'Attach a disk'], ['Server', 'Save and reload']] as const) {
+		await expect(page.getByRole('button', { name: there })).toHaveCount(0);
+		await tab(name).click();
+		await expect(page.getByRole('button', { name: there })).toBeVisible();
+	}
+	// The note of a new version leads to its card, also from this page itself.
+	await tab('People').click();
+	await page.evaluate(() => (location.hash = 'updates'));
+	await expect(page.getByRole('region', { name: 'Updates' })).toBeInViewport();
+	// On a phone the tabs scroll sideways, not the page.
+	const size = page.viewportSize()!;
+	await page.setViewportSize({ width: 360, height: 740 });
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+	await page.setViewportSize(size);
+});
+
+test('the admin page on the whole width, and the search of the shared pages in sight (K1739, K1741)', async () => {
+	await page.goto('/admin#photos');
 	// Both measured again until what is above them has loaded: between two looks it still moved them.
 	await expect(async () => {
 		const faces = (await page.getByRole('region', { name: 'Faces in photos' }).boundingBox())!;
-		const database = (await page.getByRole('region', { name: 'Database' }).boundingBox())!;
-		expect(Math.abs(faces.y - database.y)).toBeLessThan(4); // side by side
-		expect(database.x).toBeGreaterThan(faces.x + faces.width - 1);
+		const text = (await page.getByRole('region', { name: 'Text in photos' }).boundingBox())!;
+		expect(Math.abs(faces.y - text.y)).toBeLessThan(4); // side by side
+		expect(text.x).toBeGreaterThan(faces.x + faces.width - 1);
 	}).toPass({ timeout: 5000 });
 	for (const [path, label] of [['/shared', 'Search shared with me'], ['/links', 'Search shared links']] as const) {
 		await page.goto(path);
@@ -823,6 +890,147 @@ test('the Photos page: tiles as big as chosen, and a rail with the years and mon
 	await page.unroute('**/api/v1/nodes/p*/thumbnail*');
 });
 
+// The owner, 2026-12-23: the date bar went by jumps, and there was no day, month and year as in the app.
+test('the Photos page: the date bar moves it smoothly, and day, month and year keep one\'s place', async () => {
+	const hour = 3600 * 1000, now = new Date(2026, 5, 20, 12).getTime();
+	const photos = Array.from({ length: 6000 }, (_, i) => ({ id: `s${i}`, parent_id: root, name: `s${i}.jpg`, kind: 'file', size: 1, mime: 'image/jpeg', rev: 1, mtime: now - i * 5 * hour, taken_at: now - i * 5 * hour, created_at: now }));
+	await page.route('**/api/v1/files?*', (route) => route.fulfill({ json: { items: photos, more: false } }));
+	await page.route('**/api/v1/nodes/s*/thumbnail*', (route) => route.fulfill({ status: 404, body: '' }));
+	await page.goto('/type/images');
+	await expect(page.locator('[data-node="s0"]')).toBeVisible();
+	expect(await page.locator('[data-node]').count()).toBeLessThan(400); // only what is near is drawn
+	const main = page.locator('main'), at = () => main.evaluate((m) => m.scrollTop);
+	const whole = await main.evaluate((m) => m.scrollHeight - m.clientHeight);
+
+	// Held and moved a pixel at a time, the page goes a little further each time: no steps from day to day.
+	const rail = (await page.locator('[data-rail]').boundingBox())!, x = rail.x + rail.width - 4;
+	await page.mouse.move(x, rail.y + rail.height * 0.4);
+	await page.mouse.down();
+	await expect.poll(async () => Math.abs((await at()) / whole - 0.4)).toBeLessThan(0.02);
+	const stops: number[] = [];
+	for (let i = 1; i <= 8; i++) {
+		await page.mouse.move(x, rail.y + rail.height * 0.4 + i);
+		await page.waitForTimeout(350);
+		stops.push(await at());
+	}
+	const steps = stops.slice(1).map((s, i) => s - stops[i]), one = whole / rail.height;
+	for (const s of steps) expect(Math.abs(s - one)).toBeLessThan(one * 0.25);
+	// By day the bar says the day, not only the month.
+	await expect(page.locator('[data-rail-hover]')).toHaveText(/^\w+ \d{1,2}, \d{4}$/);
+	await page.mouse.up();
+	await page.mouse.move(300, 300);
+
+	// Months in place of days: what was at the top is still there, and what the bar says is a month.
+	const first = () => page.evaluate(() => {
+		const top = document.querySelector('main')!.getBoundingClientRect().top + 60;
+		return [...document.querySelectorAll<HTMLElement>('[data-node]')].map((e) => ({ id: Number(e.dataset.node!.slice(1)), y: e.getBoundingClientRect() })).find((e) => e.y.bottom > top)!.id;
+	});
+	const before = await first();
+	const layout = page.getByRole('radiogroup', { name: 'Layout' });
+	await layout.getByRole('radio', { name: 'Month' }).click();
+	await expect(page.locator('h2[data-day]').first()).toHaveText(/^\w+ \d{4}$/);
+	expect(Math.abs((await first()) - before)).toBeLessThan(40);
+	await layout.getByRole('radio', { name: 'Year' }).click();
+	await expect(page.locator('h2[data-day]').first()).toHaveText(/^\d{4}$/);
+	expect(Math.abs((await first()) - before)).toBeLessThan(80);
+	expect(await page.locator('[data-node]').count()).toBeLessThan(1500);
+	await page.mouse.move(x, rail.y + rail.height * 0.5);
+	await expect(page.locator('[data-rail-hover]')).toHaveText(/^\d{4}$/);
+	await page.reload();
+	await expect(layout.getByRole('radio', { name: 'Year' })).toBeChecked(); // remembered
+	await layout.getByRole('radio', { name: 'Day' }).click();
+	await expect(page.locator('h2[data-day]').first()).toHaveText(/\d/);
+
+	// The very end is reached, and the last photo is there.
+	await page.mouse.move(x, rail.y + rail.height * 0.5);
+	await page.mouse.down();
+	await page.mouse.move(x, rail.y + rail.height + 40, { steps: 5 });
+	await page.mouse.up();
+	await expect(page.locator('[data-node="s5999"]')).toBeInViewport();
+	await page.unroute('**/api/v1/files?*');
+	await page.unroute('**/api/v1/nodes/s*/thumbnail*');
+});
+
+// The owner, 2026-12-22: as wide as they are, a circle by the day's name, how long a film is.
+test('the Photos page: rows of pictures as wide as they are, days side by side, a circle that chooses the day', async () => {
+	const day = 24 * 3600 * 1000, noon = new Date(2026, 5, 20, 12).getTime(), now = Date.now();
+	// Hashes of a picture lying (7:4), standing (4:7) and square; only their shape matters here.
+	const shape = { lying: 0x8004, standing: 0x0004, square: 0x0007 };
+	const hash = (s: keyof typeof shape) => Buffer.from([0x20, 0x08, 0x02, shape[s] & 255, shape[s] >> 8, ...Array(18).fill(0x77)]).toString('base64');
+	const photo = (id: string, back: number, s: keyof typeof shape | '', more = {}) => ({ id, parent_id: root, name: `${id}.jpg`, kind: 'file', size: 1, mime: 'image/jpeg', rev: 1, mtime: noon - back * day, taken_at: noon - back * day, created_at: now, ...(s && { thumbhash: hash(s) }), ...more });
+	const items = [
+		photo('r0', 0, 'lying'), photo('r1', 0, 'standing'),
+		photo('r2', 1, 'square', { name: 'film.mp4', mime: 'video/mp4', duration_ms: 271_000 }),
+		...Array.from({ length: 13 }, (_, i) => photo(`r${i + 3}`, 2, (['lying', 'standing', 'square', ''] as const)[i % 4]))
+	];
+	await page.route('**/api/v1/files?*', (route) => route.fulfill({ json: { items, more: false } }));
+	await page.route('**/api/v1/nodes/r*/thumbnail*', (route) => route.fulfill({ status: 404, body: '' }));
+	// A strip of earlier years that comes in while the rows are measured would move them down.
+	await page.route('**/api/v1/me/on-this-day?*', (route) => route.fulfill({ json: { items: [] } }));
+	await page.goto('/type/images');
+	const box = async (id: string) => (await page.locator(`[data-node="${id}"]`).boundingBox())!;
+	await expect(page.locator('[data-node="r0"]')).toBeVisible();
+	const [lying, standing, film] = [await box('r0'), await box('r1'), await box('r2')];
+	expect(lying.width / lying.height).toBeCloseTo(7 / 4, 1);
+	expect(standing.width / standing.height).toBeCloseTo(4 / 7, 1);
+	expect(Math.abs(lying.height - standing.height)).toBeLessThan(1.5);
+	expect(Math.abs(film.y - lying.y)).toBeLessThan(1.5); // the next day beside it
+	expect(film.x).toBeGreaterThan(standing.x + standing.width);
+	// The day with many: full rows end at one edge, each of one height, the last keeps the height chosen.
+	const rows = new Map<number, { x: number; width: number; height: number }[]>();
+	for (let i = 3; i < 16; i++) {
+		const b = await box(`r${i}`);
+		rows.set(Math.round(b.y), [...(rows.get(Math.round(b.y)) ?? []), b]);
+	}
+	const all = [...rows.values()];
+	expect(all.length).toBeGreaterThan(1);
+	const edge = (r: (typeof all)[number]) => r.at(-1)!.x + r.at(-1)!.width;
+	const grid = (await page.locator('[data-photo-grid]').nth(2).boundingBox())!;
+	for (const r of all) expect(Math.max(...r.map((b) => b.height)) - Math.min(...r.map((b) => b.height))).toBeLessThan(1.5);
+	for (const r of all.slice(0, -1)) expect(Math.abs(edge(r) - (grid.x + grid.width))).toBeLessThan(1.5);
+	expect(Math.abs(all.at(-1)![0].height - lying.height)).toBeLessThan(1.5);
+	await expect(page.locator('[data-node="r2"] [data-duration]')).toHaveText('4:31');
+
+	// The circle comes with the mouse, moves nothing below it, and chooses that day alone.
+	const section = page.locator('section').filter({ has: page.locator('[data-node="r0"]') });
+	const circle = section.getByRole('checkbox', { name: /^Select all of / });
+	await expect(circle).toHaveCSS('opacity', '0');
+	await section.locator('h2').hover();
+	await expect(circle).toHaveCSS('opacity', '1');
+	expect(await box('r0')).toEqual(lying);
+	expect(await box('r2')).toEqual(film);
+	// A day with one narrow picture has no more room than its name needs, and keeps it.
+	const narrow = page.locator('section').filter({ has: page.locator('[data-node="r2"]') });
+	const before = (await narrow.boundingBox())!;
+	await narrow.locator('h2').hover();
+	await page.waitForTimeout(300);
+	expect((await narrow.boundingBox())!).toEqual(before);
+	await section.locator('h2').hover();
+	await circle.click();
+	await expect(circle).toBeChecked();
+	await expect(page.getByText('2 selected')).toBeVisible();
+	await page.getByRole('checkbox', { name: 'Select r1.jpg' }).click();
+	await expect(circle).toHaveAttribute('aria-checked', 'mixed');
+	// While choosing, a day scrolled past its beginning keeps its name and circle in sight, under the bar.
+	await page.setViewportSize({ width: 700, height: 420 });
+	const long = page.locator('section').filter({ has: page.locator('[data-node="r3"]') });
+	await page.locator('main').evaluate((m) => m.scrollTo(0, 700)); // only what is near is drawn
+	await page.locator('[data-node="r12"]').evaluate((e) => e.scrollIntoView({ block: 'center' }));
+	const bar = (await page.getByRole('toolbar', { name: 'Selection' }).boundingBox())!;
+	const head = (await long.getByRole('checkbox', { name: /^Select all of / }).boundingBox())!;
+	expect(head.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+	expect(head.y).toBeLessThan(bar.y + bar.height + 20);
+	await page.setViewportSize({ width: 1360, height: 860 });
+	await circle.click(); // part of it: the rest too
+	await expect(circle).toBeChecked();
+	await circle.click();
+	await expect(circle).toHaveAttribute('aria-checked', 'false');
+	await expect(page.getByText('2 selected')).toHaveCount(0);
+	await page.unroute('**/api/v1/files?*');
+	await page.unroute('**/api/v1/nodes/r*/thumbnail*');
+	await page.unroute('**/api/v1/me/on-this-day?*');
+});
+
 test('Photos while a phone uploads: parts that shift and a day met twice still make a page, each photo once (K1102)', async () => {
 	const day = 24 * 3600 * 1000, now = Date.now();
 	const photo = (i: number, t: number) => ({ id: `q${i}`, parent_id: root, name: `q${i}.jpg`, kind: 'file', size: 1, mime: 'image/jpeg', rev: 1, mtime: t, taken_at: t, created_at: now });
@@ -842,10 +1050,11 @@ test('Photos while a phone uploads: parts that shift and a day met twice still m
 	await page.goto('/type/images');
 	await expect(page.locator('[data-node="q0"]')).toBeVisible();
 	// Drawn as they come near: scrolled down until the photo the second part repeated is there, once.
+	let down = 0;
 	await expect
 		.poll(
 			async () => {
-				await page.locator('main').evaluate((m) => m.scrollTo(0, m.scrollHeight));
+				await page.locator('main').evaluate((m, y) => m.scrollTo(0, y), (down += 2500));
 				return page.locator('[data-node="q499"]').count();
 			},
 			{ timeout: 20_000 }
@@ -895,9 +1104,10 @@ test('a picture in the viewer: the server-made size at once, nothing moves when 
 	await expect(zoom).toContainText('100%');
 	await zoom.getByRole('button', { name: 'Zoom in' }).click();
 	await expect(zoom).toContainText('150%');
-	// What it is, as the app's Details says.
+	// What it is, as the app's Details says: a photo's details, its name first when it has no date (photos-v2).
 	await viewer.getByRole('button', { name: 'Details' }).click();
-	await expect(viewer.getByRole('definition').first()).toContainText('image/png');
+	await expect(viewer.getByRole('term').first()).toHaveText('Name');
+	await expect(viewer.getByRole('definition').first()).toContainText('viewer-a.png');
 	await page.keyboard.press('Escape');
 });
 
@@ -1160,15 +1370,34 @@ test('the trash says how long things stay, at the top and on each tile', async (
 	await page.getByRole('button', { name: 'List view' }).click();
 });
 
+test('both list sizes use the grid picture radius', async () => {
+	const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+	const alone = await folder('Radius'); // My files has grown past what is drawn at once: its row was not there
+	await putBytes('thumbnail-radius.png', png, alone);
+	await page.goto(`/folder/${alone}`);
+	const row = page.getByRole('row', { name: /thumbnail-radius\.png/ });
+	const card = page.getByRole('gridcell').filter({ hasText: 'thumbnail-radius.png' });
+	await page.getByRole('button', { name: 'Grid view' }).click();
+	const gridRadius = await card.evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius) - parseFloat(getComputedStyle(el).borderTopWidth));
+	for (const view of ['Large list', 'List view']) {
+		await page.getByRole('button', { name: view }).click();
+		await expect(row.locator('img')).toHaveCSS('border-top-left-radius', `${gridRadius}px`);
+	}
+});
+
 test('a third way to look: a list with big pictures, remembered', async () => {
 	await page.goto('/');
 	await page.getByRole('button', { name: 'Large list' }).click();
 	const first = page.getByRole('row').nth(1);
 	expect((await first.boundingBox())!.height).toBeGreaterThan(64); // h-20 at this page's rem
+	// The roomy one: larger semibold names, a hairline between rows (2026-12-20, the owner).
+	await expect(first.locator('[data-name-text]')).toHaveCSS('font-size', '16px');
+	await expect(first.locator('[data-name-text]')).toHaveCSS('font-weight', '600');
+	await expect(first).toHaveCSS('border-bottom-width', '1px');
 	await page.reload();
 	await expect(page.getByRole('button', { name: 'Large list' })).toHaveAttribute('aria-pressed', 'true');
 	await page.getByRole('button', { name: 'List view' }).click();
-	expect((await page.getByRole('row').nth(1).boundingBox())!.height).toBeLessThan(50);
+	expect((await page.getByRole('row').nth(1).boundingBox())!.height).toBeLessThan(60); // the small list as it was (2026-12-20)
 });
 
 test('a compact view as Google Drive\'s: folders as chips over the files\' tiles (K1134)', async () => {
@@ -1249,7 +1478,7 @@ test('the account menu holds what is frequent, the settings page the rest, each 
 	await page.goto('/');
 	await page.getByRole('button', { name: /^Account/ }).click();
 	const items = await page.getByRole('menuitem').allTextContents();
-	expect(items.map((i) => i.trim().replace(/ .*/, ''))).toEqual(['Settings', 'Administration', 'Help', 'Sign']);
+	expect(items.map((i) => i.trim().replace(/ .*/, ''))).toEqual(['Settings', 'Administration', 'Keyboard', 'Help', 'Sign']);
 	await page.getByRole('menuitem', { name: 'Settings' }).click();
 	await expect(page).toHaveURL(/\/settings$/);
 	await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
@@ -1299,18 +1528,65 @@ test('the account menu holds what is frequent, the settings page the rest, each 
 	await page.getByRole('combobox', { name: 'Theme' }).selectOption('dark');
 	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 	await page.getByRole('combobox', { name: 'Theme' }).selectOption('system');
-	// Eight accents now (K720); one of the new ones takes.
-	await page.getByRole('combobox', { name: 'Accent colour' }).selectOption('b-teal');
-	await expect(page.locator('html')).toHaveAttribute('data-accent', 'b-teal');
-	// The old blue is offered no more (2026-12-06, the owner); the vivid one chosen is kept as chosen.
-	await expect(page.getByRole('combobox', { name: 'Accent colour' }).locator('option[value="blue"]')).toHaveCount(0);
-	await page.getByRole('combobox', { name: 'Accent colour' }).selectOption('b-blue');
-	await expect(page.locator('html')).toHaveAttribute('data-accent', 'b-blue');
+	// Apple's system colours, nine of them (2026-12-21, the owner); one takes.
+	// Laid out side by side to be chosen by sight, not in a menu (2026-12-23, the owner).
+	const accentColour = page.getByRole('radiogroup', { name: 'Accent colour' });
+	const folderColour = page.getByRole('radiogroup', { name: 'Folder colour' });
+	for (const colours of [accentColour, folderColour]) {
+		await expect(colours.locator('label')).toHaveText(['Blue', 'Indigo', 'Violet', 'Teal', 'Green', 'Yellow', 'Orange', 'Rose', 'Graphite']);
+		const drawn = await colours.getByRole('radio').evaluateAll((dots) => dots.map((dot) => getComputedStyle(dot).backgroundColor));
+		expect(drawn).toEqual(['rgb(0, 122, 255)', 'rgb(88, 86, 214)', 'rgb(175, 82, 222)', 'rgb(48, 176, 199)', 'rgb(52, 199, 89)', 'rgb(247, 190, 49)', 'rgb(255, 149, 0)', 'rgb(255, 45, 85)', 'rgb(142, 142, 147)']);
+		const tops = await colours.getByRole('radio').evaluateAll((dots) => dots.map((dot) => Math.round(dot.getBoundingClientRect().top)));
+		expect(new Set(tops).size).toBe(1); // one row where there is room
+	}
+	// A phone's width: five and four, nothing cut off at the side.
+	const size = page.viewportSize()!;
+	await page.setViewportSize({ width: 360, height: 740 });
+	const rows = await accentColour.getByRole('radio').evaluateAll((dots) => dots.map((dot) => Math.round(dot.getBoundingClientRect().top)));
+	expect(rows.filter((top) => top === rows[0])).toHaveLength(5);
+	expect(new Set(rows).size).toBe(2);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+	await page.setViewportSize(size);
+	await accentColour.getByRole('radio', { name: 'Teal' }).check();
+	await expect(page.locator('html')).toHaveAttribute('data-accent', 'i-cyan');
+	await expect(folderColour.getByRole('radio', { name: 'Yellow' })).toBeChecked(); // each its own
+	// The arrow keys go from one to the next, as in any group of choices.
+	await accentColour.getByRole('radio', { name: 'Teal' }).press('ArrowRight');
+	await expect(page.locator('html')).toHaveAttribute('data-accent', 'i-green');
+	await accentColour.getByRole('radio', { name: 'Blue' }).check();
+	await expect(page.locator('html')).toHaveAttribute('data-accent', 'i-blue');
 	// Not chosen again for the tests after this one: the ground's own blue.
 	await page.evaluate(() => localStorage.removeItem('kept-accent'));
-	// And how folders are drawn, chosen by sight, everywhere at once (K606): gradient unless chosen.
+	// The folders' colour is chosen apart from it: yellow until then, and an accent leaves it alone (2026-12-21, the owner).
+	// Read where it is used, on any page: the home page may show no folder at all.
+	const folders = () =>
+		page.evaluate(() => {
+			const probe = document.body.appendChild(document.createElement('i'));
+			probe.style.color = 'var(--kc-type-folder)';
+			const colour = getComputedStyle(probe).color;
+			probe.remove();
+			return colour;
+		});
+	await accentColour.getByRole('radio', { name: 'Green' }).check();
+	await expect.poll(folders).toBe('rgb(247, 190, 49)');
+	await folderColour.getByRole('radio', { name: 'Rose' }).check();
+	await expect.poll(folders).toBe('rgb(255, 45, 85)');
+	await expect(page.locator('html')).toHaveAttribute('data-accent', 'i-green');
+	await page.goto('/'); // from the first paint of any page
+	await expect(page.locator('html')).toHaveAttribute('data-folders', 'i-pink');
+	await expect.poll(folders).toBe('rgb(255, 45, 85)');
+	await page.goto('/settings#appearance');
+	await folderColour.getByRole('radio', { name: 'Yellow' }).check();
+	await expect.poll(folders).toBe('rgb(247, 190, 49)');
+	await page.evaluate(() => localStorage.removeItem('kept-accent'));
+	// And how folders are drawn, chosen by sight, everywhere at once (K606).
 	const looks = page.getByRole('radiogroup', { name: 'Folder icons' });
-	await expect(looks.getByRole('radio', { name: 'Gradient' })).toHaveAttribute('aria-checked', 'true');
+	await expect(looks.getByRole('radio').first()).toHaveAccessibleName('Two-tone');
+	const twoTone = looks.getByRole('radio', { name: 'Two-tone' });
+	await expect(twoTone).toHaveAttribute('aria-checked', 'true'); // (2026-12-20, the owner)
+	const shapes = twoTone.locator('path');
+	await expect(shapes).toHaveCount(2);
+	await expect(shapes.first()).not.toHaveCSS('fill', await shapes.last().evaluate((shape) => getComputedStyle(shape).fill));
 	await looks.getByRole('radio', { name: 'Soft fill' }).click();
 	await page.goto('/');
 	await expect(page.locator('svg[data-look]').first()).toHaveAttribute('data-look', 'soft');
@@ -1539,12 +1815,15 @@ test('a new text document is written and saved where one is (K1037)', async () =
 	await page.getByRole('button', { name: 'New', exact: true }).click();
 	await page.getByRole('dialog', { name: 'Add' }).getByRole('button', { name: 'New text document' }).click();
 	const dlg = page.getByRole('dialog', { name: 'New text document' });
-	await dlg.getByRole('textbox', { name: 'Name' }).fill('shopping');
+	await dlg.getByRole('button', { name: 'Rename New document.md' }).click();
+	const rename = page.getByRole('dialog', { name: 'Rename', exact: true });
+	await rename.getByRole('textbox', { name: 'Name' }).fill('shopping');
+	await rename.getByRole('button', { name: 'Save' }).click();
 	await dlg.getByRole('textbox', { name: 'Text' }).fill('milk, bread');
 	await dlg.getByRole('button', { name: 'Save' }).click();
-	await expect(row('shopping.txt')).toBeVisible();
+	await expect(row('shopping.md')).toBeVisible();
 	const items = (await (await page.request.get(`/api/v1/nodes/${here}/children`)).json()).items as { id: string; name: string }[];
-	const made = items.find((n) => n.name === 'shopping.txt')!;
+	const made = items.find((n) => n.name === 'shopping.md')!;
 	expect(await (await page.request.get(`/api/v1/nodes/${made.id}/content`)).text()).toBe('milk, bread');
 });
 
@@ -1795,7 +2074,20 @@ test('a wide list has download, rename and heart on the row, and a column of tic
 	await page.setViewportSize({ width: 1360, height: 860 });
 	await page.goto(`/folder/${place}`);
 	const first = row('first.txt');
+	expect((await first.boundingBox())!.height).toBeLessThan(60); // the small list as it was, h-14 at this page's rem (2026-12-20)
 	await first.hover();
+	const hover = await first.evaluate((element) => getComputedStyle(element).backgroundColor);
+	await page.mouse.down();
+	try {
+		await expect(first).not.toHaveCSS('background-color', hover);
+	} finally {
+		await page.mouse.move(5, 5);
+		await page.mouse.up();
+	}
+	// That press and drag drew a selection box; a click on the blank space under the rows lets it go.
+	const under = (await row('second.txt').boundingBox())!;
+	await page.mouse.click(under.x + under.width - 100, under.y + under.height + 40);
+	await expect(page.locator('[role=row][aria-selected=true]')).toHaveCount(0);
 	await first.getByRole('button', { name: 'Add to favorites' }).click();
 	await expect(first.getByRole('button', { name: 'Remove from favorites' })).toBeVisible();
 	expect(((await (await page.request.get(`/api/v1/nodes/${place}/children`)).json()).items as { name: string; favorite?: boolean }[]).find((n) => n.name === 'first.txt')?.favorite).toBe(true);
@@ -1876,6 +2168,14 @@ test('albums: chosen on Photos into a new one, shared, left, deleted, the photos
 	await expect(friend.locator('[data-node]')).toHaveCount(2);
 	// Through the album only: the photo is not theirs as a file.
 	expect((await friend.request.get(`/api/v1/nodes/${a}`)).status()).toBe(404);
+	// Who is in it and what each may do is there for a member too, to see and not to change (the owner, 2026-12-23).
+	await friend.getByRole('button', { name: 'More actions' }).click();
+	await friend.getByRole('menuitem', { name: 'Who is in this album' }).click();
+	const who = friend.getByRole('dialog', { name: 'Who is in this album' });
+	await expect(who.getByRole('listitem').filter({ hasText: 'Owner' })).toHaveCount(1);
+	await expect(who.getByRole('listitem').filter({ hasText: 'albumfriend' })).toHaveCount(1);
+	await expect(who.getByRole('checkbox')).toHaveCount(0);
+	await who.getByRole('button', { name: 'Close' }).click();
 	await friend.getByRole('button', { name: 'More actions' }).click();
 	await friend.getByRole('menuitem', { name: 'Leave album' }).click();
 	await friend.getByRole('button', { name: 'Leave', exact: true }).click();
@@ -1908,7 +2208,7 @@ test('albums: photos added from a Photos-like page, Shift choosing a range, show
 	for (const n of ['k1713-a', 'k1713-b', 'k1713-c', 'k1713-d']) ids.push(await put(`${n}.jpg`, `picture ${n}`, root));
 	const made = await (await page.request.post('/api/v1/albums', { data: { name: 'Range K1713', items: [] } })).json();
 	await page.goto(`/albums/${made.id}`);
-	await page.getByRole('link', { name: 'Add photos' }).click();
+	await page.getByRole('link', { name: 'Add', exact: true }).click();
 	await expect(page).toHaveURL(new RegExp(`/albums/${made.id}/add$`));
 	await expect(page.getByRole('heading', { name: 'Add to Range K1713' })).toBeVisible();
 	const tiles = page.locator('[data-node]');
@@ -2090,7 +2390,11 @@ test('albums chosen are shared from the bar, and photos chosen like files (K7201
 
 	// Photos chosen: Share, with people or one link.
 	await page.goto('/type/images');
-	for (const id of [p1, p2]) await page.locator(`[data-node="${id}"]`).getByRole('checkbox').click({ force: true });
+	// One at a time: the bar coming up moves the page, and a forced click does not wait for it to settle.
+	for (const [i, id] of [p1, p2].entries()) {
+		await page.locator(`[data-node="${id}"]`).getByRole('checkbox').click({ force: true });
+		await expect(bar).toContainText(`${i + 1} selected`);
+	}
 	await bar.getByRole('button', { name: 'Share' }).click();
 	await page.getByRole('menuitem', { name: 'Share with people…' }).click();
 	const people = page.getByRole('dialog', { name: 'Share 2 items with people' });

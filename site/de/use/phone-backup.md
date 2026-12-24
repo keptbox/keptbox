@@ -7,18 +7,27 @@ Die Android-App sendet deine Fotos, Videos und beliebige ausgewählte Ordner an 
 ## Einschalten {#turn-it-on}
 
 1. Öffne in der App *Einstellungen → Sicherung*, tippe auf **Fotos und Videos** und schalte **Neue Fotos sichern** ein.
-2. Wähle unter **Fotoalben**, welche Alben des Telefons gesichert werden sollen. Sie können auch in KeptBox zu Alben werden.
+2. Wähle unter **Fotoalben**, welche Alben des Telefons gesichert werden sollen. Sie können auch in KeptBox zu Alben werden. Ein leeres Album wird weggelassen, es sei denn, du schaltest **Auch leere Alben erstellen** ein.
 3. Erlaube der App, **im Hintergrund zu laufen**, wenn sie danach fragt. Viele Telefone stoppen Apps, um Akku zu sparen – dann
    laufen Sicherungen nur, solange die App geöffnet ist.
 
 Fotos werden kurz nach der Aufnahme übertragen und warten auf WLAN. Mit **Auch über mobile Daten** werden sie auch ohne WLAN gesendet, und für Videos
 gibt es dann einen eigenen Schalter.
 
+Die App geht nicht jedes Mal deine Alben durch: Sie fragt das Telefon, was neu ist, und sendet nur das. Wenn nichts neu ist, startet das Öffnen der App
+nichts. Einmal pro Woche, während das Telefon lädt, schaut sie sich jedes Foto an, um sicherzugehen, dass keines verloren ging.
+
+Ein Foto, das du auf dem Telefon bearbeitest, geht noch einmal. Das zuvor gesendete bleibt auch auf deinem Server.
+
+**Fotoalben** zeigen außerdem an, wie viel von jedem Album gesichert ist. **Alle erneut prüfen** sucht dort jedes Foto auf deinem Server und sendet, was fehlt, auch was du dort gelöscht hast.
+
 ## Andere Ordner {#other-folders}
 
 Mit **Ordner hinzufügen** auf der Sicherungsseite wählst du einen beliebigen Ordner des Telefons aus, etwa den mit den WhatsApp-Bildern. Jeder Ordner hat eine
 eigene Karte und dahinter eigene Einstellungen: wohin er geht (**Meine Dateien** oder der [Tresor](/use/vault)), wann gesichert wird, ob auch über mobile Daten
 und wie viele ältere Kopien behalten werden.
+
+Ein Album oder ein Ordner kann auch in einen Ordner kommen, den jemand auf deinem Server mit dir teilt: Tippe auf das Ziel und wähle **Mit mir geteilt**. Wenn er nicht mehr mit dir geteilt wird, wartet dieser Teil und meldet es.
 
 ## Für alle zusammen {#for-all-of-them}
 
@@ -27,6 +36,11 @@ Diese Optionen stehen auf der Sicherungsseite unter den Ordnern und gelten für 
 - **Limit für mobile Daten pro Monat**: wie viel Sicherungen über mobile Daten senden dürfen. Eine Datei, die dieses Limit überschreiten würde, wird nicht gestartet und
   wartet auf WLAN. Wähle eine Menge oder gib eine eigene ein, in MB oder GB.
 - **Nur beim Laden**: alles wartet auf das Ladegerät.
+- **Akku**: Bei 15 Prozent oder weniger oder solange der Energiesparmodus des Telefons an ist, pausiert die Sicherung und läuft später von selbst weiter.
+  Am Ladegerät oder wenn du sie selbst startest, läuft sie trotzdem.
+- **Nächtliche Sicherung**: für die erste große Sicherung. Der Bildschirm wird dunkel und bleibt an, mehrere Dateien gehen auf einmal, und morgens sagt sie, was
+  ging und was nicht. Leg das Telefon auf sein Ladegerät.
+- **Wochenübersicht**, unter **Geschwindigkeit und Benachrichtigungen**: Einmal pro Woche sagt eine Benachrichtigung, was gesichert wurde und was nicht.
 
 **Alles jetzt sichern**, unter deinen Ordnern, wartet nicht auf den nächsten Zeitpunkt. **Zuletzt gesendet**, ganz unten auf der Seite,
 listet auf, was zuletzt übertragen wurde.
@@ -43,7 +57,7 @@ Danach liegt die einzige Kopie auf deinem Server. Richte zuerst eine [Sicherung 
 
 ## Wenn es nicht läuft {#if-it-does-not-run}
 
-- **Wartet sie auf etwas?** Auf der Seite „Sicherung“ steht worauf: WLAN, das Ladegerät oder darauf, dass das Telefon abkühlt.
+- **Wartet sie auf etwas?** Die Seite „Sicherung“ und **Aufgaben** (in den Einstellungen) sagen, worauf, und wie viele Dateien: WLAN, das Ladegerät, den Akku, das Abkühlen des Telefons oder etwas, das du beheben musst, etwa einen Server, dessen Festplatte voll ist.
 - **Stoppt das Telefon die App?** Suche in den Einstellungen deines Telefons nach den Akku-Einstellungen für KeptBox und erlaube ihr,
   ohne Einschränkungen im Hintergrund zu laufen.
 - *Einstellungen → Protokolle* zeigt, was wann passiert ist.

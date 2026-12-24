@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The Finder loads no extension without a box. Out of it leads one way: the program's own socket. No network, no file of the person's. -->
+	<key>com.apple.security.app-sandbox</key><true/>
+	<key>com.apple.security.temporary-exception.sbpl</key>
+	<array><string>(allow network-outbound (regex #"/Library/Application Support/KeptBox/run/desktop\.sock$"))</string></array>
+</dict>
+</plist>

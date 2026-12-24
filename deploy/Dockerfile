@@ -11,7 +11,7 @@ RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN mkdir -p ../server/internal/web/dist && pnpm build
 
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS server
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS server
 WORKDIR /src/server
 COPY server/go.mod server/go.sum ./
 RUN go mod download

@@ -49,6 +49,10 @@ photos proviennent d'[Unsplash](https://unsplash.com).
 
 <Shot name="administration" alt="La page Administration : personnes, disques et sauvegardes" />
 
+## Sur l'ordinateur {#on-the-computer}
+
+<Shot name="computer" alt="Le programme de bureau pendant qu'il garde les fichiers identiques" />
+
 ## Sur le téléphone {#on-the-phone}
 
 <div class="phones">

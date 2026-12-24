@@ -92,7 +92,7 @@ sudo -u kept kept move --data-dir /srv/kept --remove-old
 
 ## 更换数据库 {#change-the-database}
 
-最简单的方法是在网页应用中打开 *管理 → 数据库*。如果想手动操作，请先停止服务器：
+最简单的方法是在网页应用中打开 *管理 → 服务器 → 数据库*。如果想手动操作，请先停止服务器：
 
 ```sh
 sudo -u kept kept database copy --data-dir /srv/kept --to postgres://kept:password@localhost/kept

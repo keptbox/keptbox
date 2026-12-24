@@ -18,10 +18,12 @@ import (
 	"net/url"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/keptbox/keptbox/server/internal/auth"
 	"github.com/keptbox/keptbox/server/internal/backup"
@@ -62,6 +64,7 @@ type Deps struct {
 	FacesOn     *atomic.Bool            // may turn on after the start, once the helpers are fetched (K1717)
 	FacesOpenCV *atomic.Pointer[string] // the OpenCV finding them, for the administrator
 	FacesStatus *faces.Status           // how fetching the face models goes (K1740); may be nil
+	TextsStatus *faces.Status           // the same for the text in photos (ADR 0071), and why it cannot be read; may be nil
 }
 
 type server struct {
@@ -84,8 +87,10 @@ type server struct {
 	summing      perUser       // whole files read for their checksum
 	sharing      sync.Mutex    // one sharing with an account at a time
 	davLocks     davLocks
+	locks        openLocks // the locked folders open now (locked.go)
 	passkeys     ceremonies
 	imports      importer.Manager // bringing files in from another service (K1041)
+	dupClean     duplicateCleaner // cleaning up extra copies in the background
 
 	// The set-up's steps one at a time (K1791, audit A10): the first account, and the choices of where the
 	// data lives and which database, each checked and done under it. Once a choice sends the server to start
@@ -130,7 +135,8 @@ func New(d Deps) http.Handler {
 		newBackups: auth.NewSlowLimiter(10*time.Minute, 20), newLinks: auth.NewLimiter(20, 30),
 		// What one account does at once, so that it leaves the server to the others too.
 		streams: perUser{most: 32}, unpacking: perUser{most: 2}, summing: perUser{most: 4}}
-	s.imports.Drive, s.imports.Log, s.imports.DropboxKey = d.Drive, d.Log, d.Config.DropboxAppKey
+	s.imports.Drive, s.imports.Log, s.imports.DropboxKey, s.imports.Listen = d.Drive, d.Log, d.Config.DropboxAppKey, d.Config.Listen
+	s.dupClean.drive, s.dupClean.log = d.Drive, d.Log
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/v1/health", s.health)
@@ -198,6 +204,13 @@ func New(d Deps) http.Handler {
 	mux.Handle("POST /api/v1/me/backup/snapshots", s.authed(s.backupSnapshots))
 	mux.Handle("POST /api/v1/me/backup/restore", s.authed(s.backupRestore))
 	mux.Handle("PUT /api/v1/me/backup/folders", s.authed(s.backupFolders))
+	mux.Handle("GET /api/v1/me/alarm", s.authed(s.alarm))
+	mux.Handle("POST /api/v1/me/alarm/undo", s.authed(s.undoAlarm))
+	mux.Handle("POST /api/v1/me/alarm/seen", s.authed(s.alarmSeen))
+	mux.Handle("GET /api/v1/me/arrivals", s.authed(s.arrivals))
+	mux.Handle("POST /api/v1/me/arrivals/seen", s.authed(s.arrivalsSeen))
+	mux.Handle("GET /api/v1/me/photo-reading", s.authed(s.photoReading)) // ADR 0082
+	mux.Handle("PUT /api/v1/me/photo-reading", s.authed(s.setPhotoReading))
 	mux.Handle("GET /api/v1/me/devices", s.authed(s.devices))
 	mux.Handle("DELETE /api/v1/me/devices/{id}", s.authed(s.signOutDevice))
 	mux.Handle("POST /api/v1/me/devices/sign-out-others", s.authed(s.signOutOthers))
@@ -206,6 +219,8 @@ func New(d Deps) http.Handler {
 	mux.Handle("GET /api/v1/admin/database", s.admin(s.adminDatabase)) // K1730
 	mux.Handle("POST /api/v1/admin/database", s.admin(s.adminMoveDatabase))
 	mux.Handle("PUT /api/v1/admin/faces", s.admin(s.adminSetFaces))
+	mux.Handle("GET /api/v1/admin/photo-text", s.admin(s.adminPhotoText)) // ADR 0071
+	mux.Handle("PUT /api/v1/admin/photo-text", s.admin(s.adminSetPhotoText))
 	mux.Handle("PUT /api/v1/admin/custom-css", s.admin(s.adminSetCustomCSS))
 	mux.Handle("GET /api/v1/admin/overview", s.admin(s.adminOverview))
 	mux.Handle("GET /api/v1/admin/updates", s.admin(s.adminUpdates)) // ADR 0049
@@ -236,21 +251,44 @@ func New(d Deps) http.Handler {
 	mux.Handle("POST /api/v1/trash/restore", s.authed(s.restoreMany))           // K1774
 	mux.Handle("POST /api/v1/me/favorites", s.authed(s.favoriteMany))           // K1774
 	mux.Handle("POST /api/v1/me/duplicates/clean", s.authed(s.cleanDuplicates)) // K1775
+	mux.Handle("GET /api/v1/me/duplicates/cleaning", s.authed(s.duplicateCleaningStatus))
+	mux.Handle("POST /api/v1/me/duplicates/cleaning", s.authed(s.duplicateCleaningStart))
+	mux.Handle("DELETE /api/v1/me/duplicates/cleaning", s.authed(s.duplicateCleaningStop))
 	mux.Handle("GET /api/v1/nodes/{id}/children", s.authed(s.shared(s.listChildren)))
 	mux.Handle("GET /api/v1/nodes/{id}/folder-sizes", s.authed(s.shared(s.folderSizes))) // K902
 	mux.Handle("POST /api/v1/nodes/{id}/children", s.authed(s.sharedWith(canAdd, "add", s.createChild)))
 	mux.Handle("GET /api/v1/nodes/{id}/path", s.authed(s.shared(s.nodePath)))
 	mux.Handle("GET /api/v1/nodes/{id}/content", s.authed(s.shared(s.content(s.ownerOpen, noCount))))
-	mux.Handle("GET /api/v1/nodes/{id}/sha256", s.authed(s.sha256Of))
+	mux.Handle("GET /api/v1/nodes/{id}/sha256", s.authed(s.shared(s.sha256Of)))
 	mux.Handle("GET /api/v1/nodes/{id}/thumbnail", s.authed(s.shared(s.thumbnail(s.ownerOpen, s.ownerNode))))
-	mux.Handle("PUT /api/v1/nodes/{id}/thumbnail", s.authed(s.shared(s.putThumbnail)))
+	mux.Handle("GET /api/v1/nodes/{id}/details", s.authed(s.shared(s.details(s.ownerOpen))))
+	mux.Handle("PUT /api/v1/nodes/{id}/thumbnail", s.authed(s.shared(s.putThumbnail(s.ownerOpen))))
+	mux.Handle("POST /api/v1/nodes/{id}/edit", s.authed(s.sharedWith(canChange, "change files", s.editPicture)))
 	mux.Handle("GET /api/v1/nodes/{id}/versions", s.authed(s.shared(s.listVersions)))
 	mux.Handle("DELETE /api/v1/nodes/{id}/versions", s.authed(s.trimVersions))
 	mux.Handle("GET /api/v1/nodes/{id}/versions/{vid}/content", s.authed(s.shared(s.versionContent)))
+	mux.Handle("GET /api/v1/nodes/{id}/versions/{vid}/thumbnail", s.authed(s.shared(s.thumbnail(s.versionOpen, nil))))
 	mux.Handle("POST /api/v1/nodes/{id}/versions/{vid}/restore", s.authed(s.sharedWith(canChange, "bring back an older version", s.restoreVersion)))
-	mux.Handle("GET /api/v1/nodes/{id}/text", s.authed(s.shared(s.text(s.ownerOpen, noCount))))
+	mux.Handle("GET /api/v1/nodes/{id}/text", s.authed(s.shared(s.text(s.ownerOpen, noCount, true))))
 	mux.Handle("GET /api/v1/nodes/{id}/archive", s.authed(s.shared(s.archiveList(s.ownerOpen))))
 	mux.Handle("GET /api/v1/nodes/{id}/archive/entry", s.authed(s.shared(s.archiveEntry(s.ownerOpen, noCount, true))))
+
+	// The locked folder (ADR 0064): what is in it only through s.unlocked.
+	mux.Handle("GET /api/v1/locked", s.authed(s.writeLockedState))
+	mux.Handle("POST /api/v1/locked/open", s.authed(s.openLocked))
+	mux.Handle("POST /api/v1/locked/close", s.authed(s.closeLocked))
+	mux.Handle("POST /api/v1/locked/key", s.authed(s.makeLockedKey))
+	mux.Handle("DELETE /api/v1/locked/key", s.authed(s.dropLockedKey))
+	mux.Handle("POST /api/v1/locked/items", s.authed(s.lockItems))
+	mux.Handle("GET /api/v1/locked/items", s.unlocked(s.listLocked))
+	mux.Handle("POST /api/v1/locked/restore", s.unlocked(s.unlockItems))
+	mux.Handle("POST /api/v1/locked/purge", s.unlocked(s.purgeLocked))
+	mux.Handle("POST /api/v1/locked/held", s.authed(s.lockedHeld))
+	mux.Handle("POST /api/v1/locked/items/{id}/verify", s.authed(s.verifyLocked))
+	mux.Handle("GET /api/v1/locked/items/{id}/content", s.unlocked(s.content(s.lockedOpen, noCount)))
+	mux.Handle("GET /api/v1/locked/items/{id}/thumbnail", s.unlocked(s.thumbnail(s.lockedOpen, s.lockedNode)))
+	mux.Handle("PUT /api/v1/locked/items/{id}/thumbnail", s.unlocked(s.putThumbnail(s.lockedOpen)))
+	mux.Handle("GET /api/v1/locked/items/{id}/details", s.unlocked(s.details(s.lockedOpen)))
 
 	// Share links: managed by the owner...
 	mux.Handle("GET /api/v1/nodes/{id}/links", s.authed(s.nodeLinks))
@@ -281,7 +319,7 @@ func New(d Deps) http.Handler {
 	mux.Handle("GET /api/v1/public/{token}/zip", s.public(s.publicZip))
 	// Signed in as well: into one's own files (K729).
 	mux.Handle("POST /api/v1/public/{token}/save", s.authed(s.public(s.publicSave).ServeHTTP))
-	mux.Handle("GET /api/v1/public/{token}/nodes/{id}/text", s.public(s.text(s.linkOpen, s.countEach)))
+	mux.Handle("GET /api/v1/public/{token}/nodes/{id}/text", s.public(s.text(s.linkOpen, s.countEach, false)))
 	mux.Handle("GET /api/v1/public/{token}/nodes/{id}/archive", s.public(s.archiveList(s.linkOpen)))
 	mux.Handle("GET /api/v1/public/{token}/nodes/{id}/archive/entry", s.public(s.archiveEntry(s.linkOpen, s.countEach, false)))
 	mux.HandleFunc("OPTIONS /api/v1/public/{token}/uploads", s.tusOptions)
@@ -305,6 +343,7 @@ func New(d Deps) http.Handler {
 	mux.Handle("GET /api/v1/search", s.authed(s.search))
 	mux.Handle("GET /api/v1/events", s.authed(s.events))
 	mux.Handle("GET /api/v1/files", s.authed(s.browse))
+	mux.Handle("GET /api/v1/me/timeline", s.authed(s.timeline))
 	mux.Handle("GET /api/v1/zip", s.authed(s.zipDownload))
 	mux.Handle("GET /api/v1/me/export", s.authed(s.exportAll))
 	mux.Handle("POST /api/v1/nodes/{id}/compress", s.authed(s.sharedWith(canAdd, "add", s.compress)))
@@ -313,6 +352,8 @@ func New(d Deps) http.Handler {
 	mux.Handle("GET /api/v1/activity", s.authed(s.activity))
 	mux.Handle("GET /api/v1/me/storage", s.authed(s.storageReport))
 	mux.Handle("GET /api/v1/me/duplicates", s.authed(s.duplicates))
+	mux.Handle("GET /api/v1/me/clean-photos", s.authed(s.cleanPhotos))
+	mux.Handle("POST /api/v1/me/clean-photos/keep", s.authed(s.keepPhotos))
 	mux.Handle("GET /api/v1/me/favorites", s.authed(s.favorites))
 	mux.Handle("PUT /api/v1/nodes/{id}/favorite", s.authed(s.setFavorite(true)))
 	mux.Handle("DELETE /api/v1/nodes/{id}/favorite", s.authed(s.setFavorite(false)))
@@ -336,9 +377,13 @@ func New(d Deps) http.Handler {
 	mux.Handle("POST /api/v1/albums/{album}/items/remove", s.authed(s.removeManyFromAlbum)) // K1774
 	mux.Handle("GET /api/v1/albums/{album}/items/{id}/content", s.authed(s.content(s.albumOpen, noCount)))
 	mux.Handle("GET /api/v1/albums/{album}/items/{id}/thumbnail", s.authed(s.thumbnail(s.albumOpen, s.albumNode)))
+	mux.Handle("GET /api/v1/albums/{album}/items/{id}/details", s.authed(s.details(s.albumOpen)))
 	mux.Handle("POST /api/v1/albums/{album}/members", s.authed(s.shareAlbum))
 	mux.Handle("DELETE /api/v1/albums/{album}/members/{member}", s.authed(s.leaveAlbum))
 	mux.Handle("POST /api/v1/files/verify", s.authed(s.verifyContents))
+	mux.Handle("POST /api/v1/files/compare", s.authed(s.compareFiles))
+	mux.Handle("POST /api/v1/files/sizes", s.authed(s.haveSizes))
+	mux.Handle("POST /api/v1/files/gone", s.authed(s.goneFiles))
 
 	mux.HandleFunc("OPTIONS /api/v1/uploads", s.tusOptions)
 	mux.Handle("POST /api/v1/uploads", s.authed(s.createUpload))
@@ -352,7 +397,26 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /custom.css", s.customCSS)
 	mux.Handle("/", web.Handler())
 
-	return s.recoverer(s.logRequests(s.hsts(securityHeaders(appCSP(web.InlineScriptHashes()), s.storageGuard(mux)))))
+	return s.recoverer(s.logRequests(s.hsts(securityHeaders(appCSP(web.InlineScriptHashes()), textGuard(s.storageGuard(mux))))))
+}
+
+// textGuard refuses an address with what no text can hold, a zero byte or broken UTF-8: the database cannot take
+// it, and that would look like a failure of the server.
+func textGuard(next http.Handler) http.Handler {
+	odd := func(s string) bool { return strings.ContainsRune(s, 0) || !utf8.ValidString(s) }
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			bad := odd(r.URL.Path)
+			for name, values := range r.URL.Query() {
+				bad = bad || odd(name) || slices.ContainsFunc(values, odd)
+			}
+			if bad {
+				writeError(w, http.StatusBadRequest, "bad_request", "the address has text that cannot be read")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // storageGuard answers for the disk before anything touches it. Without it a request would write

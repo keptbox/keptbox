@@ -33,3 +33,14 @@ No puede hacerlo todo:
 ::: warning No es una copia de seguridad
 Todo esto está en el mismo disco que tus archivos. Si el disco se estropea o te roban el servidor, necesitas una [copia de seguridad](/run/backups).
 :::
+
+## Cuando cambian muchos archivos a la vez {#when-many-files-change-at-once}
+
+Si un programa cambia o elimina muchos archivos en poco tiempo, KeptBox lo dice en la parte superior de todas las páginas y en la aplicación. Aquí un programa
+es el cliente de escritorio de un ordenador, algo conectado por WebDAV, un enlace público, un miembro de una carpeta compartida o algo que
+trabaja en el propio disco. Lo que haces tú en el navegador o en la aplicación no cuenta.
+
+- **Fui yo** quita el aviso.
+- **Recuperarlos** primero dice cuántos archivos volverían, y luego lo hace. Solo se tocan los archivos de los que habla el aviso.
+
+Si no fuiste tú, detén primero lo que lo hizo: apaga ese ordenador o cierra su sesión en *Ajustes → Dispositivos*.

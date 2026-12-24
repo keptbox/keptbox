@@ -2,7 +2,7 @@ import type { Firsts, SortKey } from '#lib/sort.ts';
 
 export type ViewMode = 'list' | 'large' | 'grid' | 'compact'; // large: a list with pictures you can make out; compact: Google Drive's, folders as chips over the files' tiles (K1134)
 // One gradient, the gentle one (K910); 'shaded' stored before is read as it.
-export const folderLooks = ['soft', 'outline', 'filled', 'gradient'] as const;
+export const folderLooks = ['two-tone', 'soft', 'outline', 'filled', 'gradient'] as const;
 export type FolderLook = (typeof folderLooks)[number];
 
 function read(key: string): string | null {
@@ -22,6 +22,7 @@ function write(key: string, value: string) {
 const sortKeys: SortKey[] = ['name', 'size', 'date', 'type'];
 
 /** The Photos page's tile sizes, in rem: small to large (K1129). */
+export type PhotoLevel = 'day' | 'month' | 'year';
 export const PHOTO_SIZES = [5, 7.5, 11, 16];
 
 export const SIDE_MIN = 240;
@@ -50,10 +51,12 @@ class FileView {
 	photoSize = $state(Math.min(PHOTO_SIZES.length - 1, Math.max(0, Number(read('kept-photo-size') ?? 1) || 0)));
 	// Photos by day, or as one grid with no headings, by date, size or type (K1735).
 	photoLayout = $state<'days' | 'grid'>(read('kept-photo-layout') === 'grid' ? 'grid' : 'days');
+	// How they are put together there, as the app's bar does it (the owner, 2026-12-23): on every page of photos.
+	photoLevel = $state<PhotoLevel>((['month', 'year'] as const).find((l) => l === read('kept-photo-level')) ?? 'day');
 	photoSort = $state<'date' | 'size' | 'type'>((['size', 'type'] as const).find((k) => k === read('kept-photo-sort')) ?? 'date');
 	photoAscending = $state(read('kept-photo-ascending') === 'true');
-	// How a folder's icon is drawn (K606): a soft fill, as it always was, unless chosen otherwise.
-	folderLook = $state<FolderLook>(folderLooks.find((l) => l === (read('kept-folder-look') === 'shaded' ? 'gradient' : read('kept-folder-look'))) ?? 'gradient'); // gradient unless chosen (2026-12-06, the owner)
+	// How a folder's icon is drawn (K606): two-tone unless chosen otherwise.
+	folderLook = $state<FolderLook>(folderLooks.find((l) => l === (read('kept-folder-look') === 'shaded' ? 'gradient' : read('kept-folder-look'))) ?? 'two-tone');
 	// The side menu's width, dragged by its edge: from its own up to half as wide again (K607).
 	sideWidth = $state(Math.min(SIDE_MAX, Math.max(SIDE_MIN, Number(read('kept-side-width')) || SIDE_MIN)));
 
@@ -100,6 +103,11 @@ class FileView {
 	setPhotoLayout(layout: 'days' | 'grid') {
 		this.photoLayout = layout;
 		write('kept-photo-layout', layout);
+	}
+
+	setPhotoLevel(level: PhotoLevel) {
+		this.photoLevel = level;
+		write('kept-photo-level', level);
 	}
 
 	setPhotoSort(key: 'date' | 'size' | 'type', ascending = this.photoAscending) {

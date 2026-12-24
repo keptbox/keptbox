@@ -1,3 +1,4 @@
+import 'package:keptbox/api.dart';
 import 'package:keptbox/camera_backup.dart';
 
 class FakePhone implements Phone {
@@ -24,10 +25,19 @@ class FakePhone implements Phone {
   Map<String, String> destinations = {};
   @override
   Future<Map<String, String>> albumDestinations() async => destinations;
+  Map<String, String> hidden = {};
+  Set<String> hiddenSince = {};
+  @override
+  Future<Map<String, String>> locked(Api api) async => {...hidden};
+  @override
+  Future<bool> isLocked(String asset) async => hidden.containsKey(asset) || hiddenSince.contains(asset);
   @override
   Future<Set<String>> sent() async => {...marked};
   @override
   Future<void> markSent(Set<String> ids) async => marked = {...ids};
+  Map<String, int> lengths = {}; // as the phone's list says; one not in it is not known
+  @override
+  Future<Map<String, int>> sizes(List<String> ids) async => {for (final id in ids) id: ?lengths[id]};
   Map<String, String> places = {};
   @override
   Future<Map<String, String>> placeIds() async => {...places};
@@ -40,3 +50,10 @@ class FakePhone implements Phone {
   @override
   Future<void> release() async => released++;
 }
+
+/// What a server with nothing on it says to a backup that asks what is there already; null for any other question.
+String? nothingThere(Uri asked) => asked.path.endsWith('/files/sizes')
+    ? '{"sizes":[]}'
+    : asked.path.endsWith('/files/verify')
+        ? '{"items":[]}'
+        : null;

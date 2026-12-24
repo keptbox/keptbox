@@ -12,14 +12,18 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:keptbox/api.dart';
 import 'package:keptbox/network_wait.dart';
+import 'package:keptbox/local_copy.dart';
 import 'package:keptbox/backup_monitor.dart';
-import 'package:keptbox/camera_backup.dart' show LiveFile, BackupResult;
-import 'package:keptbox/phone.dart' show savePhotoState;
+import 'package:keptbox/camera_backup.dart' show LiveFile, BackupResult, BackupTiming, PhotoState;
+import 'package:keptbox/chores.dart';
+import 'package:keptbox/waits.dart';
+import 'package:keptbox/phone.dart' show albumsKey, cameraTimingKey, chargingKey, enabledKey, photosRanKey, saveLast, savePhotoState;
 import 'package:keptbox/notify.dart';
 import 'package:keptbox/offline.dart';
 import 'package:keptbox/pool.dart';
 import 'package:keptbox/share_in.dart' show platform;
 import 'package:keptbox/screens/shell.dart' show TransferBar;
+import 'package:keptbox/screens/home.dart' show BackupLine;
 import 'package:keptbox/screens/transfers_screen.dart';
 import 'package:keptbox/transfers.dart';
 import 'package:keptbox/ui/theme.dart';
@@ -40,6 +44,24 @@ void main() {
     t.done(a);
     expect(asked, [true], reason: 'one still goes');
     t.done(b);
+    expect(asked, [true, false]);
+  });
+
+  test('between two files of many it is not let go of: out of sight it could not be asked for again', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final asked = <bool>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(platform, (c) async {
+      if (c.method == 'keepWorking') asked.add(c.arguments['on'] as bool);
+      return null;
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(platform, null));
+    final t = Transfers.instance;
+    await t.queue(['a', 'b', 'c'], 1, (name) async {
+      final x = t.track(name, 10);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      t.done(x);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    });
     expect(asked, [true, false]);
   });
 
@@ -403,6 +425,245 @@ void main() {
     });
   });
 
+  test('sharing keeps equal and unsafe names apart, checks lengths and prunes the copies', () async {
+    SharedPreferences.setMockInitialValues({});
+    final tmp = await Directory.systemTemp.createTemp('share');
+    addTearDown(() => tmp.delete(recursive: true));
+    final transfers = Transfers()..temporary = () async => tmp;
+    final api = Api('https://k', client: MockClient((r) async => http.Response(r.url.pathSegments[3], 200)));
+    Node item(String id) => Node(id, '../x', false, 1, 'text/plain', 1, 0);
+    final progress = <double>[];
+    late List<String> paths;
+    await transfers.share(api, [item('a'), item('b')], progress.add, (sent) async => paths = sent);
+    expect(paths.toSet(), hasLength(2));
+    expect(paths.every((at) => at.startsWith('${tmp.path}/share-out/') && !at.contains('/../')), isTrue);
+    expect(paths.map((at) => File(at).readAsStringSync()), ['a', 'b']);
+    expect(progress.last, 1);
+    await expectLater(transfers.share(api, [item('wrong')], progress.add, (_) async => fail('wrong length')), throwsA(isA<ApiError>()));
+    await transfers.pruneShares();
+    expect(paths.every((at) => File(at).existsSync()), isTrue);
+    final now = DateTime.now();
+    File('${File(paths.last).parent.parent.path}/used').setLastModifiedSync(now.subtract(const Duration(minutes: 11)));
+    final unused = Directory('${tmp.path}/share-out/unused')..createSync();
+    File('${unused.path}/part').writeAsStringSync('unused');
+    final unusedMarker = File('${unused.path}/part');
+    // Set the cutoff beyond the directory's modification time without changing the handoff cutoff.
+    await transfers.pruneShares(after: const Duration(seconds: -1));
+    expect(unusedMarker.existsSync(), isFalse);
+    expect(File(paths.last).existsSync(), isTrue, reason: 'resume keeps a handed-off copy for a day');
+    File('${File(paths.first).parent.parent.path}/used').setLastModifiedSync(now.subtract(const Duration(days: 2)));
+    await transfers.prune();
+    expect(File(paths.first).existsSync(), isFalse, reason: 'the startup sweep removes shares over a day old');
+    expect(File(paths.last).existsSync(), isTrue, reason: 'the startup sweep leaves newer shares');
+    await transfers.share(api, [item('c')], progress.add, (_) async {});
+    expect(File(paths.last).existsSync(), isTrue, reason: 'the next share also leaves the read grant usable');
+  });
+
+  test('share downloads appear in Transfers and can be retried before handing off the copy', () async {
+    final tmp = await Directory.systemTemp.createTemp('share-retry');
+    addTearDown(() => tmp.delete(recursive: true));
+    SharedPreferences.setMockInitialValues({});
+    final transfers = Transfers()..temporary = () async => tmp;
+    final body = StreamController<List<int>>(), keep = <bool>[];
+    var requests = 0;
+    final api = Api('https://k', client: MockClient.streaming((request, _) async {
+      expect(request.headers['Range'], isNull);
+      return ++requests == 1
+          ? http.StreamedResponse(body.stream, 200, headers: {'etag': '"rev"'})
+          : http.StreamedResponse(Stream.value(utf8.encode('abc')), 200);
+    }));
+    final node = Node('x', 'one.txt', false, 3, 'text/plain', 1, 0);
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(platform, (call) async {
+      if (call.method == 'keepWorking') keep.add(call.arguments['on'] as bool);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+    final firstProgress = <double>[];
+    final first = transfers.share(api, [node], firstProgress.add, (_) async => fail('the transfer failed'));
+    final failed = expectLater(first, throwsA(isA<ApiError>()));
+    await _until(() => requests == 1);
+    final item = transfers.items.single;
+    expect(item.node, node);
+    expect(item.up, isFalse);
+    expect(item.canPause, isTrue);
+    expect(keep, [true]);
+    body.add(utf8.encode('a'));
+    await _until(() => firstProgress.isNotEmpty);
+    // The file is made as its first bytes are written, which on a busy computer is after they are counted.
+    await _until(() => Directory('${tmp.path}/share-out').listSync(recursive: true).where((e) => e.path.contains('.part')).length == 2);
+    body.addError(ApiError(403, 'refused', 'Refused'));
+    await body.close();
+    await failed;
+    expect(item.canRetry, isTrue);
+    expect(Directory('${tmp.path}/share-out').listSync(recursive: true), isEmpty);
+    expect(keep, [true, false]);
+    transfers.retry(item);
+    await transfers.share(api, [node], (_) {}, (paths) async {
+      await transfers.pruneShares(after: const Duration(seconds: -1));
+      expect(await File(paths.single).readAsString(), 'abc');
+    });
+    expect(requests, 2);
+    expect(firstProgress, [1 / 3], reason: 'retry updates Transfers without sending progress to the old sheet');
+    expect(transfers.items, isEmpty);
+    expect(keep, [true, false, true, false]);
+  });
+
+  test('Save as records only a completed copy and keeps it across reloads', () async {
+    SharedPreferences.setMockInitialValues({});
+    final dir = await Directory.systemTemp.createTemp('save-as');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() async {
+      messenger.setMockMethodCallHandler(platform, null);
+      await SavedFiles.forgetAll();
+      await dir.delete(recursive: true);
+    });
+    final node = Node('save', 'photo.jpg', false, 2, 'image/jpeg', 1, 0);
+    final api = Api('https://k', client: MockClient((_) async => http.Response('ok', 200)));
+    final transfers = Transfers()..temporary = () async => dir;
+    var picked = false, failCopy = true;
+    messenger.setMockMethodCallHandler(platform, (call) async {
+      if (call.method == 'pickSaveTarget') return picked ? 'content://files/renamed' : null;
+      if (call.method == 'copyToTarget') {
+        if (failCopy) throw PlatformException(code: 'save');
+        final args = call.arguments as Map;
+        await File(args['path'] as String).copy('${dir.path}/picked-photo.jpg');
+      }
+      if (call.method == 'savedFile' && call.arguments['at'] == 'content://files/renamed') return '${dir.path}/picked-photo.jpg';
+      return null;
+    });
+    expect(await transfers.saveAs(api, node), isFalse);
+    picked = true;
+    await expectLater(transfers.saveAs(api, node), throwsA(isA<PlatformException>()));
+    expect(Offline.instance.onPhone(node), isFalse);
+    failCopy = false;
+    expect(await transfers.saveAs(api, node), isTrue);
+    expect(Offline.instance.onPhone(node), isTrue);
+    expect((await SavedFiles.all(includeChosen: true)).single.at, 'content://files/renamed');
+    expect(await SavedFiles.all(), isEmpty, reason: 'Downloads cleanup cannot delete a user-picked document');
+    Offline.instance.noteSaved([]);
+    expect(Offline.instance.hasCopy(node), isFalse);
+    await SavedFiles.load();
+    expect(Offline.instance.hasCopy(node), isTrue);
+    expect(await (await localCopy(node))?.readAsString(), 'ok');
+    expect(Offline.instance.hasCopy(Node('other', node.name, false, 2, 'image/jpeg', 1, 0)), isFalse);
+    expect(Offline.instance.hasCopy(Node(node.id, node.name, false, 2, 'image/jpeg', 2, 0)), isFalse);
+    expect(Offline.instance.hasCopy(Node(node.id, 'new name.jpg', false, 2, 'image/jpeg', 1, 0)), isTrue);
+  });
+
+  test('Downloads and a folder picked on Android keep separate copies with the same name', () async {
+    SharedPreferences.setMockInitialValues({});
+    final dir = await Directory.systemTemp.createTemp('save-copies');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() async {
+      messenger.setMockMethodCallHandler(platform, null);
+      await SavedFiles.forgetAll();
+      await dir.delete(recursive: true);
+    });
+    messenger.setMockMethodCallHandler(platform, (call) async => switch (call.method) {
+      'saveToDownloads' => 'content://downloads/photo',
+      'copyInto' => 'content://folder/photo',
+      _ => null,
+    });
+    final api = Api('https://k', client: MockClient((_) async => http.Response('ok', 200)));
+    final transfers = Transfers()..temporary = () async => dir;
+    final one = Node('downloaded', 'photo.jpg', false, 2, 'image/jpeg', 1, 0);
+    final two = Node('picked', 'photo.jpg', false, 2, 'image/jpeg', 1, 0);
+    await Future.wait([
+      transfers.saveToPhone(api, one),
+      transfers.saveInto(api, [two], 'content://folder'),
+    ]);
+    expect(Offline.instance.hasCopy(one), isTrue);
+    expect(Offline.instance.hasCopy(two), isTrue);
+    expect(await SavedFiles.all(), hasLength(1));
+    expect(await SavedFiles.all(includeChosen: true), hasLength(2));
+    await SavedFiles.forget((await SavedFiles.all()).single);
+    expect(Offline.instance.hasCopy(one), isFalse);
+    expect(Offline.instance.hasCopy(two), isTrue);
+  });
+
+  test('sharing reuses kept files and verified Downloads, skipping a same-name, same-size file with other contents', () async {
+    final tmp = await Directory.systemTemp.createTemp('share-local');
+    addTearDown(() async {
+      await Offline.instance.clear();
+      await tmp.delete(recursive: true);
+    });
+    SharedPreferences.setMockInitialValues({});
+    await Offline.instance.load(Directory('${tmp.path}/offline'));
+    final kept = Node('k', 'kept.txt', false, 2, 'text/plain', 1, 0);
+    Offline.instance.files[kept.id] = OfflineFile(kept.id, kept.name, kept.rev, kept.size, kept.mime, 'kept.txt', {});
+    final local = File('${tmp.path}/offline/kept.txt')..writeAsStringSync('ok');
+    final download = File('${tmp.path}/downloads-entry')..writeAsStringSync('ok');
+    final paths = <String>[], tested = <String>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(platform, (call) async {
+      if (call.method == 'copySavedForShare') {
+        tested.add(call.arguments['at'] as String);
+        final original = download.readAsStringSync();
+        File(call.arguments['path'] as String).writeAsStringSync(original);
+        download.writeAsStringSync('xx');
+        return original == 'ok' ? 'matching hash' : 'changed hash';
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+    final downloads = <String>[];
+    final api = Api('https://k', client: MockClient((r) async {
+      final id = r.url.pathSegments[3];
+      if (r.url.path.endsWith('/sha256')) return http.Response(jsonEncode({'sha256': 'matching hash', 'rev': 1}), 200);
+      downloads.add(id);
+      if (id == 'saved') return http.Response('', 403);
+      return http.Response('no', 200);
+    }));
+    Node item(String id) => Node(id, 'same.txt', false, 2, 'text/plain', 1, 0);
+    final transfers = Transfers()..temporary = () async => tmp;
+    await expectLater(transfers.share(api, [item('saved')], (_) {}, (_) async => fail('download refused')), throwsA(isA<ApiError>()));
+    expect(transfers.items.single.canRetry, isTrue);
+    await SavedFiles.add(SavedFile('same.txt', 2, 'text/plain', 'content://downloads/saved', 1));
+    await transfers.share(api, [kept, item('saved'), item('other')], (_) {}, (sent) async => paths.addAll(sent));
+    expect(transfers.items, isEmpty, reason: 'the verified copy replaces the failed transfer');
+    expect(tested, List.filled(2, 'content://downloads/saved'));
+    expect(downloads, ['saved', 'other']);
+    expect(paths.first, local.path);
+    expect(paths[1], startsWith('${tmp.path}/share-out/'));
+    expect(await File(paths[1]).readAsString(), 'ok', reason: 'the verified bytes stay private after Downloads changes');
+    expect(await File(paths.last).readAsString(), 'no');
+  });
+
+  test('dismissing a share aborts a stalled response and removes all its prepared copies', () async {
+    final tmp = await Directory.systemTemp.createTemp('share-cancel');
+    addTearDown(() => tmp.delete(recursive: true));
+    SharedPreferences.setMockInitialValues({});
+    final transfers = Transfers()..temporary = () async => tmp;
+    final dismissed = Completer<void>(), started = Completer<void>();
+    final requested = <String>[];
+    final api = Api('https://k', client: MockClient.streaming((request, _) async {
+      final id = request.url.pathSegments[3];
+      requested.add(id);
+      if (id == 'ready') return http.StreamedResponse(Stream.value([1, 2]), 200);
+      final abort = (request as http.AbortableRequest).abortTrigger!;
+      return http.StreamedResponse(() async* {
+        yield [1];
+        await abort;
+        throw http.RequestAbortedException(request.url);
+      }(), 200, headers: {'etag': '"rev"'});
+    }));
+    Node item(String id) => Node(id, '$id.txt', false, 2, 'text/plain', 1, 0);
+    final share = transfers.share(api, [item('ready'), item('stalled'), item('later')], (value) {
+      if (value > 1 / 3) started.complete();
+    }, (_) async => fail('the sheet was dismissed'), dismissed: dismissed.future);
+    final cancelled = expectLater(share, throwsA(isA<Cancelled>()));
+    await started.future;
+    final cache = Directory('${tmp.path}/share-out');
+    expect(cache.listSync(recursive: true).any((entry) => entry.path.endsWith('ready.txt')), isTrue);
+    expect(transfers.items.single.sent, 1);
+    dismissed.complete();
+    await cancelled;
+    expect(requested, ['ready', 'stalled']);
+    expect(transfers.items, isEmpty);
+    expect(cache.listSync(), isEmpty);
+  });
+
   group('a download that goes on', () {
     late Directory tmp;
     late File to, part;
@@ -531,6 +792,123 @@ void main() {
       expect(find.text('Keeping offline…'), findsOneWidget);
       expect(find.text('50 %'), findsOneWidget);
       expect(find.byTooltip('Stop keeping offline'), findsOneWidget, reason: 'on the row, no menu in between');
+    });
+
+    test('what is done to the files is shown as long as it goes, also when it fails', () async {
+      final all = Chores()..addListener(() {});
+      final seen = <int>[];
+      await expectLater(all.run<void>(ChoreKind.trash, 3, (tell) async {
+        tell(2);
+        seen.add(all.going.single.done);
+        throw ApiError(500, 'internal', 'no');
+      }), throwsA(isA<ApiError>()));
+      expect((seen.single, all.going.length), (2, 0));
+    });
+
+    group('what waits says why (ADR 0067)', () {
+      final asked = BackupMonitor.askPhone;
+      Future<void> now({PhotoState? photos, String? ended, bool wifi = true, Map<String, Object> also = const {}, List<WatchedFolder> folders = const []}) async {
+        SharedPreferences.setMockInitialValues({enabledKey: true, 'camera-folders': [for (final f in folders) jsonEncode(f)], ...also});
+        BackupMonitor.askPhone = () async => PhoneNow(charging: false, wifi: wifi, battery: 80);
+        if (photos != null) await savePhotoState(BackupResult()..left = photos.left..stopped = photos.stopped, photos.at);
+        if (ended != null) await saveLast(BackupResult()..stopped = ended);
+        final m = BackupMonitor.instance..asksPhoneAgain();
+        await m.refresh();
+      }
+
+      tearDown(() async {
+        SharedPreferences.setMockInitialValues({});
+        BackupMonitor.askPhone = asked;
+        BackupMonitor.instance.asksPhoneAgain();
+        await BackupMonitor.instance.refresh();
+      });
+
+      testWidgets('a phone that does not say how it is holds up no page: the rest is shown after two seconds', (tester) async {
+        SharedPreferences.setMockInitialValues({enabledKey: true});
+        BackupMonitor.askPhone = () => Completer<PhoneNow>().future;
+        var through = false;
+        unawaited((BackupMonitor.instance..asksPhoneAgain()).refresh().then((_) => through = true));
+        await tester.pump();
+        expect(through, false);
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pump();
+        expect(through, true);
+      });
+
+      testWidgets('the photos that wait for a charger', (tester) async {
+        await tester.runAsync(() => now(also: {chargingKey: true}, photos: PhotoState(at: DateTime.now(), left: 12)));
+        expect(TransfersScreen.summary(), 'Waiting for the charger · 12 to go');
+        await show(tester);
+        expect(find.text('Waiting for the charger · 12 to go'), findsOneWidget);
+        expect(find.byTooltip('Back up now'), findsOneWidget);
+      });
+
+      testWidgets('an album chosen a moment ago waits for the charger, and the backup page says so', (tester) async {
+        Future<void> line({required bool charger}) async {
+          await tester.runAsync(() => now(also: {if (charger) chargingKey: true, albumsKey: ['camera']}));
+          await tester.pumpWidget(MaterialApp(theme: themeOf(KB.light, Brightness.light), home: Scaffold(body: BackupLine(monitor: BackupMonitor.instance, onTap: () {}, always: true, trouble: true))));
+        }
+
+        await line(charger: true);
+        expect(find.text('Not backed up yet · Waiting for the charger'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+        await line(charger: false);
+        expect(find.textContaining('Not backed up yet'), findsNothing, reason: 'nothing holds it: the card says enough');
+      });
+
+      testWidgets('a full server is told, and not offered to be tried by itself', (tester) async {
+        await tester.runAsync(() => now(photos: PhotoState(at: DateTime.now(), left: 3, stopped: 'full'), ended: 'full'));
+        await show(tester);
+        expect(find.text('The server’s disk is full · 3 to go'), findsOneWidget);
+        expect(find.byTooltip('Back up now'), findsNothing);
+      });
+
+      testWidgets('folders that wait for the same thing are one line', (tester) async {
+        await tester.runAsync(() => now(wifi: false, folders: [WatchedFolder('a', 'WhatsApp'), WatchedFolder('b', 'Signal'), WatchedFolder('c', 'Off', paused: true), WatchedFolder('d', 'Later', lastRun: DateTime.now())]));
+        await show(tester);
+        expect(find.text('WhatsApp, Signal'), findsOneWidget);
+        expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
+        expect(find.textContaining('Later'), findsNothing);
+      });
+
+      testWidgets('the next set time alone is no job', (tester) async {
+        await tester.runAsync(() => now(also: {cameraTimingKey: jsonEncode(const BackupTiming()), photosRanKey: DateTime.now().millisecondsSinceEpoch}, photos: PhotoState(at: DateTime.now())));
+        expect(BackupMonitor.instance.wait?.why, Why.time);
+        expect(TransfersScreen.summary(), 'No active tasks');
+        await show(tester);
+        expect(find.text('Nothing here'), findsOneWidget);
+      });
+    });
+
+    testWidgets('a delete of many is there with how far, until it is done', (tester) async {
+      final parts = [Completer<void>(), Completer<void>()];
+      final nodes = [for (var i = 0; i < 1500; i++) Node('n$i', 'n$i.jpg', false, 1, 'image/jpeg', 1, 0)];
+      var asked = 0;
+      final api = Api('https://k', token: 't', client: MockClient((r) async {
+        final part = [for (final x in jsonDecode(r.body)['items'] as List) x['id']];
+        await parts[asked++].future;
+        return http.Response(jsonEncode({'trashed': part}), 200);
+      }));
+      final gone = api.trashMany(nodes);
+      await show(tester);
+      expect(TransfersScreen.summary(), '1 other task');
+      expect(find.text('Moving to the trash'), findsOneWidget, reason: 'it opens on the side where something goes on');
+      expect(find.text('0 of 1,500'), findsOneWidget);
+      parts[0].complete();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('1,000 of 1,500'), findsOneWidget);
+      parts[1].complete();
+      expect((await gone).trashed, hasLength(1500));
+      await tester.pump();
+      expect(find.text('Moving to the trash'), findsNothing);
+      expect(Chores.instance.going, isEmpty);
+    });
+
+    test('one that fails is not left there', () async {
+      final api = Api('https://k', token: 't', client: MockClient((_) async => http.Response('{"error":{"code":"internal","message":"no"}}', 500)));
+      await expectLater(api.moveMany([Node('n', 'n', false, 1, null, 1, 0)], 'x'), throwsA(isA<ApiError>()));
+      expect(Chores.instance.going, isEmpty);
     });
 
     testWidgets('says when nothing goes on, with no menu', (tester) async {
@@ -747,7 +1125,7 @@ class _Held extends Api {
   }
 
   @override
-  Future<File> download(Node n, File to, {void Function(int)? progress, String? linkToken, bool Function()? cancelled, bool resume = false}) async {
+  Future<File> download(Node n, File to, {void Function(int)? progress, String? linkToken, bool Function()? cancelled, bool resume = false, Future<void>? abort}) async {
     tries++;
     await to.parent.create(recursive: true);
     while (true) {

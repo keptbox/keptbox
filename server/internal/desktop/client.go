@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
 	gokeyring "github.com/zalando/go-keyring"
 )
 
@@ -48,10 +49,24 @@ type Settings struct {
 	InKeyring bool   `json:"token_in_keyring,omitempty"`
 	Username  string `json:"username,omitempty"`
 	Folders   []Pair `json:"folders,omitempty"` // each kept the same as its folder on the server (K1806)
-	Device    string `json:"device,omitempty"`
-	Paused    bool   `json:"paused,omitempty"`
+	// LeftOut are folders of the server's not kept on this computer, by the kept folder they are in.
+	LeftOut map[string][]Out `json:"left_out,omitempty"`
+	Device  string           `json:"device,omitempty"`
+	Paused  bool             `json:"paused,omitempty"`
+	// PausedUntil is when a pause for a while ends (ms); 0: when the person says so.
+	PausedUntil int64 `json:"paused_until,omitempty"`
+	// UpLimit and DownLimit hold what is sent and brought, in kB a second; 0: no limit.
+	UpLimit   int `json:"up_limit,omitempty"`
+	DownLimit int `json:"down_limit,omitempty"`
 	// InFileManager: the file manager shows what is kept (K1818): Dolphin's plugins, places and icons.
 	InFileManager bool `json:"in_file_manager,omitempty"`
+	// InSidebar: the kept folders are among the file manager's places (ADR 0091), and Sidebar are those this program put there.
+	InSidebar bool     `json:"in_sidebar,omitempty"`
+	Sidebar   []string `json:"sidebar,omitempty"`
+	// StartSet: whether to start with the computer was decided, by the person or once by the program.
+	StartSet bool `json:"start_set,omitempty"`
+	// NoUpdates: new versions are not looked for (ADR 0083). Of this computer, whoever is signed in.
+	NoUpdates bool `json:"no_updates,omitempty"`
 
 	// The one folder of the first alphas, read once into Folders.
 	OldLocal      string `json:"local,omitempty"`
@@ -93,6 +108,11 @@ type Status struct {
 	// While syncing: the folder being looked at, and how far (paths looked at, of all there are).
 	Doing       string
 	Done, Total int
+	// The files on their way now (a pass sends one at a time; files on demand come beside it), what the pass
+	// has to move and has moved, and how fast it goes, in bytes a second.
+	Going []Transfer
+	Work  Work
+	Speed float64
 	// Recent are the last files the passes did something to, the newest first, for the window to list.
 	Recent []Happened
 }
@@ -105,11 +125,15 @@ type Happened struct {
 }
 
 // RecentKept bounds Status.Recent.
-const RecentKept = 30
+const RecentKept = 200
 
 // Client runs the sync of the one folder chosen, in the background, and says how it goes.
 type Client struct {
 	work        sync.Mutex // Do not change a mount during a pass or a menu action.
+	workCtx     context.Context
+	cancelWork  context.CancelFunc
+	cancelPass  context.CancelFunc
+	waiting     int // Window actions waiting for the pass to stop.
 	mountView   func(*Engine) error
 	recoverView func(string) error
 
@@ -119,19 +143,24 @@ type Client struct {
 	status  Status
 	remote  *Remote
 	engines map[string]*Engine // by the server folder's id
+	going   going
 	kick    chan struct{}
+	look    chan struct{} // new versions are wanted now
 	heard   chan struct{} // the server said something changed there
 	listen  []func(Status)
 	// The marks (K1815): what changed here since the last pass, by path, and who hears that marks changed.
-	touched     map[string]time.Time
-	marksHeard  []func(root string)
-	hearers     map[int]hearer // the socket's connections, each for as long as it lasts
-	hearerN     int
-	stored      string        // the session as the keyring has it
-	Interval    time.Duration // between passes when nothing is heard; 30 s at first
-	Show        func()        // brings the window up: a second KeptBox started asks for it, on the socket
-	OpenURL     func(string)  // opens the web app in the browser: the file manager's menu asks for it
-	ActionError func(error)   // A menu action failed after Dolphin closed the menu.
+	touched       map[string]time.Time
+	sidebar       sync.Mutex // one change to the file manager's places at a time
+	explorerAsked atomic.Bool
+	marksHeard    []func(root string)
+	hearers       map[int]hearer // the socket's connections, each for as long as it lasts
+	hearerN       int
+	stored        string        // the session as the keyring has it
+	Interval      time.Duration // between passes when nothing is heard; 30 s at first
+	Show          func()        // brings the window up: a second KeptBox started asks for it, on the socket
+	Quit          func()        // ends the program: the installer of a new version asks for it (Windows)
+	OpenURL       func(string)  // opens the web app in the browser: the file manager's menu asks for it
+	ActionError   func(error)   // A menu action failed after Dolphin closed the menu.
 }
 
 // SettingsPath is where the program keeps its settings: the system's place for them.
@@ -145,7 +174,8 @@ func SettingsPath() (string, error) {
 
 // Open reads the settings at path (none yet is a first start).
 func Open(path string) (*Client, error) {
-	c := &Client{path: path, kick: make(chan struct{}, 1), heard: make(chan struct{}, 1), Interval: 30 * time.Second, engines: map[string]*Engine{}, touched: map[string]time.Time{}, hearers: map[int]hearer{}}
+	c := &Client{path: path, kick: make(chan struct{}, 1), look: make(chan struct{}, 1), heard: make(chan struct{}, 1), Interval: 30 * time.Second, engines: map[string]*Engine{}, touched: map[string]time.Time{}, hearers: map[int]hearer{}}
+	c.workCtx, c.cancelWork = context.WithCancel(context.Background())
 	c.mountView = c.mountFolder
 	c.recoverView = recoverMount
 	b, err := os.ReadFile(path)
@@ -169,11 +199,16 @@ func Open(path string) (*Client, error) {
 		}
 	}
 	if c.s.Device == "" {
-		c.s.Device, _ = os.Hostname()
+		c.s.Device = hostname()
 	}
 	if c.s.Token != "" {
 		c.remote = NewRemote(c.s.Server, c.s.Token, nil)
+		c.applyLimits()
 	}
+	if c.pauseOver() {
+		c.s.Paused, c.s.PausedUntil = false, 0
+	}
+	c.readActivity()
 	c.status.State = c.stateNow()
 	return c, nil
 }
@@ -220,7 +255,7 @@ func (c *Client) save() error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, c.path)
+	return replaceFile(tmp, c.path)
 }
 
 // account is the session's name in the keyring: the server and who signed in.
@@ -259,6 +294,7 @@ func (c *Client) Settings() Settings {
 	defer c.mu.Unlock()
 	s := c.s
 	s.Folders = append([]Pair{}, c.s.Folders...)
+	s.LeftOut = maps.Clone(c.s.LeftOut) // the lists are replaced whole, never changed
 	return s
 }
 
@@ -291,6 +327,7 @@ func (c *Client) SignIn(ctx context.Context, server, login, password, code strin
 	}
 	c.status.Storage = nil
 	c.remote, c.s.Server, c.s.Token, c.s.Username = r, server, r.Token(), login
+	c.applyLimits()
 	err = c.save()
 	c.mu.Unlock()
 	c.set(func(s *Status) { s.State = c.stateNow(); s.Err = "" })
@@ -299,7 +336,7 @@ func (c *Client) SignIn(ctx context.Context, server, login, password, code strin
 
 // SignOut forgets the session and the folders; nothing is deleted on either side.
 func (c *Client) SignOut() error {
-	c.work.Lock()
+	c.lockWindow(true)
 	defer c.work.Unlock()
 	if err := c.stopFolders(); err != nil {
 		return err
@@ -309,7 +346,9 @@ func (c *Client) SignOut() error {
 	c.s.Token = ""
 	err := c.save() // out of the keyring, under the name it was kept by
 	server := c.s.Server
-	c.s = Settings{Server: server, Device: c.s.Device}
+	c.s = Settings{Server: server, Device: c.s.Device, UpLimit: c.s.UpLimit, DownLimit: c.s.DownLimit, NoUpdates: c.s.NoUpdates,
+		InFileManager: c.s.InFileManager && marksWhenAsked.Load(), InSidebar: c.s.InSidebar, Sidebar: c.s.Sidebar, StartSet: c.s.StartSet}
+	os.Remove(c.activityPath())
 	if e := c.save(); err == nil {
 		err = e
 	}
@@ -333,6 +372,11 @@ func (c *Client) Choose(local, remoteID, remotePath string) error {
 
 // ChooseMode sets the choice before the first pass can download anything.
 func (c *Client) ChooseMode(local, remoteID, remotePath string, on bool) error {
+	return c.ChooseWithout(local, remoteID, remotePath, on, nil)
+}
+
+// ChooseWithout is ChooseMode with folders left out from the start: nothing of them ever comes here.
+func (c *Client) ChooseWithout(local, remoteID, remotePath string, on bool, out []Out) error {
 	if fi, err := os.Stat(local); err != nil || !fi.IsDir() {
 		return ErrNoFolder
 	}
@@ -343,7 +387,7 @@ func (c *Client) ChooseMode(local, remoteID, remotePath string, on bool) error {
 	if on && within(c.path, local) {
 		return errSettings
 	}
-	c.work.Lock()
+	c.lockWindow(false)
 	defer c.work.Unlock()
 	c.mu.Lock()
 	r, have := c.remote, append([]Pair{}, c.s.Folders...)
@@ -360,19 +404,12 @@ func (c *Client) ChooseMode(local, remoteID, remotePath string, on bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	above := func(id string) (map[string]bool, error) {
-		seen := map[string]bool{id: true}
-		for n := 0; n < 256; n++ {
-			node, err := r.Get(ctx, id)
-			if err != nil {
-				return nil, err
-			}
-			if node.ParentID == nil {
-				break
-			}
-			id = *node.ParentID
+		chain, err := r.above(ctx, id)
+		seen := map[string]bool{}
+		for _, id := range chain {
 			seen[id] = true
 		}
-		return seen, nil
+		return seen, err
 	}
 	mine, err := above(remoteID)
 	if err != nil {
@@ -392,7 +429,11 @@ func (c *Client) ChooseMode(local, remoteID, remotePath string, on bool) error {
 	}
 	c.mu.Lock()
 	c.s.Folders = append(c.s.Folders, Pair{Local: local, RemoteID: remoteID, RemotePath: remotePath, OnDemand: on})
-	c.s.Paused = false
+	if on {
+		out = nil
+	}
+	c.setOut(remoteID, out)
+	c.s.Paused, c.s.PausedUntil = false, 0
 	delete(c.engines, remoteID) // a state of this folder kept from before is read again
 	err = c.save()
 	c.mu.Unlock()
@@ -407,7 +448,7 @@ func (c *Client) ChooseMode(local, remoteID, remotePath string, on bool) error {
 // Forget stops keeping a pair the same: nothing is deleted, here or on the server, and its state goes
 // (added again later, it starts as the first time: both sides put together, nothing deleted).
 func (c *Client) Forget(remoteID string) error {
-	c.work.Lock()
+	c.lockWindow(true)
 	defer c.work.Unlock()
 	if err := c.stopFolder(remoteID); err != nil {
 		return err
@@ -420,8 +461,10 @@ func (c *Client) Forget(remoteID string) error {
 		}
 	}
 	c.s.Folders = kept
+	c.setOut(remoteID, nil)
 	delete(c.engines, remoteID)
 	os.Remove(c.statePath(remoteID))
+	os.Remove(c.statePath(remoteID) + ".uploads")
 	err := c.save()
 	c.mu.Unlock()
 	c.set(func(s *Status) {
@@ -435,6 +478,7 @@ func (c *Client) Forget(remoteID string) error {
 		}
 		s.Folders = fs
 	})
+	c.SyncNow()
 	return err
 }
 
@@ -459,15 +503,32 @@ func within(p, root string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
-// Pause stops the passes, or lets them go on.
-func (c *Client) Pause(on bool) error {
+// Pause stops the passes, the one going on too (a big file goes on later from where it was), or lets them
+// go on.
+func (c *Client) Pause(on bool) error { return c.pause(on, 0) }
+
+// PauseFor pauses for a while, and goes on by itself after it.
+func (c *Client) PauseFor(d time.Duration) error {
+	return c.pause(true, time.Now().Add(d).UnixMilli())
+}
+
+// pauseOver reports whether a pause for a while has ended. By the clock on the wall: a laptop asleep does not
+// stop it.
+func (c *Client) pauseOver() bool {
+	return c.s.Paused && c.s.PausedUntil != 0 && time.Now().UnixMilli() >= c.s.PausedUntil
+}
+
+func (c *Client) pause(on bool, until int64) error {
 	c.mu.Lock()
-	c.s.Paused = on
+	c.s.Paused, c.s.PausedUntil = on, until
 	err := c.save()
+	if on && c.cancelPass != nil {
+		c.cancelPass()
+	}
 	c.mu.Unlock()
 	c.set(func(s *Status) { s.State = c.stateNow() })
 	c.marksChanged(c.roots()...)
-	if !on {
+	if !on || until != 0 { // going on, or Run is to wait for the end of it
 		c.SyncNow()
 	}
 	return err
@@ -485,9 +546,11 @@ func (c *Client) roots() []string {
 // SetInFileManager keeps whether the file manager shows what is kept.
 func (c *Client) SetInFileManager(on bool) error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.s.InFileManager = on
-	return c.save()
+	err := c.save()
+	c.mu.Unlock()
+	c.set(func(*Status) {}) // the file manager is told of the folders, or of none
+	return err
 }
 
 // SyncNow asks for a pass as soon as the one going on, if any, ends.
@@ -513,13 +576,22 @@ func sanitize(s string) string {
 
 // pass runs one sync of each pair, if they may run now.
 func (c *Client) pass(ctx context.Context) {
+	ctx, done := c.workContext(ctx)
+	defer done()
 	c.work.Lock()
 	defer c.work.Unlock()
 	c.mu.Lock()
-	if c.remote == nil || len(c.s.Folders) == 0 {
+	if c.remote == nil || len(c.s.Folders) == 0 || c.waiting > 0 || ctx.Err() != nil {
 		c.mu.Unlock()
 		return
 	}
+	ctx, c.cancelPass = context.WithCancel(ctx)
+	defer func() {
+		c.mu.Lock()
+		c.cancelPass()
+		c.cancelPass = nil
+		c.mu.Unlock()
+	}()
 	pairs, remote, paused := append([]Pair{}, c.s.Folders...), c.remote, c.s.Paused
 	c.mu.Unlock()
 	if !paused {
@@ -530,9 +602,12 @@ func (c *Client) pass(ctx context.Context) {
 	var firstErr error
 	signedOut := false
 	for _, p := range pairs {
+		if ctx.Err() != nil {
+			break
+		}
 		e, err := c.startFolder(p, remote)
 		if err != nil {
-			fs = append(fs, FolderStatus{Pair: p, Err: err.Error()})
+			fs = append(fs, FolderStatus{Pair: p, Err: words(err)})
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -553,7 +628,7 @@ func (c *Client) pass(ctx context.Context) {
 		rep, err := e.Sync(ctx)
 		f := FolderStatus{Pair: p, Report: rep, Review: e.review, ManyGone: e.review != nil}
 		if err != nil {
-			f.Err = err.Error()
+			f.Err = words(err)
 			if firstErr == nil || errors.Is(firstErr, ErrManyGone) && !errors.Is(err, ErrManyGone) {
 				firstErr = err // trouble said before a question
 			}
@@ -575,6 +650,7 @@ func (c *Client) pass(ctx context.Context) {
 					s.Recent = s.Recent[:RecentKept]
 				}
 			})
+			c.saveActivity()
 		}
 		all.Uploaded += rep.Uploaded
 		all.Downloaded += rep.Downloaded
@@ -590,13 +666,31 @@ func (c *Client) pass(ctx context.Context) {
 		}
 	}
 	var storage *Storage
-	if !signedOut && (!paused || c.Status().Storage == nil) {
+	if ctx.Err() == nil && !signedOut && (!paused || c.Status().Storage == nil) {
 		storage, _ = remote.storage(ctx)
 	}
+	// A window action interrupted this pass. Leave the last report and
+	// any outstanding questions intact.
+	if ctx.Err() != nil {
+		c.set(func(s *Status) {
+			s.Doing, s.Done, s.Total = "", 0, 0
+			s.Going, s.Work, s.Speed = nil, Work{}, 0
+			s.State = c.stateNow()
+			for _, f := range s.Folders {
+				if f.ManyGone && s.State == Idle {
+					s.State = NeedsYou
+				}
+			}
+		})
+		return
+	}
 	if paused && firstErr == nil {
-		if storage != nil {
-			c.set(func(s *Status) { s.Storage = storage })
-		}
+		// The mount can still add safety copies while sync is paused.
+		c.set(func(s *Status) {
+			if storage != nil {
+				s.Storage = storage
+			}
+		})
 		return
 	}
 	c.set(func(s *Status) {
@@ -606,11 +700,12 @@ func (c *Client) pass(ctx context.Context) {
 		}
 		s.Last, s.Report, s.Err, s.Folders = time.Now(), all, "", fs
 		s.Doing, s.Done, s.Total = "", 0, 0
+		s.Going, s.Work, s.Speed = nil, Work{}, 0
 		switch {
 		case signedOut:
 			s.State, s.Err = SignedOut, "the server asks you to sign in again"
 		case firstErr != nil && !errors.Is(firstErr, ErrManyGone):
-			s.State, s.Err = Trouble, firstErr.Error()
+			s.State, s.Err = Trouble, words(firstErr)
 		case firstErr != nil:
 			s.State, s.Err = NeedsYou, firstErr.Error()
 		default:
@@ -685,64 +780,67 @@ func (c *Client) hearServer(ctx context.Context) {
 // Run makes passes until ctx ends: when asked, when something changes in the folder (a moment after),
 // when the server says something changed there (a moment after), and every Interval otherwise.
 func (c *Client) Run(ctx context.Context) {
+	// A pass may itself be waiting behind a window action.
+	stop := context.AfterFunc(ctx, c.interruptWork)
+	defer stop()
 	defer func() {
+		c.interruptWork()
 		c.work.Lock()
 		defer c.work.Unlock()
 		c.stopFolders()
 	}()
 	go c.hearServer(ctx)
+	go c.tellGoing(ctx)
 	c.SyncNow()
-	w, _ := fsnotify.NewWatcher()
+	w := newWatch()
+	defer w.Close()
 	watched := map[string]bool{}
-	var events <-chan fsnotify.Event
-	if w != nil {
-		defer w.Close()
-		events = w.Events
-	}
 	tick := time.NewTicker(c.Interval)
 	defer tick.Stop()
 	var settle, marks <-chan time.Time
 	marking := map[string]bool{}
 	for {
-		if w != nil {
-			now := map[string]bool{}
-			for _, p := range c.Settings().Folders {
-				if p.OnDemand {
-					continue
-				} // The mount itself tells us about edits.
-				now[p.Local] = true
-				if !watched[p.Local] {
-					addTree(w, p.Local)
-					c.SyncNow() // what changed before it was watched (during the first pass, say) is not heard
-				}
+		now := map[string]bool{}
+		for _, p := range c.Settings().Folders {
+			if p.OnDemand {
+				continue
+			} // The mount itself tells us about edits.
+			now[p.Local] = true
+			if w.Add(p.Local) {
+				c.SyncNow() // what changed before it was watched (during the first pass, say) is not heard
 			}
-			for l := range watched {
-				if !now[l] {
-					removeTree(w, l)
-				}
+		}
+		for l := range watched {
+			if !now[l] {
+				w.Remove(l)
 			}
-			watched = now
+		}
+		watched = now
+		var goOn <-chan time.Time
+		c.mu.Lock()
+		over, until := c.pauseOver(), c.s.PausedUntil
+		c.mu.Unlock()
+		if over {
+			c.Pause(false)
+		} else if until != 0 {
+			goOn = time.After(time.Until(time.UnixMilli(until)))
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-c.kick:
 			c.pass(ctx)
+		case <-goOn:
 		case <-tick.C:
 			c.pass(ctx)
-		case ev := <-events:
-			if strings.Contains(ev.Name, string(filepath.Separator)+Kept) {
+		case p := <-w.changed:
+			if strings.Contains(p, string(filepath.Separator)+Kept) {
 				continue // the engine's own files
 			}
-			if root := c.touch(ev.Name, time.Now()); root != "" {
+			if root := c.touch(p, time.Now()); root != "" {
 				marking[root] = true
 				if marks == nil {
 					marks = time.After(300 * time.Millisecond) // a folder copied in is many events: marks said once
-				}
-			}
-			if ev.Op&fsnotify.Create != 0 {
-				if fi, err := os.Stat(ev.Name); err == nil && fi.IsDir() {
-					addTree(w, ev.Name)
 				}
 			}
 			settle = time.After(2 * time.Second) // saving takes a few writes: one pass after the last
@@ -759,27 +857,6 @@ func (c *Client) Run(ctx context.Context) {
 				c.marksChanged(r)
 			}
 			marking = map[string]bool{}
-		}
-	}
-}
-
-func addTree(w *fsnotify.Watcher, root string) {
-	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || !d.IsDir() {
-			return nil
-		}
-		if d.Name() == Kept {
-			return filepath.SkipDir
-		}
-		w.Add(p)
-		return nil
-	})
-}
-
-func removeTree(w *fsnotify.Watcher, root string) {
-	for _, p := range w.WatchList() {
-		if p == root || strings.HasPrefix(p, root+string(filepath.Separator)) {
-			w.Remove(p)
 		}
 	}
 }

@@ -6,6 +6,7 @@
 	import SelectionBar from '#lib/components/SelectionBar.svelte';
 	import { api, type Person } from '#lib/api.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import Loading from '#lib/components/Loading.svelte';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import MediaTabs from '#lib/components/MediaTabs.svelte';
 
@@ -95,7 +96,9 @@
 </div>
 <MediaTabs />
 
-{#if people && people.length === 0}
+{#if !people}
+	<Loading kind="faces" count={12} />
+{:else if people.length === 0}
 	<div class="px-6 py-16 text-center">
 		<Users size={30} class="mx-auto text-muted" />
 		{#if off}
@@ -106,7 +109,7 @@
 			<p class="mt-1 text-sm text-muted">{t('Faces are found in your photos in the background, a few at a time.')}</p>
 		{/if}
 	</div>
-{:else if people}
+{:else}
 	{#if scanned.total > scanned.scanned}
 		<p class="px-4 pb-3 text-sm text-muted md:px-6">{t('{n} of {total} photos looked at so far', { n: scanned.scanned, total: scanned.total })}</p>
 	{/if}

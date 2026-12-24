@@ -264,4 +264,15 @@ const top1 = 'content://com.android.externalstorage.documents/tree/primary%3APap
     expect(phonePlace('${at}primary%3A%ZZ'), isNull);
     expect(phonePlace('content://wa'), isNull);
   });
+
+  testWidgets('what the server had already is said, and only when there was any', (tester) async {
+    String last(int already) => jsonEncode({'at': DateTime.now().millisecondsSinceEpoch, 'sent': 3, 'already': already, 'failed': 0, 'stopped': null});
+    Finder said() => find.textContaining('were on the server already');
+    await page(tester, {enabledKey: true, albumsKey: ['cam'], 'camera-last': last(4210)});
+    expect(find.textContaining('4210 were on the server already'), findsOneWidget);
+    await end(tester);
+    await page(tester, {enabledKey: true, albumsKey: ['cam'], 'camera-last': last(0)});
+    expect(said(), findsNothing);
+    await end(tester);
+  });
 }

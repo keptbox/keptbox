@@ -3,6 +3,10 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keptbox/api.dart';
+import 'package:video_player/video_player.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:keptbox/share_in.dart' show platform;
+import 'package:keptbox/ui/theme.dart';
 import 'package:keptbox/screens/memories.dart';
 import 'package:keptbox/ui/widgets.dart' show thumbnailOf;
 
@@ -17,6 +21,27 @@ Future<void> story(WidgetTester tester, List<(int, List<Memory>)> groups, {int s
         ),
       ),
     ));
+
+class _Film extends VideoPlayerController {
+  _Film({this.broken = false}) : super.networkUrl(Uri.parse('https://k/film'));
+  final bool broken;
+  bool gone = false;
+  @override
+  Future<void> initialize() async => broken ? throw Exception('no such film') : value = const VideoPlayerValue(duration: Duration(minutes: 1), size: Size(1920, 1080), isInitialized: true);
+  @override
+  Future<void> play() async => value = value.copyWith(isPlaying: true);
+  @override
+  Future<void> pause() async => value = value.copyWith(isPlaying: false);
+  @override
+  Future<void> seekTo(Duration to) async => at(to);
+  void at(Duration to) => value = value.copyWith(position: to);
+  void finish() => value = value.copyWith(isPlaying: false, isCompleted: true, position: value.duration);
+  @override
+  Future<void> dispose() async {
+    gone = true;
+    await super.dispose();
+  }
+}
 
 void main() {
   final now = DateTime(2026, 6, 1);
@@ -120,24 +145,104 @@ void main() {
     expect(find.text('2 years ago'), findsOneWidget, reason: 'and it plays on');
   });
 
-  testWidgets('a film in the story shows Play, a photo does not', (tester) async {
-    final film = Node.fromJson({'id': 'v', 'parent_id': null, 'name': 'v.mp4', 'kind': 'file', 'size': 1, 'mime': 'video/mp4', 'mtime': 0, 'rev': 1});
-    await story(tester, [
-      (1, [(node: film, takenAt: DateTime.utc(2025, 6, 1).millisecondsSinceEpoch), taken('a', 2025)])
-    ]);
-    await tester.tap(find.text('home'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.byTooltip('Play'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 5, milliseconds: 100));
-    await tester.pump();
-    expect(find.byTooltip('Play'), findsNothing);
+  // 2026-12-23, the owner: a film plays unasked, and one goes past it as past a picture.
+  group('a film in the story', () {
+    Node film(String id) => Node.fromJson({'id': id, 'parent_id': null, 'name': '$id.mp4', 'kind': 'file', 'size': 1, 'mime': 'video/mp4', 'mtime': 0, 'rev': 1});
+    Memory filmed(String id, int year) => (node: film(id), takenAt: DateTime.utc(year, 6, 1, 12).millisecondsSinceEpoch);
+    late Map<String, _Film> films;
+    final before = MemoriesScreen.film, awake = <Object?>[];
+    setUp(() {
+      films = {};
+      MemoriesScreen.film = (_, n) async => films[n.id] = _Film(broken: n.id == 'broken');
+      awake.clear();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(platform, (c) async {
+        if (c.method == 'keepAwake') awake.add(c.arguments);
+        return null;
+      });
+      addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(platform, null));
+    });
+    tearDown(() => MemoriesScreen.film = before);
+    double bar(WidgetTester tester, int i) => tester.widgetList<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).elementAt(i).value!;
+    Future<void> open(WidgetTester tester, List<Memory> all) async {
+      await story(tester, memoriesByYear(all, now: now));
+      await tester.tap(find.text('home'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+    }
+
+    testWidgets('plays by itself, for as long as it lasts, and then comes the next', (tester) async {
+      await open(tester, [filmed('v', 2025), filmed('w', 2025), taken('a', 2025)]);
+      expect(films['v']!.value.isPlaying, isTrue);
+      expect(awake, [true], reason: 'the screen stays on for a film');
+      expect(find.byTooltip('Play'), findsNothing);
+      await tester.pump(const Duration(seconds: 20));
+      expect(films.keys, ['v'], reason: 'not after the five seconds of a picture');
+      films['v']!.at(const Duration(seconds: 30));
+      await tester.pump();
+      expect(bar(tester, 0), closeTo(.5, .01));
+      films['v']!.finish();
+      await tester.pump();
+      await tester.pump();
+      expect((films['v']!.gone, films['w']?.value.isPlaying), (true, true));
+      films['w']!.finish();
+      await tester.pump();
+      expect(bar(tester, 1), 1);
+      expect(awake.last, false);
+      expect(bar(tester, 2), lessThan(.1), reason: 'the picture has its own five seconds');
+      await tester.pump(const Duration(seconds: 3));
+      expect(bar(tester, 2), greaterThan(.4));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a swipe goes past it and back while it plays, and holding stops it', (tester) async {
+      await open(tester, [taken('a', 2025), filmed('v', 2025), taken('b', 2025)]);
+      Future<void> swipe(double dx) async {
+        await tester.fling(find.byType(MemoriesScreen), Offset(dx, 0), 1000);
+        await tester.pump();
+        await tester.pump();
+      }
+
+      await swipe(-300);
+      final v = films['v']!;
+      expect(v.value.isPlaying, isTrue);
+      final finger = await tester.startGesture(tester.getCenter(find.byType(MemoriesScreen)));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(v.value.isPlaying, isFalse);
+      await finger.up();
+      await tester.pump();
+      expect(v.value.isPlaying, isTrue);
+      await swipe(-300);
+      expect((v.gone, bar(tester, 1)), (true, 1));
+      await swipe(300);
+      expect(identical(films['v'], v), isFalse);
+      expect(films['v']!.value.isPlaying, isTrue);
+      await swipe(300);
+      expect(films['v']!.gone, isTrue);
+      expect(bar(tester, 1), 0);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('one that cannot be played is a picture, with Play to try it by itself', (tester) async {
+      await open(tester, [filmed('broken', 2025), taken('a', 2025)]);
+      expect(find.byTooltip('Play'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5, milliseconds: 100));
+      await tester.pump();
+      expect(bar(tester, 0), 1);
+      expect(find.byTooltip('Play'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 
+
   group('a story', () {
-    Future<void> open(WidgetTester tester, {DayFrom? onDay, List<Node>? sheet}) async {
+    Future<void> open(WidgetTester tester, {DayFrom? onDay, List<Node>? sheet, int columns = 5}) async {
+      // The level and its columns kept apart since 2026-12-20: three across here is days, four or five months.
+      final level = columns == 3 ? 'day' : columns <= 5 ? 'month' : 'year';
+      SharedPreferences.setMockInitialValues({'map-columns-level': level, 'map-columns-$level': columns});
       final groups = memoriesByYear([taken('a', 2025), taken('b', 2025), taken('c', 2025)], now: now);
       await tester.pumpWidget(MaterialApp(
+        theme: themeOf(KB.dark, Brightness.dark),
         home: Builder(
           builder: (c) => TextButton(
             child: const Text('home'),
@@ -187,7 +292,7 @@ void main() {
     testWidgets('holding a place\'s story hides its sheet too, and letting go brings it back', (tester) async {
       thumbnailOf = (api, node, size) => MemoryImage(base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='));
       Node at(int i) => Node('s$i', 's$i.jpg', false, 1, 'image/jpeg', 1, DateTime(2025, 6, 2, 10, i).millisecondsSinceEpoch);
-      await open(tester, onDay: (_, _) {}, sheet: [for (var i = 0; i < 8; i++) at(i)]);
+      await open(tester, onDay: (_, _) {}, columns: 3, sheet: [for (var i = 0; i < 8; i++) at(i)]);
       double shown(Finder f) => tester.widgetList<AnimatedOpacity>(find.ancestor(of: f, matching: find.byType(AnimatedOpacity))).fold(1.0, (v, o) => v * o.opacity);
       final line = find.bySemanticsLabel('All photos here');
       expect(shown(line), 1);
@@ -226,7 +331,7 @@ void main() {
     testWidgets('the place\'s sheet holds the date and its icon, and pulled up shows the photos day by day (K611)', (tester) async {
       thumbnailOf = (api, node, size) => MemoryImage(base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='));
       Node at(String id, DateTime d) => Node(id, '$id.jpg', false, 1, 'image/jpeg', 1, d.millisecondsSinceEpoch);
-      await open(tester, onDay: (_, _) {}, sheet: [at('x', DateTime(2025, 6, 2, 10)), at('y', DateTime(2025, 6, 2, 9)), at('z', DateTime(2024, 1, 5))]);
+      await open(tester, onDay: (_, _) {}, columns: 3, sheet: [at('x', DateTime(2025, 6, 2, 10)), at('y', DateTime(2025, 6, 2, 9)), at('z', DateTime(2024, 1, 5))]);
       final screen = tester.getSize(find.byType(MemoriesScreen));
       final line = tester.getCenter(find.bySemanticsLabel('All photos here')), icon = tester.getCenter(find.byTooltip('Show in Photos'));
       expect(line.dy < icon.dy, true, reason: 'the line above the date and its icon');
@@ -234,6 +339,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Monday, June 2, 2025'), findsOneWidget);
       expect(find.text('Friday, January 5, 2024'), findsOneWidget);
+      await tester.tap(find.text('Year'));
+      await tester.pumpAndSettle();
+      expect(find.text('2025'), findsOneWidget);
+      expect(find.text('2024'), findsOneWidget);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('map-columns-level'), 'year', reason: 'the level chosen is kept');
+      expect(prefs.getInt('map-columns-day'), 3, reason: 'the day level keeps its own columns');
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -243,7 +355,7 @@ void main() {
       tester.view.physicalSize = const Size(1080, 2340); // a phone, standing
       tester.view.devicePixelRatio = 3;
       addTearDown(tester.view.reset);
-      await open(tester, onDay: (_, _) {}, sheet: [for (var i = 0; i < 40; i++) at(i)]);
+      await open(tester, onDay: (_, _) {}, columns: 4, sheet: [for (var i = 0; i < 40; i++) at(i)]);
       final screen = tester.getSize(find.byType(MemoriesScreen));
       int whole() => find.byType(Image).evaluate().where((e) {
             final r = tester.getRect(find.byWidget(e.widget));
@@ -266,7 +378,7 @@ void main() {
       tester.view.physicalSize = const Size(1080, 2340);
       tester.view.devicePixelRatio = 3;
       addTearDown(tester.view.reset);
-      await open(tester, onDay: (_, _) {}, sheet: [for (var i = 0; i < 40; i++) at(i)]);
+      await open(tester, onDay: (_, _) {}, columns: 4, sheet: [for (var i = 0; i < 40; i++) at(i)]);
       final screen = tester.getSize(find.byType(MemoriesScreen));
       final line = tester.getCenter(find.bySemanticsLabel('All photos here'));
       // Held all the way, a frame at a time: the sheet must follow the finger, not fall back on the way.

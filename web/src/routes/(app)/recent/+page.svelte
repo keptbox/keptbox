@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Loading from '#lib/components/Loading.svelte';
 	import { dates } from '#lib/components/FileList.svelte';
 	import { locale, t } from '#lib/i18n/index.svelte.ts';
 	import { Clock } from '@lucide/svelte';
@@ -120,7 +121,9 @@
 	{/each}
 </div>
 
-{#if !loading && items.length === 0}
+{#if loading && items.length === 0}
+	<Loading />
+{:else if items.length === 0}
 	<EmptyState icon={Clock} title={t('Nothing yet')} body={only ? t('Nothing of this kind yet.') : t('What happens to your files shows up here.')} />
 {:else}
 	<div class="min-h-[60vh] px-2 pb-6 md:px-4" use:swipe data-recent-swipe>
@@ -130,7 +133,7 @@
 				{#each d.items as e (e.seq)}
 					<li>
 						<svelte:element this={href(e) ? 'a' : 'div'} href={href(e)} class={['flex items-center gap-3 rounded-md px-2 hover:bg-hover', big ? 'h-20' : 'h-12']} data-recent-row>
-							<span class={['relative grid shrink-0 place-items-center overflow-hidden rounded', big ? 'size-16 bg-subtle' : 'size-9']}>
+							<span class={['relative grid shrink-0 place-items-center overflow-hidden rounded-file-picture', big ? 'size-16 bg-subtle' : 'size-9']}>
 								<FileIcon kind={e.node ? kindOf(e.node.name, e.node.kind === 'dir') : 'other'} size={big ? 30 : 20} />
 								{#if pictured(e)}<Thumbnail entry={e.node!} source={ownerSource} sizes={big ? '64px' : '36px'} class="absolute inset-0 size-full object-cover" />{/if}
 							</span>

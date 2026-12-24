@@ -3,20 +3,24 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../api.dart';
-import '../disks.dart';
+import '../chores.dart';
 import '../pool.dart' show eachAtOnce;
-import '../local_copy.dart' show onThePhone;
 import '../transfers.dart';
 import '../offline.dart';
 import '../i18n.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'share_sheet.dart' show shareSheet;
+import 'share_sheet.dart' show shareNodes, peoplePage;
 import 'shell.dart';
+import '../locked.dart' show canLock;
+import 'locked.dart' show lockNodes;
 import 'vault.dart' show openVault;
 import 'people_picker.dart';
 import 'albums.dart' show addToAlbum;
 import 'files.dart' show revealInFolder;
+import 'folder_picker.dart' show pickFolder;
+
+export 'folder_picker.dart' show pickFolder, pickFolderAt;
 
 /// What someone may do in a shared folder, in few words: "View · Add · Edit".
 String rightsText(Map p) => [
@@ -51,7 +55,7 @@ class RightsChips extends StatelessWidget {
 
 /// Who else is in a folder of mine, and what each may do besides looking (K712): the People part of the one
 /// sheet for sharing (K811).
-Future<void> peopleInFolder(BuildContext context, Api api, Node folder) => shareSheet(context, api, folder);
+Future<void> peopleInFolder(BuildContext context, Api api, Node folder) => peoplePage(context, api, [folder]);
 
 /// What can be done with chosen files, the same from every list. [done] reloads what is shown.
 
@@ -73,7 +77,11 @@ Future<void> copyNodes(BuildContext context, App app, List<Node> nodes, Future<v
   // bottom says it is at work, until the line that it is done takes its place.
   say(context, nodes.length == 1 ? t('Copying {name}…', {'name': nodes.single.name}) : t('Copying {n} items…', {'n': nodes.length}), long: true);
   // Three at once (K1774): each is a real copy on the server, so not all in one go, nor one after another.
-  final ok = await guard(context, () => eachAtOnce(nodes, 3, (Node n) => app.api.copy(n, to)));
+  var copied = 0;
+  final ok = await guard(context, () => Chores.instance.run(ChoreKind.copy, nodes.length, (tell) => eachAtOnce(nodes, 3, (Node n) async {
+        await app.api.copy(n, to);
+        tell(++copied);
+      })));
   if (ok && context.mounted) say(context, t('Copied {n} items', {'n': nodes.length}), kind: Notice.success);
   await done();
 }
@@ -96,65 +104,27 @@ Future<void> vaultNodes(BuildContext context, App app, List<Node> nodes, Future<
 /// A link to send: open to whoever has it, or with a password, a limit and an end.
 ///
 /// [fragment] is what a vault file's link carries after the #: the server never has it.
-Future<void> shareLink(BuildContext context, Api api, Node n, {String? fragment}) => showPanel(context, (c) => _ShareForm(outer: context, api: api, node: n, fragment: fragment));
+Future<void> shareLink(BuildContext context, Api api, Node n, {String? fragment, List<Node>? several}) => showPanel(context, (c) => _ShareForm(outer: context, api: api, node: n, fragment: fragment, several: several));
 
-/// What was chosen, shared (K813): as one link for all of them, or the files sent to an app. Nothing is
-/// downloaded before the person has chosen, and sending says how many must be.
-Future<void> shareChosen(BuildContext context, Api api, List<Node> nodes) async {
-  if (nodes.length == 1) return shareSheet(context, api, nodes.single);
-  final files = nodes.where((n) => !n.isDir).toList();
-  // How many are not on the phone yet, said when known: the sheet does not wait for it.
-  final onPhone = onThePhone(files);
-  await showPanel(context, (c) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(padding: const EdgeInsets.fromLTRB(22, 0, 22, 8), child: Text(t('Share {n} items', {'n': nodes.length}), style: c.type.titleMedium)),
-        // Each of them with someone on this server, as one would share it alone (K907).
-        SheetItem(
-          icon: LucideIcons.users,
-          label: t('With people on this server'),
-          onTap: () {
-            Navigator.pop(c);
-            showPanel(context, (_) => _ShareWithPeople(api: api, nodes: nodes));
-          },
-        ),
-        SheetItem(
-          icon: LucideIcons.link,
-          label: t('One link for all of them'),
-          onTap: () {
-            Navigator.pop(c);
-            showPanel(context, (_) => _ShareForm(outer: context, api: api, node: nodes.first, several: nodes));
-          },
-        ),
-        if (files.isNotEmpty)
-          FutureBuilder<List<Node>>(
-            future: onPhone,
-            builder: (_, here) {
-              final away = here.hasData ? files.length - here.data!.length : 0;
-              return SheetItem(
-                icon: LucideIcons.send,
-                label: away == 0 ? t('Send the files') : t('Send the files ({n} to download first)', {'n': away}),
-                onTap: () {
-                  Navigator.pop(c);
-                  guard(context, () => Transfers.instance.shareFiles(api, files));
-                },
-              );
-            },
-          ),
-        if (files.length < nodes.length) Padding(padding: const EdgeInsets.fromLTRB(22, 4, 22, 0), child: Text(t('Folders go by link: an app takes files only.'), style: c.type.bodySmall)),
-        const SizedBox(height: 8),
-      ]));
-}
+Future<void> shareChosen(BuildContext context, Api api, List<Node> nodes, {bool canLink = true}) =>
+    shareNodes(context, api, nodes, canLink: canLink);
+
+Future<void> inviteSeveral(BuildContext context, Api api, List<Node> nodes) =>
+    showPanel(context, (_) => ShareWithPeople(api: api, nodes: nodes));
 
 /// Several items with people on this server (K907): each person picked gets each of them, as if shared one
 /// by one; a folder to see and download only, more given on the folder's own Share. Says how it went.
-class _ShareWithPeople extends StatefulWidget {
-  const _ShareWithPeople({required this.api, required this.nodes});
+class ShareWithPeople extends StatefulWidget {
+  const ShareWithPeople({super.key, required this.api, required this.nodes, this.inPage = false});
+  /// On the People page, which has its own margins and heading.
+  final bool inPage;
   final Api api;
   final List<Node> nodes;
   @override
-  State<_ShareWithPeople> createState() => _ShareWithPeopleState();
+  State<ShareWithPeople> createState() => _ShareWithPeopleState();
 }
 
-class _ShareWithPeopleState extends State<_ShareWithPeople> {
+class _ShareWithPeopleState extends State<ShareWithPeople> {
   final typing = TextEditingController();
   final given = <String, int>{}; // who, and how many of them
   String? problem;
@@ -196,11 +166,17 @@ class _ShareWithPeopleState extends State<_ShareWithPeople> {
   Widget build(BuildContext context) {
     final small = context.type.bodySmall;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(22, 0, 22, 16),
+      padding: widget.inPage ? EdgeInsets.zero : const EdgeInsets.fromLTRB(22, 0, 22, 16),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(t('Share {n} items with people', {'n': widget.nodes.length}), style: context.type.titleMedium),
-        const SizedBox(height: 6),
-        Text(t('Each of them goes to whoever you pick, as if shared one by one.'), style: small),
+        if (widget.inPage)
+          Text(t('Each of them goes to whoever you pick, as if shared one by one.'), style: small)
+        else if (widget.nodes.length == 1)
+          Text(t('Share “{name}” with people', {'name': widget.nodes.single.name}), style: context.type.titleMedium, maxLines: 2, overflow: TextOverflow.ellipsis)
+        else ...[
+          Text(t('Share {n} items with people', {'n': widget.nodes.length}), style: context.type.titleMedium),
+          const SizedBox(height: 6),
+          Text(t('Each of them goes to whoever you pick, as if shared one by one.'), style: small),
+        ],
         // What they may do in the folders among them, chosen before picking (K1034).
         if (_folders) ...[
           const SizedBox(height: 10),
@@ -223,7 +199,7 @@ class _ShareWithPeopleState extends State<_ShareWithPeople> {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Row(children: [
-                CircleAvatar(radius: 14, backgroundColor: context.kb.accentSoft, child: Text(who.characters.first.toUpperCase(), style: TextStyle(color: context.kb.accent, fontSize: 12, fontWeight: FontWeight.w600))),
+                CircleAvatar(radius: 14, backgroundColor: context.kb.accentSoft, child: Text(who.characters.first.toUpperCase(), style: TextStyle(color: context.kb.ink, fontSize: 12, fontWeight: FontWeight.w600))),
                 const SizedBox(width: 10),
                 Expanded(child: Text(who, style: context.type.bodyMedium)),
                 Text(t('{n} of {total}', {'n': n, 'total': widget.nodes.length}), style: small),
@@ -235,8 +211,7 @@ class _ShareWithPeopleState extends State<_ShareWithPeople> {
   }
 }
 
-/// A new link: for whoever has it, with no account, and its limits. People on this server are the Share
-/// sheet's other part (K811). A link to a file of the vault carries its key.
+/// Create another link with limits, or a vault link with its key.
 class _ShareForm extends StatefulWidget {
   const _ShareForm({required this.outer, required this.api, required this.node, this.fragment, this.several});
   final BuildContext outer; // this panel closes before the link is shown
@@ -327,7 +302,7 @@ class _ShareFormState extends State<_ShareForm> {
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         // What is being shared, first: the rest is about it.
         Row(children: [
-          SizedBox.square(dimension: 40, child: Preview(api: widget.api, node: node, radius: 8)),
+          SizedBox.square(dimension: 40, child: Preview(api: widget.api, node: node)),
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -387,7 +362,7 @@ class _ShareFormState extends State<_ShareForm> {
 
 /// A link to copy, or to send with an app, as the person likes, from the address chosen: home or remote.
 /// The same wherever a link is handed out: just made, or from Shared links (K804).
-Future<void> linkReady(BuildContext context, String link, {bool made = true}) => showPanel(context, (c) => _LinkReady(link: link, made: made));
+Future<void> linkReady(BuildContext context, String link, {bool made = true}) => showPanel(context, (c) => LinkAddress(link: link, title: made ? t('Your link is ready') : t('Link')));
 
 /// The addresses a link can go out with: the remote one first, when there is one, or the one of home. The
 /// person may know who it is for: someone in the house or not.
@@ -401,15 +376,18 @@ List<(String, String)> linkAddresses(String link, {required String? remote, requ
   return out.isEmpty ? [('', link)] : out;
 }
 
-class _LinkReady extends StatefulWidget {
-  const _LinkReady({required this.link, this.made = true});
+class LinkAddress extends StatefulWidget {
+  const LinkAddress({super.key, required this.link, this.title, this.inset = true});
   final String link;
-  final bool made; // just made: says so
+  /// Above the address; none on the link page, which says it in its own heading.
+  final String? title;
+  /// Its own side margins, for a panel; none inside a page that has them.
+  final bool inset;
   @override
-  State<_LinkReady> createState() => _LinkReadyState();
+  State<LinkAddress> createState() => _LinkAddressState();
 }
 
-class _LinkReadyState extends State<_LinkReady> {
+class _LinkAddressState extends State<LinkAddress> {
   late final addresses = () {
     final c = App.current?.connection;
     return linkAddresses(widget.link, remote: c?.remote, home: c?.home);
@@ -420,10 +398,12 @@ class _LinkReadyState extends State<_LinkReady> {
   Widget build(BuildContext context) {
     final (name, link) = addresses[at];
     return Padding(
-      padding: const EdgeInsets.fromLTRB(22, 6, 22, 16),
+      padding: widget.inset ? const EdgeInsets.fromLTRB(22, 6, 22, 16) : EdgeInsets.zero,
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(widget.made ? t('Your link is ready') : t('Link'), style: context.type.titleMedium),
-        const SizedBox(height: 10),
+        if (widget.title case final title?) ...[
+          Text(title, style: context.type.titleMedium),
+          const SizedBox(height: 10),
+        ],
         Container(
           padding: const EdgeInsets.fromLTRB(12, 8, 4, 12),
           decoration: BoxDecoration(color: context.kb.raised, borderRadius: BorderRadius.circular(10)),
@@ -452,8 +432,8 @@ class _LinkReadyState extends State<_LinkReady> {
   }
 }
 
-/// The actions of a selection, in one panel: the bar has room for few.
-Future<void> selectionActions(BuildContext context, App app, List<Node> nodes, String parent, Future<void> Function() done) => showPanel(
+/// The actions of a selection, in one panel: the bar has room for few. What is [onBar] is not here again.
+Future<void> selectionActions(BuildContext context, App app, List<Node> nodes, String parent, Future<void> Function() done, {Future<void> Function()? lock, Set<String> onBar = const {}}) => showPanel(
       context,
       (c) {
         void go(Future<void> Function(BuildContext, App, List<Node>, Future<void> Function()) what) {
@@ -486,8 +466,36 @@ Future<void> selectionActions(BuildContext context, App app, List<Node> nodes, S
           if (ok && context.mounted) say(context, t('{n} kept on this phone', {'n': nodes.length}), kind: Notice.success);
         }
 
+        Future<void> save() async {
+          Navigator.pop(c);
+          int? saved;
+          final picked = await Transfers.instance.pickFolderToSave();
+          if (picked == null || !context.mounted) return;
+          say(context, t('Saving in the background. It is in Transfers.'), kind: Notice.info);
+          await guard(context, () async => saved = await Transfers.instance.saveInto(app.api, nodes, picked));
+          if (saved != null && context.mounted) say(context, t('{n} saved', {'n': saved!}), kind: Notice.success);
+        }
+
+        void compress() {
+          Navigator.pop(c);
+          compressNodes(context, app, nodes, parent, done);
+        }
+
         // The four done most on top, side by side, the rest in a short list under them (K1748): a plain list
         // of nine was taller than a small phone's screen.
+        // What the bar has already leaves its place to the next.
+        final all = [
+          for (final x in [
+            if (media) ('album', LucideIcons.imagePlus, t('Add to album'), addToAlbumNow),
+            ('move', LucideIcons.folderInput, t('Move to…'), () => go(moveNodes)),
+            ('copy', LucideIcons.copy, t('Copy to…'), () => go(copyNodes)),
+            ('favorite', LucideIcons.heart, t('Favorite'), favorite),
+            ('offline', LucideIcons.cloudDownload, t('Keep offline'), keepOffline),
+            ('compress', LucideIcons.archive, t('Compress'), compress),
+            ('save', LucideIcons.folderDown, t('Save as…'), save),
+          ])
+            if (!onBar.contains(x.$1)) x,
+        ];
         return SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Padding(
@@ -497,11 +505,7 @@ Future<void> selectionActions(BuildContext context, App app, List<Node> nodes, S
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Row(children: [
-                if (media) SheetTopAction(LucideIcons.imagePlus, t('Add to album'), addToAlbumNow, primary: true, key: const ValueKey('sel-album')),
-                SheetTopAction(LucideIcons.folderInput, t('Move to…'), () => go(moveNodes), primary: !media, key: const ValueKey('sel-move')),
-                SheetTopAction(LucideIcons.copy, t('Copy to…'), () => go(copyNodes), key: const ValueKey('sel-copy')),
-                SheetTopAction(LucideIcons.heart, t('Favorite'), favorite, key: const ValueKey('sel-favorite')),
-                if (!media) SheetTopAction(LucideIcons.cloudDownload, t('Offline'), keepOffline, key: const ValueKey('sel-offline')),
+                for (final (i, (id, icon, label, work)) in all.take(4).indexed) SheetTopAction(icon, id == 'offline' ? t('Offline') : label, work, primary: i == 0, key: ValueKey('sel-$id')),
               ]),
             ),
             Divider(height: 22, indent: 16, endIndent: 16, color: c.kb.line),
@@ -511,165 +515,16 @@ Future<void> selectionActions(BuildContext context, App app, List<Node> nodes, S
                 Navigator.pop(c);
                 revealInFolder(context, app.api, app, one);
               }),
-            SheetItem(
-              icon: LucideIcons.archive,
-              label: t('Compress'),
-              onTap: () {
-                Navigator.pop(c);
-                compressNodes(context, app, nodes, parent, done);
-              },
-            ),
+            for (final (_, icon, label, work) in all.skip(4)) SheetItem(icon: icon, label: label, onTap: work),
             if (canVault(nodes)) SheetItem(icon: LucideIcons.lock, label: t('Move to vault'), onTap: () => go(vaultNodes)),
-            if (media) SheetItem(icon: LucideIcons.cloudDownload, label: t('Keep offline'), onTap: keepOffline),
-            if (nodes.isNotEmpty)
-              SheetItem(
-                icon: LucideIcons.folderDown,
-                label: t('Save as…'),
-                onTap: () async {
-                  Navigator.pop(c);
-                  int? saved;
-                  final picked = await Transfers.instance.pickFolderToSave();
-                  if (picked == null || !context.mounted) return;
-                  say(context, t('Saving in the background. It is in Transfers.'), kind: Notice.info);
-                  await guard(context, () async => saved = await Transfers.instance.saveInto(app.api, nodes, picked));
-                  if (saved != null && context.mounted) say(context, t('{n} saved', {'n': saved!}), kind: Notice.success);
-                },
-              ),
+            if (canLock(nodes))
+              SheetItem(key: const ValueKey('sel-lock'), icon: LucideIcons.folderLock, label: t('Move to locked folder'), onTap: () {
+                Navigator.pop(c);
+                lock != null ? lock() : lockNodes(context, app, nodes, done);
+              }),
             const SizedBox(height: 8),
           ]),
         );
       },
     );
 
-/// Goes through the folders of My files, or of [start] (a disk's folder and its name). Answers with the one chosen.
-/// At the top of My files the disks come first, with a disk's icon: every disk this person reaches, and one
-/// only looked at cannot be chosen when something is put there ([writing]).
-Future<String?> pickFolder(BuildContext context, App app, {required String title, required String action, Set<String> skip = const {}, (String, String)? start, bool writing = true}) =>
-    Navigator.of(context, rootNavigator: true).push<(String, String)>(MaterialPageRoute(builder: (_) => _FolderPicker(app: app, title: title, action: action, skip: skip, start: start, writing: writing, everyDisk: true))).then((r) => r?.$1);
-
-/// The same, answering with the folder's id and its path below where it started ("" for that itself). A path
-/// is only good inside My files, so only the disks in it are first, not those of others (ADR 0044).
-Future<(String, String)?> pickFolderAt(BuildContext context, App app, {required String title, required String action, Set<String> skip = const {}, (String, String)? start}) =>
-    Navigator.of(context, rootNavigator: true).push<(String, String)>(MaterialPageRoute(builder: (_) => _FolderPicker(app: app, title: title, action: action, skip: skip, start: start, writing: true, everyDisk: false)));
-
-class _FolderPicker extends StatefulWidget {
-  const _FolderPicker({required this.app, required this.title, required this.action, required this.skip, this.start, required this.writing, required this.everyDisk});
-  final App app;
-  final String title, action;
-  final Set<String> skip;
-  final (String, String)? start;
-  final bool writing, everyDisk;
-  @override
-  State<_FolderPicker> createState() => _FolderPickerState();
-}
-
-class _FolderPickerState extends State<_FolderPicker> {
-  late final trail = <(String, String)>[widget.start ?? (widget.app.me.rootId, t('My files'))];
-  List<Node>? folders;
-  String? error;
-
-  bool get _atTop => trail.length == 1 && trail.first.$1 == widget.app.me.rootId;
-  Set<String> get _diskIds => {for (final d in Disks.instance.list) d.nodeId};
-
-  /// The disks first at the top of My files: all of them, or only those that are folders there.
-  List<Disk> get _disks {
-    if (!_atTop || folders == null) return const [];
-    final here = {for (final f in folders!) f.id};
-    return [for (final d in Disks.instance.list) if (!widget.skip.contains(d.nodeId) && (widget.everyDisk || here.contains(d.nodeId))) d];
-  }
-
-  List<Node> get _folders => _atTop ? [for (final f in folders ?? const <Node>[]) if (!_diskIds.contains(f.id)) f] : folders ?? const [];
-  bool _closed(Disk d) => !d.online || (widget.writing && !d.write);
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() => folders = null);
-    try {
-      final all = await widget.app.api.children(trail.last.$1);
-      if (mounted) setState(() => folders = all.where((n) => n.isDir && !widget.skip.contains(n.id)).toList());
-    } on ApiError catch (e) {
-      if (mounted) {
-        setState(() {
-          folders = [];
-          error = e.message;
-        });
-      }
-    }
-  }
-
-  void _into(Node n) => _go(n.id, n.name);
-
-  void _go(String id, String name) {
-    trail.add((id, name));
-    _load();
-  }
-
-  void _up() {
-    trail.removeLast();
-    _load();
-  }
-
-  // No need to leave to make the folder one wants.
-  Future<void> _newFolder() async {
-    final name = await askText(context, title: t('New folder'), label: t('Folder name'), confirm: t('Create'));
-    if (name == null || name.trim().isEmpty || !mounted) return;
-    await guard(context, () async {
-      final made = await widget.app.api.mkdir(trail.last.$1, name.trim());
-      if (mounted) _into(made);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) => PopScope(
-        canPop: trail.length == 1,
-        onPopInvokedWithResult: (popped, _) {
-          if (!popped) _up();
-        },
-        child: Scaffold(
-          appBar: AppBar(
-            leading: IconButton(icon: const Icon(LucideIcons.chevronLeft), onPressed: () => Navigator.maybePop(context)),
-            titleSpacing: 0,
-            title: Text(widget.title),
-            actions: [IconButton(tooltip: t('New folder'), icon: const Icon(LucideIcons.folderPlus), onPressed: _newFolder)],
-          ),
-          body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Padding(padding: const EdgeInsets.fromLTRB(Gap.screen, 4, Gap.screen, 10), child: Text(trail.last.$2, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.titleMedium)),
-            if (error != null) Padding(padding: const EdgeInsets.all(Gap.screen), child: Text(error!, style: TextStyle(color: context.kb.danger))),
-            Expanded(
-              child: folders == null
-                  ? const Center(child: CircularProgressIndicator())
-                  : _folders.isEmpty && _disks.isEmpty
-                      ? Empty(icon: LucideIcons.folder, title: t('No folders here'))
-                      : ListView(children: [
-                          for (final d in _disks)
-                            Opacity(
-                              opacity: _closed(d) ? .45 : 1,
-                              child: Row2(
-                                key: ValueKey('disk-${d.nodeId}'),
-                                icon: LucideIcons.hardDrive,
-                                color: context.kb.accent,
-                                title: d.name,
-                                subtitle: !d.online ? t('Not connected') : !d.write ? t('Only looking') : t('{size} free', {'size': formatSize(d.free)}),
-                                onTap: _closed(d) ? null : () => _go(d.nodeId, d.name),
-                              ),
-                            ),
-                          if (_disks.isNotEmpty && _folders.isNotEmpty) Divider(height: 1, color: context.kb.line),
-                          for (final f in _folders) Row2(icon: LucideIcons.folder, title: f.name, onTap: () => _into(f)),
-                        ]),
-            ),
-            SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.all(Gap.screen),
-                child: FilledButton(onPressed: () => Navigator.pop(context, (trail.last.$1, [for (final x in trail.skip(1)) x.$2].join('/'))), child: Text(widget.action)),
-              ),
-            ),
-          ]),
-        ),
-      );
-}

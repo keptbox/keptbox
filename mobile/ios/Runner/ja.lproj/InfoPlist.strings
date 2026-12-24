@@ -1,0 +1,6 @@
+"NSPhotoLibraryUsageDescription" = "KeptBox は写真と動画をあなた自身のサーバーにバックアップします。";
+"NSPhotoLibraryAddUsageDescription" = "KeptBox は、あなたが要求したときにサーバーから写真と動画をこの iPhone に保存します。";
+"NSCameraUsageDescription" = "KeptBox は写真または動画を撮影してサーバーに保存します。";
+"NSMicrophoneUsageDescription" = "KeptBox は、あなたが撮影する動画の音声を録音します。";
+"NSFaceIDUsageDescription" = "KeptBox は Face ID で金庫を開きます。";
+"NSLocalNetworkUsageDescription" = "KeptBox は自宅のサーバーにアクセスします。";

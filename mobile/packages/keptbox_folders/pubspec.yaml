@@ -1,5 +1,5 @@
 name: keptbox_folders
-description: "Reads folders the person chose on the phone: Android's document tree, in the app and in background work."
+description: "Reads folders the person chose on the phone: Android's document tree or a folder chosen in iOS's Files, in the app and in background work."
 version: 1.0.0
 publish_to: 'none'
 
@@ -15,4 +15,6 @@ flutter:
     platforms:
       android:
         package: app.keptbox.folders
+        pluginClass: FoldersPlugin
+      ios:
         pluginClass: FoldersPlugin

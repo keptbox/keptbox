@@ -3,6 +3,7 @@ package drive
 import (
 	"cmp"
 	"context"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -183,52 +184,109 @@ type Report struct {
 	LargestFiles   []Node          `json:"largest_files"`
 	LargestFolders []FolderUsage   `json:"largest_folders"`
 	TrashBytes     int64           `json:"trash_bytes"`
+	LockedBytes    int64           `json:"locked_bytes"` // how much, and nothing of what (ADR 0064)
 }
 
-// Report adds up the user's files, with the top largest files and folders.
+// Report adds up the user's files, with the top largest files and folders. The adding up, seconds with a big
+// library on a slow disk, is kept until the person's files change (2026-12-23); what is listed is read anew.
 func (d *Drive) Report(ctx context.Context, userID string, top int) (Report, error) {
-	shown, err := d.shownFor(ctx, userID, "", false)
+	mark, err := d.changeMark(ctx, userID)
 	if err != nil {
 		return Report{}, err
 	}
-	folderBytes := map[string]int64{}
-	r, err := d.usageReport(ctx, userID, shown, func(folder string, bytes int64) {
-		for f, ok := shown[folder]; ok; f, ok = shown[folder] {
-			folderBytes[folder] += bytes
-			folder = f.parent
+	var username string
+	if err := d.db.QueryRowContext(ctx, `SELECT username FROM users WHERE id = ?`, userID).Scan(&username); err != nil {
+		return Report{}, err
+	}
+	at := keptReport{mark: mark, top: top, disks: strings.Join(slices.Sorted(maps.Keys(d.disksOf(username))), "\x00")}
+	if kept, ok := d.reports.Load(userID); ok && kept.(keptReport).is(at) {
+		at = kept.(keptReport)
+	} else {
+		if at.report, at.folders, err = d.addUp(ctx, userID, top); err != nil {
+			return Report{}, err
 		}
-	})
-	if err != nil {
-		return Report{}, err
+		d.reports.Store(userID, at)
 	}
+	r := at.report
+	r.Categories = slices.Clone(r.Categories)
 	// What takes the most room is a suggestion of what to clean up, and a disk is not to be touched.
 	if r.LargestFiles, err = d.Browse(ctx, userID, BrowseQuery{Sort: "size", Limit: top, NoDisks: true, withVault: true}); err != nil {
 		return Report{}, err
 	}
-	onDisk, err := d.diskFolders(ctx, userID)
+	ids := make([]string, len(at.folders))
+	bytes := map[string]int64{}
+	for i, f := range at.folders {
+		ids[i], bytes[f.id] = f.id, f.bytes
+	}
+	folders, err := d.nodesInOrder(ctx, ids)
 	if err != nil {
 		return Report{}, err
 	}
-	var largest []string
-	for id, bytes := range folderBytes {
-		if _, disk := onDisk[id]; !disk && bytes > 0 && shown[id].parent != "" {
-			largest = append(largest, id)
-		}
-	}
-	slices.SortFunc(largest, func(a, b string) int {
-		return cmp.Or(cmp.Compare(folderBytes[b], folderBytes[a]), cmp.Compare(a, b))
-	})
-	folders, err := d.nodesInOrder(ctx, largest[:min(top, len(largest))])
-	if err != nil {
-		return Report{}, err
-	}
+	r.LargestFolders = make([]FolderUsage, 0, len(folders))
 	for _, n := range folders {
-		r.LargestFolders = append(r.LargestFolders, FolderUsage{Node: n, Bytes: folderBytes[n.ID]})
-	}
-	if r.TrashBytes, err = d.trashBytes(ctx, userID); err != nil {
-		return Report{}, err
+		r.LargestFolders = append(r.LargestFolders, FolderUsage{Node: n, Bytes: bytes[n.ID]})
 	}
 	return r, nil
+}
+
+type folderBytes struct {
+	id    string
+	bytes int64
+}
+
+// keptReport is what Report added up, and what it was when it did: another disk attached is not in change_log.
+type keptReport struct {
+	mark    int64
+	top     int
+	disks   string
+	report  Report
+	folders []folderBytes
+}
+
+func (k keptReport) is(now keptReport) bool {
+	return k.mark == now.mark && k.top == now.top && k.disks == now.disks
+}
+
+// changeMark is the number of the person's last change: every change is in change_log, whose last number is read
+// from its index at once.
+func (d *Drive) changeMark(ctx context.Context, userID string) (mark int64, err error) {
+	err = d.db.QueryRowContext(ctx, `SELECT COALESCE(max(seq), 0) FROM change_log WHERE owner_id = ?`, userID).Scan(&mark)
+	return mark, err
+}
+
+func (d *Drive) addUp(ctx context.Context, userID string, top int) (Report, []folderBytes, error) {
+	shown, err := d.shownFor(ctx, userID, "", false)
+	if err != nil {
+		return Report{}, nil, err
+	}
+	in := map[string]int64{}
+	r, err := d.usageReport(ctx, userID, shown, func(folder string, bytes int64) {
+		for f, ok := shown[folder]; ok; f, ok = shown[folder] {
+			in[folder] += bytes
+			folder = f.parent
+		}
+	})
+	if err != nil {
+		return Report{}, nil, err
+	}
+	onDisk, err := d.diskFolders(ctx, userID)
+	if err != nil {
+		return Report{}, nil, err
+	}
+	var largest []folderBytes
+	for id, bytes := range in {
+		if _, disk := onDisk[id]; !disk && bytes > 0 && shown[id].parent != "" {
+			largest = append(largest, folderBytes{id, bytes})
+		}
+	}
+	slices.SortFunc(largest, func(a, b folderBytes) int {
+		return cmp.Or(cmp.Compare(b.bytes, a.bytes), cmp.Compare(a.id, b.id))
+	})
+	if r.TrashBytes, err = d.trashBytes(ctx, userID); err != nil {
+		return Report{}, nil, err
+	}
+	r.LockedBytes, err = d.lockedBytes(ctx, userID)
+	return r, slices.Clone(largest[:min(top, len(largest))]), err
 }
 
 // usageReport is a Report with the kinds of what is in these folders only; each hears a folder's own bytes.
@@ -266,10 +324,9 @@ func (d *Drive) trashBytes(ctx context.Context, userID string) (bytes int64, err
 // what the app's home shows on opening (K1733): added up by kind and folder from an index, without reading
 // a file's row.
 func (d *Drive) Summary(ctx context.Context, userID string) (Report, error) {
-	// Kept between asks until the person's files change: every change is in change_log, whose last number
-	// is read from its index at once (K1733). The home is opened far more often than files change.
-	var mark int64
-	if err := d.db.QueryRowContext(ctx, `SELECT COALESCE(max(seq), 0) FROM change_log WHERE owner_id = ?`, userID).Scan(&mark); err != nil {
+	// Kept between asks until the person's files change (K1733). The home is opened far more often than that.
+	mark, err := d.changeMark(ctx, userID)
+	if err != nil {
 		return Report{}, err
 	}
 	if kept, ok := d.summaries.Load(userID); ok && kept.(keptSummary).mark == mark {
@@ -307,6 +364,10 @@ func (d *Drive) summary(ctx context.Context, userID string) (Report, error) {
 			SELECT c.id FROM nodes c JOIN gone ON c.parent_id = gone.id WHERE c.trashed_at IS NULL OR c.trashed_at <> 0
 		) SELECT COALESCE(SUM(n.size), 0) FROM nodes n JOIN gone ON n.id = gone.id WHERE 1 = 1`+skip,
 		append([]any{userID}, skipArgs...)...).Scan(&r.TrashBytes)
+	if err != nil {
+		return Report{}, err
+	}
+	r.LockedBytes, err = d.lockedBytes(ctx, userID)
 	return r, err
 }
 
@@ -477,7 +538,8 @@ func (d *Drive) Activity(ctx context.Context, userID string, before int64, limit
 	}
 	rows, err := d.db.QueryContext(ctx, `SELECT c.seq, c.op, c.at, `+prefixed("n.", nodeCols)+`
 		FROM change_log c LEFT JOIN nodes n ON n.id = c.node_id
-		WHERE c.owner_id = ? AND (? <= 0 OR c.seq < ?)`+only+` AND (n.id IS NULL OR (n.parent_id IS NOT NULL`+notVault("n.")+`))
+		WHERE c.owner_id = ? AND c.quiet = 0 AND (? <= 0 OR c.seq < ?)`+only+` AND (n.id IS NULL OR (n.parent_id IS NOT NULL`+notVault("n.")+notLocked+`
+			AND (c.op <> 'purge' OR n.trashed_at = 0)))
 		ORDER BY c.seq DESC LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, err

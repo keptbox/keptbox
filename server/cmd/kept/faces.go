@@ -76,7 +76,10 @@ func scanFaces(ctx context.Context, log *slog.Logger, d *drive.Drive, p *preview
 			}
 			var found []drive.FoundFace
 			if ok {
+				helperTurns.Lock()
+				started = time.Now()
 				found, err = f.Find(ctx, path)
+				helperTurns.Unlock()
 				if errors.Is(err, faces.ErrHelper) {
 					return err
 				}

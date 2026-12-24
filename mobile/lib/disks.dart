@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'offline.dart';
+import 'on_screen_timer.dart';
 
 /// The disks this person reaches (ADR 0044), and which one Home and My files are on: one choice for
 /// both, kept on the phone. With no disk but KeptBox's own, there is nothing to choose and nothing shows.
@@ -53,7 +54,7 @@ class Disks extends ChangeNotifier {
       if (current != null && !fresh.any((d) => d.nodeId == current)) current = null; // taken away
       notifyListeners();
       _again?.cancel();
-      if (fresh.any((d) => d.indexing != null)) _again = Timer(every, () => load(api));
+      if (fresh.any((d) => d.indexing != null)) _again = OnScreenTimer(every, () => load(api));
       await Offline.instance.saveAnswer(_answer, {'items': [for (final d in fresh) d.toJson()]});
     } on Exception {
       // Away from the server: what was known stays, and Home goes on without disks if nothing was.

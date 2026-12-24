@@ -160,6 +160,7 @@ func (c Config) EnsureDirs() error {
 		c.BackupDir(),
 		filepath.Join(c.StateDir(), "versions"),
 		filepath.Join(c.StateDir(), "trash"),
+		filepath.Join(c.StateDir(), "locked"),
 		filepath.Join(c.StateDir(), "thumbs"),
 	} {
 		if err := os.MkdirAll(d, 0o750); err != nil {

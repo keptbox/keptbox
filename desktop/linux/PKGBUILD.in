@@ -1,0 +1,19 @@
+# Arch's user repository (AUR): the release's .deb, unpacked. tools/desktop-packages.sh fills in the version and the checksum.
+pkgname=keptbox-desktop-bin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Keeps folders the same as on your KeptBox server'
+arch=('x86_64')
+url='https://keptbox.github.io/keptbox/'
+license=('AGPL-3.0-only')
+depends=('glibc' 'libglvnd' 'libx11' 'libxcursor' 'libxrandr' 'libxinerama' 'libxi' 'libxxf86vm' 'libxkbcommon' 'wayland')
+optdepends=('fuse3: files on demand' 'xdg-utils: open the web app and folders')
+provides=('keptbox-desktop')
+conflicts=('keptbox-desktop')
+options=('!strip')
+source=("keptbox-desktop-$pkgver.deb::https://github.com/keptbox/keptbox/releases/download/v$pkgver/KeptBox-amd64.deb")
+sha256sums=('@SHA256@')
+
+package() {
+	bsdtar -xf data.tar.* -C "$pkgdir"
+}

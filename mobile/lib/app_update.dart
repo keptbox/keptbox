@@ -85,7 +85,7 @@ class AppUpdateCard extends StatelessWidget {
           decoration: BoxDecoration(color: context.kb.raised, borderRadius: BorderRadius.circular(12)),
           padding: const EdgeInsets.fromLTRB(14, 2, 2, 2),
           child: Row(children: [
-            Icon(LucideIcons.sparkles, size: 17, color: context.kb.accent),
+            Icon(LucideIcons.sparkles, size: 17, color: context.kb.ink),
             const SizedBox(width: 10),
             Expanded(child: Text(t('KeptBox {version} is out', {'version': version}), maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodyMedium)),
             TextButton(key: const ValueKey('app-update-download'), onPressed: onDownload, child: Text(t('Download'))),

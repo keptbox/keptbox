@@ -49,4 +49,9 @@ class ShareRulesTest {
         assertFalse(ShareRules.acceptable("content", null, own))
         assertFalse(ShareRules.acceptable("content", "", own))
     }
+
+    @Test fun onlyKnownWordsAreActedOn() {
+        assertEquals("backup", ShareRules.todo("backup"))
+        for (what in listOf(null, "", "Backup", "delete", "upload ")) assertNull(ShareRules.todo(what))
+    }
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import Loading from '#lib/components/Loading.svelte';
 	import { goto } from '$app/navigation';
 	import { FolderOpen, Heart, HeartOff } from '@lucide/svelte';
 	import { onDestroy } from 'svelte';
@@ -9,7 +10,7 @@
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { fileView } from '#lib/view.svelte.ts';
 	import { categoryOf, sortNodes } from '#lib/sort.ts';
-	import { fileTypes } from '#lib/nav.ts';
+	import { fileKinds } from '#lib/nav.ts';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import FileList from '#lib/components/FileList.svelte';
 	import Menu, { type MenuItem } from '#lib/components/Menu.svelte';
@@ -76,14 +77,16 @@
 	<select aria-label={t('Show')} class="h-9 rounded-md border border-line bg-bg px-1.5 text-muted [@media(pointer:coarse)]:h-11" bind:value={typeFilter} onchange={() => (selected = new Set())}>
 		<option value="">{t('All')}</option>
 		<option value="folders">{t('Folders')}</option>
-		{#each fileTypes as f (f.kind)}<option value={f.kind}>{t(f.label)}</option>{/each}
+		{#each fileKinds as f (f.kind)}<option value={f.kind}>{t(f.label)}</option>{/each}
 		<option value="other">{t('Other files')}</option>
 	</select>
 {/snippet}
 
-{#if items && items.length === 0}
+{#if !items}
+	<Loading />
+{:else if items.length === 0}
 	<EmptyState icon={Heart} title={t('No favorites yet')} body={t('Mark files and folders with a heart to find them here.')} />
-{:else if items}
+{:else}
 	<FileList entries={shown} bind:selected view={fileView.mode} columns={fileView.columns} onopen={open} onmenu={showMenu} actions={(n) => [{ label: t('Remove from favorites'), icon: Heart, action: () => remove(n), on: true }]} />
 {/if}
 

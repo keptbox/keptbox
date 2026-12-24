@@ -2,13 +2,15 @@
 // owner: "everything Photos has"): download, into an album, a heart, moved to a folder, to the trash; each
 // done says so, and a move or a delete with Undo (K1736). The pickers they open live in PhotoActionsHost,
 // once in the app's layout.
-import { Download, FolderInput, FolderOpen, Heart, HeartOff, ImagePlus, Link2, Trash2, Users } from '@lucide/svelte';
+import { Download, FolderInput, FolderOpen, Heart, HeartOff, ImagePlus, Link2, FolderLock, Trash2, Users } from '@lucide/svelte';
 import { goto } from '$app/navigation';
 import { SvelteSet } from 'svelte/reactivity';
 import { api, type Node, type Refused } from '#lib/api.ts';
 import { t } from '#lib/i18n/index.svelte.ts';
 import { session } from '#lib/session.svelte.ts';
+import { isAudio } from '#lib/player.svelte.ts';
 import { toasts } from '#lib/toast.svelte.ts';
+import { confirm } from '#lib/components/Dialog.svelte';
 import type { MenuItem } from '#lib/components/Menu.svelte';
 
 class PhotoDialogs {
@@ -85,6 +87,24 @@ export async function trashNodes(list: Node[], after?: () => void) {
 	});
 }
 
+// Into the locked folder (ADR 0064). Asked first, as there is no Undo: taking out again needs the password.
+export async function lockNodes(list: Node[], after?: () => void) {
+	const ok = await confirm({
+		title: list.length === 1 ? t('Move to the locked folder?') : t('Move {n} items to the locked folder?', { n: list.length }),
+		body: t('They are then shown nowhere else, and synced devices remove their copies. They leave their albums, and links to them stop working. The locked folder opens with your account password.'),
+		confirm: t('Move')
+	});
+	if (!ok) return;
+	try {
+		const r = await api.lockMany(list);
+		sayRefused(r.refused);
+		if (r.done.size) toasts.success(r.done.size === 1 ? t('Moved to the locked folder') : t('Moved {n} items to the locked folder', { n: r.done.size }));
+	} catch (e) {
+		toasts.error(e);
+	}
+	after?.();
+}
+
 export async function favoriteNodes(list: Node[], on: boolean, after?: () => void) {
 	try {
 		sayRefused((await api.favoriteMany(list, on)).refused); // in one request (K1774)
@@ -125,11 +145,12 @@ export function photoMenu(list: Node[], after?: () => void, extra: MenuItem[] = 
 	const hearted = list.every((n) => n.favorite);
 	const items: MenuItem[] = [];
 	if (one?.parent_id) items.push({ label: t('Show in folder'), icon: FolderOpen, action: () => goto(`/folder/${one.parent_id}?show=${one.id}`) });
-	items.push({ label: t('Add to album'), icon: ImagePlus, action: () => (photoDialogs.albumFor = { ids: list.map((n) => n.id), after }) });
+	if (!list.every(isAudio)) items.push({ label: t('Add to album'), icon: ImagePlus, action: () => (photoDialogs.albumFor = { ids: list.map((n) => n.id), after }) });
 	items.push(...shareItems(list));
 	items.push(hearted ? { label: t('Remove from favorites'), icon: HeartOff, action: () => favoriteNodes(list, false, after) } : { label: t('Add to favorites'), icon: Heart, action: () => favoriteNodes(list, true, after) });
 	items.push({ label: t('Download'), icon: Download, action: () => downloadNodes(list) });
 	items.push({ label: t('Move to…'), icon: FolderInput, action: () => (photoDialogs.moveFor = { items: list, after }) });
+	items.push({ label: t('Move to locked folder'), icon: FolderLock, action: () => lockNodes(list, after) });
 	if (extra.length) items.push({ separator: true }, ...extra);
 	items.push({ separator: true }, { label: t('Move to trash'), icon: Trash2, danger: true, action: () => trashNodes(list, after) });
 	return items;

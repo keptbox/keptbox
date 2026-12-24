@@ -92,7 +92,7 @@ sudo -u kept kept move --data-dir /srv/kept --remove-old
 
 ## Смена базы данных {#change-the-database}
 
-Проще всего сделать это через *Администрирование → База данных* в веб-приложении. Вручную, при остановленном сервере:
+Проще всего сделать это через *Администрирование → Сервер → База данных* в веб-приложении. Вручную, при остановленном сервере:
 
 ```sh
 sudo -u kept kept database copy --data-dir /srv/kept --to postgres://kept:password@localhost/kept

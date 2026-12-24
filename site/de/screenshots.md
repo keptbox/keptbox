@@ -48,6 +48,10 @@ Sie passen sich dem hellen und dunklen Design dieser Seite an. Klicke auf ein Bi
 
 <Shot name="administration" alt="Die Seite Verwaltung: Personen, Festplatten und Sicherungen" />
 
+## Auf dem Computer {#on-the-computer}
+
+<Shot name="computer" alt="Das Desktop-Programm, während es Dateien gleich hält" />
+
 ## Auf dem Telefon {#on-the-phone}
 
 <div class="phones">

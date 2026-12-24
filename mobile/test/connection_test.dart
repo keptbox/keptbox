@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -245,6 +246,14 @@ void main() {
     expect(c.unreachable, true);
   });
 
+  test('nor with a 200, as a Wi-Fi with a sign-in page does: a backup would begin there (2026-12-21)', () async {
+    for (final page in ['<html>sign in to this Wi-Fi</html>', '["status"]', '{"status":1}', '']) {
+      final client = MockClient((r) async => http.Response(page, 200));
+      final c = Connection(Api(remote, token: 'secret', client: client), remote: remote, client: client);
+      expect(await c.answers(), false, reason: page);
+    }
+  });
+
   test('a page that answers everything with 200 proves nothing', () async {
     final client = MockClient((r) async => http.Response('<html>sign in to this Wi-Fi</html>', 200));
     final c = Connection(Api(remote, token: 'secret', client: client), remote: remote, home: home, proofKey: key, client: client);
@@ -268,6 +277,62 @@ void main() {
     expect((again.home, again.proofKey, again.chosen), (home, key, null));
   });
 
+  test('with a tunnel only just up it asks again until the server answers, and not for ever', () async {
+    final net = Network({});
+    final c = net.connection();
+    await c.apply();
+    expect(c.unreachable, isTrue);
+    var waits = 0;
+    await c.newLine(wait: (_) async {
+      if (++waits == 2) net.answering = {hostRemote};
+    });
+    expect((c.unreachable, waits), (false, 2));
+    net.answering = {};
+    waits = 0;
+    await Future.wait([for (var i = 0; i < 3; i++) c.newLine(wait: (_) async => waits++)]);
+    expect((c.unreachable, waits), (true, 7), reason: 'one round, however many events');
+  });
+
+  test('while Tailscale comes up it is connecting, not offline, and for so long only', () async {
+    final net = Network({});
+    final c = net.connection();
+    await c.apply();
+    expect((c.unreachable, c.connecting), (true, false));
+    c.expect(const Duration(milliseconds: 60));
+    await c.apply();
+    expect(c.connecting, isTrue, reason: 'one more no while it comes up says nothing');
+    net.answering = {hostRemote};
+    await c.apply();
+    expect((c.unreachable, c.connecting), (false, false));
+    c.expect();
+    expect(c.connecting, isFalse, reason: 'it is connected');
+    net.answering = {};
+    await c.apply();
+    c.expect(const Duration(milliseconds: 60));
+    await Future<void>.delayed(const Duration(milliseconds: 90));
+    expect((c.unreachable, c.connecting), (true, false));
+  });
+
+  test('a no from before the tunnel was up does not undo what got through since', () async {
+    final net = Network({});
+    final slow = Completer<http.Response>();
+    var first = true;
+    final client = MockClient((r) {
+      if (!first) return net.client.send(http.Request(r.method, r.url)).then(http.Response.fromStream);
+      first = false;
+      return slow.future;
+    });
+    final c = Connection(Api(remote, token: 'secret', client: client), remote: remote, client: client);
+    final old = c.apply();
+    net.answering = {hostRemote};
+    await pumpEventQueue();
+    await c.apply();
+    expect(c.unreachable, isFalse);
+    slow.completeError(http.ClientException('no route'));
+    await old;
+    expect(c.unreachable, isFalse);
+  });
+
   group('which address is which', () {
     test('home addresses are told from remote ones', () {
       for (final a in ['http://192.168.1.5:8044', '10.0.0.2', 'http://172.20.1.1', 'http://nas:8044', 'http://box.local', 'http://[fd00::1]:8044', 'localhost:8044']) {
@@ -275,6 +340,19 @@ void main() {
       }
       for (final a in ['https://box.tail0000.ts.net', 'http://100.64.1.2:8080', 'https://files.example.org', 'http://172.32.0.1', 'http://8.8.8.8']) {
         expect(isHomeAddress(a), false, reason: a);
+      }
+    });
+
+    test('only Tailscale leads to a server without an address on the internet', () async {
+      for (final (address, only) in [
+        ('https://box.tail0000.ts.net', true), ('http://100.64.1.2:8080', true), ('http://100.127.0.1', true), ('http://[fd7a:115c:a1e0::1]:8044', true),
+        ('http://192.168.1.5:8044', true), ('http://nas:8044', true),
+        ('https://files.example.org', false), ('http://100.63.0.1', false), ('http://100.128.0.1', false), ('https://ts.net.example.org', false),
+      ]) {
+        SharedPreferences.setMockInitialValues({});
+        expect(await Connection.onlyThroughTailscale(Api(address)), only, reason: address);
+        SharedPreferences.setMockInitialValues({'connection-remote': address});
+        expect(await Connection.onlyThroughTailscale(Api('http://192.168.1.9')), only, reason: 'signed in at home, $address saved');
       }
     });
 

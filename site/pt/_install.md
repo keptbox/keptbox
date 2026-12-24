@@ -150,7 +150,7 @@ para a pasta de dados.
 <!-- #region first-steps -->
 
 1. Abra o endereço. Na primeira visita, o sistema pede para **criar a conta de administrador** e depois escolher como encontrar rostos nas fotos (a opção adequada para a memória do servidor já vem selecionada).
-2. Adicione quem deve ter acesso em *Configurações → Conta → Administração → Adicionar pessoa*,
+2. Adicione quem deve ter acesso em *Configurações → Conta → Administração → Pessoas → Adicionar pessoa*,
    com limite de armazenamento se quiser. Ninguém consegue criar conta por conta própria.
 3. Opcional: adicione uma **chave de acesso** (*Configurações → Conta → Chaves de acesso*) para entrar com sua digital ou
    celular. Isso exige HTTPS com um nome de domínio: veja [Acessando de fora](#3-reaching-it-from-outside).
@@ -298,7 +298,7 @@ vazio com `kept database copy --from <copy> --to postgres://…`.
 
 <!-- #region backups-web -->
 
-Um administrador adiciona os locais em *Administração → Locais de backup*: outro disco neste servidor ou
+Um administrador adiciona os locais em *Administração → Armazenamento e backup*: outro disco neste servidor ou
 qualquer um dos cerca de 70 serviços de nuvem do [rclone](https://rclone.org). Depois, cada pessoa ativa o próprio
 backup em *Configurações → Arquivos → Backup* e escolhe o local. Os backups rodam toda noite no horário definido pelo
 administrador (03:00 por padrão, no horário do servidor) e enviam apenas o que é novo ou
@@ -308,7 +308,7 @@ foi alterado. A janela de Backup mostra quanto espaço cada local tem e o andame
 30 dias. Criptografar é opcional. **Na nuvem**, ele é sempre criptografado, com uma frase secreta que só você conhece.
 
 **Outras nuvens.** Rode `rclone config` uma vez no servidor, com o mesmo usuário que roda o KeptBox. O serviço passa a
-aparecer em Administração → Locais de backup → Outra nuvem. O rclone fala diretamente com o serviço, então
+aparecer em Administração → Armazenamento e backup → Outra nuvem. O rclone fala diretamente com o serviço, então
 nada precisa ser montado como disco.
 
 **Recuperando arquivos.** Na janela de Backup, escolha Restaurar e uma data. Os arquivos voltam como uma nova pasta
@@ -329,7 +329,7 @@ O KeptBox consulta o GitHub uma vez por dia para saber se saiu uma versão mais 
 configuração inicial ou na página Administração (ou inicie com `KEPT_UPDATE_URL=off`). Nenhum dado do
 seu servidor é enviado: o GitHub só vê que algum servidor consultou, e de qual endereço. Um
 administrador vê a nova versão em uma linha discreta ao lado da versão no rodapé da barra lateral e
-em *Administração → Atualizações*. Apenas uma correção de falha de segurança aparece como uma faixa no topo de todas as
+em *Administração → Servidor → Atualizações*. Apenas uma correção de falha de segurança aparece como uma faixa no topo de todas as
 páginas. Só versões assinadas com a chave embutida no KeptBox são aceitas.
 
 Com Docker, a imagem é atualizada na pasta onde está o `compose.yml`:
@@ -454,7 +454,7 @@ Os arquivos continuam na pasta de dados; só contas, compartilhamentos e configu
 dados e o banco ficam vinculados na primeira inicialização: tentar usar o banco de outra pasta, ou um banco vazio
 onde antes havia um, interrompe a inicialização com uma mensagem (`--new-data` refaz o vínculo).
 
-Para migrar entre os dois depois: acesse a página de administração, em Banco de dados, usando sua senha. O servidor reinicia,
+Para migrar entre os dois depois: acesse a página de administração, em Servidor → Banco de dados, usando sua senha. O servidor reinicia,
 copia tudo sem atender requisições, verifica cada tabela e só então passa a usar a cópia;
 o banco antigo não é alterado (o arquivo do SQLite vai para `.kept/backups/`). Se der erro, o banco
 em uso continua valendo e a página de administração explica o motivo. Se `KEPT_DATABASE` estiver definida, mude nela; ou, com o
@@ -483,10 +483,21 @@ todo o resto funciona normalmente, e ele tenta de novo a cada hora. A imagem Doc
 Em um Raspberry Pi (arm64) sem Docker, nada é baixado automaticamente: instale os pacotes do sistema e reinicie o KeptBox:
 `sudo apt install ffmpeg poppler-utils python3-opencv`.
 
-A configuração inicial pergunta como encontrar rostos, e a página de Administração traz a mesma escolha em Rostos nas fotos: *Desativado*, *Leve (SFace)*, livre para qualquer uso, usando cerca de 0,5 GB de memória enquanto novas fotos são lidas, ou *Mais preciso (ArcFace)*, melhor para diferenciar pessoas, com cerca de 1,2 GB e 174 MB extras para baixar, e pesos liberados apenas para uso não comercial. A opção adequada para a memória do servidor já vem selecionada: Desativado abaixo de 3 GB, Leve abaixo de 8 GB e ArcFace a partir de 8 GB. A memória é liberada 5 minutos após a última foto nova.
+A configuração inicial pergunta como encontrar rostos, e a página de Administração traz a mesma escolha em *Fotos e pesquisa*, e o aplicativo Android também tem a mesma escolha em Administração: *Desativado*, *Leve (SFace)*, livre para qualquer uso, usando cerca de 0,5 GB de memória enquanto novas fotos são lidas, ou *Mais preciso (ArcFace)*, melhor para diferenciar pessoas, com cerca de 1,2 GB e 174 MB extras para baixar, e pesos liberados apenas para uso não comercial. A opção adequada para a memória do servidor já vem selecionada: Desativado abaixo de 3 GB, Leve abaixo de 8 GB e ArcFace a partir de 8 GB. A memória é liberada 5 minutos após a última foto nova.
 
 `KEPT_HELPERS=off` desativa o download automático; nesse caso, são usadas as ferramentas do sistema (`ffmpeg`, `pdftoppm`, `python3` com
-OpenCV 4.8 ou superior para o detector mais preciso), e `KEPT_FACES_PYTHON` permite indicar outro Python.
+OpenCV 4.8 ou superior para o detector mais preciso, 4.10 ou superior para texto), e `KEPT_FACES_PYTHON` permite indicar outro Python.
+
+### Texto nas fotos {#text-in-photos}
+
+Desativado até você ativar: *Administração → Fotos e pesquisa*. O KeptBox então lê o que está escrito nas fotos, como recibos, placas e capturas de tela, para que a pesquisa as encontre. A leitura é feita no seu servidor, com o mesmo Python e OpenCV dos rostos; `KEPT_FACES=off` deixa os dois de fora.
+
+- Baixa 13 MB uma vez, do Hugging Face, conferidos com um SHA-256 gravado no KeptBox.
+- Usa de 0,4 a 0,7 GB de memória enquanto lê, não ao mesmo tempo que os rostos, e a devolve depois.
+- Uma foto leva cerca de um segundo em quatro processadores, mais quando está cheia de texto: uma biblioteca grande leva horas, ou dias em uma máquina pequena. Quem estiver usando
+  o servidor naquele momento tem prioridade. Fotos novas são lidas conforme chegam.
+- Só idiomas escritos com letras latinas. O cofre e a pasta bloqueada nunca são lidos.
+- Desativado de novo, nada mais é lido; o que foi lido antes continua sendo encontrado.
 
 <!-- #endregion faces -->
 
@@ -494,7 +505,7 @@ OpenCV 4.8 ou superior para o detector mais preciso), e `KEPT_FACES_PYTHON` perm
 
 <!-- #region disks -->
 
-O jeito mais fácil é pelo aplicativo web: *Administração → Discos → Anexar um disco*. Você escolhe uma
+O jeito mais fácil é pelo aplicativo web: *Administração → Armazenamento e backup → Anexar um disco*. Você escolhe uma
 pasta dentro de `/mnt`, `/media`, `/run/media` ou `/srv` (defina outras com `KEPT_DISK_ROOTS`, separadas por
 `:`), como ela aparece (uma pasta compartilhada com os arquivos do disco como estão, ou uma pasta para cada pessoa), quem pode acessá-la,
 se apenas lê ou também grava, e um limite para quem grava. Um disco assim mantém uma pasta `.keptbox`
@@ -514,7 +525,7 @@ sudo mkdir /mnt/remote && sudo chown "$USER" /mnt/remote
 rclone mount myremote: /mnt/remote --vfs-cache-mode writes --daemon
 ```
 
-Depois anexe `/mnt/remote` em *Administração → Discos*. Enquanto a montagem não está ativa, a pasta fica vazia: o disco aparece como desconectado e nada nele conta como excluído. Mudanças feitas do outro lado aparecem na próxima varredura, não em segundos, e pastas grandes listam mais devagar do que num disco do servidor. Para montá-lo a cada início, rode o mesmo `rclone mount` sem `--daemon` a partir de um serviço systemd que inicie antes do KeptBox.
+Depois anexe `/mnt/remote` em *Administração → Armazenamento e backup*. Enquanto a montagem não está ativa, a pasta fica vazia: o disco aparece como desconectado e nada nele conta como excluído. Mudanças feitas do outro lado aparecem na próxima varredura, não em segundos, e pastas grandes listam mais devagar do que num disco do servidor. Para montá-lo a cada início, rode o mesmo `rclone mount` sem `--daemon` a partir de um serviço systemd que inicie antes do KeptBox.
 
 #### Discos e o serviço systemd {#disks-and-the-systemd-service}
 

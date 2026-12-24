@@ -2,11 +2,14 @@
 	import { locale, t } from '#lib/i18n/index.svelte.ts';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Check, CircleHelp, LogOut, Menu as MenuIcon, Monitor, Moon, Palette, Search, Settings, ShieldCheck, SlidersHorizontal, Sun } from '@lucide/svelte';
+	import { Check, CircleHelp, Keyboard, LogOut, Menu as MenuIcon, Monitor, Moon, Palette, Search, Settings, ShieldCheck, SlidersHorizontal, Sun } from '@lucide/svelte';
 	import { session } from '#lib/session.svelte.ts';
 	import { theme } from '#lib/theme.svelte.ts';
 	import { uploads } from '#lib/uploads.svelte.ts';
+	import { textDrafts } from '#lib/text-drafts.ts';
 	import { confirm } from './Dialog.svelte';
+	import { docs } from '#lib/project.ts';
+	import { showShortcuts } from './Shortcuts.svelte';
 	import Menu from './Menu.svelte';
 	import SearchFilters from './SearchFilters.svelte';
 	import { anyFilter, filtersFrom, narrows, noFilters, searchURL, type SearchFilters as Filters } from '#lib/searchFilters.ts';
@@ -29,6 +32,15 @@
 			const ok = await confirm({
 				title: t('Sign out?'),
 				body: t('Uploads in progress will stop. You can resume them later by adding the same files again.'),
+				confirm: t('Sign out'),
+				danger: true
+			});
+			if (!ok) return;
+		}
+		const account = session.me?.user.id;
+		if (account && textDrafts.has(account)) {
+			const ok = await confirm({
+				title: t('You have unsaved text. Sign out and delete it?'),
 				confirm: t('Sign out'),
 				danger: true
 			});
@@ -192,8 +204,9 @@
 		items={[
 			{ label: t('Settings'), icon: Settings, action: () => goto('/settings') },
 			...(session.me?.user.is_admin ? [{ label: t('Administration'), icon: ShieldCheck, action: () => goto('/admin') }] : []),
+			...(matchMedia('(pointer: fine)').matches ? [{ label: t('Keyboard shortcuts'), icon: Keyboard, action: showShortcuts }] : []),
 			// The project's page on asking and reporting. noreferrer: it must not hear where this server is.
-			{ label: t('Help and feedback'), icon: CircleHelp, action: () => void window.open(`https://keptbox.github.io/keptbox/${locale.current === 'en' ? '' : `${locale.current}/`}about/help`, '_blank', 'noopener,noreferrer') },
+			{ label: t('Help and feedback'), icon: CircleHelp, action: () => void window.open(docs(locale.current, 'about/help'), '_blank', 'noopener,noreferrer') },
 			{ separator: true },
 			{ label: t('Sign out {username}', { username: session.me?.user.username ?? '' }), icon: LogOut, action: signOut }
 		]}

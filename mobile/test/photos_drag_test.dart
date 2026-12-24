@@ -11,7 +11,10 @@ import 'package:keptbox/transfers.dart';
 import 'package:keptbox/api.dart';
 import 'package:keptbox/i18n.dart';
 import 'package:keptbox/connection.dart';
+import 'package:keptbox/locked.dart' show LockedMoves;
+import 'package:keptbox/screens/files.dart';
 import 'package:keptbox/screens/photos.dart';
+import 'package:keptbox/screens/sections.dart';
 import 'package:keptbox/screens/shell.dart';
 import 'package:keptbox/ui/theme.dart';
 import 'package:keptbox/ui/widgets.dart';
@@ -20,7 +23,44 @@ import 'package:shared_preferences/shared_preferences.dart';
 // A 1x1 PNG, so tiles have a picture without a network.
 final _pixel = Uint8List.fromList(base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='));
 
+// p1 is on its way into the locked folder.
+class _Going extends LockedMoves {
+  Set<String> ids = {'p1'};
+  @override
+  bool get isEmpty => ids.isEmpty;
+  @override
+  bool hides(Node n) => ids.contains(n.id);
+  void stay() {
+    ids = {};
+    notifyListeners();
+  }
+}
+
 void main() {
+  for (final (page, open) in [('Photos', (App app) => PhotosScreen(app: app) as Widget), ('a folder', (App app) => Scaffold(body: FilesScreen(api: app.api, app: app, folderId: 'root', title: 'x')))]) {
+    testWidgets('$page does not show what is on its way into the locked folder, and shows it again if it did not go', (tester) async {
+      SharedPreferences.setMockInitialValues({'memories': false});
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.75;
+      final moves = LockedMoves.instance = _Going();
+      addTearDown(() {
+        tester.view.reset();
+        LockedMoves.instance = LockedMoves();
+      });
+      thumbnailOf = (api, node, size) => MemoryImage(_pixel);
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final client = MockClient((r) async => http.Response(jsonEncode({'items': [if (r.url.queryParameters['type'] != 'videos') for (var i = 0; i < 3; i++) {'id': 'p$i', 'name': 'p$i.jpg', 'kind': 'file', 'size': 10, 'mime': 'image/jpeg', 'rev': 1, 'mtime': now - i}]}), 200));
+      final api = Api('https://k', token: 't', client: client);
+      final app = App(api: api, me: Me('robin', 'root'), connection: Connection(api, remote: api.base), signOut: () async {});
+      await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: open(app)));
+      await tester.pumpAndSettle();
+      expect(find.byType(Preview), findsNWidgets(2));
+      moves.stay();
+      await tester.pumpAndSettle();
+      expect(find.byType(Preview), findsNWidgets(3));
+    });
+  }
+
   testWidgets('holding a photo and dragging chooses everything passed over', (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(1080, 2400); // a phone: the second row is far from the edges
@@ -138,15 +178,39 @@ void main() {
     final app = App(api: api, me: Me('robin', 'root'), connection: Connection(api, remote: api.base), signOut: () async {});
     await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: PhotosScreen(app: app)));
     await tester.pumpAndSettle();
-    expect(asked, {768}, reason: 'three columns');
+    expect(asked, {768}, reason: 'five columns');
     final state = tester.state<State>(find.byType(PinchColumns));
     final pinch = state.widget as PinchColumns;
-    for (final n in [2, 4, 3]) {
+    for (final n in [8, 6, 4, 3]) {
       pinch.onChange(n);
       await tester.pumpAndSettle();
       expect(asked, {768}, reason: '$n columns');
     }
     expect(find.descendant(of: find.byType(Preview).first, matching: find.byWidgetPredicate((w) => w is Image && w.image is MemoryImage && w.excludeFromSemantics)), findsOneWidget, reason: 'the colours of the picture are there at once');
+  });
+
+  testWidgets('Favorites keeps the file list and opens photos and videos with its own zoom', (tester) async {
+    SharedPreferences.setMockInitialValues({'photo-columns-level': 'day', 'photo-columns-day': 3, 'favorite-columns-level': 'year', 'favorite-columns-year': 7});
+    thumbnailOf = (api, node, size) => MemoryImage(_pixel);
+    final client = MockClient((r) async => http.Response(jsonEncode({'items': [
+      for (final mime in ['image/jpeg', 'video/mp4', 'text/plain'])
+        {'id': mime, 'name': mime.split('/').last, 'kind': 'file', 'favorite': true, 'mime': mime, 'mtime': 1}
+    ]}), 200));
+    final api = Api('https://k', token: 't', client: client);
+    final app = App(api: api, me: Me('robin', 'root'), connection: Connection(api, remote: api.base), signOut: () async {});
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: FavoritesScreen(app: app)));
+    await tester.pumpAndSettle();
+    expect(find.text('plain'), findsOneWidget);
+    await tester.tap(find.byTooltip('Photos'));
+    await tester.pumpAndSettle();
+    expect(tester.widgetList<Preview>(find.byType(Preview)).map((p) => p.node.mime), unorderedEquals(['image/jpeg', 'video/mp4']));
+    expect(tester.widget<PinchColumns>(find.byType(PinchColumns)).columns, 7);
+    await tester.tap(find.text('Month'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<PinchColumns>(find.byType(PinchColumns)).columns, 5, reason: 'Month starts at five across');
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('favorite-columns-level'), 'month');
+    expect(prefs.getString('photo-columns-level'), 'day', reason: "Photos' own is left as it was");
   });
 
   group('the page', () {
@@ -186,6 +250,34 @@ void main() {
       pinch.onChange(4);
       await tester.pumpAndSettle();
       expect(inView(), anyOf(contains(middle), contains('p${int.parse(middle.substring(1)) + 1}'), contains('p${int.parse(middle.substring(1)) - 1}')), reason: 'was $middle');
+
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 150));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Month')); // Day is already chosen: Month is a real change of level
+      await tester.pumpAndSettle();
+      final center = tester.getCenter(find.byType(CustomScrollView));
+      final tile = find.byWidgetPredicate((w) => w is Preview && tester.getRect(find.byWidget(w)).contains(center));
+      final id = tester.widget<Preview>(tile).node.id;
+      await tester.tap(find.text('Year'));
+      await tester.pumpAndSettle();
+      final same = find.byWidgetPredicate((w) => w is Preview && w.node.id == id);
+      expect(tester.getCenter(same).dy, closeTo(center.dy, 2));
+
+      final next = tester.widget<Preview>(find.byWidgetPredicate(
+        (w) => w is Preview && tester.getRect(find.byWidget(w)).contains(center + const Offset(10, 0)),
+      )).node.id;
+      final left = await tester.startGesture(center - const Offset(60, 0));
+      final right = await tester.startGesture(center + const Offset(60, 0));
+      await tester.pump();
+      await left.moveBy(const Offset(-45, 0));
+      await tester.pump();
+      await left.up();
+      await right.up();
+      await tester.pumpAndSettle();
+      expect(tester.widget<PinchColumns>(find.byType(PinchColumns)).columns, 5, reason: 'Year starts at six; a pinch out shows five');
+      // Five per row changes the horizontal slot. The same photo stays at mid-height.
+      final afterPinch = find.byWidgetPredicate((w) => w is Preview && w.node.id == next);
+      expect(tester.getCenter(afterPinch).dy, closeTo(center.dy, 2));
     });
 
     testWidgets('the tabs go out of the way going down and come back going up', (tester) async {
@@ -200,12 +292,15 @@ void main() {
       final app = App(api: api, me: Me('robin', 'root'), connection: Connection(api, remote: api.base), signOut: () async {});
       await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: PhotosScreen(app: app)));
       await tester.pumpAndSettle();
+      expect(find.text('Month').hitTestable(), findsOneWidget);
       expect(find.text('Videos').hitTestable(), findsOneWidget);
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -800));
       await tester.pumpAndSettle();
       expect(find.text('Videos').hitTestable(), findsNothing);
+      expect(find.text('Month'), findsNothing);
       await tester.drag(find.byType(CustomScrollView), const Offset(0, 120));
       await tester.pumpAndSettle();
+      expect(find.text('Month').hitTestable(), findsOneWidget);
       expect(find.text('Videos').hitTestable(), findsOneWidget);
     });
 
@@ -234,8 +329,8 @@ void main() {
       expect(lists, 4, reason: 'images and videos, twice: not three times side by side');
     });
 
-    Future<void> open(WidgetTester tester, {int? older}) async {
-      SharedPreferences.setMockInitialValues({'memories': false});
+    Future<void> open(WidgetTester tester, {int? older, int? saved}) async {
+      SharedPreferences.setMockInitialValues({'memories': false, 'photo-columns': ?saved});
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 2.75;
       addTearDown(tester.view.reset);
@@ -293,14 +388,40 @@ void main() {
       expect(tab('Videos').style?.color, on);
     });
 
+    testWidgets('the old two-column preference opens at Day', (tester) async {
+      await open(tester, saved: 2);
+      expect(tester.widget<PinchColumns>(find.byType(PinchColumns)).columns, 3);
+      expect(find.text('Today'), findsOneWidget);
+    });
+
     testWidgets('the month one is in has no heading, an earlier one does, and Today stays', (tester) async {
       final now = DateTime.now();
       final earlier = DateTime(now.year - 1, 3, 5, 12);
       await open(tester, older: earlier.millisecondsSinceEpoch);
       final words = MaterialLocalizations.of(tester.element(find.byType(PhotosScreen)));
+      int count() => tester.widget<PinchColumns>(find.byType(PinchColumns)).columns;
+      // Day, Month, Year in reading order, Day at first with three across (the owner, 2026-12-20).
+      expect(tester.getCenter(find.text('Day')).dx, lessThan(tester.getCenter(find.text('Month')).dx));
+      expect(tester.getCenter(find.text('Month')).dx, lessThan(tester.getCenter(find.text('Year')).dx));
+      expect(count(), 3);
       expect(find.text(words.formatMonthYear(DateTime(now.year, now.month))), findsNothing);
       expect(find.text('Today'), findsOneWidget);
       expect(find.text(words.formatMonthYear(DateTime(earlier.year, earlier.month))), findsOneWidget);
+      await tester.tap(find.text('Month'));
+      await tester.pumpAndSettle();
+      expect(count(), 5);
+      expect(find.text(words.formatMonthYear(now)), findsOneWidget);
+      expect(find.text('Today'), findsNothing);
+      await tester.tap(find.text('Year'));
+      await tester.pumpAndSettle();
+      expect(count(), 6);
+      expect(find.text(words.formatYear(now)), findsOneWidget);
+      expect(find.text(words.formatYear(earlier)), findsOneWidget);
+      expect(find.text(words.formatMonthYear(now)), findsNothing);
+      await tester.tap(find.text('Day'));
+      await tester.pumpAndSettle();
+      expect(count(), 3);
+      expect(find.text('Today'), findsOneWidget);
     });
 
     // Two fingers spreading, as a hand does: the first lands and drifts sideways before the second is
@@ -327,21 +448,36 @@ void main() {
       Text tab(String name) => tester.widget<Text>(find.text(name).last);
       final on = tester.element(find.byType(PhotosScreen)).kb.text;
       int columns() => tester.widget<PinchColumns>(find.byType(PinchColumns)).columns;
+      bool chosen(String level) => tester.widget<Semantics>(find.ancestor(of: find.text(level), matching: find.byWidgetPredicate((w) => w is Semantics && w.properties.selected != null)).first).properties.selected!;
+      // A pinch changes only how many go across; the level is chosen on the bar (the owner, 2026-12-20).
       expect(columns(), 3);
       await pinch(tester, 30, 140); // apart: larger
       expect(tab('All').style?.color, on, reason: 'the pinch is not a swipe');
       expect(columns(), 2);
-      await pinch(tester, 70, 40); // together: smaller, one step
+      await pinch(tester, 30, 140);
+      // At the lower limit the page stays put.
       expect(tab('All').style?.color, on);
-      expect(columns(), 3);
+      expect(columns(), 2);
       await pinch(tester, 70, 40);
-      expect(columns(), 4);
-      expect((await SharedPreferences.getInstance()).getInt('photo-columns'), 4, reason: 'opens next time as it was left');
-      await pinch(tester, 40, 70); // apart again, one step
-      expect(tab('All').style?.color, on);
       expect(columns(), 3);
+      expect((await SharedPreferences.getInstance()).getInt('photo-columns-day'), 3, reason: 'opens next time as it was left');
       await pinch(tester, 140, 20); // a long pinch goes through more than one
       expect(columns(), greaterThan(4));
+      for (var i = columns(); i <= 10; i++) {
+        await pinch(tester, 70, 40);
+        expect(columns(), (i + 1).clamp(2, 10));
+      }
+      expect(chosen('Day'), isTrue, reason: 'still days, ten across: days have no limit to speak of');
+      await tester.tap(find.text('Month'));
+      await tester.pumpAndSettle();
+      expect(columns(), 5);
+      for (var i = 0; i < 5; i++) {
+        await pinch(tester, 70, 40);
+      }
+      expect(columns(), 8, reason: 'months up to eight across');
+      expect(chosen('Month'), isTrue);
+      final prefs = await SharedPreferences.getInstance();
+      expect((prefs.getString('photo-columns-level'), prefs.getInt('photo-columns-month'), prefs.getInt('photo-columns-day')), ('month', 8, 10));
     });
 
     testWidgets('a swipe goes through the tabs, not past the last', (tester) async {
@@ -475,14 +611,33 @@ void main() {
     await tester.pumpAndSettle();
     await tester.longPress(find.byType(Preview).first);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('More actions'));
+    await tester.tap(find.byKey(const ValueKey('photos-more')));
     await tester.pumpAndSettle();
     expect(find.text('Show in folder'), findsOneWidget, reason: 'one chosen: where it lies');
     Navigator.of(tester.element(find.text('Show in folder'))).pop();
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Clear selection'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('photos-excluded')));
+    // The top has the search and three dots: the rest is behind them, with its words (the owner, 2026-12-23).
+    expect(find.byTooltip('Locked folder'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('photos-menu')));
+    await tester.pumpAndSettle();
+    expect(find.text('Locked folder'), findsOneWidget);
+    expect(find.text('Clean up'), findsOneWidget);
+    await tester.tap(find.text('Picture size'));
+    await tester.pumpAndSettle();
+    final before = tester.getSize(find.byType(Preview).first).width;
+    await tester.tap(find.byTooltip('Smaller pictures'));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(Preview).first).width, lessThan(before));
+    await tester.tap(find.text('Year').last);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(Preview).first).width, lessThan(before / 1.5));
+    Navigator.of(tester.element(find.byTooltip('Smaller pictures'))).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('photos-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Folders shown'));
     await tester.pumpAndSettle();
     expect(find.text('Choose folders'), findsOneWidget);
     expect(find.text('WhatsApp'), findsOneWidget);

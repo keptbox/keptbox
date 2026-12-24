@@ -33,16 +33,17 @@ const MaxAlbumAdd = 1000
 
 // Album is one album as the person asking sees it.
 type Album struct {
-	ID        string  `json:"id"`
-	Name      string  `json:"name"`
-	Owner     Member  `json:"owner"`
-	Mine      bool    `json:"mine"`    // the person asking owns it
-	CanAdd    bool    `json:"can_add"` // the person asking may add their own photos
-	Count     int     `json:"count"`
-	CoverID   *string `json:"cover_id"` // an item to show for it; null when it is empty
-	Members   int     `json:"members"`
-	CreatedAt int64   `json:"created_at"`
-	UpdatedAt int64   `json:"updated_at"`
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Owner     Member   `json:"owner"`
+	Mine      bool     `json:"mine"`    // the person asking owns it
+	CanAdd    bool     `json:"can_add"` // the person asking may add their own photos
+	Count     int      `json:"count"`
+	CoverID   *string  `json:"cover_id"` // an item to show for it; null when it is empty
+	Covers    []string `json:"covers"`   // up to four items to show for it, the cover first; empty when it is empty
+	Members   int      `json:"members"`
+	CreatedAt int64    `json:"created_at"`
+	UpdatedAt int64    `json:"updated_at"`
 }
 
 // AlbumMember is someone an album is shared with.
@@ -197,6 +198,18 @@ func (d *Drive) AlbumInfo(ctx context.Context, userID, albumID string) (Album, e
 	if out.CoverID == nil && len(items) > 0 {
 		out.CoverID = &items[0].ID
 	}
+	out.Covers = []string{}
+	if out.CoverID != nil {
+		out.Covers = append(out.Covers, *out.CoverID)
+	}
+	for _, it := range items { // then the newest, as the album shows them
+		if len(out.Covers) == 4 {
+			break
+		}
+		if out.CoverID == nil || it.ID != *out.CoverID {
+			out.Covers = append(out.Covers, it.ID)
+		}
+	}
 	return out, nil
 }
 
@@ -243,7 +256,7 @@ func (d *Drive) albumItems(ctx context.Context, viewerID, albumID, only string) 
 		var it AlbumItem
 		n := &it.Node
 		if err := rows.Scan(&n.ID, &n.OwnerID, &n.ParentID, &n.Name, &n.Kind, &n.Size, &n.ContentHash, &n.Mime,
-			&n.Rev, &n.Mtime, &n.CreatedAt, &n.TrashedAt, &it.AddedBy, &it.AddedAt); err != nil {
+			&n.Rev, &n.Mtime, &n.CreatedAt, &n.TrashedAt, &n.EditedFrom, &it.AddedBy, &it.AddedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, it)

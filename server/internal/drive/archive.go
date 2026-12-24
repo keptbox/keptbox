@@ -385,6 +385,11 @@ func (d *Drive) DeleteAccount(ctx context.Context, userID, username string) erro
 		// trash only: an attached disk is left as it is.
 		_, err = tx.ExecContext(ctx, `INSERT INTO deletions (node_id, owner_id, path, asked_at)
 			SELECT id, owner_id, id, ? FROM nodes WHERE owner_id = ? AND trashed_at > 0 ON CONFLICT (node_id) DO NOTHING`, now, userID)
+		if err != nil {
+			return nil, err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO deletions (node_id, owner_id, path, asked_at)
+			SELECT id, owner_id, 'locked/' || id, ? FROM nodes WHERE owner_id = ? AND trashed_at = -1 ON CONFLICT (node_id) DO NOTHING`, now, userID)
 		return nil, err
 	})
 	if err != nil {
@@ -425,6 +430,23 @@ func (d *Drive) DeleteAccount(ctx context.Context, userID, username string) erro
 	}, nil); err != nil {
 		return err
 	}
+	// Out of the way before the account goes, in one step: if the server stops right after the account is
+	// deleted, a new account of the same name must still never find these files. Until the account is gone
+	// they wait under a name FinishDeleting does not remove: it puts them back if the account is still there,
+	// and makes them an account's to remove if it is not.
+	// FinishDeleting waits meanwhile: it would put the folder back while the account is still there (2026-12-20).
+	d.deleteMu.Lock()
+	defer d.deleteMu.Unlock()
+	if err := os.MkdirAll(d.trashDir, 0o750); err != nil {
+		d.log.Error("delete account: trash folder", "err", err)
+	}
+	leaving := filepath.Join(d.trashDir, leavingPrefix+userID)
+	moved := false
+	if err := os.Rename(dir, leaving); err == nil {
+		moved = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		d.log.Error("delete account: could not move the folder aside", "path", dir, "err", err)
+	}
 	var uploads []string
 	err = d.write(ctx, func(tx *sql.Tx) (func(), error) {
 		var err error
@@ -435,17 +457,24 @@ func (d *Drive) DeleteAccount(ctx context.Context, userID, username string) erro
 		return nil, err
 	})
 	if err != nil {
+		if moved {
+			if err := os.Rename(leaving, dir); err != nil {
+				d.log.Error("delete account: could not put the folder back; the next start does", "path", leaving, "err", err)
+			}
+		}
 		return err
 	}
-	// Out of the way in one step: a new account of the same name must never find these files. FinishDeleting
-	// removes them, also after a restart.
+	// FinishDeleting removes them, also after a restart.
 	gone := filepath.Join(d.trashDir, accountPrefix+userID)
-	if err := os.MkdirAll(d.trashDir, 0o750); err != nil {
-		d.log.Error("delete account: trash folder", "err", err)
+	from := dir
+	if moved {
+		from = leaving
 	}
-	if err := os.Rename(dir, gone); err != nil && !errors.Is(err, os.ErrNotExist) {
-		d.log.Error("delete account: could not move the folder aside", "path", dir, "err", err)
-		if err := os.RemoveAll(dir); err != nil {
+	if err := os.Rename(from, gone); err != nil && !errors.Is(err, os.ErrNotExist) {
+		d.log.Error("delete account: could not move the folder aside", "path", from, "err", err)
+		if moved {
+			// Still under the waiting name: the next start finds the account gone and finishes this.
+		} else if err := os.RemoveAll(dir); err != nil {
 			d.log.Error("delete account: removing files failed; remove them by hand", "path", dir, "err", err)
 		}
 	}

@@ -42,7 +42,7 @@ public final class BackupTriggers {
 
     static final String SEND_TASK = "keptbox-send";
     static final String ACTION_ALARM = "app.keptbox.folders.BACKUP_TIME";
-    private static final String PREFS = "keptbox_triggers";
+    private static final String PREFS = "keptbox_triggers", NEW = "new photos";
     private static final String WATCH = "keptbox-watch", CHARGER = "keptbox-charger", WIFI = "keptbox-wifi", COOL = "keptbox-cool", SEND = "keptbox-send", CHECK = "keptbox-check";
     /** The channel of what is going on now. The app's notifications use the same one. */
     static final String PROGRESS_CHANNEL = "backup-progress";
@@ -54,9 +54,12 @@ public final class BackupTriggers {
     static final double HOT = 44, COOLED = 40, CRITICAL = 50;
     /** How often a phone that is too hot is looked at again. */
     static final long COOL_MINUTES = 15;
-    private static final int LOW_BATTERY = 15;
-    /** With nothing else saying so, the photos are looked through this often: the same as the app's. */
-    private static final long SWEEP_MS = 6 * 60 * 60 * 1000L;
+    /** With no run for this long the server is asked for what it has to tell; the photos are left alone. */
+    private static final long ASK_MS = 6 * 60 * 60 * 1000L;
+    /** The two that start something else than a look at what changed: all the photos, and only the server. */
+    static final String WEEK = "week", SERVER = "server";
+    /** The regular check found a photo nothing else had said. */
+    static final String FOUND = "found";
     private static final String DART_TASK = "dev.fluttercommunity.workmanager.DART_TASK";
     private static final long LOG_LIMIT = 64 * 1024, LOG_KEEP = 32 * 1024;
     /** A charger or Wi-Fi that stays is looked at again this often, not all the time. */
@@ -66,7 +69,7 @@ public final class BackupTriggers {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    static void arm(Context c, boolean watch, boolean waitWifi, long alarmAt, boolean instant, boolean chargerOnly, boolean wantsCharger, boolean pending, boolean paused, boolean hot, long checkMinutes, String title, String text, String hint, String sending, String progressName, String readyName) {
+    static void arm(Context c, boolean watch, boolean waitWifi, long alarmAt, boolean instant, boolean chargerOnly, boolean wantsCharger, boolean pending, boolean paused, boolean hot, long checkMinutes, String title, String text, String hint, String sending, String progressName, String readyName, String tileName) {
         SharedPreferences.Editor e = prefs(c).edit().putBoolean("on", true).putBoolean("watch", watch).putBoolean("wifi", waitWifi).putLong("alarm", alarmAt).putBoolean("instant", instant)
                 .putBoolean("chargerOnly", chargerOnly).putBoolean("wantsCharger", wantsCharger || chargerOnly).putBoolean("pending", pending).putBoolean("paused", paused).putBoolean("waitsCool", hot).putLong("checkMinutes", checkMinutes);
         if (title != null) e.putString("title", title);
@@ -75,6 +78,7 @@ public final class BackupTriggers {
         if (sending != null) e.putString("sending", sending);
         if (progressName != null) e.putString("progressName", progressName);
         if (readyName != null) e.putString("readyName", readyName);
+        if (tileName != null) e.putString("tileName", tileName);
         e.apply();
         apply(c, false);
     }
@@ -206,6 +210,11 @@ public final class BackupTriggers {
         return hot ? 1 : 0;
     }
 
+    /** The phone's own battery saver. */
+    static boolean saver(Context c) {
+        return c.getSystemService(PowerManager.class).isPowerSaveMode();
+    }
+
     private static int battery(Context c) {
         return c.getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
     }
@@ -215,8 +224,8 @@ public final class BackupTriggers {
         boolean plugged = plugged(c);
         // One the person started goes on without it, as it began.
         if (prefs(c).getBoolean("chargerOnly", false) && !prefs(c).getBoolean("byHand", false) && !plugged) return "waits for the charger";
-        int level = battery(c);
-        if (!plugged && level >= 0 && level <= LOW_BATTERY) return "waits: battery low";
+        String rests = SendRules.rests(plugged, battery(c), saver(c), prefs(c).getBoolean("byHand", false));
+        if (rests != null) return rests;
         // The first time the run itself finds out, and tells the person. After that there is no need to wake it.
         if (heat(c) > 0 && prefs(c).getBoolean("waitsCool", false)) return "waits: too hot, " + celsius(c) + " C";
         return null;
@@ -245,6 +254,7 @@ public final class BackupTriggers {
     /** A run begins: photos newer than these are for the next one, however this one ends. */
     static void runStarts(Context c) {
         prefs(c).edit().putLong("seenImage", newestImage(c)).putLong("seenVideo", newestVideo(c)).putLong("lookedAt", System.currentTimeMillis()).apply();
+        PhotoNews.noticed(c);
     }
 
     /**
@@ -258,13 +268,32 @@ public final class BackupTriggers {
         if (p.getBoolean("pending", false) || p.getBoolean("waitsCool", false)) return "something was left";
         if (p.getBoolean("paused", false) && plugged(c)) return "stopped until the charger came";
         if (!p.getBoolean("watch", false)) return null;
-        if (newestImage(c) > p.getLong("seenImage", -1) || newestVideo(c) > p.getLong("seenVideo", -1)) return "new photos";
-        return now - p.getLong("lookedAt", 0) >= SWEEP_MS ? "not looked for a while" : null;
+        return newPhotos(c) ? NEW : null;
+    }
+
+    /** In an album that is backed up. Where the phone cannot tell what changed, any with a number not seen yet. */
+    static boolean newPhotos(Context c) {
+        SharedPreferences p = prefs(c);
+        Boolean changed = PhotoNews.changed(c, p.getStringSet("albums", null));
+        return changed != null ? changed : newestImage(c) > p.getLong("seenImage", -1) || newestVideo(c) > p.getLong("seenVideo", -1);
     }
 
     /** The charger, Wi-Fi, the check, a restart or a cooler phone: a run only if something waits for it. */
     static void sendIfWaiting(Context c, String source) {
         String why = workWaiting(c);
+        SharedPreferences p = prefs(c);
+        long now = System.currentTimeMillis();
+        if (why == null && p.getBoolean("watch", false) && plugged(c) && PhotoNews.weekOver(c)) {
+            why = "all photos, once a week";
+            source = WEEK;
+            PhotoNews.weekBegins(c, now);
+        } else if (why == null && now - p.getLong("lookedAt", 0) >= ASK_MS) {
+            why = "the server was not asked for a while";
+            source = SERVER;
+            p.edit().putLong("lookedAt", now).apply(); // also when it cannot be reached
+        } else if (NEW.equals(why) && isCheck(source)) {
+            source = FOUND;
+        }
         if (why == null) {
             if (!source.equals("check")) note(c, source + ": nothing waits");
             return;
@@ -277,6 +306,22 @@ public final class BackupTriggers {
         return prefs(c).getBoolean("wifi", false);
     }
 
+    /**
+     * Back up now, pressed outside the app: everything, as with its button. Written where the app looks for it, so that
+     * the run knows it was asked for, also when it begins only later. False: nothing is set up, or not in this heat.
+     */
+    static boolean pressed(Context c) {
+        if (!prefs(c).getBoolean("on", false) || heat(c) > 0) return false;
+        c.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE).edit().putBoolean("flutter.backup-button-asked", true).apply();
+        prefs(c).edit().remove("away").apply(); // someone waits for this one: it shows itself
+        ask(c, "button");
+        return true;
+    }
+
+    static String tileName(Context c) {
+        return prefs(c).getString("tileName", "Back up now");
+    }
+
     /** Asks for a run now. One already asked for or under way stays: it looks at everything anyway. False: not now. */
     static boolean send(Context c, String source) {
         String held = heldBack(c);
@@ -284,15 +329,21 @@ public final class BackupTriggers {
             note(c, source + ": " + held);
             return false; // what it was for is still there when the charger, or the cold, comes
         }
+        ask(c, source);
+        return true;
+    }
+
+    private static void ask(Context c, String source) {
         Constraints net = new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
+        boolean away = prefs(c).getBoolean("away", false);
         OneTimeWorkRequest.Builder work = new OneTimeWorkRequest.Builder(SendWorker.class)
                 .setConstraints(net)
-                .setInputData(new Data.Builder().putString(DART_TASK, SEND_TASK + ":" + source).build());
-        // The check is a net: nobody waits on it, so it does not need the notification urgent work brings.
-        if (!isCheck(source)) work.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST);
+                .setInputData(new Data.Builder().putString(DART_TASK, SEND_TASK + ":" + source).putBoolean(SendWorker.QUIET, away).build());
+        // The check is a net: nobody waits on it, so it does not need the notification urgent work brings. Nor is one
+        // shown while the server was out of reach the last time ([SendRules]).
+        if (SendRules.urgent(isCheck(source), away)) work.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST);
         WorkManager.getInstance(c).enqueueUniqueWork(SEND, ExistingWorkPolicy.KEEP, work.build());
-        note(c, "asked to send: " + source);
-        return true;
+        note(c, "asked to send: " + source + (away ? ", quietly: the server was out of reach" : ""));
     }
 
     private static AlarmManager alarmManager(Context c) {
@@ -325,7 +376,7 @@ public final class BackupTriggers {
     }
 
     static boolean isCheck(String source) {
-        return "check".equals(source);
+        return "check".equals(source) || FOUND.equals(source) || WEEK.equals(source) || SERVER.equals(source);
     }
 
     static String title(Context c) {

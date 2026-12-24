@@ -152,3 +152,32 @@ func TestVerifyContents(t *testing.T) {
 		}
 	})
 }
+
+func TestAPhoneAsksWhatItNeedNotSend(t *testing.T) {
+	c := newClient(t)
+	folder := c.mkdir(c.setup(), "From Immich").ID
+	here := c.tusUpload(folder, "x.jpg", "a photo from elsewhere")
+	got := string(c.expect(c.do("POST", "/api/v1/files/verify", fmt.Sprintf(`{"backup":true,"items":[{"sha256":%q,"size":22}]}`, hashOf("a photo from elsewhere"))), 200).body)
+	if !strings.Contains(got, here) {
+		t.Fatal(got)
+	}
+	c.expect(c.do("POST", "/api/v1/files/verify", `{"backup":true,"trashed":true,"items":[]}`), 400)
+	if got := string(c.expect(c.do("POST", "/api/v1/files/sizes", `{"sizes":[22,23]}`), 200).body); !strings.Contains(got, `"sizes":[22]`) {
+		t.Fatal(got)
+	}
+	if got := string(c.expect(c.do("POST", "/api/v1/files/sizes", `{"sizes":[]}`), 200).body); !strings.Contains(got, `"sizes":[]`) {
+		t.Fatal(got)
+	}
+	c.expect(c.do("POST", "/api/v1/files/sizes", `{"sizes":[0]}`), 400)
+	c.expect(c.do("POST", "/api/v1/files/sizes", `{"sizes":[`+strings.Repeat("1,", 500)+`1]}`), 400)
+	if got := string(c.expect(c.do("POST", "/api/v1/files/gone", fmt.Sprintf(`{"ids":[%q,"no-such"]}`, here)), 200).body); !strings.Contains(got, `"gone":["no-such"]`) {
+		t.Fatal(got)
+	}
+	if got := string(c.expect(c.do("POST", "/api/v1/files/gone", `{"ids":[]}`), 200).body); !strings.Contains(got, `"gone":[]`) {
+		t.Fatal(got)
+	}
+	c.expect(c.do("POST", "/api/v1/files/gone", `{"ids":[`+strings.Repeat(`"a",`, 500)+`"a"]}`), 400)
+	anon := c.anon()
+	anon.expect(anon.do("POST", "/api/v1/files/sizes", `{"sizes":[]}`), 401)
+	anon.expect(anon.do("POST", "/api/v1/files/gone", `{"ids":[]}`), 401)
+}

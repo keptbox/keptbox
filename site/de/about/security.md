@@ -6,9 +6,10 @@ Nichts über dich oder deine Dateien geht an das Projekt: keine Telemetrie, kein
 
 | Was | Wen | Abschalten |
 |---|---|---|
-| Ob eine neue Version da ist, einmal am Tag | GitHub | *Verwaltung → Updates* oder `KEPT_UPDATE_URL=off` |
+| Ob eine neue Version da ist, einmal am Tag | GitHub | *Verwaltung → Server → Updates* oder `KEPT_UPDATE_URL=off` |
 | Die Programme für Gesichter, Videos und PDFs, einmalig (nicht bei Docker) | GitHub und PyPI | `KEPT_HELPERS=off` |
 | Die Gesichtsmodelle, einmalig | GitHub | `KEPT_FACES=off` |
+| Die Modelle, die Text auf Fotos lesen, einmalig, nur wenn du das einschaltest | Hugging Face | Aus lassen: *Verwaltung → Fotos und Suche* |
 | Sicherungen in eine Cloud oder Dateien importieren | Den Dienst, den du wählst | Nicht einrichten |
 
 Dein Browser oder Telefon lädt die Bilder der [Karte](/use/photos#the-map) von OpenStreetMap und Satellitenbilder von Esri, nachdem du es erlaubt hast.

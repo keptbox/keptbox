@@ -44,6 +44,9 @@ func (d *Drive) markDeleted(ctx context.Context, tx *sql.Tx, n Node, path string
 		return err
 	}
 	d.afterCommit(d.wakeDeleting)
+	if strings.HasPrefix(path, lockedPrefix) {
+		return d.logQuietPurge(ctx, tx, n)
+	}
 	return d.logChange(ctx, tx, n, "purge")
 }
 
@@ -134,8 +137,15 @@ func (d *Drive) FinishDeleting(ctx context.Context) error {
 // accountPrefix begins the name a deleted account's folder has in the trash folder until its files are gone.
 const accountPrefix = "account-"
 
+// leavingPrefix begins the name an account's folder has while the account is being deleted: never removed as
+// it is, only put back or made an account's to remove (settleLeaving).
+const leavingPrefix = "leaving-"
+
 // removeAccounts removes the files of accounts that were deleted.
 func (d *Drive) removeAccounts(ctx context.Context) error {
+	if err := d.settleLeaving(ctx); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(d.trashDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -260,7 +270,9 @@ func (d *Drive) deletions(ctx context.Context) ([]deletion, error) {
 		if err := rows.Scan(&j.id, &j.owner, &j.path); err != nil {
 			return nil, err
 		}
-		if j.path != "" && !filepath.IsAbs(j.path) {
+		if name, ok := strings.CutPrefix(j.path, lockedPrefix); ok {
+			j.path = filepath.Join(d.lockedDir, name)
+		} else if j.path != "" && !filepath.IsAbs(j.path) {
 			j.path = filepath.Join(d.trashDir, j.path)
 		}
 		out = append(out, j)
@@ -444,7 +456,7 @@ func rest(ctx context.Context, took time.Duration) error {
 // attached is not waited for.
 func (d *Drive) awayDisk(path string) bool {
 	trash := filepath.Dir(path)
-	if trash == d.trashDir {
+	if trash == d.trashDir || trash == d.lockedDir {
 		return false
 	}
 	d.disksMu.RLock()
@@ -477,7 +489,7 @@ func (p *pacer) breathe(ctx context.Context) error {
 
 // removeFiles removes a deletion's files, one at a time.
 func (d *Drive) removeFiles(ctx context.Context, pace *pacer, j *deletion) error {
-	if filepath.Base(j.path) != j.id || filepath.Base(filepath.Dir(j.path)) != "trash" {
+	if dir := filepath.Dir(j.path); filepath.Base(j.path) != j.id || (filepath.Base(dir) != "trash" && dir != d.lockedDir) {
 		return errors.New("not a place in a trash folder")
 	}
 	in, _, ok, err := d.rootFor(filepath.Dir(j.path), true) // what is below is never followed out of it, whatever links there are
@@ -608,4 +620,58 @@ func (d *Drive) ForgetWords(ctx context.Context) error {
 	// What was deleted while this went on is counted above due, and gets a round of its own.
 	_, err = d.db.ExecContext(ctx, `UPDATE content_fts_due SET due = due - ?`, due)
 	return err
+}
+
+// settleLeaving finishes what a stop in the middle of deleting an account left: its folder goes back where it
+// was if the account is still there (the deletion did not happen), and becomes an account's to remove if not.
+func (d *Drive) settleLeaving(ctx context.Context) error {
+	entries, err := os.ReadDir(d.trashDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		id, ok := strings.CutPrefix(e.Name(), leavingPrefix)
+		if !ok || id == "" {
+			continue
+		}
+		from := filepath.Join(d.trashDir, e.Name())
+		var username string
+		err := d.db.QueryRowContext(ctx, `SELECT username FROM users WHERE id = ?`, id).Scan(&username)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			if err := os.Rename(from, filepath.Join(d.trashDir, accountPrefix+id)); err != nil {
+				d.log.Error("delete account: could not finish moving the folder aside", "path", from, "err", err)
+			}
+		case err != nil:
+			return err
+		default:
+			back := filepath.Join(d.filesDir, username)
+			if username == "" || filepath.Dir(back) != d.filesDir {
+				d.log.Error("delete account: unsafe user folder; left where it is", "path", from, "username", username)
+				continue
+			}
+			if err := putBack(d.trashDir, e.Name(), d.filesDir, username); err != nil {
+				d.log.Error("delete account: could not put the folder back; it is left where it is", "path", from, "err", err)
+			}
+		}
+	}
+	return nil
+}
+
+// putBack moves name in from to as in to, never over something already there.
+func putBack(from, name, to, as string) error {
+	src, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.Open(to)
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
+	return renameAt(src, name, dst, as)
 }

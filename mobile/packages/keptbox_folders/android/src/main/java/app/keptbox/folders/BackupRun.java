@@ -29,7 +29,7 @@ final class BackupRun {
     /** A run that has nothing to send ends before this: no notification comes and goes for it. */
     private static final long KEEP_AFTER_MS = 1500;
     private static final long HAND_OVER_MS = 60_000;
-    private static String going; // the run of this process that keeps the service
+    static final RunKeep keep = new RunKeep(); // whom the service of this process is for
 
     private static File lock(Context c) {
         return new File(c.getFilesDir(), "backup.lock");
@@ -64,35 +64,49 @@ final class BackupRun {
         }
     }
 
+    /** Whether one goes on now, in this process or another. */
+    static boolean going(Context c) {
+        String who = BackupTriggers.prefs(c).getString("run", null) == null ? null : holder(c);
+        return who != null && alive(who, process(), System.currentTimeMillis() - lock(c).lastModified());
+    }
+
     static void begins(Context c, String token, boolean byHand, boolean onScreen) {
-        BackupTriggers.prefs(c).edit().putString("run", token).putBoolean("byHand", byHand).putBoolean("pending", true).apply();
+        BackupTriggers.prefs(c).edit().putString("run", token).putBoolean("byHand", byHand).putBoolean("pending", true).remove("away").apply();
+        if (!onScreen) SendWorker.begun(c);
+        BackupTile.refresh(c);
         look(c, LOOK_MINUTES, ExistingWorkPolicy.REPLACE);
-        if (!onScreen) return;
-        going = token;
+        if (!keep.begins(token, onScreen)) return;
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            if (token.equals(going)) BackupRunService.keep(c);
+            if (keep.still(token)) BackupRunService.keep(c, byHand);
         }, KEEP_AFTER_MS);
     }
 
-    /** [soon]: it ended for the connection. It is tried again in a few minutes, and then less and less often. */
+    /**
+     * [soon]: it ended for the connection. It is tried again in a few minutes, and then less and less often, quietly
+     * ([SendRules]) until one begins.
+     */
     static void ends(Context c, String token, boolean soon) {
         SharedPreferences p = BackupTriggers.prefs(c);
-        if (token != null && !token.equals(p.getString("run", null))) return; // another has taken over
+        boolean current = token == null || token.equals(p.getString("run", null));
+        if (keep.ends(token, current)) BackupRunService.done();
+        if (!current) return; // another has taken over
         int cutOff = p.getInt("cutOff", 0);
-        SharedPreferences.Editor e = p.edit().remove("run").putBoolean("again", soon);
+        SharedPreferences.Editor e = p.edit().remove("run").putBoolean("again", soon).putBoolean("away", soon);
         if (soon) e.putInt("cutOff", cutOff + 1);
         else e.remove("cutOff").remove("byHand");
         e.apply();
+        BackupTile.refresh(c);
         if (soon) look(c, nextLook(cutOff), ExistingWorkPolicy.REPLACE);
         else WorkManager.getInstance(c).cancelUniqueWork(CONTINUE);
-        going = null;
-        BackupRunService.done();
     }
 
     /** The engine a run was in is gone, and the run with it. Its lock goes too, or it would look alive for a while. */
     static void died(Context c, String token, boolean onScreen) {
         SharedPreferences p = BackupTriggers.prefs(c);
-        if (!token.equals(p.getString("run", null))) return;
+        if (!token.equals(p.getString("run", null))) {
+            if (keep.died(token, onScreen)) BackupRunService.done();
+            return;
+        }
         String who = holder(c);
         if (who != null && who.trim().endsWith(" " + token)) lock(c).delete();
         if (!p.getBoolean("on", false)) { // signed out, or all turned off
@@ -101,8 +115,12 @@ final class BackupRun {
         }
         BackupTriggers.note(c, onScreen ? "the app was closed in the middle of a backup: it goes on in the background" : "a backup in the background was ended in the middle");
         // Closed by the person: at once. Ended by Android: it had its reasons, and the look comes later.
-        if (!onScreen) return;
-        going = null;
+        if (!onScreen) {
+            // Nothing will end the service of a hand-over now: the run that went on is gone (2026-12-20).
+            if (keep.died(token, false)) BackupRunService.done();
+            return;
+        }
+        keep.handsOver();
         if (!BackupTriggers.send(c, "continue")) {
             BackupRunService.done();
             return;

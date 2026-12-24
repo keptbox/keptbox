@@ -15,10 +15,10 @@ const usual: Firsts = { folders: true, favorites: false, shared: false };
 
 /** Sorted copy, what is chosen to come first (folders, by default) first whatever the order. dateOf
  *  replaces the file's own date. */
-export function sortNodes(list: Node[], key: SortKey, descending: boolean, dateOf: (n: Node) => number = (n) => n.mtime, firsts: Firsts = usual): Node[] {
+export function sortNodes(list: Node[], key: SortKey, descending: boolean, dateOf: (n: Node) => number = (n) => n.mtime, firsts: Firsts = usual, sizes: Record<string, number> = {}): Node[] {
 	const compare: Record<SortKey, (a: Node, b: Node) => number> = {
 		name: () => 0,
-		size: (a, b) => a.size - b.size,
+		size: (a, b) => (sizes[a.id] ?? a.size) - (sizes[b.id] ?? b.size),
 		date: (a, b) => dateOf(a) - dateOf(b),
 		type: (a, b) => collator.compare(extension(a.name), extension(b.name))
 	};

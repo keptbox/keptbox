@@ -102,8 +102,11 @@ test('Photos stays where one is while files arrive, and asks for the pictures th
 	count++;
 	expect((await page.request.post(`/api/v1/nodes/${root}/children`, { data: { name: `arrived ${Date.now()}`, kind: 'dir' } })).ok()).toBe(true);
 	await expect.poll(() => asked.length).toBeGreaterThan(before);
-	await expect(page.locator('[data-node="many-3000"]')).toBeAttached();
+	// What is on screen is still what was there, and the one that arrived is at the top.
+	await page.waitForTimeout(500);
 	expect(Math.abs((await main.evaluate((el) => el.scrollTop)) - at)).toBeLessThan(400);
+	await main.evaluate((el) => el.scrollTo(0, 0));
+	await expect(page.locator('[data-node="many-3000"]')).toBeVisible();
 	expect([...sizes].filter((s) => s !== '256' && s !== '768')).toEqual([]);
 	expect(sizes.size).toBeGreaterThan(0);
 	await page.unrouteAll();
@@ -122,4 +125,150 @@ test('the clean-up list goes on past its first part as one scrolls', async () =>
 		}, { timeout: 15_000 })
 		.toBeGreaterThan(0);
 	await page.unrouteAll();
+});
+
+test('the header of a photo stays; only a film that plays puts it away', async () => {
+	await library(() => 1);
+	await page.goto('/type/media');
+	const row = page.locator('[data-node="many-0"]');
+	await expect(row).toBeVisible();
+	await page.clock.install();
+	await page.clock.pauseAt(await page.evaluate(() => Date.now() + 500));
+	await row.dispatchEvent('click', { detail: 1 });
+	const viewer = page.getByRole('dialog');
+	const header = viewer.locator('header').filter({ has: page.getByRole('button', { name: 'Close preview' }) });
+	await expect(header).toBeVisible();
+	await page.clock.runFor(10_000);
+	await expect(header).not.toHaveClass(/opacity-0/); // the owner, 2026-12-22
+	await page.clock.resume();
+	await page.unrouteAll();
+});
+
+// 2026-12-23, the owner: at every visit My files fetched the folders' sizes again and put the list in order again
+// before the eyes.
+test('by size, a folder keeps the size and the place it had until the next visit', async () => {
+	const make = async (parent_id: string, name: string) => (await (await page.request.post(`/api/v1/nodes/${parent_id}/children`, { data: { name, kind: 'dir' } })).json()).id as string;
+	const box = await make(root, 'Sizes'), alps = await make(box, 'Alps'), beach = await make(box, 'Beach');
+	let last: Record<string, number> = { [alps]: 100, [beach]: 50 };
+	let tell = () => {};
+	let counted = new Promise<void>((r) => (tell = r));
+	await page.route(`**/api/v1/nodes/${box}/children*`, async (r) => {
+		const got = await r.fetch();
+		const j = await got.json();
+		await r.fulfill({ response: got, json: { ...j, items: j.items.map((n: { id: string }) => ({ ...n, size: last[n.id], size_old: true })) } });
+	});
+	await page.route(`**/api/v1/nodes/${box}/folder-sizes`, async (r) => {
+		await counted;
+		last = { [alps]: 10, [beach]: 500 };
+		await r.fulfill({ json: { sizes: last } });
+	});
+	await page.addInitScript(() => {
+		localStorage.setItem('kept-sort-key', 'size');
+		localStorage.setItem('kept-sort-descending', 'true');
+		localStorage.setItem('kept-view', 'list');
+	});
+	const rows = page.getByRole('row').filter({ hasText: /Alps|Beach/ });
+	await page.goto(`/folder/${box}`);
+	await expect(rows.first()).toContainText('Alps');
+	await expect(rows.first()).toContainText('100 B');
+	tell();
+	await expect(rows.filter({ hasText: 'Beach' })).toContainText('500 B');
+	await expect(rows.first()).toContainText('Alps'); // nothing changes places before the eyes
+	counted = new Promise<void>((r) => (tell = r));
+	await page.reload();
+	await expect(rows.first()).toContainText('Beach');
+	await expect(rows.first()).toContainText('500 B');
+	tell();
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+// 2026-12-23, the owner: while folders were being deleted the sizes were worked out without end. Each change loads
+// the list again, and an answer that came after that was thrown away and asked for anew.
+test('a size worked out while the list loads again and again is shown, and asked for once at a time', async () => {
+	const make = async (parent_id: string, name: string) => (await (await page.request.post(`/api/v1/nodes/${parent_id}/children`, { data: { name, kind: 'dir' } })).json()).id as string;
+	const box = await make(root, 'Sizes under way'), alps = await make(box, 'Glacier');
+	let asked = 0, open = 0, most = 0, listed = 0;
+	await page.route(`**/api/v1/nodes/${box}/children*`, async (r) => {
+		if (r.request().method() !== 'GET') return r.continue();
+		listed++;
+		const got = await r.fetch();
+		const j = await got.json();
+		await r.fulfill({ response: got, json: { ...j, items: j.items.map((n: object) => ({ ...n, size: -1 })) } });
+	});
+	await page.route(`**/api/v1/nodes/${box}/folder-sizes`, async (r) => {
+		asked++;
+		most = Math.max(most, ++open);
+		await new Promise((done) => setTimeout(done, 2500));
+		open--;
+		await r.fulfill({ json: { sizes: { [alps]: 700 } } });
+	});
+	await page.goto(`/folder/${box}`);
+	const row = page.getByRole('row').filter({ hasText: 'Glacier' });
+	await expect(row).toContainText('…');
+	let going = true;
+	const changes = (async () => {
+		for (let n = 0; going; n++) {
+			await make(box, `new ${n}`);
+			await new Promise((r) => setTimeout(r, 500));
+		}
+	})();
+	await expect.poll(() => listed).toBeGreaterThan(2);
+	await expect(row).toContainText('700 B', { timeout: 4000 });
+	going = false;
+	await changes;
+	expect(most).toBe(1);
+	expect(asked).toBeLessThan(listed);
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+// The owner, 2026-12-23: the storage page was empty for four seconds, then there at once.
+test('a page on its way says so at once, in the shape of what is coming, whichever page it is', async () => {
+	const held: (() => void)[] = [];
+	let holding = true;
+	await page.route('**/api/v1/**', async (route) => {
+		if (holding && route.request().method() === 'GET' && !/\/api\/v1\/(me|events|server|auth\/.*)$/.test(new URL(route.request().url()).pathname)) await new Promise<void>((go) => held.push(go));
+		await route.continue().catch(() => {});
+	});
+	const line = page.getByRole('progressbar', { name: 'Loading' });
+	for (const at of ['/storage', '/recent', '/trash', '/favorites', '/shared', '/links', '/albums', '/albums/people', '/clean', '/type/documents', '/type/media', '/']) {
+		await page.goto(at);
+		await expect(page.locator('main [data-loading]').first(), at).toBeVisible();
+		await expect(line, at).toBeVisible();
+		await expect(page.locator('main').getByText(/Nothing (?!found)|No albums|No people|No favorites|Trash is empty/), at).toHaveCount(0);
+		holding = false;
+		held.splice(0).forEach((go) => go());
+		await expect(page.locator('main [data-loading]'), at).toHaveCount(0);
+		await expect(line, at).toHaveCount(0);
+		holding = true;
+	}
+	holding = false;
+
+	// The storage page seen before is there at once, and is new when the answer comes.
+	await page.getByRole('link', { name: 'Storage report' }).click();
+	const byType = page.getByRole('region', { name: 'By type' });
+	await expect(byType.getByText('Documents')).toBeVisible();
+	const y = (await page.getByRole('heading', { name: 'Clean up', exact: true }).boundingBox())!.y;
+	await page.getByRole('link', { name: 'Trash', exact: true }).first().click();
+	holding = true;
+	await page.getByRole('link', { name: 'Storage report' }).click();
+	await expect(byType.getByText('Documents')).toBeVisible();
+	expect(Math.abs((await page.getByRole('heading', { name: 'Clean up', exact: true }).boundingBox())!.y - y)).toBeLessThan(4);
+	holding = false;
+	held.splice(0).forEach((go) => go());
+
+	// What a page asks later, as files change, does not make it look unopened.
+	await page.unroute('**/api/v1/**');
+	await page.goto('/recent');
+	await expect(line).toHaveCount(0);
+	await page.waitForTimeout(1600);
+	await page.route('**/api/v1/activity**', async (route) => {
+		await new Promise((go) => setTimeout(go, 900));
+		await route.continue();
+	});
+	const again = page.waitForRequest('**/api/v1/activity**');
+	await page.request.post(`/api/v1/nodes/${root}/children`, { data: { name: `later-${Date.now()}`, kind: 'dir' } });
+	await again;
+	await page.waitForTimeout(500);
+	await expect(line).toHaveCount(0);
+	await page.unroute('**/api/v1/activity**');
 });

@@ -1,18 +1,22 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import PlayerBar from '#lib/components/PlayerBar.svelte';
-	import { onMount } from 'svelte';
-	import { afterNavigate, goto } from '$app/navigation';
+	import { onMount, tick } from 'svelte';
+	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Sidebar from '#lib/components/Sidebar.svelte';
 	import { fileView, SIDE_MAX, SIDE_MIN } from '#lib/view.svelte.ts';
 	import Topbar from '#lib/components/Topbar.svelte';
+	import ArrivalStrip from '#lib/components/ArrivalStrip.svelte';
+	import AlarmStrip from '#lib/components/AlarmStrip.svelte';
 	import UpdateStrip from '#lib/components/UpdateStrip.svelte';
 	import UploadTray from '#lib/components/UploadTray.svelte';
 	import Dialog from '#lib/components/Dialog.svelte';
+	import Shortcuts from '#lib/components/Shortcuts.svelte';
 	import PhotoActionsHost from '#lib/components/PhotoActionsHost.svelte';
 	import Logo from '#lib/components/Logo.svelte';
 	import { api, ApiError, setUnauthorizedHandler } from '#lib/api.ts';
+	import { opened, opening } from '#lib/opening.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { onFilesChanged } from '#lib/events.ts';
 
@@ -32,6 +36,8 @@
 			session.me = null;
 			toSignIn();
 		});
+		// Begun anew, so that nothing of the one before stays in the tab's memory.
+		session.onTaken(() => tick().then(() => location.reload()));
 		if (!session.me) {
 			session.load().catch((e) => {
 				if (e instanceof ApiError && e.status === 401) toSignIn();
@@ -43,6 +49,10 @@
 			.catch(() => {});
 	});
 	afterNavigate(() => (drawerOpen = false));
+	opened();
+	beforeNavigate(({ from, to }) => {
+		if (to && to.url.pathname !== from?.url.pathname) opened(); // not for what only changes the address
+	});
 
 	// On a phone the menu follows the thumb: a swipe from the edge opens it, a
 	// swipe back closes it. Mirrored in right-to-left languages.
@@ -116,6 +126,14 @@
 		<div class="flex min-w-0 flex-1 flex-col">
 			<Topbar onmenu={() => (drawerOpen = true)} />
 			{#if session.me?.user.is_admin}<UpdateStrip />{/if}
+			<AlarmStrip />
+			<ArrivalStrip />
+			{#if opening.shown}
+				<!-- The page is on its way, whichever it is (K902, for every page since 2026-12-23). -->
+				<div class="pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden" role="progressbar" aria-label={t('Loading')}>
+					<div class="h-full w-1/3 animate-[kb-slide_1s_ease-in-out_infinite] bg-accent"></div>
+				</div>
+			{/if}
 			<main class="kc-panel flex min-h-0 flex-1 flex-col overflow-y-auto">
 				{@render children()}
 			</main>
@@ -125,6 +143,7 @@
 	<UploadTray />
 	<Dialog />
 	<PhotoActionsHost />
+	<Shortcuts />
 {:else}
 	<div class="grid h-dvh place-items-center">
 		<div class="flex flex-col items-center gap-4 text-center">

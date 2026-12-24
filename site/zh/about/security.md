@@ -6,9 +6,10 @@
 
 | 内容 | 请求对象 | 如何关闭 |
 |---|---|---|
-| 每天检查一次是否有新版本 | GitHub | *管理 → 更新*，或设置 `KEPT_UPDATE_URL=off` |
+| 每天检查一次是否有新版本 | GitHub | *管理 → 服务器 → 更新*，或设置 `KEPT_UPDATE_URL=off` |
 | 一次性下载用于人脸识别、视频和 PDF 处理的辅助程序（使用 Docker 时不会下载） | GitHub 和 PyPI | `KEPT_HELPERS=off` |
 | 一次性下载人脸识别模型 | GitHub | `KEPT_FACES=off` |
+| 读取照片中文字的模型（仅开启时下载一次） | Hugging Face | 保持关闭：*管理 → 照片与搜索* |
 | 备份到云端或从外部导入文件 | 你选择的服务 | 不配置即可 |
 
 在你允许后，你的浏览器或手机会从 OpenStreetMap 获取[地图](/use/photos#the-map)图片，并从 Esri 获取卫星影像。

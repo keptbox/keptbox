@@ -66,7 +66,7 @@ func findFramers() framers {
 // The containers ffmpeg may open: those phones and cameras make. Not hls, concat, image2 or the like.
 const videoFormats = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,flv,asf"
 
-const frameTimeout = 30 * time.Second
+var frameTimeout = 30 * time.Second // a variable for tests
 
 var videoEndings = map[string]bool{".mp4": true, ".m4v": true, ".mov": true, ".3gp": true, ".3g2": true, ".mkv": true, ".webm": true, ".avi": true, ".ts": true, ".mts": true, ".m2ts": true, ".flv": true, ".wmv": true}
 
@@ -94,10 +94,10 @@ func (s *Service) Frame(ctx context.Context, key, name, mime string, f *os.File)
 	if key == "" || strings.ContainsAny(key, `/\.`) || f == nil {
 		return ErrUnsupported
 	}
-	ctx, cancel := context.WithTimeout(ctx, frameTimeout)
-	defer cancel()
+	parent := ctx
 	// A few at a time, as every decode: a grid of films must not start a program for each at once.
-	release, err := s.Limit(ctx)
+	// Wait using parent so queuing never eats into frameTimeout or marks a film as having no frame.
+	release, err := s.Limit(parent)
 	if err != nil {
 		return err
 	}
@@ -110,34 +110,35 @@ func (s *Service) Frame(ctx context.Context, key, name, mime string, f *os.File)
 		release()
 		return ErrNoFrame
 	}
-	began := time.Now()
+	runCtx, cancel := context.WithTimeout(parent, frameTimeout)
+	defer cancel()
 	var data []byte
 	fr := s.framers.Load()
 	switch {
 	case fr.ffmpeg != "" && isVideo(name, mime):
 		// A second in, past a black first frame; a film shorter than that from its start.
 		for _, at := range []string{"1", "0"} {
-			if data = s.run(ctx, f, fr.ffmpeg, ffmpegArgs(at, given(f))...); len(data) > 0 {
+			if data = s.run(runCtx, f, fr.ffmpeg, ffmpegArgs(at, given(f))...); len(data) > 0 {
 				break
 			}
 		}
 	case fr.pdf() && isPDF(name, mime):
-		data = s.firstPage(ctx, fr, f)
+		data = s.firstPage(runCtx, fr, f)
 	default:
 		release()
 		return ErrUnsupported
 	}
 	if len(data) == 0 {
-		// Cut off before it had its time, by whoever asked or by a long wait, it says nothing about the file.
+		// Cut off because the caller left (or its own deadline expired), it says nothing about the file.
 		// Noted before the slot is given on: whoever gets it next asks first whether it was tried.
-		if ctx.Err() == nil || time.Since(began) > frameTimeout/2 {
+		if parent.Err() == nil && (runCtx.Err() == nil || errors.Is(runCtx.Err(), context.DeadlineExceeded)) {
 			s.noteNoFrame(key)
 		}
 		release()
 		return ErrNoFrame
 	}
 	release() // StoreThumbnail takes a slot of its own
-	return s.StoreThumbnail(ctx, key, data)
+	return s.StoreThumbnail(parent, key, data)
 }
 
 // frameAgain is after how long a file without a picture is tried once more; noFrameMost how many are known.

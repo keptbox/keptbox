@@ -15,7 +15,11 @@ Anyone who has the link can open it, without an account. You can limit it:
 - a **limit on downloads**, or for a drop box on how much may be uploaded.
 
 Change these later and the address stays the same. Turn the link off and it stops working at once. **Shared links**
-in the menu shows all of yours.
+in the menu shows all of yours, and how often each was opened. Your own visits do not count, and nothing is kept about who
+came.
+
+When files come through an **Upload only** link, KeptBox tells you: at the top of the page on the web, on Home in the app and in a
+notification. **Open** takes you to the folder.
 
 The people you send a link to must be able to reach your server. If it is only on your home network or in Tailscale,
 they cannot: see [Reaching it from outside](/start/outside).
@@ -25,6 +29,9 @@ they cannot: see [Reaching it from outside](/start/outside).
 Type a name and press **Share**. A file they can look at and download. In a folder you also choose whether they may
 **add**, **edit** or **delete**. They find it under **Shared with me**. What they delete goes to your trash, not theirs,
 so you can bring it back.
+
+In the app, **+** puts things straight into a folder or an album somebody shares with you, a new picture from the camera too: choose
+where at the top of its menu.
 
 ## Albums
 

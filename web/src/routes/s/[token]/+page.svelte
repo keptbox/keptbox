@@ -21,7 +21,7 @@
 
 	const token = page.params.token!;
 	const pub = publicApi(token);
-	const box = new Uploads(pub.uploadsEndpoint);
+	const box = new Uploads(pub.uploadsEndpoint, false);
 
 	type View =
 		| { kind: 'loading' }

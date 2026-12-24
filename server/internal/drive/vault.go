@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"github.com/keptbox/keptbox/server/internal/names"
 )
 
 // The vault (ADR 0017). Everything here is opaque to the server: it keeps what
@@ -90,9 +92,19 @@ func (d *Drive) IsVaultFolder(ctx context.Context, userID, id string) (bool, err
 
 func isVaultFolder(ctx context.Context, q querier, userID, id string) (bool, error) {
 	var n int
-	err := q.QueryRowContext(ctx, `SELECT count(*) FROM nodes WHERE id = ? AND owner_id = ? AND kind = 'dir' AND name = ?
-		AND parent_id = (SELECT id FROM nodes WHERE owner_id = ? AND parent_id IS NULL AND kind = 'dir')`, id, userID, VaultFolder, userID).Scan(&n)
+	err := q.QueryRowContext(ctx, `SELECT count(*) FROM nodes WHERE id = ? AND owner_id = ? AND kind = 'dir' AND name_key = ?
+		AND parent_id = (SELECT id FROM nodes WHERE owner_id = ? AND parent_id IS NULL AND kind = 'dir')`, id, userID, names.Key(VaultFolder), userID).Scan(&n)
 	return n > 0, err
+}
+
+// reservedVaultName reports whether name is the vault folder's reserved name inside a user's root.
+func (d *Drive) reservedVaultName(ctx context.Context, q querier, parentID, name string) (bool, error) {
+	if names.Key(name) != names.Key(VaultFolder) {
+		return false, nil
+	}
+	var isRoot bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM nodes WHERE id = ? AND parent_id IS NULL AND kind = 'dir')`, parentID).Scan(&isRoot)
+	return isRoot, err
 }
 
 // notVault leaves the vault out of a query on nodes (n is "n." or empty): its
@@ -100,7 +112,7 @@ func isVaultFolder(ctx context.Context, q querier, userID, id string) (bool, err
 // ordinary files for backups, the quota and the trash. Its folder is the one at the top of My files: another
 // of that name is a folder like any other.
 func notVault(n string) string {
-	return ` AND ` + n + `id NOT IN (SELECT node_id FROM vault_items) AND NOT (` + n + `kind = 'dir' AND ` + n + `name = '` + VaultFolder + `' AND ` + n + `parent_id IN (SELECT id FROM nodes WHERE parent_id IS NULL AND kind = 'dir' AND trashed_at IS NULL))`
+	return ` AND ` + n + `id NOT IN (SELECT node_id FROM vault_items) AND NOT (` + n + `kind = 'dir' AND ` + n + `name_key = '` + names.Key(VaultFolder) + `' AND ` + n + `parent_id IN (SELECT id FROM nodes WHERE parent_id IS NULL AND kind = 'dir' AND trashed_at IS NULL))`
 }
 
 // VaultItems lists the vault's files, without what is in the trash.
@@ -137,8 +149,8 @@ func (d *Drive) SetVaultItem(ctx context.Context, userID, nodeID, meta string) e
 		return ErrIsDir
 	}
 	var inFolder bool
-	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM nodes p WHERE p.id = ? AND p.kind = 'dir' AND p.name = ?
-		AND p.parent_id = (SELECT id FROM nodes WHERE owner_id = ? AND parent_id IS NULL AND kind = 'dir'))`, n.ParentID, VaultFolder, userID).Scan(&inFolder); err != nil {
+	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM nodes p WHERE p.id = ? AND p.kind = 'dir' AND p.name_key = ?
+		AND p.parent_id = (SELECT id FROM nodes WHERE owner_id = ? AND parent_id IS NULL AND kind = 'dir'))`, n.ParentID, names.Key(VaultFolder), userID).Scan(&inFolder); err != nil {
 		return err
 	}
 	if !inFolder {
@@ -155,8 +167,8 @@ func (d *Drive) SetVaultItem(ctx context.Context, userID, nodeID, meta string) e
 // the vault does (ADR 0017); then the header goes, and the next visit offers a new vault.
 func (d *Drive) DeleteVault(ctx context.Context, userID string) error {
 	var folder string
-	err := d.db.QueryRowContext(ctx, `SELECT id FROM nodes WHERE owner_id = ? AND kind = 'dir' AND name = ? AND trashed_at IS NULL
-		AND parent_id = (SELECT id FROM nodes WHERE owner_id = ? AND parent_id IS NULL AND kind = 'dir')`, userID, VaultFolder, userID).Scan(&folder)
+	err := d.db.QueryRowContext(ctx, `SELECT id FROM nodes WHERE owner_id = ? AND kind = 'dir' AND name_key = ? AND trashed_at IS NULL
+		AND parent_id = (SELECT id FROM nodes WHERE owner_id = ? AND parent_id IS NULL AND kind = 'dir')`, userID, names.Key(VaultFolder), userID).Scan(&folder)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -166,7 +178,20 @@ func (d *Drive) DeleteVault(ctx context.Context, userID string) error {
 		return err
 	}
 	if folder != "" {
-		loose = append(loose, folder)
+		// The folder goes for good only when nothing but sealed files is in it: a folder of that name that holds
+		// anything else is someone's own, and stays with what it holds (its sealed files still go).
+		var others bool
+		if err := d.db.QueryRowContext(ctx, `WITH RECURSIVE sub(id) AS (
+				SELECT id FROM nodes WHERE parent_id = ?
+				UNION ALL
+				SELECT c.id FROM nodes c JOIN sub ON c.parent_id = sub.id
+			) SELECT EXISTS (SELECT 1 FROM nodes n JOIN sub ON sub.id = n.id
+				WHERE n.kind = 'file' AND n.id NOT IN (SELECT node_id FROM vault_items))`, folder).Scan(&others); err != nil {
+			return err
+		}
+		if !others {
+			loose = append(loose, folder)
+		}
 	}
 	for _, id := range loose {
 		var rev int64
@@ -189,6 +214,19 @@ func (d *Drive) DeleteVault(ctx context.Context, userID string) error {
 	return err
 }
 
+// Sealed reports whether a node is the vault's: in its folder, or one of its items wherever it was moved
+// since (they stay the vault's). Its bytes are the vault's to read and write, never a text editor's.
+func (d *Drive) Sealed(ctx context.Context, userID, id string) (bool, error) {
+	var items int
+	if err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM vault_items WHERE node_id = ?`, id).Scan(&items); err != nil {
+		return false, err
+	}
+	if items > 0 {
+		return true, nil
+	}
+	return d.InVault(ctx, userID, id)
+}
+
 // InVault reports whether a node is the vault's folder or anything in it: its sealed bytes mean nothing
 // outside, so they go out by the vault's own links only (K813).
 func (d *Drive) InVault(ctx context.Context, userID, id string) (bool, error) {
@@ -196,11 +234,30 @@ func (d *Drive) InVault(ctx context.Context, userID, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	return inVaultTree(anc), nil
+}
+
+// inVaultTree says whether a node, given with its ancestors up to its root (as live answers), is the vault's
+// folder or under it.
+func inVaultTree(anc []Node) bool {
+	if len(anc) == 0 {
+		return false
+	}
 	root := anc[len(anc)-1]
 	for _, a := range anc[:len(anc)-1] {
-		if a.IsDir() && a.Name == VaultFolder && a.ParentID != nil && *a.ParentID == root.ID {
-			return true, nil
+		if a.IsDir() && names.Key(a.Name) == names.Key(VaultFolder) && a.ParentID != nil && *a.ParentID == root.ID {
+			return true
 		}
 	}
-	return false, nil
+	return false
+}
+
+// inVault says whether a node is a vault item or anywhere in the vault's folder.
+func inVault(ctx context.Context, q querier, id string, anc []Node) (bool, error) {
+	if inVaultTree(anc) {
+		return true, nil
+	}
+	var sealed int
+	err := q.QueryRowContext(ctx, `SELECT count(*) FROM vault_items WHERE node_id = ?`, id).Scan(&sealed)
+	return sealed > 0, err
 }

@@ -45,7 +45,7 @@ func (d *Drive) SetBeforeCopyList(f func()) { d.beforeCopyList = f }
 
 // StoreText keeps a file's text in the search index, as its reading does, for tests.
 func (d *Drive) StoreText(ctx context.Context, n Node, text string) error {
-	return d.storeText(ctx, n, text)
+	return d.storeText(ctx, n, text, false)
 }
 
 // SetMaxZipDirBytes lowers the bound on a zip's list of contents, for tests; it answers how to put it back.
@@ -83,3 +83,10 @@ func (d *Drive) SetBeforePutBack(f func()) { d.beforePutBack = f }
 
 // SetBeforeAlbumAdd runs f between the look at what may go in an album and its going in, for tests.
 func (d *Drive) SetBeforeAlbumAdd(f func()) { d.beforeAlbumAdd = f }
+
+// SetMaxSameSizeSent makes the limit small for a test, and gives back what puts it right again.
+func SetMaxSameSizeSent(n int) func() {
+	was := maxSameSizeSent
+	maxSameSizeSent = n
+	return func() { maxSameSizeSent = was }
+}

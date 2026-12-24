@@ -48,6 +48,10 @@ Cambian con el tema claro y oscuro de esta página. Haz clic en cualquiera para 
 
 <Shot name="administration" alt="La página Administración: personas, discos y copias de seguridad" />
 
+## En el ordenador {#on-the-computer}
+
+<Shot name="computer" alt="El programa de escritorio mientras mantiene los archivos iguales" />
+
 ## En el teléfono {#on-the-phone}
 
 <div class="phones">

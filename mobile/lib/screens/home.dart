@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../api.dart';
+import '../alarm.dart';
+import '../arrivals.dart';
 import '../app_update.dart';
 import '../backup_monitor.dart';
 import '../camera_backup.dart' show waitsForWifi;
@@ -16,6 +18,8 @@ import '../offline.dart';
 import '../transfers.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'music.dart';
+import '../waits.dart';
 import 'albums.dart' show AlbumCard, AlbumsView, FaceCircle, PeopleScreen, PersonScreen;
 import 'backup.dart';
 import 'disk_deck.dart';
@@ -24,9 +28,10 @@ import 'links.dart';
 import 'map.dart';
 import 'memories.dart';
 import 'transfers_screen.dart';
-import 'files.dart' show FileTile, NoServerBanner, revealInFolder;
+import 'files.dart' show FileTile, NoServerBanner, fileSearch, revealInFolder;
 import 'sections.dart';
 import 'shell.dart';
+import 'locked.dart' show openLocked;
 import 'vault.dart';
 import 'viewer.dart';
 
@@ -83,6 +88,8 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     monitor.watch();
     Transfers.instance.arrived.addListener(_soon);
+    _away = widget.app.connection.unreachable;
+    widget.app.connection.addListener(_line);
     Favorites.instance.addListener(_loadMine);
     Offline.instance.addListener(_loadMine);
     layout.addListener(_laidOut);
@@ -125,6 +132,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _soonTimer?.cancel();
     Transfers.instance.arrived.removeListener(_soon);
+    widget.app.connection.removeListener(_line);
     Favorites.instance.removeListener(_loadMine);
     Offline.instance.removeListener(_loadMine);
     layout.removeListener(_laidOut);
@@ -151,6 +159,17 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   // Files arriving one after another (a backup) ask for the page again once, not once each.
+  late bool _away = widget.app.connection.unreachable;
+
+  // The server is there: at once, not with what arrives now and then.
+  void _line() {
+    final was = _away;
+    _away = widget.app.connection.unreachable;
+    if (!was || _away) return;
+    _soonTimer?.cancel();
+    unawaited(_load());
+  }
+
   Timer? _soonTimer;
   void _soon() {
     _soonTimer?.cancel();
@@ -160,6 +179,8 @@ class _HomeScreenState extends State<HomeScreen> {
   // Only what this page shows: asking for all the files would be megabytes for three rows. Each part shows
   // when it comes: the photos do not wait for the storage report, which is the slowest.
   Future<void> _load() async {
+    unawaited(AlarmWatch.instance.look(api));
+    unawaited(ArrivalWatch.instance.look(api));
     final report = api.storage(summary: true).then((r) {
       if (mounted) setState(() => storage = r);
       Offline.instance.saveAnswer(_storageAnswer, r);
@@ -216,20 +237,35 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _open(Widget screen) => Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
 
+  Widget _searchBar({double above = 0, double below = 0}) => Padding(
+        padding: EdgeInsets.fromLTRB(Gap.screen, above, Gap.screen, below),
+        child: SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: () => showSearch(context: context, delegate: fileSearch(context, widget.app, changed: _load)),
+            style: OutlinedButton.styleFrom(alignment: AlignmentDirectional.centerStart, foregroundColor: context.kb.muted, minimumSize: const Size(0, 48), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+            icon: const Icon(LucideIcons.search, size: 18),
+            label: Text(t('Search in KeptBox'), maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+        ),
+      );
+
   // Mine's tiles, those chosen in the order chosen (K1746), two to a row.
   Widget _mine(bool away) {
     final kb = context.kb, trash = (report?['trash_bytes'] as int?) ?? 0;
     _Half tile(String id) => switch (id) {
           'favorites' => _Half(icon: LucideIcons.heart, color: const Color(0xFFE5484D), label: t('Favorites'), detail: favorites == null ? '' : (favorites == 1 ? t('1 file') : t('{n} files', {'n': favorites!})), onTap: () => _open(FavoritesScreen(app: widget.app))),
           'phone' => _Half(icon: LucideIcons.smartphone, color: kb.accent, label: t('On this phone'), detail: onPhone == null ? '' : formatSize(onPhone!), onTap: () => _open(SavedScreen(api: away ? null : api))),
+          'music' => _Half(icon: LucideIcons.music, color: kindColor(Kind.audio), label: t('Music'), detail: '', onTap: () => _open(MusicScreen(app: widget.app))),
           'vault' => _Half(icon: LucideIcons.lock, color: kb.accent, label: t('Vault'), detail: away ? t('Needs a connection') : t('Encrypted'), dim: away, onTap: () => openVault(context, widget.app)),
+          'locked' => _Half(icon: LucideIcons.folderLock, color: kb.accent, label: t('Locked folder'), detail: away ? t('Needs a connection') : '', dim: away, onTap: () => openLocked(context, widget.app)),
           'trash' => _Half(icon: LucideIcons.trash2, color: kb.muted, label: t('Trash'), detail: away ? t('Needs a connection') : formatSize(trash), dim: away, onTap: () => _open(TrashScreen(api: api))),
           'albums' => _Half(icon: LucideIcons.bookImage, color: kb.accent, label: t('Albums'), detail: '', dim: away, onTap: () => _open(Scaffold(appBar: AppBar(title: Text(t('Albums'))), body: AlbumsView(app: widget.app)))),
           'people' => _Half(icon: LucideIcons.users, color: kb.accent, label: t('People'), detail: '', dim: away, onTap: () => _open(PeopleScreen(app: widget.app))),
           'shared' => _Half(icon: LucideIcons.userRound, color: kb.accent, label: t('Shared with me'), detail: '', dim: away, onTap: () => _open(SharedScreen(api: api, app: widget.app))),
           'links' => _Half(icon: LucideIcons.link, color: kb.accent, label: t('Shared links'), detail: '', dim: away, onTap: () => _open(LinksScreen(api: api))),
           'recent' => _Half(icon: LucideIcons.history, color: kb.accent, label: t('Recent'), detail: '', dim: away, onTap: () => _open(RecentScreen(api: api))),
-          'transfers' => _Half(icon: LucideIcons.arrowUpDown, color: kb.accent, label: t('Transfers'), detail: '', onTap: () => _open(const TransfersScreen())),
+          'transfers' => _Half(icon: LucideIcons.arrowUpDown, color: kb.accent, label: t('Jobs'), detail: '', onTap: () => _open(const TransfersScreen())),
           'cleanup' => _Half(icon: LucideIcons.brushCleaning, color: kb.accent, label: t('Clean up'), detail: '', dim: away, onTap: () => _open(CleanupScreen(api: api, app: widget.app))),
           'map' => _Half(icon: LucideIcons.map, color: kb.accent, label: t('Map'), detail: '', dim: away, onTap: () => _open(Scaffold(appBar: AppBar(title: Text(t('Map'))), body: MapScreen(api: api, embedded: true)))),
           _ => _Half(icon: LucideIcons.circle, color: kb.muted, label: id, detail: '', onTap: () {}),
@@ -250,6 +286,33 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  // The part the search bar stands in, if that one shows now.
+  String? _searchWithin(bool away) => switch (layout.searchIn) {
+        'mine' when layout.shows('mine') && layout.shownTiles.isNotEmpty => 'mine',
+        'server' when layout.shows('server') && !away => 'server',
+        _ => null,
+      };
+
+  // The parts chosen, in the order chosen (K1744). The search bar by itself stands as far from what is above it as from the
+  // title below it, which brings its own room; under Mine's tiles it goes on their grid.
+  List<Widget> _parts(bool away) {
+    final out = <Widget>[];
+    String? last; // the part above that shows something
+    for (final id in layout.shownParts) {
+      if (id == 'search') {
+        if (_searchWithin(away) != null) continue;
+        out.add(_searchBar(above: switch (last) { null || 'mine' || 'space' => 8, 'photos' || 'albums' || 'people' || 'memories' => 22, _ => 14 }));
+        last = id;
+        continue;
+      }
+      final made = _part(id, away);
+      if (made.isEmpty) continue;
+      out.addAll(made);
+      last = id;
+    }
+    return out;
+  }
+
   // One part of Home, by its name (K1744). Nothing when it has nothing to show, or needs the server away.
   List<Widget> _part(String id, bool away) {
     final kb = context.kb;
@@ -265,7 +328,7 @@ class _HomeScreenState extends State<HomeScreen> {
         if (photos!.isEmpty) return const [];
         return [
           Heading(t('Photos on KeptBox'), onTap: () => widget.openTab(2)),
-          _Mosaic(api: api, photos: photos!, count: _photoCount, onOpen: (n) => openFile(context, api, photos!, n, onChanged: _load), onAll: () => widget.openTab(2)),
+          _Mosaic(key: const ValueKey('home-mosaic'), api: api, photos: photos!, count: _photoCount, onOpen: (n) => openFile(context, api, photos!, n, onChanged: _load), onAll: () => widget.openTab(2)),
         ];
       case 'latest':
         if (latest == null || latest!.isEmpty) return const [];
@@ -282,11 +345,14 @@ class _HomeScreenState extends State<HomeScreen> {
         ];
       case 'mine':
         // In the same place with or without the server: the hand finds it where it was.
-        return [if (layout.shownTiles.isNotEmpty) ...[Heading(t('Mine')), _mine(away)]];
+        return [
+          if (layout.shownTiles.isNotEmpty) ...[Heading(t('Mine')), if (_searchWithin(away) == 'mine') _searchBar(below: 8), _mine(away)],
+        ];
       case 'server':
         if (away) return const [];
         return [
           Heading(disks.many ? '${t('On your server')} · ${disks.chosen?.name ?? t('KeptBox')}' : t('On your server'), onTap: () => widget.openTab(1)),
+          if (_searchWithin(away) == 'server') _searchBar(below: 8),
           if (report == null) const Padding(padding: EdgeInsets.symmetric(horizontal: Gap.screen), child: Skeleton(height: 180, radius: 6)) else _Shelves(report: report!, onKind: _kind),
         ];
       case 'memories':
@@ -325,6 +391,8 @@ class _HomeScreenState extends State<HomeScreen> {
               itemBuilder: (_, i) => Tap(
                 onTap: () => _open(PersonScreen(app: widget.app, person: list[i])),
                 label: list[i].name.isEmpty ? t('Add a name') : list[i].name,
+                inkOnTop: true, // over the face (review rev-feel finding 2)
+                borderRadius: BorderRadius.circular(14),
                 child: SizedBox(
                   width: 64,
                   child: Column(children: [
@@ -370,13 +438,14 @@ class _HomeScreenState extends State<HomeScreen> {
         body: ListenableBuilder(
           listenable: widget.app.connection,
           builder: (context, _) {
-            final away = widget.app.connection.unreachable;
+            final away = widget.app.connection.unreachable && !widget.app.connection.connecting;
             return RefreshIndicator(
               onRefresh: () async {
-                if (away) await widget.app.connection.apply();
+                if (widget.app.connection.unreachable) await widget.app.connection.apply();
                 await _load();
               },
-              child: ListView(padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top + 8, bottom: navRoom(context) + 110), children: [
+              // Scrolled, it ends under the clock and not behind it.
+              child: SafeArea(bottom: false, child: ListView(padding: EdgeInsets.only(top: 8, bottom: navRoom(context) + 110), children: [
                 _TopBar(app: widget.app, monitor: monitor, onBackup: () => _open(BackupScreen(app: widget.app)), onAccount: () => widget.openTab(3)),
                 if (away) ...[
                   const SizedBox(height: 8),
@@ -393,6 +462,20 @@ class _HomeScreenState extends State<HomeScreen> {
                   // What is wrong with the backup is said whatever parts are chosen.
                   ListenableBuilder(listenable: monitor, builder: (_, _) => BackupLine(monitor: monitor, onTap: () => _open(BackupScreen(app: widget.app)))),
                 ListenableBuilder(
+                  listenable: AlarmWatch.instance,
+                  builder: (_, _) => switch (AlarmWatch.instance.now) {
+                    final a? when !away => AlarmCard(api: api, alarm: a, onBack: _load),
+                    _ => const SizedBox.shrink(),
+                  },
+                ),
+                ListenableBuilder(
+                  listenable: ArrivalWatch.instance,
+                  builder: (_, _) => switch (ArrivalWatch.instance.now) {
+                    final a? when !away => ArrivalCard(app: widget.app, arrivals: a),
+                    _ => const SizedBox.shrink(),
+                  },
+                ),
+                ListenableBuilder(
                   listenable: AppUpdate.instance,
                   builder: (context, _) {
                     final v = AppUpdate.instance.version;
@@ -406,8 +489,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     );
                   },
                 ),
-                // Each part chosen, in the order chosen (K1744).
-                for (final id in layout.shownParts) ..._part(id, away),
+                ..._parts(away),
                 // The way to what Home shows, at its end where the eye is done with it.
                 Padding(
                   padding: const EdgeInsets.fromLTRB(Gap.screen, 18, Gap.screen, 0),
@@ -420,7 +502,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                 ),
-              ]),
+              ])),
             );
           },
         ),
@@ -467,17 +549,18 @@ class _TopBar extends StatelessWidget {
         ListenableBuilder(
           listenable: app.connection,
           builder: (_, _) {
-            final home = app.connection.atHome, away = app.connection.unreachable;
+            final home = app.connection.atHome, coming = app.connection.connecting, away = app.connection.unreachable && !coming;
+            final said = t(coming ? 'Connecting…' : away ? 'Offline' : (home ? 'Home network' : 'Remote'));
             return Tap(
               onTap: () => _switch(context),
-              label: t(away ? 'Offline' : (home ? 'Home network' : 'Remote')),
+              label: said,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: away ? kb.danger : kb.line)),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   Icon(away ? LucideIcons.wifiOff : (home ? LucideIcons.house : LucideIcons.globe), size: 14, color: away ? kb.danger : (home ? kb.success : kb.muted)),
                   const SizedBox(width: 6),
-                  Text(t(away ? 'Offline' : (home ? 'Home network' : 'Remote')), style: context.type.labelMedium?.copyWith(color: kb.text)),
+                  Text(said, style: context.type.labelMedium?.copyWith(color: kb.text)),
                 ]),
               ),
             );
@@ -503,7 +586,9 @@ class _BackupIcon extends StatelessWidget {
     final state = monitor.photoState, unfinished = monitor.enabled && (state == null || !state.finished);
     final IconData icon;
     final Color color;
-    if (monitor.running) {
+    if (monitor.running && monitor.live!.looking) {
+      (icon, color) = (LucideIcons.search, kb.muted); // only looking whether anything is new
+    } else if (monitor.running) {
       (icon, color) = (LucideIcons.cloudUpload, kb.accent);
     } else if (!monitor.active) {
       (icon, color) = (LucideIcons.cloudOff, kb.faint);
@@ -587,6 +672,18 @@ class _Space extends StatelessWidget {
   }
 }
 
+IconData waitIcon(Why why) => switch (why) {
+      Why.charger => LucideIcons.plugZap,
+      Why.battery || Why.saver => LucideIcons.batteryLow,
+      Why.wifi || Why.data => LucideIcons.wifiOff,
+      Why.hot => LucideIcons.thermometerSun,
+      Why.server => LucideIcons.serverOff,
+      Why.full || Why.quota || Why.limit || Why.away => LucideIcons.hardDrive,
+      Why.time => LucideIcons.clock,
+      Why.soon => LucideIcons.hourglass,
+      Why.signedOut || Why.permission || Why.unreadable || Why.unshared || Why.other => LucideIcons.triangleAlert,
+    };
+
 /// A short line about the backup, and only when there is something to say. A backup that works
 /// needs no room on this page; it is in the account settings.
 class BackupLine extends StatelessWidget {
@@ -598,30 +695,23 @@ class BackupLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final kb = context.kb, live = monitor.live, last = monitor.last, stopped = last?.$2.stopped;
+    final kb = context.kb, live = monitor.live, last = monitor.last, stopped = last?.$2.stopped, wait = monitor.wait;
     String? title, detail;
     var icon = LucideIcons.arrowUp;
     var color = kb.accent;
+    if (live != null && live.looking && !always) return const SizedBox.shrink(); // the icon at the top turns; words on Home at every opening were a worry (the owner, 2026-12-23)
     if (live != null && live.looking) {
       // Where it looks and how far, photos or a folder: a ring alone over thousands of files looked frozen (K1701).
       title = lookingText(live);
-      detail = live.where == null ? null : lookingDetail(live);
+      detail = live.away ? waitText(const Wait(Why.server)) : (live.where == null ? null : lookingDetail(live));
+      if (live.away) (icon, color) = (waitIcon(Why.server), kb.warning);
     } else if (live != null) {
       title = t('Backing up {done} of {total}', {'done': formatCount(live.done), 'total': formatCount(live.total)});
-      detail = live.speed > 0 ? '${formatSize(live.speed.round())}/s' : null;
-    } else if (monitor.active && stopped != null && stopped != 'paused') {
-      title = stopped == 'hot'
-          ? t('Backup paused: the phone is too hot')
-          : stopped == 'wifi'
-              ? t('Waiting for Wi-Fi')
-              : stopped == 'data'
-                  ? t('Mobile data limit reached, the rest waits for Wi-Fi')
-                  : stopped == 'unreachable'
-                      ? t('Your server cannot be reached, at home or from outside')
-                      : stopped == 'unreadable'
-                          ? t('Some photo albums could not be read on this phone; the rest went. Settings → Advanced → Logs says which.')
-                          : (stopped == 'permission' ? t('Allow access to photos in the phone settings.') : stopped);
-      (icon, color) = (stopped == 'hot' ? LucideIcons.thermometerSun : waitsForWifi(stopped) ? LucideIcons.wifiOff : LucideIcons.triangleAlert, kb.warning);
+      detail = live.away ? waitText(const Wait(Why.server)) : (live.speed > 0 ? '${formatSize(live.speed.round())}/s' : null);
+      if (live.away) (icon, color) = (waitIcon(Why.server), kb.warning);
+    } else if (wait != null && stopped != null && stopped != 'paused') {
+      title = waitText(wait);
+      (icon, color) = (waitIcon(wait.why), kb.warning);
     } else if (monitor.active && (last?.$2.failed ?? 0) > 0) {
       // Never "all backed up" when something did not go: that is the one lie a backup must not tell.
       title = t('{n} files could not be sent. They go again on the next run.', {'n': last!.$2.failed});
@@ -638,18 +728,19 @@ class BackupLine extends StatelessWidget {
       (icon, color) = (LucideIcons.pause, kb.warning);
     } else if (monitor.enabled && monitor.photoState != null && (monitor.photoState!.open || monitor.photoState!.left > 0)) {
       // Android ended it, or there was no connection: the next check goes on from there.
-      final left = monitor.photoState!.left;
-      title = left > 0 ? t('Not finished. {n} still to go, it goes on by itself.', {'n': left}) : t('Not finished. It goes on by itself.');
-      (icon, color) = (LucideIcons.hourglass, kb.warning);
+      title = waitText(wait ?? Wait(Why.soon, left: monitor.photoState!.left));
+      (icon, color) = (waitIcon(wait?.why ?? Why.soon), kb.warning);
     } else if (always && monitor.enabled && monitor.noneChosen && monitor.folders == 0) {
       title = t('No album chosen, so nothing goes');
       (icon, color) = (LucideIcons.images, kb.warning);
     } else if (always && monitor.enabled && monitor.photoState == null) {
-      title = t('Not backed up yet'); // never "all backed up" for what never looked
-      (icon, color) = (LucideIcons.clock, kb.muted);
+      // Never "all backed up" for what never looked; and what holds it, where something does.
+      final held = wait != null && wait.why != Why.soon && wait.why != Why.time;
+      title = [t('Not backed up yet'), if (wait != null && wait.why != Why.soon) waitText(wait)].join(' · ');
+      (icon, color) = held ? (waitIcon(wait.why), kb.warning) : (LucideIcons.clock, kb.muted);
     } else if (always && monitor.enabled && monitor.timed) {
       // Photos taken since wait for their time: "all backed up" would not be true.
-      title = last == null ? t('Not backed up yet') : t('Last backup {when}', {'when': timeAgo(last.$1)});
+      title = [last == null ? t('Not backed up yet') : t('Last backup {when}', {'when': timeAgo(last.$1)}), if (wait != null) waitText(wait)].join(' · ');
       (icon, color) = (LucideIcons.clock, kb.muted);
     } else if (always) {
       title = monitor.active ? t('All backed up') : t('Backup is off');
@@ -660,7 +751,6 @@ class BackupLine extends StatelessWidget {
     final looking = live != null && live.looking;
     return Tap(
       onTap: onTap,
-      scale: 1,
       child: Column(children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(Gap.screen, 10, Gap.screen, 10),
@@ -707,7 +797,7 @@ String timeAgo(DateTime when) {
 
 /// The newest pictures, edge to edge: the first thing you see is your own life, not a chart.
 class _Mosaic extends StatelessWidget {
-  const _Mosaic({required this.api, required this.photos, required this.onOpen, required this.onAll, this.count});
+  const _Mosaic({super.key, required this.api, required this.photos, required this.onOpen, required this.onAll, this.count});
   final Api api;
   final List<Node> photos;
   final int? count; // all there are, of which [photos] is the start
@@ -715,8 +805,8 @@ class _Mosaic extends StatelessWidget {
   final VoidCallback onAll;
 
   Widget _tile(BuildContext context, int i, {String? over}) => Tap(
-        scale: .985,
         onTap: over == null ? () => onOpen(photos[i]) : onAll,
+        inkOnTop: true,
         child: Stack(fit: StackFit.expand, children: [
           Preview(api: api, node: photos[i], fill: true, radius: 0),
           if (over != null) ColoredBox(color: Colors.black54, child: Center(child: Text(over, style: context.type.titleLarge?.copyWith(color: Colors.white)))),
@@ -754,8 +844,9 @@ class _Half extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Tap(
         onTap: dim ? () => say(context, t('This needs a connection to your server.'), kind: Notice.warning) : onTap,
+        inkOnTop: true,
+        borderRadius: BorderRadius.circular(12),
         label: label,
-        scale: .98,
         child: Opacity(
           opacity: dim ? .45 : 1,
           child: Container(
@@ -816,7 +907,6 @@ class _Shelf extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Tap(
         onTap: onTap,
-        scale: .99,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(Gap.screen, 11, Gap.screen, 11),
           child: Row(children: [

@@ -6,9 +6,10 @@ Siz ya da dosyalarınız hakkında projeye hiçbir şey gitmez: telemetri yok, h
 
 | Ne | Kimden | Nasıl kapatılır |
 |---|---|---|
-| Yeni bir sürüm çıkıp çıkmadığı, günde bir kez | GitHub | *Yönetim → Güncellemeler* veya `KEPT_UPDATE_URL=off` |
+| Yeni bir sürüm çıkıp çıkmadığı, günde bir kez | GitHub | *Yönetim → Sunucu → Güncellemeler* veya `KEPT_UPDATE_URL=off` |
 | Yüzler, videolar ve PDF'ler için gereken programlar, bir kez (Docker'da değil) | GitHub ve PyPI | `KEPT_HELPERS=off` |
 | Yüz modelleri, bir kez | GitHub | `KEPT_FACES=off` |
+| Fotoğraflardaki yazıları okuyan modeller, bir kez, yalnızca bunu açarsanız | Hugging Face | Kapalı bırakın: *Yönetim → Fotoğraflar ve arama* |
 | Buluta yedekleme veya dosya getirme | Seçtiğiniz hizmet | Kurmayın |
 
 Tarayıcınız veya telefonunuz, siz izin verdikten sonra [harita](/use/photos#the-map) görüntülerini OpenStreetMap'ten, uydu görüntülerini ise Esri'den

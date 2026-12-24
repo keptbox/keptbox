@@ -7,14 +7,22 @@ L'application Android envoie sur votre serveur vos photos, vos vidéos et tout d
 ## L'activer {#turn-it-on}
 
 1. Dans l'application, ouvrez *Paramètres → Sauvegarde*, appuyez sur **Photos et vidéos** et activez **Sauvegarder les nouvelles photos**.
-2. Sous **Albums photo**, choisissez les albums du téléphone à envoyer. Ils peuvent aussi devenir des albums dans KeptBox.
+2. Sous **Albums photo**, choisissez les albums du téléphone à envoyer. Ils peuvent aussi devenir des albums dans KeptBox. Un album vide est laissé de côté, sauf si vous activez **Créer aussi les albums vides**.
 3. Autorisez l'application à **s'exécuter en arrière-plan** lorsqu'elle vous le demande. Beaucoup de téléphones arrêtent les applications pour économiser la batterie : les sauvegardes ne se font alors que lorsque l'application est ouverte.
 
 Les photos sont envoyées peu après la prise de vue et attendent le Wi-Fi. Avec **Aussi en données mobiles**, elles partent aussi sans Wi-Fi, et les vidéos disposent alors de leur propre réglage.
 
+L'application ne parcourt pas vos albums à chaque fois : elle demande au téléphone ce qui est nouveau, et n'envoie que cela. Si rien n'est nouveau, ouvrir l'application ne lance rien. Une fois par semaine, pendant que le téléphone charge, elle regarde chaque photo pour être sûre qu'aucune n'a été oubliée.
+
+Une photo que vous modifiez sur le téléphone repart. Celle envoyée avant reste aussi sur votre serveur.
+
+**Albums photo** indiquent aussi quelle part de chaque album est sauvegardée. **Tout vérifier à nouveau** y cherche chaque photo sur votre serveur et envoie ce qui manque, ainsi que ce que vous y avez supprimé.
+
 ## Autres dossiers {#other-folders}
 
 **Ajouter un dossier**, sur la page Sauvegarde, prend n'importe quel dossier du téléphone, comme celui des images WhatsApp. Chaque dossier a sa propre carte, et derrière elle ses propres réglages : destination (**Mes fichiers** ou le [coffre](/use/vault)), fréquence, envoi ou non via les données mobiles et nombre d'anciennes copies à conserver.
+
+Un album ou un dossier peut aussi aller dans un dossier qu'une personne de votre serveur partage avec vous : touchez la destination et choisissez **Partagé avec moi**. S'il n'est plus partagé avec vous, cette partie attend et le signale.
 
 ## Pour tous {#for-all-of-them}
 
@@ -22,6 +30,9 @@ Ces réglages se trouvent sur la page Sauvegarde, sous les dossiers, et valent p
 
 - **Limite mensuelle de données mobiles** : le volume que les sauvegardes peuvent envoyer via les données mobiles. Si un fichier devait dépasser cette limite, son envoi ne démarre pas et il attend le Wi-Fi. Choisissez un volume ou saisissez le vôtre, en Mo ou en Go.
 - **Uniquement en charge** : tout attend le chargeur.
+- **Batterie** : à 15 % ou moins, ou tant que l'économiseur de batterie du téléphone est activé, la sauvegarde se met en pause et reprend toute seule plus tard. Sur le chargeur, ou lorsque vous la lancez vous-même, elle s'exécute quand même.
+- **Sauvegarde nocturne** : pour la première grande sauvegarde. L'écran devient sombre et reste allumé, plusieurs fichiers partent à la fois, et le matin elle dit ce qui est parti et ce qui ne l'est pas. Mettez le téléphone sur son chargeur.
+- **Résumé hebdomadaire**, sous **Vitesse et notifications** : une fois par semaine, une notification indique ce qui a été sauvegardé et ce qui ne l'a pas été.
 
 **Tout sauvegarder maintenant**, sous vos dossiers, n'attend pas l'heure prévue. **Envois récents**, en bas de la page, liste ce qui a été envoyé en dernier.
 
@@ -35,6 +46,6 @@ Après cela, votre serveur détient l'unique copie. Mettez d'abord en place une 
 
 ## Si elle ne se lance pas {#if-it-does-not-run}
 
-- **Est-elle en attente ?** La page Sauvegarde indique ce qu'elle attend : le Wi-Fi, le chargeur ou que le téléphone refroidisse.
+- **Est-elle en attente ?** La page Sauvegarde et **Tâches** (dans les paramètres) indiquent ce qu'elle attend, et combien de fichiers : le Wi-Fi, le chargeur, la batterie, que le téléphone refroidisse, ou quelque chose à réparer de votre côté, comme un serveur dont le disque est plein.
 - **Le téléphone l'arrête-t-il ?** Ouvrez les paramètres de batterie de KeptBox dans les réglages du téléphone, et autorisez l'application à fonctionner en arrière-plan sans restriction.
 - *Paramètres → Journaux* montre ce qui a été fait et à quel moment.

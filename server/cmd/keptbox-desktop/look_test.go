@@ -3,16 +3,17 @@ package main
 import (
 	"encoding/xml"
 	"fmt"
-	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 
@@ -34,12 +35,19 @@ func TestThePagesDraw(t *testing.T) {
 		}
 		a.Settings().SetTheme(test.NewTheme())
 		u := newUI(a, c)
-		a.Settings().SetTheme(fixed{keptTheme{}, variant})
-		u.w.Resize(fyne.NewSize(460, 640))
+		a.Settings().SetTheme(keptTheme{look: map[fyne.ThemeVariant]string{theme.VariantLight: "light", theme.VariantDark: "dark"}[variant]})
+		u.w.Resize(fyne.NewSize(940, 660))
+		disks := func(got func([]place, error)) {
+			free := int64(1_800_000_000_000)
+			got(placesOf("root", 212_000_000_000, []desktop.Disk{{NodeID: "big", Name: "Films", Online: true, Write: true, Free: free},
+				{NodeID: "eve", Name: "Family", Online: true, Write: true, Free: free, Owner: "eve"}, {NodeID: "old", Name: "Old archive", Write: true}}), nil)
+		}
 		shot := func(name string) {
 			if out == "" {
 				return
 			}
+			u.w.Content().Refresh() // as the window's next frames do: text learns its height from its width
+			u.w.Content().Refresh()
 			img := u.w.Canvas().Capture()
 			f, err := os.Create(filepath.Join(out, name+"-"+map[fyne.ThemeVariant]string{theme.VariantLight: "light", theme.VariantDark: "dark"}[variant]+".png"))
 			if err != nil {
@@ -50,28 +58,36 @@ func TestThePagesDraw(t *testing.T) {
 		}
 		u.refresh()
 		shot("1-sign-in")
-		u.w.SetContent(u.frame(u.codePage("https://box.example", "ada", "secret"))) // two-step sign-in (K1813)
+		u.w.SetContent(u.codePage("https://box.example", "ada", "secret")) // two-step sign-in (K1813)
 		shot("1b-code")
 		u.page, u.built = desktop.Choosing, false
-		u.w.SetContent(u.frame(u.choosePage(false)))
+		u.places = func(got func([]place, error)) { got(placesOf("root", 0, nil), nil) }
+		u.w.SetContent(u.choosePage(false))
 		shot("2-choose")
+		u.places = disks
+		u.w.SetContent(u.choosePage(false))
+		shot("2b-choose-a-disk")
 		// Signed in with two pairs (K1806).
 		two := filepath.Join(dir, "two.json")
 		os.WriteFile(two, []byte(`{"server":"https://box.example","token":"t","username":"ada","folders":[`+
 			`{"local":"/home/ada/KeptBox","remote_id":"n1","remote_path":"My files / ada-laptop","on_demand":true},`+
-			`{"local":"/home/ada/Documents/Thesis","remote_id":"n2","remote_path":"My files / Thesis"}]}`), 0o600)
+			`{"local":"/home/ada/Documents/Thesis","remote_id":"n2","remote_path":"My files / Thesis"}],"left_out":{"n2":[{"id":"a","path":"Old/Drafts"},{"id":"b","path":"Films"}]}}`), 0o600)
 		c2, err := desktop.Open(two)
 		if err != nil {
 			t.Fatal(err)
 		}
 		u = newUI(a, c2)
-		a.Settings().SetTheme(fixed{keptTheme{}, variant})
-		u.w.Resize(fyne.NewSize(460, 640))
+		a.Settings().SetTheme(keptTheme{look: map[fyne.ThemeVariant]string{theme.VariantLight: "light", theme.VariantDark: "dark"}[variant]})
+		u.w.Resize(fyne.NewSize(940, 660))
 		u.refresh()
 		shot("3-up-to-date")
 		u.statusPage(desktop.Status{State: desktop.Syncing, Doing: "/home/ada/KeptBox", Done: 1200, Total: 13000})
+		shot("3b-checking")
+		u.statusPage(desktop.Status{State: desktop.Syncing, Doing: "/home/ada/KeptBox", Done: 300, Total: 13000, Speed: 8_400_000,
+			Work:  desktop.Work{Files: 340, FilesDone: 11, Bytes: 4_000_000_000, BytesDone: 1_240_000_000},
+			Going: []desktop.Transfer{{Local: "/home/ada/KeptBox", Path: "Holiday/2026/The whole way up the mountain.mp4", Up: true, Done: 812_000_000, Size: 2_900_000_000}, {Local: "/home/ada/KeptBox", Path: "Invoices.pdf", Done: 1_000_000, Size: 4_100_000}}})
 		shot("3b-syncing")
-		at := time.Date(2026, 12, 1, 14, 5, 0, 0, time.Local)
+		at := time.Now().Add(-8 * time.Minute)
 		u.statusPage(desktop.Status{State: desktop.Idle, Last: at, Report: desktop.Report{Uploaded: 2, Downloaded: 1, Conflicts: 1}, Recent: []desktop.Happened{
 			{Event: desktop.Event{What: desktop.Conflicted, Path: "Thesis/chapter 2.docx", To: "Thesis/chapter 2 (conflict, ada-laptop, 2026-12-01 14.05).docx"}, Local: "/home/ada/Documents", At: at},
 			{Event: desktop.Event{What: desktop.Sent, Path: "notes.md"}, Local: "/home/ada/KeptBox", At: at},
@@ -80,13 +96,34 @@ func TestThePagesDraw(t *testing.T) {
 			{Event: desktop.Event{What: desktop.WentThere, Path: "old.txt"}, Local: "/home/ada/KeptBox", At: at},
 		}})
 		shot("3c-recently")
-		u.tab, u.built = 1, false
+		u.tab, u.built = tabActivity, false
+		u.statusPage(desktop.Status{State: desktop.Idle, Last: at})
+		shot("3c-activity-none")
+		var many []desktop.Happened
+		for i, what := range []string{desktop.Sent, desktop.Brought, desktop.Conflicted, desktop.Renamed, desktop.WentThere, desktop.WentHere, desktop.Sent, desktop.Sent, desktop.Brought, desktop.Sent, desktop.Sent, desktop.Sent} {
+			names := []string{"Budget.xlsx", "Photos/beach.jpg", "Thesis/chapter 2.docx", "draft.txt", "old.zip", "Music/song.mp3", "talk.pptx", "film.mkv", "Contract.pdf", "main.go", "book.epub", "keys.kdbx"}
+			many = append(many, desktop.Happened{Event: desktop.Event{What: what, Path: names[i], To: "Thesis/chapter 2 (conflict, ada-laptop).docx"}, Local: "/home/ada/KeptBox", At: at.Add(-time.Duration(i*i) * time.Hour)})
+		}
+		u.statusPage(desktop.Status{State: desktop.Idle, Last: at, Recent: many})
+		shot("3c-activity")
+		u.tab, u.built = tabFolders, false
 		u.statusPage(desktop.Status{State: desktop.Idle})
 		shot("3d-folders")
-		u.tab, u.built = 2, false
+		u.tab, u.built = tabSettings, false
 		u.statusPage(desktop.Status{State: desktop.Idle})
 		shot("3e-settings")
-		u.tab, u.built = 0, false
+		u.ups, u.built = &desktop.Updates{}, false // a release, which looks for newer ones
+		u.statusPage(desktop.Status{State: desktop.Idle})
+		if u.lookSaid == nil || u.lookSaid.Text != T("Looking…") {
+			t.Fatal("the settings do not say what the last look found")
+		}
+		shot("3e-settings-release")
+		u.ups = nil
+		u.tab, u.built = tabOverview, false
+		c2.PauseFor(2 * time.Hour)
+		u.statusPage(desktop.Status{State: desktop.Paused, Last: at})
+		shot("3f-paused")
+		c2.Pause(false)
 		u.statusPage(desktop.Status{State: desktop.NeedsYou, Err: "many gone",
 			Folders: []desktop.FolderStatus{{Pair: c2.Settings().Folders[0], ManyGone: true, Review: &desktop.DeletionReview{Here: 75, There: 0}}}})
 		shot("4-needs-you")
@@ -101,26 +138,48 @@ func TestThePagesDraw(t *testing.T) {
 		u.statusPage(failed)
 		shot("5b-files")
 		u.adding, u.built = true, false
-		u.w.SetContent(u.frame(u.choosePage(true)))
+		u.places = disks
+		u.w.SetContent(u.choosePage(true))
 		shot("6-add-a-folder")
+		in := map[string][]named{"": {{"d", "Documents"}, {"f", "Films"}, {"m", "Music"}, {"p", "Photos"}}, "p": {{"p5", "2025"}, {"p6", "2026"}}, "p6": {{"h", "The long holiday in the mountains, all of its days one by one"}}, "h": {}}
+		tr := newTree(map[string]string{"f": "Films", "p5": "Photos/2025"})
+		content, begin, again := foldersToChoose(tr, func(b *branch, got func([]named)) { got(in[b.id]) }, newTrouble(""))
+		u.w.SetContent(ground(cPage, "", 0))
+		d := dialog.NewCustomConfirm(T("Folders on this computer"), T("Save"), T("Cancel"), content, nil, u.w)
+		d.Resize(fyne.NewSize(520, 540))
+		begin()
+		d.Show()
+		shot("7a-choose-folders")
+		for _, name := range []string{"p", "p6", "h"} {
+			for _, b := range tr.rows() {
+				if b.id == name {
+					b.open = true
+					tr.fill(b, in[name])
+				}
+			}
+		}
+		again()
+		shot("7b-choose-folders-open")
+		d.Hide()
 	}
-}
-
-// fixed is a theme held to one variant, for drawing both.
-type fixed struct {
-	keptTheme
-	v fyne.ThemeVariant
-}
-
-func (f fixed) Color(n fyne.ThemeColorName, _ fyne.ThemeVariant) color.Color {
-	return f.keptTheme.Color(n, f.v)
 }
 
 // Every text the window says has its Turkish (K1808).
 func TestEveryTextHasItsTurkish(t *testing.T) {
-	src, err := os.ReadFile("main.go")
+	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
+	}
+	var src []byte
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src = append(src, b...)
 	}
 	for _, m := range regexp.MustCompile(`T\("((?:[^"\\]|\\.)*)"\)`).FindAllStringSubmatch(string(src), -1) {
 		key, err := strconv.Unquote(`"` + m[1] + `"`)
@@ -197,8 +256,8 @@ func TestWarningAndRetryForEveryFile(t *testing.T) {
 		st.Failures = append(st.Failures, desktop.Failure{Pair: desktop.Pair{Local: "/home/ada"}, Path: fmt.Sprint(i), Reason: "Disk full"})
 	}
 	u.statusPage(st)
-	if len(problems.Objects) != 7 || trayBadge(st) != desktop.Trouble || stateTitle.Text == T("All kept") || storageLine.Text != storageText(st.Storage) {
-		t.Fatal(len(problems.Objects), stateTitle.Text, storageLine.Text)
+	if len(u.status.problems.Objects) != 7 || trayBadge(st) != desktop.Trouble || u.status.title.Text == T("All kept") || u.status.storage.Text != storageText(st.Storage) {
+		t.Fatal(len(u.status.problems.Objects), u.status.title.Text, u.status.storage.Text)
 	}
 	st.State = desktop.Syncing
 	if trayBadge(st) != desktop.Trouble {
@@ -207,7 +266,7 @@ func TestWarningAndRetryForEveryFile(t *testing.T) {
 	st.State = desktop.Idle
 	st.Failures = nil
 	u.statusPage(st)
-	if len(problems.Objects) != 0 || trayBadge(st) != desktop.Idle {
+	if len(u.status.problems.Objects) != 0 || trayBadge(st) != desktop.Idle {
 		t.Fatal("warning still there")
 	}
 }

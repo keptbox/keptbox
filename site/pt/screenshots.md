@@ -48,6 +48,10 @@ Elas mudam conforme o tema claro ou escuro desta página. Clique em uma para vê
 
 <Shot name="administration" alt="A página Administração: pessoas, discos e backups" />
 
+## No computador {#on-the-computer}
+
+<Shot name="computer" alt="O programa para computador enquanto mantém as pastas iguais" />
+
 ## No celular {#on-the-phone}
 
 <div class="phones">

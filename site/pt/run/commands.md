@@ -93,7 +93,7 @@ Se o disco voltou montado em outro caminho, informe onde os dados estão agora u
 
 ## Trocar o banco de dados {#change-the-database}
 
-O jeito fácil é em *Administração → Banco de dados* no aplicativo web. Manualmente, com o servidor parado:
+O jeito fácil é em *Administração → Servidor → Banco de dados* no aplicativo web. Manualmente, com o servidor parado:
 
 ```sh
 sudo -u kept kept database copy --data-dir /srv/kept --to postgres://kept:password@localhost/kept

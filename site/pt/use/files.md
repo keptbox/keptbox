@@ -32,11 +32,13 @@ No Mac, use ⌘ no lugar de Ctrl.
 
 Imagens, vídeos, músicas, PDFs, textos, arquivos zip e arquivos do Word, Excel e PowerPoint abrem no navegador. Eles são apenas exibidos, não editados: para alterar um documento, baixe-o ou abra-o via [WebDAV](/use/webdav).
 
+Uma nota Markdown (`.md`) é exibida formatada, inclusive uma escrita no Obsidian: suas imagens, tabelas, blocos de destaque e links para outras notas funcionam.
+
 ## Encontrar arquivos {#finding-them}
 
 <Shot name="search" alt="Resultados da pesquisa por nome e dentro dos arquivos" />
 
-A pesquisa busca nos nomes e dentro de arquivos de texto, arquivos Word e OpenDocument e PDFs que contêm texto. Uma página digitalizada é uma imagem, então suas palavras não são encontradas. Os acentos não importam: `cicek` encontra `çiçek`. Arquivos no [cofre](/use/vault) nunca são pesquisados pelo servidor, que não consegue lê-los.
+A pesquisa busca nos nomes e dentro de arquivos de texto, arquivos Word e OpenDocument e PDFs que contêm texto. Uma página digitalizada ou uma foto é uma imagem: as palavras dela são encontradas depois que o administrador ativa [ler texto nas fotos](/run/faces#text-in-photos). Os acentos não importam: `cicek` encontra `çiçek`. Arquivos no [cofre](/use/vault) nunca são pesquisados pelo servidor, que não consegue lê-los.
 
 ## Para onde vai o espaço {#where-the-room-goes}
 

@@ -97,8 +97,8 @@ No Docker, or want to reach it from outside your home? **[The documentation](htt
 | | |
 |---|---|
 | **Files** | Uploads of any size that resume, search by name and inside documents, favourites. PDF, Word, Excel, PowerPoint, video, music and archives open right in the browser. |
-| **Photos** | By date, on a map, in albums, and by the people in them. Faces are found on your own server, if you turn it on (that needs more memory). |
-| **Phone** | Automatic backup, files kept for offline use, the vault and sharing, in the Android app. |
+| **Photos** | By date, on a map, in albums, and by the people in them. Search finds words written in a photo. Faces and words are read on your own server, if you turn it on (that needs more memory). |
+| **Phone** | Automatic backup, files kept for offline use, a locked folder, the vault, music and sharing, in the Android app. |
 | **Sharing** | Links with a password and an end date, folders and albums shared with other people, and links others can upload to. |
 | **Running it** | Several disks, encrypted backup to a second one, signed updates, WebDAV for your file manager and rclone. SQLite inside, or PostgreSQL if you like. |
 
@@ -108,7 +108,10 @@ No Docker, or want to reach it from outside your home? **[The documentation](htt
 |---|---|
 | **Web** | Everything, in any browser. Comes with the server. |
 | **Android** | The APK is on the [Releases](https://github.com/keptbox/keptbox/releases/latest) page, and Obtainium keeps it up to date. F-Droid and Google Play are coming. |
-| **Desktop, iOS** | In progress. Until then: the web app, and WebDAV on Windows, macOS and Linux. |
+| **Linux** | Keeps folders the same on your computer, with files on demand: AppImage, .deb, .rpm and Arch, on the [Releases](https://github.com/keptbox/keptbox/releases/latest) page. [How to install it](https://keptbox.github.io/keptbox/use/computer) |
+| **Windows** | The sync program for Windows 10 and newer, with status icons on your files: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
+| **macOS** | The sync program for macOS 13 and newer, Apple and Intel: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
+| **iOS** | In progress. Until then: the web app. |
 
 <p>
   <a href="https://github.com/keptbox/keptbox/releases/latest"><img src="https://img.shields.io/badge/Get%20it%20on-GitHub-181717?style=for-the-badge&logo=github" alt="Get it on GitHub" height="40"></a>
@@ -139,14 +142,13 @@ Something not working, or missing? [Report a problem](https://github.com/keptbox
 
 ## What's next
 
-Desktop sync for Linux, then Windows and macOS · an iOS app · F-Droid and Google Play · an outside security audit ·
+Files on demand on Windows · an iOS app · F-Droid and Google Play · an outside security audit ·
 notes kept as plain files. In order, and how to have a say: [the roadmap](https://keptbox.github.io/keptbox/about/roadmap).
 
 ## Who makes it
 
-One senior software engineer and Claude, an AI, as a team. The engineer decides what KeptBox is and how it should feel, runs it every day on
-a real home server and real phones, and sends back what is not good enough. Claude writes most of the code. Every change, whoever
-wrote it, goes through the same tests and reviews, and all of them are here to read and to run.
+One senior software engineer, who decides what KeptBox is and how it should feel, and runs it every day on a real home server and real
+phones. Every change goes through the same tests and reviews, and all of them are here to read and to run.
 
 Want to build it yourself? With Go 1.27+, Node.js 24+ and pnpm, `make build` gives `./bin/kept`. To change it: [CONTRIBUTING.md](CONTRIBUTING.md).
 

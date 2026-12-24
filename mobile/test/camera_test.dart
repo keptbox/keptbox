@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,10 +10,14 @@ import 'package:keptbox/api.dart';
 import 'package:keptbox/backup_monitor.dart';
 import 'package:keptbox/camera_backup.dart';
 import 'package:keptbox/folder_backup.dart';
+import 'package:keptbox/going_up.dart';
+import 'package:keptbox/network_wait.dart';
 import 'package:keptbox/notify.dart';
 import 'package:keptbox/share_in.dart';
 import 'package:keptbox/phone.dart';
+import 'package:keptbox/phone_copies.dart';
 import 'package:keptbox/pool.dart';
+import 'package:keptbox/transfers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_phone.dart';
@@ -42,6 +47,10 @@ void main() {
   late Directory dir;
   late List<String> uploaded; // what finished, in order
   late List<Map<String, dynamic>> inFolder;
+  late Set<String> serverHas; // the bytes in the account, by the sum the tests use: the text itself
+  late Set<int>? lengths; // the lengths it says it has; null: those of serverHas. {} with [oldServer]: it has no such question
+  var oldServer = false;
+  late List<Map<String, dynamic>> verifies; // what it was asked about bytes
   late Map<String, (int, int)> open; // location: received, length
   late List<String> patched;
   late int creates;
@@ -56,6 +65,10 @@ void main() {
     dir = await Directory.systemTemp.createTemp('kb');
     uploaded = [];
     inFolder = [];
+    serverHas = {};
+    lengths = null;
+    oldServer = false;
+    verifies = [];
     open = {};
     patched = [];
     creates = 0;
@@ -91,8 +104,18 @@ void main() {
           expect(jsonDecode(r.body)['exist_ok'], true);
           return http.Response(jsonEncode({'id': 'cam', 'name': 'Camera', 'kind': 'dir'}), 201);
         }
+        if (path.endsWith('/files/sizes')) {
+          if (oldServer) return http.Response(jsonEncode({'error': {'code': 'not_found', 'message': 'no'}}), 404);
+          final has = lengths ?? {for (final t in serverHas) t.length};
+          return http.Response(jsonEncode({'sizes': [for (final s in jsonDecode(r.body)['sizes'] as List) if (has.contains(s)) s]}), 200);
+        }
+        if (path.endsWith('/files/verify')) {
+          verifies.add(jsonDecode(r.body) as Map<String, dynamic>);
+          final items = (jsonDecode(r.body)['items'] as List).cast<Map<String, dynamic>>();
+          return http.Response(jsonEncode({'items': [for (final i in items) if (serverHas.contains(i['sha256'])) {...i, 'id': 'x'}]}), 200);
+        }
         if (r.method == 'POST') {
-          if (uploaded.length >= offlineAfter) throw http.ClientException('down');
+          if (creates >= offlineAfter) throw http.ClientException('down'); // begun, not done: several go at once
           if (refuse != null) return refuse!;
           creates++;
           final at = '/api/v1/uploads/$creates-${nameIn(r)}';
@@ -254,11 +277,141 @@ void main() {
       {'id': '2', 'name': 'IMG.jpg', 'kind': 'file', 'size': 1},
       {'id': '3', 'name': 'IMG (2).jpg', 'kind': 'file', 'size': 6},
     ];
+    serverHas = {'photo a', 'second'};
     final phone = FakePhone([a, b, item('c')]);
-    final res = await runCameraBackup(api(), phone, 'root', rules: anyNetwork);
+    final res = await runCameraBackup(api(), phone, 'root', rules: anyNetwork, sum: (f) async => f.readAsStringSync());
     expect(uploaded, ['c.jpg']);
     expect(res.sent, 1);
     expect(phone.marked, {'a', 'b', 'c'});
+  });
+
+  // The owner, 2026-12-22: a library brought in from another program stood in other folders, under other names, and
+  // "back up all albums" sent all of it once more.
+  group('what the server has already', () {
+    Future<String> text(File f) async => f.readAsStringSync();
+
+    test('is not sent again, whatever its name and folder', () async {
+      serverHas = {'photo a'};
+      final there = <(int, String, String)>[];
+      final phone = FakePhone([item('a', name: 'IMG_1.jpg'), item('b', body: 'another one')])..lengths = {'a': 7, 'b': 11};
+      final res = await runCameraBackup(api(), phone, 'root', rules: anyNetwork, sum: text, onThere: (size, id, node) => there.add((size, id, node)));
+      expect(uploaded, ['b.jpg']);
+      expect((res.sent, res.already, res.failed), (1, 1, 0));
+      expect(there, [(7, 'a', 'x')]);
+      expect(phone.marked, {'a', 'b'});
+      expect(verifies.single['backup'], true);
+      expect(verifies.single.containsKey('known'), false);
+    });
+
+    test('a length the server has none of is sent without reading the photo first', () async {
+      final read = <String>[];
+      final phone = FakePhone([item('a'), item('b', body: 'another one')])..lengths = {'a': 7, 'b': 11};
+      await runCameraBackup(api(), phone, 'root', rules: anyNetwork, sum: (f) async {
+        read.add(f.path);
+        return text(f);
+      });
+      expect(uploaded, ['a.jpg', 'b.jpg']);
+      expect(read, isEmpty);
+      expect(verifies, isEmpty);
+    });
+
+    // On the emulator, 2026-12-22: 3,500 pictures the server had elsewhere were all looked at again by every run. Their
+    // album had no folder there, and that was taken for a deleted one.
+    test('an album that was all there already is not looked at again by the next run', () async {
+      cameraDeleted = true; // there is no such folder
+      serverHas = {'photo a', 'photo b'};
+      final phone = FakePhone([item('a'), item('b')])..lengths = {'a': 7, 'b': 7};
+      expect((await runCameraBackup(api(), phone, 'root', rules: anyNetwork, sum: text)).already, 2);
+      verifies.clear();
+      Map<String, String>? places;
+      final again = await runCameraBackup(api(), phone, 'root', rules: anyNetwork, sum: text, albumsToo: (_, p) async => places = p);
+      expect((again.sent, again.already), (0, 0));
+      expect(verifies, isEmpty);
+      expect(phone.marked, {'a', 'b'});
+      expect(places, isEmpty, reason: 'the albums are given folders that are there, no others');
+      // One more photo makes the folder; once that is deleted there, all of it is looked at again as before.
+      cameraDeleted = false;
+      phone.shelves['camera']!.add(item('c', body: 'new one'));
+      expect((await runCameraBackup(api(), phone, 'root', rules: anyNetwork, sum: text)).sent, 1);
+      expect(phone.places, {cameraFolder: 'cam'});
+      serverHas.add('photo d');
+      phone.shelves['camera']!.add(item('d'));
+      expect((await runCameraBackup(api(), phone, 'root', rules: anyNetwork, sum: text)).already, 1);
+      expect(phone.places, {cameraFolder: 'cam'}, reason: 'one that is elsewhere does not make the folder unknown');
+      cameraDeleted = true;
+      final res = await runCameraBackup(api(), phone, 'root', rules: anyNetwork, sum: text);
+      expect((res.sent, res.already), (1, 3));
+    });
+
+    test('nothing new makes no folder on the server', () async {
+      cameraDeleted = true;
+      serverHas = {'photo a'};
+      final phone = FakePhone([item('a')])..lengths = {'a': 7};
+      final res = await runCameraBackup(api(), phone, 'root', rules: anyNetwork, sum: text);
+      expect((res.sent, res.already), (0, 1));
+      expect(phone.places.values.where((id) => id.isNotEmpty), isEmpty);
+    });
+
+    test('a server that does not know the question of lengths is asked about the bytes it knows', () async {
+      oldServer = true;
+      serverHas = {'photo a'};
+      final phone = FakePhone([item('a'), item('b', body: 'another one')])..lengths = {'a': 7, 'b': 11};
+      final res = await runCameraBackup(api(), phone, 'root', rules: anyNetwork, sum: text);
+      expect(uploaded, ['b.jpg']);
+      expect(res.already, 1);
+      expect(verifies.every((v) => v['known'] == true && !v.containsKey('backup')), true);
+    });
+
+    test('the same photo kept twice on the phone goes once, also when both are in hand together', () async {
+      final phone = FakePhone([item('a', body: 'twin'), item('b', body: 'twin'), item('c', body: 'like')])..lengths = {'a': 4, 'b': 4, 'c': 4};
+      lengths = {};
+      final summed = <String>[];
+      final sending = api();
+      final res = await runCameraBackup(sending, phone, 'root', rules: anyNetwork, width: 3, onSent: (name, _, _, _) {
+        if (name != 'c.jpg') serverHas = {'twin'};
+      }, sum: (f) async {
+        summed.add(f.path);
+        return text(f);
+      });
+      expect(summed.toSet().length, summed.length, reason: 'each is read once, however many share its length');
+      expect(uploaded, hasLength(2), reason: 'one of the two, whichever was opened first, and the other one');
+      expect(uploaded, contains('c.jpg'));
+      expect((res.sent, res.already), (2, 1));
+      expect(phone.marked, {'a', 'b', 'c'});
+    });
+
+    // WhatsApp keeps one sticker hundreds of times. Each waited for all those before it to be written down as well, one
+    // after the other: 5 a second on the emulator, with the phone and the server both idle.
+    test('many copies of one photo are asked about once, and do not wait for one another to be written down', () async {
+      final many = [for (var i = 0; i < 40; i++) 'k$i'];
+      serverHas = {'sticker'};
+      final phone = FakePhone([for (final k in many) item(k, body: 'sticker')])..lengths = {for (final k in many) k: 7};
+      lengths = {7};
+      final there = <(String, String)>[];
+      var writing = 0, atOnce = 0;
+      final res = await runCameraBackup(api(), phone, 'root', rules: anyNetwork, width: 8, sum: text, onThere: (_, id, node) async {
+        atOnce = max(atOnce, ++writing);
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        writing--;
+        there.add((id, node));
+      });
+      expect((res.sent, res.already), (0, 40));
+      expect(there.map((t) => t.$1).toSet(), many.toSet());
+      expect(there.map((t) => t.$2).toSet(), hasLength(1));
+      expect(atOnce, greaterThan(4));
+      expect(verifies.length, lessThan(12), reason: 'the first of those in hand asks for the others');
+    });
+
+    test('the first of two copies could not be sent: the second goes', () async {
+      final phone = FakePhone([item('a', body: 'twin'), item('b', body: 'twin')])..lengths = {'a': 4, 'b': 4};
+      lengths = {};
+      String? first; // either may be: they are opened together
+      final res = await runCameraBackup(api(), phone, 'root', rules: anyNetwork, width: 2, sum: text, skip: (key) => key == (first ??= key));
+      final other = first!.startsWith('a@') ? 'b' : 'a';
+      expect(uploaded, ['$other.jpg']);
+      expect((res.sent, res.already), (1, 0));
+      expect(phone.marked, {other});
+    });
   });
 
   test('a different photo with a name already taken is sent, not skipped', () async {
@@ -271,12 +424,16 @@ void main() {
     expect(uploaded, ['IMG_0001.jpg']);
   });
 
-  test('FolderIndex treats only the server\'s numbering as the same name', () {
-    final i = FolderIndex([Node('1', 'IMG (2).JPG', false, 5, null, 1, 0), Node('2', 'dir', true, 5, null, 1, 0)]);
-    expect(i.has('img.jpg', 5), true);
-    expect(i.has('img.jpg', 6), false);
-    expect(i.has('img2.jpg', 5), false);
-    expect(i.has('dir', 5), false);
+  test('a different photo with the same name and size is sent, not counted as sent (lessons-mobile 1)', () async {
+    inFolder = [
+      {'id': '1', 'name': 'IMG_0001.jpg', 'kind': 'file', 'size': 5},
+    ];
+    serverHas = {'first'};
+    final phone = FakePhone([item('a', name: 'IMG_0001.jpg', body: 'other')]); // five bytes, other bytes
+    final res = await runCameraBackup(api(), phone, 'root', rules: anyNetwork, sum: (f) async => f.readAsStringSync());
+    expect(res.sent, 1);
+    expect(uploaded, ['IMG_0001.jpg']);
+    expect(phone.marked, {'a'});
   });
 
   test('offline halfway goes on later from where it stopped', () async {
@@ -338,7 +495,7 @@ void main() {
     refuse = http.Response(jsonEncode({'error': {'code': 'quota_exceeded', 'message': 'full'}}), 413);
     final phone = FakePhone([item('a'), item('b')]);
     final res = await runCameraBackup(api(), phone, 'root', rules: anyNetwork);
-    expect(res.stopped, 'full');
+    expect(res.stopped, 'quota');
     expect(res.failed, 0);
     expect(phone.marked, isEmpty);
 
@@ -385,8 +542,10 @@ void main() {
     test('one of a name to replace goes as a new version, and only that one', () async {
       await sendShared(api(), 'folder', [SharedFile('content://x', 'doc.pdf')], open: bytes('pdf'), replace: {'doc.pdf'});
       expect(metadata['on_conflict'], 'replace');
+      expect(metadata['once'], isNull);
       await sendShared(api(), 'folder', [SharedFile('content://x', 'other.pdf')], open: bytes('pdf'), replace: {'doc.pdf'});
       expect(metadata['on_conflict'], 'rename');
+      expect(metadata['once'], '1'); // cut off and sent again: there once
     });
 
     test('a failed one says why, and the others still go', () async {
@@ -440,6 +599,7 @@ void main() {
 
   test('a run says how it goes, file by file', () async {
     final api = Api('https://k', token: 't', client: MockClient((r) async {
+      if (nothingThere(r.url) case final said?) return http.Response(said, 200);
       if (r.url.path.endsWith('/children') && r.method == 'POST') return http.Response(jsonEncode({'id': 'cam', 'name': 'Camera', 'kind': 'dir', 'rev': 1}), 200);
       if (r.url.path.endsWith('/children')) return http.Response(jsonEncode({'items': []}), 200);
       return http.Response('', 201, headers: {'kept-node-id': 'n'});
@@ -465,6 +625,7 @@ void main() {
     var stopNow = false;
     final asked = <String>[];
     final api = Api('https://k', token: 't', client: MockClient((r) async {
+      if (nothingThere(r.url) case final said?) return http.Response(said, 200);
       asked.add('${r.method} ${r.url.path}');
       if (r.url.path.endsWith('/children') && r.method == 'POST') return http.Response(jsonEncode({'id': 'cam', 'name': 'Camera', 'kind': 'dir', 'rev': 1}), 200);
       if (r.url.path.endsWith('/children')) return http.Response(jsonEncode({'items': []}), 200);
@@ -490,6 +651,7 @@ void main() {
   test('pausing stops after the file in hand, and the rest waits', () async {
     var uploads = 0; // Stop is pressed while the first file goes up
     final api = Api('https://k', token: 't', client: MockClient((r) async {
+      if (nothingThere(r.url) case final said?) return http.Response(said, 200);
       if (r.url.path.endsWith('/children') && r.method == 'POST') return http.Response(jsonEncode({'id': 'cam', 'name': 'Camera', 'kind': 'dir', 'rev': 1}), 200);
       if (r.url.path.endsWith('/children')) return http.Response(jsonEncode({'items': []}), 200);
       uploads++;
@@ -597,6 +759,20 @@ void main() {
     test('names the photo, so that its picture can be shown', () async {
       await run(FakePhone([item('a')]));
       expect((list.single.id, list.single.failed), ('a', false));
+    });
+
+    test('the first new run keeps old camera receipts before the log rotates', () async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(cameraRecentKey, [
+        jsonEncode(SentFile('local.jpg', 10, 3, id: 'asset', node: 'photo')),
+        jsonEncode(SentFile('', 10, 2, id: 'private', node: 'vault-file', vault: 'locked')),
+        jsonEncode(SentFile('failed.jpg', 10, 1, id: 'failed', node: 'missing', failed: true)),
+      ]);
+      await run(FakePhone([]));
+      expect(prefs.getStringList(cameraOldReceiptsKey), [jsonEncode(['photo', 'asset', 10])]);
+      await prefs.remove(cameraRecentKey);
+      await run(FakePhone([]));
+      expect(prefs.getStringList(cameraOldReceiptsKey), [jsonEncode(['photo', 'asset', 10])]);
     });
 
     test('a file that cannot be read is listed once, however often it is tried', () async {
@@ -745,6 +921,139 @@ void main() {
       final f = WatchedFolder('u', 'Signal', timing: const BackupTiming(hours: 6), lastRun: monday9);
       expect(f.due(monday9.add(const Duration(hours: 5))), false);
       expect(f.due(monday9.add(const Duration(hours: 6))), true);
+    });
+  });
+  // Upload, from the viewer, of one phone photo that is not backed up (2026-12-20): the backup's own run, so
+  // the same checks, receipt and one-at-a-time lock, kept to that one photo.
+  group('sending one photo by hand', () {
+    late PhoneCopies before;
+    late Future<File> Function() lockBefore;
+    setUp(() {
+      before = PhoneCopies.instance;
+      PhoneCopies.instance = PhoneCopies()..place = (() async => dir);
+      lockBefore = lockFile;
+      lockFile = () async => File('${dir.path}/backup.lock'); // its own, with no run in it
+    });
+    tearDown(() {
+      GoingUp.instance.forget(['a', 'b', 'c']);
+      handLooks = const Duration(seconds: 2);
+      PhoneCopies.instance = before;
+      lockFile = lockBefore;
+    });
+
+    test('only the photo asked for goes, it leaves a receipt, and what was sent before stays sent', () async {
+      final phone = FakePhone([item('a'), item('b'), item('c')])..marked = {'old'};
+      phone.shelves['WhatsApp'] = [item('w')];
+      expect(await sendByHand(api(), 'root', [(asset: 'b', album: 'camera')], phone: phone), isNull);
+      expect(uploaded, ['b.jpg'], reason: 'not a, c or the WhatsApp one');
+      expect(phone.marked, {'old', 'b'}, reason: 'the phone\'s list of what went is added to, never cut down to this one');
+      expect((await PhoneCopies.instance.receipts({}))['n'], (asset: 'b', size: 'photo b'.length));
+      expect(RunLock(await lockFile()).take(), true, reason: 'the lock is let go afterwards');
+    });
+
+    test('one the server has already is not sent, and is joined to the copy there', () async {
+      serverHas = {'photo b'};
+      final phone = FakePhone([item('b')])..lengths = {'b': 7};
+      expect(await sendByHand(api(), 'root', [(asset: 'b', album: 'camera')], phone: phone, sum: (f) async => f.readAsStringSync()), isNull);
+      expect(uploaded, isEmpty);
+      expect((await PhoneCopies.instance.receipts({}))['x'], (asset: 'b', size: 7));
+      expect(await PhoneCopies.instance.knownAsset('x'), 'b');
+    });
+
+    Future<String?> send(List<String> ids, FakePhone phone) => sendByHand(api(), 'root', [for (final id in ids) (asset: id, album: 'camera')], phone: phone);
+
+    test('while a backup runs it waits for its turn, says so, and goes when that is over', () async {
+      handLooks = const Duration(milliseconds: 10);
+      final running = RunLock(await lockFile())..take();
+      final phone = FakePhone([item('a')]);
+      final how = send(['a'], phone);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(uploaded, isEmpty);
+      expect((Transfers.instance.items.single.turn, GoingUp.instance.waits('a')), (true, true));
+      running.release();
+      expect(await how, isNull);
+      expect(uploaded, ['a.jpg']);
+      expect(Transfers.instance.items, isEmpty);
+    });
+
+    test('cancelled while it waits, nothing goes', () async {
+      handLooks = const Duration(milliseconds: 10);
+      final running = RunLock(await lockFile())..take();
+      final phone = FakePhone([item('a')]);
+      final how = send(['a'], phone);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      Transfers.instance.cancel(Transfers.instance.items.single);
+      expect(await how, 'Stopped');
+      expect(uploaded, isEmpty);
+      expect(phone.marked, isEmpty);
+      expect(GoingUp.instance.waits('a'), false);
+      expect(running.mine, true, reason: 'the lock of the other run is not touched');
+      running.release();
+    });
+
+    test('many go in one, each is said as through, and all of it as one transfer', () async {
+      final ids = [for (var i = 0; i < 30; i++) 'p$i'], phone = FakePhone([for (final id in ids) item(id), item('other')]);
+      final seen = <String>{}, parts = <String>{};
+      void look() {
+        seen.addAll([for (final x in Transfers.instance.items) x.name]);
+        parts.addAll([for (final id in ids) if (GoingUp.instance.part(id) != null) id]);
+      }
+
+      GoingUp.instance.addListener(look);
+      addTearDown(() => GoingUp.instance.removeListener(look));
+      expect(await send(ids, phone), isNull);
+      expect(uploaded.toSet(), {for (final id in ids) '$id.jpg'});
+      expect(seen, {'30 photos and videos'});
+      expect(parts, isNotEmpty);
+      expect(ids.every(GoingUp.instance.isThrough), true);
+      GoingUp.instance.forget(ids);
+      expect(ids.any(GoingUp.instance.isThrough), false);
+    });
+
+    test('one that went before and is asked for again goes again, and the list of what went loses none', () async {
+      final phone = FakePhone([item('a')])..marked = {'a', 'old'};
+      expect(await send(['a'], phone), isNull);
+      expect(uploaded, ['a.jpg']);
+      expect(phone.marked, {'a', 'old'});
+      phone.marked = {'a', 'b', 'old'};
+      expect(await send(['a', 'b'], phone), isNotNull, reason: 'b is not on the phone now');
+      expect(phone.marked, {'a', 'b', 'old'});
+    });
+
+    test('a server that goes away in the middle: it waits, and goes on with those left', () async {
+      final before = untilOnline, phone = FakePhone([item('a'), item('b'), item('c')]);
+      var waited = 0;
+      untilOnline = ({stop, most = Duration.zero}) async {
+        expect(Transfers.instance.items.single.waiting, true);
+        waited++;
+        offlineAfter = 1 << 30;
+      };
+      addTearDown(() => untilOnline = before);
+      offlineAfter = 1;
+      expect(await send(['a', 'b', 'c'], phone), isNull);
+      expect(waited, 1);
+      expect([...uploaded]..sort(), ['a.jpg', 'b.jpg', 'c.jpg'], reason: 'none twice');
+    });
+
+    test('one that is not on the phone any more is not said to be backed up', () async {
+      final phone = FakePhone([item('a')]);
+      expect(await send(['a', 'gone'], phone), '1 could not be uploaded. Try again later.');
+      expect(uploaded, ['a.jpg']);
+      expect((GoingUp.instance.isThrough('a'), GoingUp.instance.isThrough('gone'), GoingUp.instance.waits('gone')), (true, false, false));
+    });
+
+    test('a refused upload is said, not shown as backed up', () async {
+      refuse = http.Response(jsonEncode({'error': {'code': 'internal', 'message': 'no'}}), 500);
+      final phone = FakePhone([item('a')]);
+      expect(await sendByHand(api(), 'root', [(asset: 'a', album: 'camera')], phone: phone), 'Could not upload it. Try again later.');
+      expect(uploaded, isEmpty);
+      expect(await PhoneCopies.instance.receipts({}), isEmpty);
+    });
+
+    test('without permission to read photos it says that', () async {
+      final phone = FakePhone([item('a')])..permission = false;
+      expect(await sendByHand(api(), 'root', [(asset: 'a', album: 'camera')], phone: phone), 'Cannot read photos on this phone');
+      expect(uploaded, isEmpty);
     });
   });
 }

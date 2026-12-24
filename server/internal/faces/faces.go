@@ -117,6 +117,9 @@ func (s *Status) StatusNow() (name string, done, total int64, err string) {
 	return s.name, s.done, s.total, s.err
 }
 
+// Failed says what is wrong besides a download: a helper that does not start; "" when it works again.
+func (s *Status) Failed(why string) { s.set("", 0, 0, why) }
+
 func (s *Status) set(name string, done, total int64, err string) {
 	if s == nil {
 		return
@@ -179,7 +182,10 @@ var ErrHelper = errors.New("the faces helper did not answer")
 
 // Finder talks to one helper.
 type Finder struct {
+	what    string // which helper, for the log
 	dir     string // the models and the script
+	program []byte // the script itself, kept beside the models under file
+	file    string
 	models  []Model
 	choice  string
 	command []string
@@ -201,14 +207,26 @@ type Finder struct {
 // New makes a Finder keeping its models and script in dir, run with python, whose OpenCV is version, with
 // the recognizer chosen (Light or ArcFaceName).
 func New(dir, python, version, choice string, log *slog.Logger) *Finder {
-	f := &Finder{dir: dir, models: ModelsWith(version, choice), choice: choice, log: log, timeout: 2 * time.Minute, idle: Idle, fetch: get}
-	f.command = []string{python, filepath.Join(dir, "faces.py"), filepath.Join(dir, f.models[0].File), filepath.Join(dir, f.models[1].File)}
+	f := NewHelper("faces helper", dir, python, "faces.py", script, ModelsWith(version, choice), log)
+	f.choice = choice
+	return f
+}
+
+// NewHelper makes a Finder of another helper of this kind (the text in photos, ADR 0071): a script kept beside its
+// models and started with their paths, which says it is ready and then answers each picture's path with a line. Asked
+// with Ask.
+func NewHelper(what, dir, python, file string, program []byte, models []Model, log *slog.Logger) *Finder {
+	f := &Finder{what: what, dir: dir, program: program, file: file, models: models, log: log, timeout: 2 * time.Minute, idle: Idle, fetch: get}
+	f.command = []string{python, filepath.Join(dir, file)}
+	for _, m := range models {
+		f.command = append(f.command, filepath.Join(dir, m.File))
+	}
 	return f
 }
 
 // newWith is New with another command and fetcher, for tests.
 func newWith(dir string, command []string, fetch func(context.Context, string) (io.ReadCloser, error)) *Finder {
-	return &Finder{dir: dir, models: ModelsFor("4.8"), command: command, log: slog.New(slog.NewTextHandler(io.Discard, nil)), timeout: 10 * time.Second, fetch: fetch}
+	return &Finder{what: "faces helper", dir: dir, program: script, file: "faces.py", models: ModelsFor("4.8"), command: command, log: slog.New(slog.NewTextHandler(io.Discard, nil)), timeout: 10 * time.Second, fetch: fetch}
 }
 
 func get(ctx context.Context, url string) (io.ReadCloser, error) {
@@ -232,6 +250,7 @@ func (f *Finder) Prepare(ctx context.Context) error {
 	if err := os.MkdirAll(f.dir, 0o750); err != nil {
 		return err
 	}
+	sweepPrefix(f.dir, ".model-")
 	for _, m := range f.models {
 		path := filepath.Join(f.dir, m.File)
 		if sum, err := fileSum(path); err == nil && sum == m.SHA256 {
@@ -243,7 +262,7 @@ func (f *Finder) Prepare(ctx context.Context) error {
 		}
 		f.status.set("", 0, 0, "")
 	}
-	return os.WriteFile(filepath.Join(f.dir, "faces.py"), script, 0o640)
+	return os.WriteFile(filepath.Join(f.dir, f.file), f.program, 0o640)
 }
 
 func (f *Finder) download(ctx context.Context, m Model, path string) error {
@@ -288,9 +307,23 @@ func (f *Finder) download(ctx context.Context, m Model, path string) error {
 		if err != nil {
 			return err
 		}
+		defer os.Remove(out)
 		return os.Rename(out, path)
 	}
 	return fmt.Errorf("%s: %s is not in the package", m.File, m.Member)
+}
+
+// sweepPrefix removes leftover temporary downloads from interrupted runs.
+func sweepPrefix(dir, prefix string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), prefix) {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 // fetched writes r to a file in the models' folder and answers its path, when it is size bytes with this
@@ -354,19 +387,19 @@ func (f *Finder) start(ctx context.Context) error {
 	}
 	f.cmd, f.in, f.out = cmd, in, bufio.NewReaderSize(out, 1<<16)
 	var a answer
-	if err := f.read(ctx, &a); err != nil || a.Ready == "" {
+	if line, err := f.read(ctx); err != nil || json.Unmarshal(line, &a) != nil || a.Ready == "" {
 		f.stop()
 		if a.Error != "" {
 			return fmt.Errorf("%w: %s", ErrHelper, a.Error)
 		}
 		return fmt.Errorf("%w: it did not start", ErrHelper)
 	}
-	f.log.Info("faces helper ready", "opencv", a.Ready)
+	f.log.Info(f.what+" ready", "opencv", a.Ready)
 	return nil
 }
 
 // read waits for one line of the helper's, as long as the timeout. The caller holds mu.
-func (f *Finder) read(ctx context.Context, into *answer) error {
+func (f *Finder) read(ctx context.Context) ([]byte, error) {
 	type line struct {
 		text []byte
 		err  error
@@ -379,14 +412,11 @@ func (f *Finder) read(ctx context.Context, into *answer) error {
 	}()
 	select {
 	case l := <-got:
-		if l.err != nil {
-			return l.err
-		}
-		return json.Unmarshal(l.text, into)
+		return l.text, l.err
 	case <-time.After(f.timeout):
-		return ErrHelper
+		return nil, ErrHelper
 	case <-ctx.Done():
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 }
 
@@ -403,25 +433,37 @@ func (f *Finder) stop() {
 	f.cmd, f.in, f.out = nil, nil, nil
 }
 
-// Find answers the faces in the picture at path.
-func (f *Finder) Find(ctx context.Context, path string) ([]drive.FoundFace, error) {
+// Ask has the helper read the picture at path and puts its answer into into.
+func (f *Finder) Ask(ctx context.Context, path string, into any) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	defer f.rested()
 	if f.cmd == nil {
 		if err := f.start(ctx); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	ask, _ := json.Marshal(map[string]string{"path": path})
 	if _, err := f.in.Write(append(ask, '\n')); err != nil {
 		f.stop()
-		return nil, fmt.Errorf("%w: %v", ErrHelper, err)
+		return fmt.Errorf("%w: %v", ErrHelper, err)
 	}
-	var a answer
-	if err := f.read(ctx, &a); err != nil {
+	line, err := f.read(ctx)
+	if err == nil {
+		err = json.Unmarshal(line, into)
+	}
+	if err != nil {
 		f.stop() // stuck or gone: a fresh one next time
-		return nil, fmt.Errorf("%w: %v", ErrHelper, err)
+		return fmt.Errorf("%w: %v", ErrHelper, err)
+	}
+	return nil
+}
+
+// Find answers the faces in the picture at path.
+func (f *Finder) Find(ctx context.Context, path string) ([]drive.FoundFace, error) {
+	var a answer
+	if err := f.Ask(ctx, path, &a); err != nil {
+		return nil, err
 	}
 	if a.Error != "" {
 		return nil, fmt.Errorf("faces: %s", a.Error)
@@ -460,7 +502,7 @@ func (f *Finder) idleEnd() {
 		return
 	}
 	f.stop()
-	f.log.Info("faces helper ended: nothing to read for a while; the next photo starts it again")
+	f.log.Info(f.what + " ended: nothing to read for a while; the next photo starts it again")
 }
 
 // Running is whether the helper is up now.

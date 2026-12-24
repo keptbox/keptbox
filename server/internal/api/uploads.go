@@ -15,7 +15,9 @@ import (
 
 // Resumable uploads implement the tus 1.0.0 core protocol with the creation
 // and termination extensions (https://tus.io/protocols/resumable-upload).
-// Metadata keys: filename, parent_id, on_conflict (rename|replace|fail), mtime (milliseconds).
+// Metadata keys: filename, parent_id, on_conflict (rename|replace|fail), mtime (milliseconds), locked (1: straight
+// into the locked folder, ADR 0064; parent_id is then where it goes when it is taken out, and may be missing),
+// once (1: the very same file there under the name already is this one, and no second is made).
 
 const tusVersion = "1.0.0"
 
@@ -105,7 +107,23 @@ func (s *server) createUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	r = s.asMember(r, meta["parent_id"])
+	locked := meta["locked"] == "1"
+	if meta["locked"] != "" && !locked {
+		writeError(w, http.StatusBadRequest, "bad_request", "locked is 1 or left out")
+		return
+	}
+	once := meta["once"] == "1"
+	if meta["once"] != "" && !once {
+		writeError(w, http.StatusBadRequest, "bad_request", "once is 1 or left out")
+		return
+	}
+	if locked && meta["on_conflict"] == "replace" {
+		writeError(w, http.StatusBadRequest, "bad_request", "an upload into the locked folder replaces nothing")
+		return
+	}
+	if !locked { // that is the person's own always, whoever's folder is named
+		r = s.asMember(r, meta["parent_id"])
+	}
 	// A member adds only with that right, and writes over a file only with the right to change (K712).
 	if !may(r, canAdd) {
 		notAllowed(w, "add")
@@ -122,7 +140,9 @@ func (s *server) createUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var u drive.Upload
-	if rev > 0 {
+	if locked {
+		u, err = s.Drive.CreateLockedUpload(r.Context(), user.ID, meta["parent_id"], meta["filename"], size)
+	} else if rev > 0 {
 		u, err = s.Drive.ReplaceUpload(r.Context(), user.ID, meta["parent_id"], meta["filename"], size, meta["replaces"], rev)
 	} else {
 		u, err = s.Drive.CreateUpload(r.Context(), user.ID, meta["parent_id"], meta["filename"], size, meta["on_conflict"])
@@ -130,6 +150,11 @@ func (s *server) createUpload(w http.ResponseWriter, r *http.Request) {
 	if id := u.ID; err == nil && date > 0 {
 		if u, err = s.Drive.SetUploadDate(r.Context(), u, date); err != nil {
 			s.Drive.CancelUpload(context.WithoutCancel(r.Context()), user.ID, id) // nobody knows of it: it would keep its room for a week
+		}
+	}
+	if id := u.ID; err == nil && once {
+		if u, err = s.Drive.SetUploadOnce(r.Context(), u); err != nil {
+			s.Drive.CancelUpload(context.WithoutCancel(r.Context()), user.ID, id)
 		}
 	}
 	if err != nil {

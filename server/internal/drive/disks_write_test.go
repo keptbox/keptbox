@@ -555,7 +555,7 @@ func TestEachDiskHasItsOwnSummary(t *testing.T) {
 }
 
 func TestACopyOnADiskDoesNotFreeThePhone(t *testing.T) {
-	e, _, top := writableDisk(t)
+	e, disk, top := writableDisk(t)
 	body := strings.Repeat("p", 3000)
 	e.upload(top, "photo.jpg", body, "")
 	sum := sha256.Sum256([]byte(body))
@@ -563,6 +563,23 @@ func TestACopyOnADiskDoesNotFreeThePhone(t *testing.T) {
 	got, err := e.d.HaveContents(e.ctx, e.user.ID, want, false)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("a disk's copy counted as safe: %v %v", got, err)
+	}
+	// Nothing is deleted on the word of a backup, which only asks whether to send it once more.
+	if got, err := e.d.BackedUp(e.ctx, e.user.ID, want); err != nil || len(got) != 1 {
+		t.Fatalf("a backup would send it again: %v %v", got, err)
+	}
+	// Unplugged, it is no copy, though its sum is known: the photo is sent.
+	if err := os.Rename(disk, disk+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.d.BackedUp(e.ctx, e.user.ID, want); err != nil || len(got) != 0 {
+		t.Fatalf("counted as backed up on a disk that is away: %v %v", got, err)
+	}
+	if err := os.Rename(disk+"-away", disk); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.d.BackedUp(e.ctx, e.user.ID, want); err != nil || len(got) != 1 {
+		t.Fatalf("back again: %v %v", got, err)
 	}
 	// The same on KeptBox's own disk is safe.
 	e.upload(e.root, "photo.jpg", body, "")

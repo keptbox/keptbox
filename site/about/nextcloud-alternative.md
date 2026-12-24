@@ -16,8 +16,8 @@ For files and photos, yes. KeptBox is free, open source and runs on your own ser
 ## Nextcloud suits you better if
 
 - You want a calendar, contacts, chat, video calls or editing documents together. KeptBox has none of these.
-- You need an iPhone app or programs that sync with Windows and macOS today. KeptBox has a web app and an Android app, and works as a
-  [network drive](/use/webdav); the others are [on the way](/about/roadmap).
+- You need an iPhone app today. KeptBox has a web app, an Android app and a [program for computers](/use/computer); the one for iPhone is
+  [on the way](/about/roadmap).
 - You run it for an organisation with hundreds of people, or want to buy support.
 
 Nextcloud is a good project with many years behind it. The two can also run side by side while you try.

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:http/http.dart' as http;
 
 import 'api.dart';
@@ -33,8 +34,13 @@ Future<void> _untilOnline({bool Function()? stop, Duration most = const Duration
   });
   StreamSubscription<List<ConnectivityResult>>? sub;
   try {
+    // The first word is how it is already, said the moment one listens, and the same one comes again with every change
+    // of strength: only another network is news. Taken for one, a server that was away was asked many times a second.
+    var was = {...await Connectivity().checkConnectivity().timeout(const Duration(seconds: 2))};
     sub = Connectivity().onConnectivityChanged.listen((kinds) {
-      if (kinds.any((k) => k != ConnectivityResult.none)) end();
+      final now = {...kinds};
+      if (kinds.any((k) => k != ConnectivityResult.none) && !setEquals(now, was)) end();
+      was = now;
     }, onError: (_) {});
   } catch (_) {
     // No plugin (tests, or a phone without it): the timer alone.

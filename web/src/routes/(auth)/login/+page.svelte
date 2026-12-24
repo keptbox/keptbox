@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { safeNext } from '#lib/safeNext.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -20,8 +21,7 @@
 	});
 
 	function next() {
-		const n = page.url.searchParams.get('next');
-		return n && n.startsWith('/') && !n.startsWith('//') ? n : '/';
+		return safeNext(page.url.searchParams.get('next'), page.url.origin);
 	}
 
 	let canPasskey = $state(false);

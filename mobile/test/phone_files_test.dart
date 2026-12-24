@@ -11,6 +11,7 @@ import 'package:keptbox/offline.dart';
 import 'package:keptbox/transfers.dart';
 import 'package:keptbox/screens/files.dart';
 import 'package:keptbox/screens/sections.dart';
+import 'package:keptbox/screens/share_targets.dart';
 import 'package:keptbox/share_in.dart' show askSameNames, platform;
 import 'package:keptbox/screens/viewer.dart' show LocalViewer;
 import 'package:keptbox/ui/theme.dart';
@@ -36,6 +37,7 @@ void main() {
     tmp = await Directory.systemTemp.createTemp('kb');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(platform, (call) async {
       calls.add(call);
+      if (call.method == 'shareTargets') return [{'label': 'Mail', 'target': 'mail/Send'}];
       if (call.method == 'deleteSaved' && deleting != null) await deleting!.future;
       return call.method == 'savedFile' ? readable : null;
     });
@@ -44,6 +46,7 @@ void main() {
   tearDown(() => tmp.delete(recursive: true));
 
   Future<void> show(WidgetTester tester, List<SavedFile> saved, {Map<String, Object> prefs = const {}}) async {
+    SortOrder.instance = SortOrder(); // as when the app starts: not the order another test chose
     tester.view.physicalSize = const Size(420, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -111,9 +114,120 @@ void main() {
     await tester.pump();
     expect(find.text('2 selected'), findsOneWidget);
     await tester.tap(find.byTooltip('Share'));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Link')).dx, lessThan(tester.getTopLeft(find.text('Mail')).dx));
+    expect(calls.where((c) => c.method == 'shareFiles'), isEmpty);
+    await tester.tap(find.text('Mail'));
+    await tester.pumpAndSettle();
     final share = calls.singleWhere((c) => c.method == 'shareFiles');
+    expect(share.arguments['target'], 'mail/Send');
     expect(share.arguments['items'], unorderedEquals(['content://x/a.txt', 'content://x/b.txt']));
+  });
+
+  testWidgets('a long picker scrolls in four columns and dismissing progress stops the handoff', (tester) async {
+    final finish = Completer<void>();
+    var dismissedWhilePreparing = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(platform, (call) async {
+      calls.add(call);
+      if (call.method == 'shareTargets') return [for (var i = 0; i < 32; i++) {'label': 'App $i', 'target': 'pkg$i/Send'}];
+      return null;
+    });
+    await tester.pumpWidget(_app(Scaffold(body: Builder(builder: (c) => TextButton(
+      onPressed: () => shareTargets(c, [Node('a', 'a.txt', false, 1, 'text/plain', 1, 0)], link: null,
+        prepare: (send, progress, dismissed) async {
+          dismissed.then((_) => dismissedWhilePreparing = true);
+          progress(.5);
+          await finish.future;
+          progress(1);
+          await send(['content://x/a.txt']);
+        }),
+      child: const Text('start'),
+    )))));
+    await tester.tap(find.text('start'));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(find.text('Link')).dy, tester.getCenter(find.text('App 2')).dy);
+    expect(tester.getCenter(find.text('Link')).dx, tester.getCenter(find.text('App 3')).dx);
+    await tester.dragFrom(tester.getCenter(find.text('App 7')), const Offset(0, -700));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('App 31'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, .5);
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pumpAndSettle();
+    expect(dismissedWhilePreparing, isTrue);
+    finish.complete();
+    await tester.pumpAndSettle();
+    expect(calls.where((c) => c.method == 'shareFiles'), isEmpty);
+  });
+
+  testWidgets('More uses the chooser with the original phone URI and type', (tester) async {
+    await show(tester, [file('a.txt', 1, 300)]);
+    await tester.longPress(find.text('a.txt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Share'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('More')).dx, greaterThan(tester.getTopLeft(find.text('Mail')).dx));
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+    final share = calls.singleWhere((c) => c.method == 'shareFiles');
+    expect(share.arguments['items'], ['content://x/a.txt']);
+    expect(share.arguments['types'], ['text/plain']);
+    expect(share.arguments.containsKey('target'), isFalse);
+  });
+
+  testWidgets('Save as from On this phone keeps a receipt after dropping the offline copy', (tester) async {
+    final node = Node('kept', 'kept.jpg', false, 2, 'image/jpeg', 1, 0);
+    final offline = Offline.instance;
+    offline.roots.add(OfflineRoot(node.id, node.name, false));
+    offline.files[node.id] = OfflineFile(node.id, node.name, node.rev, node.size, node.mime, node.name, {node.id});
+    File('${tmp.path}/${node.name}').writeAsStringSync('ok');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(platform, (call) async {
+      calls.add(call);
+      return call.method == 'pickSaveTarget' || call.method == 'saveAs' ? 'content://picked/copy' : null;
+    });
+    await show(tester, []);
+    await tester.tap(find.byTooltip('More actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save as…'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => offline.drop(node.id));
+    expect(offline.fileOf(node), isNull);
+    expect(offline.hasCopy(node), isTrue);
+    await SavedFiles.forgetAll();
+  });
+
+  testWidgets('Link is disabled for kept files from shared folders, including old entries', (tester) async {
+    final checked = <String>[];
+    final server = Api('https://k', client: MockClient((r) async {
+      checked.add(r.url.path);
+      expect(r.url.path, '/api/v1/nodes/old/path');
+      return http.Response('{"items":[{"id":"team","name":"Team","parent_id":"their-root","kind":"dir"}]}', 200);
+    }));
+    for (final id in ['known', 'old']) {
+      Offline.instance.roots.add(OfflineRoot(id, '$id.txt', false));
+      final stored = OfflineFile(id, '$id.txt', 1, 2, 'text/plain', '$id.txt', {id}, ofOthers: id == 'known', sharedBy: id == 'known' ? 'Alex' : null);
+      Offline.instance.files[id] = OfflineFile.fromJson(stored.toJson());
+      File('${tmp.path}/$id.txt').writeAsStringSync('ok');
+    }
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(_app(SavedScreen(api: server)));
+    await tester.pumpAndSettle();
+    for (final id in ['known', 'old']) {
+      await tester.longPress(find.text('$id.txt'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Share'));
+      await tester.pumpAndSettle();
+      expect(find.text('Only your server files can have a link.'), findsOneWidget);
+      await tester.tap(find.text('Link'));
+      await tester.pumpAndSettle();
+      expect(find.text('Enable share link'), findsNothing);
+      await tester.tap(find.text('Mail'));
+      await tester.pumpAndSettle();
+      expect(calls.lastWhere((c) => c.method == 'shareFiles').arguments['items'], ['${tmp.path}/$id.txt']);
+      await tester.tap(find.text('$id.txt'));
+      await tester.pumpAndSettle();
+    }
+    expect(checked, ['/api/v1/nodes/old/path']);
   });
 
   testWidgets('deleting asks first, and then it is gone from the list and from Android', (tester) async {
@@ -196,7 +310,8 @@ void main() {
 
   testWidgets('opens in the order chosen last in My files, and keeps the one chosen here for it', (tester) async {
     await show(tester, [file('b.txt', 1, 200), file('a.txt', 2, 100)], prefs: {'files-sort': 'name', 'files-sort-down': false});
-    expect(tester.getTopLeft(find.text('a.txt')).dy, lessThan(tester.getTopLeft(find.text('b.txt')).dy), reason: 'by name, though b is newer');
+    bool byName() => tester.getTopLeft(find.text('a.txt')).dy < tester.getTopLeft(find.text('b.txt')).dy;
+    expect(byName(), isTrue, reason: 'by name, though b is newer');
     await tester.tap(find.byTooltip('Sort by'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Size'));

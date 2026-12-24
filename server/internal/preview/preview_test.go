@@ -305,19 +305,19 @@ func TestForgetTakesEveryThumbnailOfAFileAndNoOther(t *testing.T) {
 // --- Text --------------------------------------------------------------------
 
 func TestReadText(t *testing.T) {
-	if s, trunc, err := ReadText(strings.NewReader("héllo\nwörld")); err != nil || trunc || s != "héllo\nwörld" {
+	if s, trunc, _, err := ReadText(strings.NewReader("héllo\nwörld")); err != nil || trunc || s != "héllo\nwörld" {
 		t.Fatalf("%q %v %v", s, trunc, err)
 	}
-	if s, _, _ := ReadText(strings.NewReader("\xEF\xBB\xBFwith bom")); s != "with bom" {
+	if s, _, bom, err := ReadText(strings.NewReader("\xEF\xBB\xBFwith bom")); err != nil || !bom || s != "with bom" {
 		t.Fatalf("BOM not stripped: %q", s)
 	}
 	for name, data := range map[string]string{"nul": "ab\x00cd", "latin1": "caf\xe9", "png": "\x89PNG\r\n\x1a\n"} {
-		if _, _, err := ReadText(strings.NewReader(data)); !errors.Is(err, ErrNotText) {
+		if _, _, _, err := ReadText(strings.NewReader(data)); !errors.Is(err, ErrNotText) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	big := strings.Repeat("é", MaxText) // 2 MB of two-byte characters
-	s, trunc, err := ReadText(strings.NewReader(big))
+	s, trunc, _, err := ReadText(strings.NewReader(big))
 	if err != nil || !trunc || len(s) > MaxText || len(s) < MaxText-4 {
 		t.Fatalf("truncation: len=%d trunc=%v err=%v", len(s), trunc, err)
 	}
@@ -807,7 +807,7 @@ func TestImageMemoryIsBoundedNotOnlyPixels(t *testing.T) {
 		{"8-bit RGBA, 36 MP", 8, 6, ErrUnsupported}, // within the budget: decoding is tried (and fails: no data)
 		{"16-bit grey, 36 MP", 16, 0, ErrUnsupported},
 	} {
-		_, err := render(bytes.NewReader(pngHeaderOf(6000, 6000, tc.depth, tc.ctype)), 256)
+		_, err := render(context.Background(), bytes.NewReader(pngHeaderOf(6000, 6000, tc.depth, tc.ctype)), 256)
 		if !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, want %v", tc.name, err, tc.want)
 		}
@@ -1055,17 +1055,17 @@ func TestBigPhotosAreDecodedOneAtATimeWhereThereIsMemory(t *testing.T) {
 	}
 	bigAllowed = func() bool { return true }
 
-	if _, err := render(bytes.NewReader(jpg(60, 60)), 256); err != nil {
+	if _, err := render(context.Background(), bytes.NewReader(jpg(60, 60)), 256); err != nil {
 		t.Fatalf("a big JPEG within the big limit: %v", err)
 	}
-	if _, err := render(bytes.NewReader(jpg(120, 120)), 256); !errors.Is(err, ErrTooLarge) {
+	if _, err := render(context.Background(), bytes.NewReader(jpg(120, 120)), 256); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("over the big limit: %v, want ErrTooLarge", err)
 	}
-	if _, err := render(bytes.NewReader(encodePNG(solid(60, 60, color.White))), 256); !errors.Is(err, ErrTooLarge) {
+	if _, err := render(context.Background(), bytes.NewReader(encodePNG(solid(60, 60, color.White))), 256); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("a PNG of the same size: %v, want ErrTooLarge", err)
 	}
 	bigAllowed = func() bool { return false }
-	if _, err := render(bytes.NewReader(jpg(60, 60)), 256); !errors.Is(err, ErrTooLarge) {
+	if _, err := render(context.Background(), bytes.NewReader(jpg(60, 60)), 256); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("on a small machine: %v, want ErrTooLarge", err)
 	}
 
@@ -1088,7 +1088,7 @@ func TestBigPhotosAreDecodedOneAtATimeWhereThereIsMemory(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := render(bytes.NewReader(jpg(60, 60)), 256); err != nil {
+			if _, err := render(context.Background(), bytes.NewReader(jpg(60, 60)), 256); err != nil {
 				t.Error(err)
 			}
 		}()

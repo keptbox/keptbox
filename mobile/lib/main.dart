@@ -13,7 +13,9 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'albums_layout.dart';
 import 'api.dart';
+import 'arrivals.dart' show ArrivalWatch;
 import 'app_login.dart';
 import 'audio.dart';
 import 'offline.dart';
@@ -21,6 +23,8 @@ import 'cache_limit.dart';
 import 'transfers.dart';
 import 'backup_monitor.dart';
 import 'connection.dart';
+import 'locked.dart' show LockedBackup, LockedMoves;
+import 'locked_phone.dart';
 import 'i18n.dart';
 import 'package:keptbox_folders/keptbox_folders.dart';
 import 'notify.dart' show Notify, onNotificationTap;
@@ -32,12 +36,17 @@ import 'screens/sections.dart' show SavedScreen;
 import 'screens/shell.dart';
 import 'screens/backup.dart';
 import 'screens/transfers_screen.dart';
+import 'photo_timeline.dart' show PhotoMarks;
 import 'screens/viewer.dart' show openFile, inPip, pipClosed, loadVideoChoices;
 import 'session.dart';
+import 'tailnet.dart';
+import 'text_drafts.dart';
 import 'share_in.dart';
 import 'ui/theme.dart';
 import 'phone_copies.dart';
-import 'ui/widgets.dart' show DragClosesMenus, PopupWatch, messenger, navigator, phonePicture, thumbCache;
+import 'ui/widgets.dart' show askSure, DragClosesMenus, PopupWatch, messenger, navigator, phonePicture, thumbCache;
+import 'whats_new.dart';
+import 'on_screen_timer.dart';
 
 /// In this order, because the choice is stored by position.
 enum AppTheme { system, light, dark, amoled }
@@ -59,18 +68,27 @@ Future<void> chooseFolderLook(FolderLook look) async {
   (await SharedPreferences.getInstance()).setInt('folder-look', look.index);
 }
 
+Future<void> chooseFolderColour(Accent colour) async {
+  folderColour.value = colour;
+  (await SharedPreferences.getInstance()).setInt('folder-colour', colour.index);
+}
+
 /// The accent and the folders' look, as chosen last. Not chosen: the balanced blue in the light, the vivid one
 /// in the dark, and gradient folders (2026-12-06, the owner). The first blue, no longer offered, is "not chosen".
 void loadLook(SharedPreferences prefs) {
   accentChoice.value = Accent.values[(prefs.getInt('accent') ?? Accent.blue.index).clamp(0, Accent.values.length - 1)];
-  folderLook.value = FolderLook.values[(prefs.getInt('folder-look') ?? FolderLook.gradient.index).clamp(0, FolderLook.values.length - 1)];
+  folderLook.value = FolderLook.values[(prefs.getInt('folder-look') ?? FolderLook.twoTone.index).clamp(0, FolderLook.values.length - 1)];
   if (folderLook.value == FolderLook.shaded) folderLook.value = FolderLook.gradient; // one gradient now (K910)
+  folderColour.value = Accent.values[(prefs.getInt('folder-colour') ?? Accent.iYellow.index).clamp(0, Accent.values.length - 1)];
 }
 
 Future<void> _forgetVaultLeftovers() async {
   try {
-    final left = Directory('${(await getTemporaryDirectory()).path}/vault');
-    if (await left.exists()) await left.delete(recursive: true);
+    // The film of a motion photo of the locked folder, too, if Android ended the app as it played.
+    for (final name in ['vault', 'motion']) {
+      final left = Directory('${(await getTemporaryDirectory()).path}/$name');
+      if (await left.exists()) await left.delete(recursive: true);
+    }
   } on Object {
     // Gone already, or the phone would not say where: the vault's own lock removes it too.
   }
@@ -94,6 +112,7 @@ Future<void> main() async {
   themeChoice.value = AppTheme.values[(prefs.getInt('theme') ?? 0).clamp(0, AppTheme.values.length - 1)];
   loadLook(prefs);
   await loadVideoChoices();
+  unawaited(PhotoMarks.instance.kept()); // before Photos asks
   // A part of a screen that fails says so in few words, not in a grey block. What is wrong is in Logs.
   ErrorWidget.builder = (_) => const Center(child: Text('!', textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFF8A8A8A), fontSize: 14)));
   // What goes wrong in Dart is kept where the person can read it: see Logs.
@@ -107,6 +126,7 @@ Future<void> main() async {
   };
   unawaited(Folders.tidyChannels().catchError((_) {}));
   await Offline.instance.load();
+  await AlbumsLayout.instance.load(); // before the page is first drawn: it does not change under the eye
   await HiddenFiles.instance.load(); // before the first list: Home's leaves them out as chosen
   // Old copies go after a few days, and the whole cache keeps to its limit (K1403).
   unawaited(Transfers.instance.prune().then((_) => CacheLimit.instance.enforce()));
@@ -114,7 +134,7 @@ Future<void> main() async {
   PaintingBinding.instance.imageCache
     ..maximumSize = 2000
     ..maximumSizeBytes = 200 << 20;
-  Offline.instance.noteSaved([for (final f in await SavedFiles.all()) Offline.savedKey(f.name, f.size)]);
+  await SavedFiles.load();
   await AudioService.init(
     builder: () => MusicControls(Music.instance),
     config: AudioServiceConfig(androidNotificationChannelId: 'app.keptbox.keptbox.player', androidNotificationChannelName: t('Music'), androidNotificationIcon: 'drawable/ic_stat_keptbox', androidNotificationOngoing: true),
@@ -134,8 +154,17 @@ Future<void> openNotified(String? payload) async {
   await AppLock.passed();
   final nav = navigator.currentState;
   if (nav == null) return;
+  if (payload == 'alarm') {
+    nav.popUntil((r) => r.isFirst); // Home says it, with the way back
+    Shell.ask?.call('home');
+  }
   if (payload == 'transfers') TransfersScreen.open(nav);
   final app = App.current;
+  if (payload == 'arrivals' && app != null) {
+    nav.popUntil((r) => r.isFirst);
+    await ArrivalWatch.instance.look(app.api);
+    await ArrivalWatch.instance.open(nav, app).catchError((_) {}); // not put away: Home says it again
+  }
   if (payload == 'backup' && app != null) nav.push(MaterialPageRoute(builder: (_) => BackupScreen(app: app)));
 }
 
@@ -145,16 +174,16 @@ class KeptBoxApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([themeChoice, accentChoice]),
-        builder: (_, _) => _app(themeChoice.value, accentChoice.value),
+        listenable: Listenable.merge([themeChoice, accentChoice, folderColour]),
+        builder: (_, _) => _app(themeChoice.value, accentChoice.value, folderColour.value),
       );
 
-  Widget _app(AppTheme mode, Accent accent) => MaterialApp(
+  Widget _app(AppTheme mode, Accent accent, Accent folders) => MaterialApp(
           title: 'KeptBox',
           debugShowCheckedModeBanner: false,
           themeMode: switch (mode) { AppTheme.system => ThemeMode.system, AppTheme.light => ThemeMode.light, _ => ThemeMode.dark },
-          theme: themeOf(KB.light.withAccent(accent), Brightness.light),
-          darkTheme: themeOf((mode == AppTheme.amoled ? KB.amoled : KB.dark).withAccent(accent), Brightness.dark),
+          theme: themeOf(KB.light.withAccent(accent).withFolders(folders), Brightness.light),
+          darkTheme: themeOf((mode == AppTheme.amoled ? KB.amoled : KB.dark).withAccent(accent).withFolders(folders), Brightness.dark),
           scaffoldMessengerKey: messenger,
           navigatorKey: navigator,
           navigatorObservers: [PopupWatch()],
@@ -178,7 +207,8 @@ class Start extends StatefulWidget {
   State<Start> createState() => _StartState();
 }
 
-class _StartState extends State<Start> {
+class _StartState extends State<Start> with WidgetsBindingObserver {
+  Tailnet? tailnet;
   Api? api;
   Me? me;
   Connection? connection;
@@ -186,27 +216,68 @@ class _StartState extends State<Start> {
   String? problem; // signed in, but the server cannot be used right now
   Timer? retry;
   final waiting = <SharedFile>[];
+  bool came = false; // opened for something: a file sent here, a shortcut, a notification
 
   @override
   void initState() {
     super.initState();
+    if (Platform.isAndroid) {
+      tailnet = Tailnet(() {
+        connection?.expect();
+        _say(t('Turning on Tailscale…'));
+      }, _reaches,
+        needed: () => _asking(false, Connection.onlyThroughTailscale),
+        onLine: _newLine);
+    }
+    WidgetsBinding.instance.addObserver(this);
     _restore();
   }
 
   @override
   void dispose() {
+    tailnet?.dispose();
+    WidgetsBinding.instance.removeObserver(this);
     retry?.cancel();
     super.dispose();
   }
 
+  Future<bool> _asking(bool signedOut, Future<bool> Function(Api) what) async {
+    final a = await widget.session.restore();
+    return a == null ? signedOut : what(a);
+  }
+
+  Future<bool> _reaches() => _asking(true, (a) async => !(await Connection.load(a)).unreachable);
+
+  void _newLine() {
+    final c = connection;
+    if (c != null) {
+      unawaited(c.newLine());
+    } else if (problem != null) {
+      unawaited(_again());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(Transfers.instance.pruneShares());
+  }
+
   Future<void> _open() async {
-    final opened = await openSession(widget.session);
+    final opened = await openSession(widget.session, onSession: tailnet?.signedIn, onKnown: !loading ? null : (known) {
+      if (!mounted) return;
+      setState(() {
+        api = known.api;
+        me = known.me;
+        connection = known.connection;
+        loading = false;
+      });
+    });
     api = opened.api;
     me = opened.me;
     connection = opened.connection;
     problem = opened.problem;
     if (problem != null) {
-      retry ??= Timer.periodic(const Duration(seconds: 15), (_) => _again());
+      retry ??= OnScreenTimer.periodic(const Duration(seconds: 15), (_) => _again());
     } else {
       retry?.cancel();
       retry = null;
@@ -240,7 +311,19 @@ class _StartState extends State<Start> {
     if (api != null && notified != null) {
       await WidgetsBinding.instance.endOfFrame;
       openNotified(notified);
+      came = true;
     }
+    await _whatsNew();
+  }
+
+  // Once after an update, and only to a person who just opened the app: the next time, if they came for something.
+  Future<void> _whatsNew() async {
+    if (!await WhatsNew.due(signedIn: api != null || problem != null) || came || api == null) return;
+    await AppLock.passed();
+    await WidgetsBinding.instance.endOfFrame;
+    final at = navigator.currentContext;
+    if (at == null || !at.mounted || navigator.currentState!.canPop()) return;
+    await WhatsNew.show(at);
   }
 
   // From a shortcut on the phone's home screen.
@@ -251,6 +334,8 @@ class _StartState extends State<Start> {
     try {
       final open = await platform.invokeMethod<Map<Object?, Object?>>('takeOpenNode');
       final at = navigator.currentContext;
+      if (open != null) came = true;
+      if (open?['do'] case final String what) return what == 'backup' ? await openNotified('backup') : Shell.ask?.call(what);
       final id = open?['id'] as String?;
       if (id == null || !isNodeId(id) || at == null) return; // any app can send one
       // A folder's shortcut opens the folder with no word from the server, so with no network it shows what
@@ -258,13 +343,13 @@ class _StartState extends State<Start> {
       final name = open?['name'] as String?, dir = open?['dir'] as bool?;
       if (dir == true && name != null) {
         if (!at.mounted) return;
-        await Navigator.of(at).push(MaterialPageRoute(builder: (_) => FilesScreen(api: a, folderId: id, title: name, app: App.current)));
+        await Navigator.of(at).push(MaterialPageRoute(builder: (_) => FilesScreen(api: a, folderId: id, title: name, app: App.current, ownershipUnknown: true)));
         return;
       }
       final n = await a.node(id);
       if (!at.mounted) return;
       if (n.isDir) {
-        await Navigator.of(at).push(MaterialPageRoute(builder: (_) => FilesScreen(api: a, folderId: n.id, title: n.name, app: App.current)));
+        await Navigator.of(at).push(MaterialPageRoute(builder: (_) => FilesScreen(api: a, folderId: n.id, title: n.name, app: App.current, ownershipUnknown: n.ownershipUnknown)));
       } else {
         await openFile(at, a, [n], n);
       }
@@ -284,6 +369,8 @@ class _StartState extends State<Start> {
       if (done != null) await _signedIn(done.$1, done.$2);
     } on ApiError catch (e) {
       _say(e.message, Notice.error);
+    } on PlatformException {
+      _say(t('Something went wrong'), Notice.error); // the phone's store of secrets did not open
     } on MissingPluginException {
       // Not on a phone.
     }
@@ -298,6 +385,7 @@ class _StartState extends State<Start> {
     } on Exception {
       // Android's scheduling is not there in tests, and the run below does not need it.
     }
+    if (connection case final c?) BackupMonitor.instance.reaches = c.answers;
     await BackupMonitor.instance.run(a, m.rootId);
   }
 
@@ -307,6 +395,7 @@ class _StartState extends State<Start> {
     await AppLock.passed();
     final batch = await takeShared();
     waiting.addAll(batch.files);
+    if (batch.files.isNotEmpty || batch.onlyText || batch.unreadable > 0) came = true;
     if (batch.onlyText) _say(t('Only files can be sent to KeptBox.'), Notice.warning);
     if (batch.unreadable > 0) _say(t('{n} files could not be read from the other app.', {'n': batch.unreadable}), Notice.warning);
     final a = api, m = me;
@@ -314,7 +403,7 @@ class _StartState extends State<Start> {
     final items = [...waiting];
     waiting.clear();
     final app = App(api: a, me: m, connection: connection!, signOut: _signOut);
-    final said = await receiveShared(context, a, m.rootId, items, pick: () => pickFolderAt(navigator.currentContext ?? context, app, title: t('Upload to…'), action: t('Upload here')));
+    final said = await receiveShared(context, a, m.rootId, items, pick: () => pickFolderAt(navigator.currentContext ?? context, app, title: t('Upload to…'), action: t('Upload here'), shared: (r) => r.add));
     if (said != null) _say(said, said == t('Shared to KeptBox') ? Notice.success : Notice.error);
   }
 
@@ -324,6 +413,7 @@ class _StartState extends State<Start> {
     await (await SharedPreferences.getInstance()).setString(lastServerKey, a.base); // filled in after signing out
     await useAccount('${a.base}|${m.username}');
     await widget.session.save(a);
+    tailnet?.signedIn(true);
     await rememberMe(m);
     await Connection.forgetProof();
     final way = await Connection.load(a);
@@ -336,26 +426,61 @@ class _StartState extends State<Start> {
     await _receive();
   }
 
-  Future<void> _signOut() async {
-    // The address in use now is the one to sign in at next, perhaps as someone else.
-    // With the server away there is none here, only the one that was kept.
-    final a = api ?? await widget.session.restore();
-    if (a != null) await (await SharedPreferences.getInstance()).setString(lastServerKey, a.base);
-    await Offline.instance.clear(); // what was kept is that person's
+  bool _signingOut = false;
+
+  Future<void> _signOut({bool stopRetry = false}) async {
+    if (_signingOut) return;
+    _signingOut = true;
     try {
-      await a?.logout();
-    } on Exception {
-      // Offline: the token is forgotten here anyway.
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      if (TextDraft.hasAny(prefs) && !await askSure(context,
+        title: t('You have unsaved text. Sign out and delete it?'), confirm: t('Sign out'), danger: true,
+      )) {
+        return;
+      }
+      final account = (me ?? await rememberedMe())?.username ?? '', alone = <LockedCopy>[];
+      try {
+        alone.addAll([for (final c in await LockedPhone.instance.of(account)) if (c.node == null) c]);
+      } on Exception {
+        // Not readable now: nothing of it is touched either way.
+      }
+      if (alone.isNotEmpty && (!mounted || !await askSure(context,
+        title: alone.length == 1 ? t('One item in the locked folder is only on this phone') : t('{n} items in the locked folder are only on this phone', {'n': alone.length}),
+        body: t('They stay on this phone and are there again when you sign in with this account. They are lost if KeptBox is removed from this phone first.'),
+        confirm: t('Sign out'), danger: true,
+      ))) {
+        return;
+      }
+      tailnet?.signedIn(false);
+      if (stopRetry) {
+        retry?.cancel();
+        retry = null;
+      }
+      // The address in use now is the one to sign in at next, perhaps as someone else.
+      // With the server away there is none here, only the one that was kept.
+      final a = api ?? await widget.session.restore();
+      if (a != null) await prefs.setString(lastServerKey, a.base);
+      await LockedMoves.instance.end();
+      await LockedBackup.instance.end();
+      await Offline.instance.clear(); // what was kept is that person's
+      try {
+        await a?.logout();
+      } on Exception {
+        // Offline: the token is forgotten here anyway.
+      }
+      await widget.session.clear();
+      await forgetMe();
+      await forgetPhone();
+      if (!mounted) return;
+      setState(() {
+        api = null;
+        me = null;
+        problem = null;
+      });
+    } finally {
+      _signingOut = false;
     }
-    await widget.session.clear();
-    await forgetMe();
-    await forgetPhone();
-    if (!mounted) return;
-    setState(() {
-      api = null;
-      me = null;
-      problem = null;
-    });
   }
 
   @override
@@ -365,11 +490,7 @@ class _StartState extends State<Start> {
       return Unreachable(
         message: problem!,
         onRetry: _again,
-        onSignOut: () async {
-          retry?.cancel();
-          retry = null;
-          await _signOut(); // the same one: nothing of the account stays
-        },
+        onSignOut: () => _signOut(stopRetry: true),
       );
     }
     if (api == null || me == null || connection == null) return LoginScreen(onSignedIn: _signedIn);

@@ -149,7 +149,7 @@ Yansıtma bir yedek değildir. Veri klasörü için `mergerfs` önerilmez.
 <!-- #region first-steps -->
 
 1. Adresi açın. İlk ziyarette sizden **yönetici hesabını oluşturmanız**, ardından fotoğraflardaki yüzlerin nasıl bulunacağını seçmeniz istenir (sunucunun belleğine uygun olanı zaten seçilidir).
-2. *Ayarlar → Hesap → Yönetim → Kişi ekle* altından erişim vereceğiniz kişileri, isterseniz bir depolama
+2. *Ayarlar → Hesap → Yönetim → Kişiler → Kişi ekle* altından erişim vereceğiniz kişileri, isterseniz bir depolama
    sınırıyla ekleyin. Kimse kendi başına kayıt olamaz.
 3. İsteğe bağlı: parmak izinizle ya da telefonunuzla giriş yapmak için bir **geçiş anahtarı**
    (*Ayarlar → Hesap → Geçiş anahtarları*) ekleyin. Bunun için alan adıyla HTTPS gerekir:
@@ -297,7 +297,7 @@ geri yüklemek için KeptBox'ı durdurun, veri klasörünü yerine koyun ve `.ke
 
 <!-- #region backups-web -->
 
-Yönetici, *Yönetim → Yedek yerleri* altından yerleri ekler: bu sunucudaki başka bir disk ya da
+Yönetici, *Yönetim → Depolama ve yedekleme* altından yerleri ekler: bu sunucudaki başka bir disk ya da
 [rclone](https://rclone.org)'un desteklediği 70 kadar bulut hizmetinden biri. Ardından her kişi
 *Ayarlar → Dosyalar → Yedekleme* altından kendi yedeğini açar ve yeri seçer. Yedeklemeler her gece
 yöneticinin seçtiği saatte (değiştirilmedikçe sunucu saatiyle 03:00'te) çalışır ve yalnızca yeni ya da
@@ -307,7 +307,7 @@ değişen dosyaları gönderir. Yedekleme penceresi her yerde ne kadar boş alan
 30 gün saklanır. Şifrelemek isteğe bağlıdır. **Bulutta** ise her zaman yalnızca sizin bildiğiniz bir parolayla şifrelenir.
 
 **Diğer bulutlar.** Sunucuda, KeptBox'ın çalıştığı kullanıcıyla bir kez `rclone config` çalıştırın. Hizmet
-ardından Yönetim → Yedek yerleri → Başka bir bulut altında görünür. rclone hizmetle doğrudan konuştuğundan
+ardından Yönetim → Depolama ve yedekleme → Başka bir bulut altında görünür. rclone hizmetle doğrudan konuştuğundan
 hiçbir şeyin disk olarak bağlanması gerekmez.
 
 **Dosyaları geri getirme.** Yedekleme penceresinde Geri getir'i ve bir tarihi seçin. Dosyalar Dosyalarım içinde
@@ -327,7 +327,7 @@ veritabanının bir kopyasını da (`kept backup`) saklayın.
 Kurulumda ya da Yönetim sayfasında kapatmadıysanız (veya sunucuyu `KEPT_UPDATE_URL=off` ile başlatmadıysanız)
 KeptBox günde bir kez GitHub'a daha yeni bir sürüm çıkıp çıkmadığını sorar. Sunucunuz hakkında hiçbir bilgi
 gönderilmez: GitHub yalnızca bir sunucunun sorduğunu ve hangi adresten geldiğini görür. Yönetici yeni sürümü
-kenar çubuğunun altındaki sürüm numarasının yanında sessiz bir satır olarak ve *Yönetim → Güncellemeler* altında
+kenar çubuğunun altındaki sürüm numarasının yanında sessiz bir satır olarak ve *Yönetim → Sunucu → Güncellemeler* altında
 görür. Yalnızca bir güvenlik açığını kapatan düzeltme her sayfanın üstünde şerit olarak gösterilir. Yalnızca
 KeptBox'ın içine gömülü anahtarla imzalanmış sürümlere güvenilir.
 
@@ -453,7 +453,7 @@ Dosyalar veri klasöründe kalır; PostgreSQL'e yalnızca hesaplar, paylaşımla
 veritabanı ilk başlatmada birbirine bağlanır: başka bir klasörün veritabanı ya da daha önce biri varken boş bir
 veritabanı verilmesi, başlatmayı bir mesajla durdurur (`--new-data` onları yeniden bağlar).
 
-Sonradan ikisi arasında geçiş yapmak için yönetim sayfasında, Veritabanı altında parolanızı kullanın. Sunucu
+Sonradan ikisi arasında geçiş yapmak için yönetim sayfasında, Sunucu → Veritabanı altında parolanızı kullanın. Sunucu
 yeniden başlar, hiçbir istek kabul etmeden her şeyi kopyalar, her tabloyu denetler ve ancak ondan sonra
 kopyayla çalışır; bırakılan veritabanı değişmez (SQLite dosyası `.kept/backups/` içine gider). İşlem başarısız
 olursa kullanılan veritabanı kalır ve yönetim sayfası nedenini söyler. `KEPT_DATABASE` ayarlanmışsa oradan
@@ -482,10 +482,23 @@ KeptBox içinde kayıtlı bir SHA-256 ile doğrulanır (ADR 0041). O zamana kada
 Docker olmadan bir Raspberry Pi (arm64) üzerinde hiçbir şey indirmez: sistemin kendi paketlerini kurup KeptBox'ı
 yeniden başlatın: `sudo apt install ffmpeg poppler-utils python3-opencv`.
 
-Kurulum yüzlerin nasıl bulunacağını sorar; Yönetim sayfasında, Fotoğraflarda yüzler altında da aynı seçenek yer alır: *Kapalı*, her türlü kullanım için ücretsiz ve yeni fotoğraflar okunurken yaklaşık 0,5 GB bellek kullanan *Hafif (SFace)* ya da kişileri birbirinden ayırmada daha iyi, yaklaşık 1,2 GB bellek kullanan, indirmek için 174 MB daha büyük ve ağırlıkları yalnızca ticari olmayan kullanıma açık *Daha isabetli (ArcFace)*. Sunucunun belleğine uygun olanı zaten seçilidir: 3 GB altında Kapalı, 8 GB altında Hafif, 8 GB ve üzerinde ArcFace. Bellek, son yeni fotoğraftan 5 dakika sonra geri verilir.
+Kurulum yüzlerin nasıl bulunacağını sorar; Yönetim sayfasında *Fotoğraflar ve arama* altında, Android uygulamasında da Yönetim altında aynı seçenek yer alır: *Kapalı*, her türlü kullanım için ücretsiz ve yeni fotoğraflar okunurken yaklaşık 0,5 GB bellek kullanan *Hafif (SFace)* ya da kişileri birbirinden ayırmada daha iyi, yaklaşık 1,2 GB bellek kullanan, indirmek için 174 MB daha büyük ve ağırlıkları yalnızca ticari olmayan kullanıma açık *Daha isabetli (ArcFace)*. Sunucunun belleğine uygun olanı zaten seçilidir: 3 GB altında Kapalı, 8 GB altında Hafif, 8 GB ve üzerinde ArcFace. Bellek, son yeni fotoğraftan 5 dakika sonra geri verilir.
 
 `KEPT_HELPERS=off` hiçbir şey indirmez; o zaman sistemde olanlar kullanılır (`ffmpeg`, `pdftoppm`, daha iyi yüz
-bulucu için OpenCV 4.8 veya yenisiyle `python3`) ve `KEPT_FACES_PYTHON` başka bir Python gösterebilir.
+bulucu için OpenCV 4.8, metin için 4.10 veya yenisiyle `python3`) ve `KEPT_FACES_PYTHON` başka bir Python gösterebilir.
+
+### Fotoğraflardaki yazılar {#text-in-photos}
+
+Açmadığınız sürece kapalıdır: *Yönetim → Fotoğraflar ve arama*. KeptBox o zaman fotoğraflarda yazılı olanı, fiş, tabela ve ekran
+görüntüleri gibi şeyleri okur; böylece arama onları bulur. Sizin sunucunuzda, yüzlerle aynı Python ve OpenCV ile okunur; `KEPT_FACES=off`
+ikisini de dışarıda bırakır.
+
+- Bir kez 13 MB indirir; Hugging Face'ten, KeptBox içinde yazılı bir SHA-256 ile doğrulanarak.
+- Okurken 0,4 ile 0,7 GB arası bellek kullanır; yüzlerle aynı anda değil, işi bitince geri verir.
+- Bir fotoğraf dört çekirdekte yaklaşık bir saniye sürer, yazıyla doluysa daha uzun: büyük bir arşiv saatler, küçük bir makinede günler alır. Bu sırada
+  sunucuyu kullananlar önce gelir. Yeni fotoğraflar geldikçe okunur.
+- Yalnızca Latin harfleriyle yazılan diller. Kasa ve kilitli klasör hiç okunmaz.
+- Yeniden kapatılınca artık bir şey okunmaz; önce okunanlar yine bulunur.
 
 <!-- #endregion faces -->
 
@@ -493,7 +506,7 @@ bulucu için OpenCV 4.8 veya yenisiyle `python3`) ve `KEPT_FACES_PYTHON` başka 
 
 <!-- #region disks -->
 
-En kolay yol web uygulamasındadır: *Yönetim → Diskler → Disk bağla*. `/mnt`, `/media`, `/run/media` ya da
+En kolay yol web uygulamasındadır: *Yönetim → Depolama ve yedekleme → Disk bağla*. `/mnt`, `/media`, `/run/media` ya da
 `/srv` altından bir klasör (başkalarını `KEPT_DISK_ROOTS` ile `:` kullanarak ayırıp belirtin), nasıl görüneceğini
 (diskin dosyalarının olduğu gibi durduğu tek bir ortak klasör ya da herkese ayrı klasör), kimlerin erişip yalnızca
 okuyacağını mı yoksa yazacağını da mı ve yazanlar için bir sınır seçersiniz. Böyle bir disk, üzerine yazılırken
@@ -513,7 +526,7 @@ sudo mkdir /mnt/remote && sudo chown "$USER" /mnt/remote
 rclone mount myremote: /mnt/remote --vfs-cache-mode writes --daemon
 ```
 
-Sonra `/mnt/remote` klasörünü *Yönetim → Diskler* bölümünden bağlayın. Bağlantı yokken klasör boştur; disk bağlı değil görünür ve üzerindeki hiçbir şey silinmiş sayılmaz. Öbür tarafta yapılan değişiklikler saniyeler içinde değil, bir sonraki taramada görülür; büyük klasörler de sunucunun kendi diskindekinden daha yavaş listelenir. Her açılışta bağlanması için aynı `rclone mount` komutunu `--daemon` olmadan, KeptBox'tan önce başlayan bir systemd servisinden çalıştırın.
+Sonra `/mnt/remote` klasörünü *Yönetim → Depolama ve yedekleme* bölümünden bağlayın. Bağlantı yokken klasör boştur; disk bağlı değil görünür ve üzerindeki hiçbir şey silinmiş sayılmaz. Öbür tarafta yapılan değişiklikler saniyeler içinde değil, bir sonraki taramada görülür; büyük klasörler de sunucunun kendi diskindekinden daha yavaş listelenir. Her açılışta bağlanması için aynı `rclone mount` komutunu `--daemon` olmadan, KeptBox'tan önce başlayan bir systemd servisinden çalıştırın.
 
 #### Diskler ve systemd servisi {#disks-and-the-systemd-service}
 

@@ -1,7 +1,8 @@
 <script lang="ts">
 	// Albums (K301, ADR 0034): mine and shared with me, as cards, a new one first; one of the Photos page's
 	// tabs, as in the app.
-	import { BookImage, Check, LogOut, Plus, Trash2, UserPlus, Users } from '@lucide/svelte';
+	import { Check, LogOut, Plus, Trash2, UserPlus, Users } from '@lucide/svelte';
+	import AlbumCover from '#lib/components/AlbumCover.svelte';
 	import SelectionBar from '#lib/components/SelectionBar.svelte';
 	import AlbumMembers from '#lib/components/AlbumMembers.svelte';
 	import ShareAlbums from '#lib/components/ShareAlbums.svelte';
@@ -11,6 +12,7 @@
 	import { goto } from '$app/navigation';
 	import { api, type Album, type AlbumMember, type Person } from '#lib/api.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import Loading from '#lib/components/Loading.svelte';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { prompt } from '#lib/components/Dialog.svelte';
 	import MediaTabs from '#lib/components/MediaTabs.svelte';
@@ -97,7 +99,6 @@
 		}
 	}
 
-	const cover = (a: Album) => `/api/v1/albums/${a.id}/items/${a.cover_id}/thumbnail?size=512&v=${a.updated_at}`;
 	const who = (a: Album) => (a.mine ? (a.members > 0 ? t('Shared with {n}', { n: a.members }) : '') : t('From {name}', { name: a.owner.display_name || a.owner.username }));
 </script>
 
@@ -160,11 +161,7 @@
 				}}
 			>
 				<span class={['block aspect-square overflow-hidden rounded-xl bg-subtle transition-transform', on && 'scale-95 ring-4 ring-accent']}>
-					{#if a.cover_id}
-						<img src={cover(a)} alt="" loading="lazy" class="size-full object-cover transition-transform group-hover:scale-[1.02]" />
-					{:else}
-						<span class="grid size-full place-items-center text-muted"><BookImage size={30} /></span>
-					{/if}
+					<AlbumCover album={a} class="transition-transform group-hover:scale-[1.02]" />
 				</span>
 				<span class="mt-2 block truncate font-medium">{a.name}</span>
 				<span class="flex items-center gap-1 truncate text-sm text-muted">
@@ -178,7 +175,9 @@
 		</li>
 	{/each}
 </ul>
-{#if albums && albums.length === 0 && people.length === 0}
+{#if !albums}
+	<Loading kind="cards" count={10} />
+{:else if albums.length === 0 && people.length === 0}
 	<div class="px-6 py-12 text-center">
 		<p class="font-medium">{t('No albums yet')}</p>
 		<p class="mt-1 text-sm text-muted">{t('Photos gathered by event, wherever they lie.')}</p>

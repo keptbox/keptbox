@@ -5,6 +5,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"github.com/keptbox/keptbox/server/internal/names"
 )
 
 // ErrUnknownCategory: a kind of file there is no list of.
@@ -227,14 +229,15 @@ func treeArgs(userID, category string) []any {
 }
 
 // mediaTree walks the user's live tree as Photos shows it: kept to the folders Photos is kept to, without
-// those left out of it; the map and On this day show the same (K1704). It takes the user's ID.
-const mediaTree = `WITH RECURSIVE w(id, inn) AS (
+// those left out of it nor the vault's folder; the map and On this day show the same (K1704). It takes the
+// user's ID.
+var mediaTree = `WITH RECURSIVE w(id, inn) AS (
 	SELECT r.id, CASE WHEN EXISTS (SELECT 1 FROM type_inclusions i WHERE i.user_id = r.owner_id AND i.category IN ('images', 'videos')) THEN 0 ELSE 1 END
 		FROM nodes r WHERE r.owner_id = ? AND r.parent_id IS NULL
 	UNION ALL
 	SELECT n.id, CASE WHEN w.inn = 1 OR n.id IN (SELECT folder_id FROM type_inclusions i WHERE i.category IN ('images', 'videos') AND i.user_id = n.owner_id) THEN 1 ELSE 0 END
 		FROM nodes n JOIN w ON n.parent_id = w.id WHERE n.kind = 'dir' AND n.trashed_at IS NULL
-		AND n.id NOT IN (SELECT folder_id FROM type_exclusions x WHERE x.category IN ('images', 'videos') AND x.user_id = n.owner_id)
+		AND n.id NOT IN (SELECT folder_id FROM type_exclusions x WHERE x.category IN ('images', 'videos') AND x.user_id = n.owner_id)` + notVault("n.") + `
 ), t(id) AS (SELECT id FROM w WHERE inn = 1)
 `
 
@@ -242,8 +245,12 @@ const mediaTree = `WITH RECURSIVE w(id, inn) AS (
 // it, and, once they keep it to some folders, all not under those. Albums and people leave it out
 // too, as the map and On this day do (mediaTree). It starts a query and takes the user's ID twice; outOfPhotos
 // says whether a node is left out.
-const leftOut = `WITH RECURSIVE left_out(id) AS (
+// The vault's folders (each user's, at the top of My files) are always left out (K813).
+var leftOut = `WITH RECURSIVE left_out(id) AS (
 	SELECT folder_id FROM type_exclusions WHERE user_id = ? AND category IN ('images', 'videos')
+	UNION
+	SELECT v.id FROM nodes v JOIN nodes r ON r.id = v.parent_id
+		WHERE r.parent_id IS NULL AND r.kind = 'dir' AND v.kind = 'dir' AND v.name_key = '` + names.Key(VaultFolder) + `'
 	UNION
 	SELECT n.id FROM nodes n JOIN left_out l ON n.parent_id = l.id WHERE n.kind = 'dir'
 ), kept_to(id) AS (

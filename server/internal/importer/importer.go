@@ -12,8 +12,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -32,9 +34,20 @@ var (
 )
 
 const (
-	maxItems = 1_000_000
-	maxDepth = 64
+	maxItems             = 1_000_000
+	maxDepth             = 64
+	maxXMLDepth          = 64
+	maxXMLTokens         = 500_000
+	maxXMLTagBytes       = 64 << 10
+	maxXMLTextBytes      = 256 << 10
+	maxXMLAttrsPerElem   = 64
+	maxXMLTotalAttrBytes = 1 << 20
+	maxWebDAVPropstats   = 64
 )
+
+var maxListBytes = 8 << 20 // bounds entries kept per WebDAV listing and pending folders in walk
+
+var interfaceAddrs = net.InterfaceAddrs // overridden in tests
 
 // Job is an import as people see it.
 type Job struct {
@@ -68,6 +81,9 @@ type Manager struct {
 	Log   *slog.Logger
 	// AllowLocal lets tests reach a server on this machine; never set otherwise.
 	AllowLocal bool
+	// Listen is this server's own listen address (e.g. ":8080"), so imports cannot loop back into it
+	// through its LAN address while still allowing other services on this host (Immich, Nextcloud).
+	Listen string
 	// DropboxKey is the Dropbox app's key (K1140); empty, Dropbox is not offered. Dropbox is where it is
 	// reached: Dropbox's own hosts unless a test says otherwise.
 	DropboxKey string
@@ -319,12 +335,18 @@ func (m *Manager) walk(ctx context.Context, c *dav, userID string, top *url.URL,
 		at    *url.URL
 		id    string
 		depth int
+		bytes int
 	}
 	m.phase(j, "files") // listed as it goes: folders and files come together
-	queue, seen := []dir{{top, topID, 0}}, 0
+	queue, seen, queuedBytes := []dir{{top, topID, 0, 0}}, 0, 0
 	for len(queue) > 0 {
 		d := queue[0]
+		queue[0] = dir{}
 		queue = queue[1:]
+		if len(queue) == 0 {
+			queue = queue[:0]
+		}
+		queuedBytes -= d.bytes
 		entries, err := c.list(ctx, d.at)
 		if err != nil {
 			return err
@@ -347,7 +369,12 @@ func (m *Manager) walk(ctx context.Context, c *dav, userID string, top *url.URL,
 					continue
 				}
 				m.folder(j)
-				queue = append(queue, dir{e.at, made.ID, d.depth + 1})
+				sz := 128 + len(e.at.String()) + len(made.ID)
+				if queuedBytes+sz > maxListBytes {
+					return ErrTooMany
+				}
+				queuedBytes += sz
+				queue = append(queue, dir{e.at, made.ID, d.depth + 1, sz})
 				continue
 			}
 			got := m.flow(j, nil) // what came of it, as it comes
@@ -373,16 +400,70 @@ func (m *Manager) walk(ctx context.Context, c *dav, userID string, top *url.URL,
 	return nil
 }
 
+func (m *Manager) selfAddrs() []netip.AddrPort {
+	if m.Listen == "" {
+		return nil
+	}
+	host, portStr, err := net.SplitHostPort(m.Listen)
+	if err != nil {
+		return nil
+	}
+	port, err := strconv.ParseUint(portStr, 10, 16)
+	if err != nil || port == 0 {
+		return nil
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		addrs, err := interfaceAddrs()
+		if err != nil {
+			return nil
+		}
+		var out []netip.AddrPort
+		for _, a := range addrs {
+			prefix, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip, ok := netip.AddrFromSlice(prefix.IP)
+			if !ok {
+				continue
+			}
+			out = append(out, netip.AddrPortFrom(ip.Unmap(), uint16(port)))
+		}
+		return out
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return []netip.AddrPort{netip.AddrPortFrom(ip.Unmap(), uint16(port))}
+	}
+	ips, err := net.LookupIP(host)
+	if err != nil {
+		return nil
+	}
+	var out []netip.AddrPort
+	for _, raw := range ips {
+		if ip, ok := netip.AddrFromSlice(raw); ok {
+			out = append(out, netip.AddrPortFrom(ip.Unmap(), uint16(port)))
+		}
+	}
+	return out
+}
+
 // client reaches the other service, never this server itself or what only it can reach.
 func (m *Manager) client(host string) *http.Client {
+	self := m.selfAddrs()
 	dialer := &net.Dialer{Timeout: 20 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
-		h, _, err := net.SplitHostPort(address)
+		ap, err := netip.ParseAddrPort(address)
 		if err != nil {
 			return ErrForbidden
 		}
-		ip := net.ParseIP(h)
-		if ip == nil || (!m.AllowLocal && (ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast())) {
+		ip := ap.Addr().Unmap()
+		if !m.AllowLocal && onlyHere(net.IP(ip.AsSlice())) {
 			return ErrForbidden
+		}
+		addr := netip.AddrPortFrom(ip, ap.Port())
+		for _, own := range self {
+			if own == addr {
+				return ErrForbidden
+			}
 		}
 		return nil
 	}}
@@ -413,18 +494,197 @@ type entry struct {
 	mtime int64
 }
 
-type response struct {
-	Href  string `xml:"href"`
-	Props []struct {
-		Status string `xml:"status"`
-		Prop   struct {
-			Type struct {
-				Collection *struct{} `xml:"collection"`
-			} `xml:"resourcetype"`
-			Length   int64  `xml:"getcontentlength"`
-			Modified string `xml:"getlastmodified"`
-		} `xml:"prop"`
-	} `xml:"propstat"`
+var errXMLLimit = errors.New("xml token limit exceeded")
+
+type xmlReadState int
+
+const (
+	xmlStateText xmlReadState = iota
+	xmlStateTagStart
+	xmlStateBang
+	xmlStateBangDash
+	xmlStateComment
+	xmlStateCommentDash1
+	xmlStateCommentDash2
+	xmlStateCDATA
+	xmlStateCDATABracket1
+	xmlStateCDATABracket2
+	xmlStatePI
+	xmlStatePIQuestion
+	xmlStateTag
+	xmlStateDirective
+)
+
+// xmlTagLimiter stops an oversized XML tag, attribute flood, comment, directive
+// or text run before encoding/xml buffers it inside dec.Token().
+type xmlTagLimiter struct {
+	r         io.Reader
+	maxTag    int
+	maxText   int
+	state     xmlReadState
+	quote     byte
+	dirDepth  int
+	cdataIdx  int
+	tagBytes  int
+	textBytes int
+	err       error
+}
+
+func (l *xmlTagLimiter) Read(p []byte) (int, error) {
+	if l.err != nil {
+		return 0, l.err
+	}
+	n, err := l.r.Read(p)
+	for i := range n {
+		if !l.step(p[i]) {
+			l.err = errXMLLimit
+			return 0, errXMLLimit
+		}
+	}
+	return n, err
+}
+
+func (l *xmlTagLimiter) step(b byte) bool {
+	if l.state == xmlStateText {
+		if b == '<' {
+			l.state = xmlStateTagStart
+			l.tagBytes = 1
+			l.textBytes = 0
+			return true
+		}
+		l.textBytes++
+		return l.maxText <= 0 || l.textBytes <= l.maxText
+	}
+	if l.state == xmlStateCDATA || l.state == xmlStateCDATABracket1 || l.state == xmlStateCDATABracket2 {
+		l.textBytes++
+		if l.maxText > 0 && l.textBytes > l.maxText {
+			return false
+		}
+	} else {
+		l.tagBytes++
+		if l.tagBytes > l.maxTag {
+			return false
+		}
+	}
+	switch l.state {
+	case xmlStateTagStart:
+		switch b {
+		case '?':
+			l.state = xmlStatePI
+		case '!':
+			l.state = xmlStateBang
+			l.cdataIdx = 0
+		case '>':
+			l.state = xmlStateText
+		case '"', '\'':
+			l.state = xmlStateTag
+			l.quote = b
+		default:
+			l.state = xmlStateTag
+			l.quote = 0
+		}
+	case xmlStateBang:
+		const cdata = "[CDATA["
+		if l.cdataIdx == 0 && b == '-' {
+			l.state = xmlStateBangDash
+		} else if b == cdata[l.cdataIdx] {
+			l.cdataIdx++
+			if l.cdataIdx == len(cdata) {
+				l.state = xmlStateCDATA
+				l.textBytes = 0
+			}
+		} else {
+			l.state = xmlStateDirective
+			l.dirDepth = 1
+			l.quote = 0
+			l.stepDirective(b)
+		}
+	case xmlStateBangDash:
+		if b == '-' {
+			l.state = xmlStateComment
+		} else {
+			l.state = xmlStateDirective
+			l.dirDepth = 1
+			l.quote = 0
+			l.stepDirective(b)
+		}
+	case xmlStateComment:
+		if b == '-' {
+			l.state = xmlStateCommentDash1
+		}
+	case xmlStateCommentDash1:
+		if b == '-' {
+			l.state = xmlStateCommentDash2
+		} else {
+			l.state = xmlStateComment
+		}
+	case xmlStateCommentDash2:
+		if b == '>' {
+			l.state = xmlStateText
+		} else if b != '-' {
+			l.state = xmlStateComment
+		}
+	case xmlStateCDATA:
+		if b == ']' {
+			l.state = xmlStateCDATABracket1
+		}
+	case xmlStateCDATABracket1:
+		if b == ']' {
+			l.state = xmlStateCDATABracket2
+		} else {
+			l.state = xmlStateCDATA
+		}
+	case xmlStateCDATABracket2:
+		if b == '>' {
+			l.state = xmlStateText
+			l.textBytes = 0
+		} else if b != ']' {
+			l.state = xmlStateCDATA
+		}
+	case xmlStatePI:
+		if b == '?' {
+			l.state = xmlStatePIQuestion
+		}
+	case xmlStatePIQuestion:
+		if b == '>' {
+			l.state = xmlStateText
+		} else if b != '?' {
+			l.state = xmlStatePI
+		}
+	case xmlStateTag:
+		if l.quote != 0 {
+			if b == l.quote {
+				l.quote = 0
+			}
+		} else if b == '"' || b == '\'' {
+			l.quote = b
+		} else if b == '>' {
+			l.state = xmlStateText
+		}
+	case xmlStateDirective:
+		l.stepDirective(b)
+	}
+	return true
+}
+
+func (l *xmlTagLimiter) stepDirective(b byte) {
+	if l.quote != 0 {
+		if b == l.quote {
+			l.quote = 0
+		}
+		return
+	}
+	switch b {
+	case '"', '\'':
+		l.quote = b
+	case '<':
+		l.dirDepth++
+	case '>':
+		l.dirDepth--
+		if l.dirDepth == 0 {
+			l.state = xmlStateText
+		}
+	}
 }
 
 const propfind = `<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>`
@@ -461,11 +721,43 @@ func (c *dav) list(asked context.Context, at *url.URL) ([]entry, error) {
 	if res.StatusCode != http.StatusMultiStatus {
 		return nil, ErrNotWebDAV
 	}
-	// One at a time, and only what is of use is kept: as one, an answer of nothing but empty elements takes many
-	// times its size.
+	// Parse strictly one token at a time (no dec.Skip or dec.DecodeElement) so depth, token count,
+	// attribute count/bytes and propstat count are all bounded before anything accumulates.
+	type propstat struct {
+		status     string
+		collection bool
+		length     int64
+		modified   string
+	}
+	const (
+		fieldNone = iota
+		fieldHref
+		fieldStatus
+		fieldLength
+		fieldModified
+	)
 	var out []entry
-	dec, whole := xml.NewDecoder(io.LimitReader(res.Body, 64<<20)), false
+	xr := &xmlTagLimiter{r: io.LimitReader(res.Body, 64<<20), maxTag: maxXMLTagBytes, maxText: maxXMLTextBytes}
+	dec, whole := xml.NewDecoder(xr), false
+	depth, tokens, attrBytes, keptBytes := 0, 0, 0, 0
+	var (
+		inMultistatus  bool
+		inResponse     bool
+		inPropstat     bool
+		inProp         bool
+		inResourceType bool
+		field          int
+		fieldDepth     int
+		fieldMax       int
+		textBuf        strings.Builder
+		href           string
+		props          []propstat
+		curProp        propstat
+	)
 	for !whole {
+		if tokens++; tokens > maxXMLTokens {
+			return nil, ErrNotWebDAV
+		}
 		t, err := dec.Token()
 		if err != nil {
 			if asked.Err() != nil {
@@ -473,58 +765,139 @@ func (c *dav) list(asked context.Context, at *url.URL) ([]entry, error) {
 			}
 			return nil, ErrNotWebDAV
 		}
-		if end, ok := t.(xml.EndElement); ok && end.Name.Local == "multistatus" {
-			whole = true
-			continue
-		}
-		start, ok := t.(xml.StartElement)
-		if !ok || start.Name.Local == "multistatus" {
-			continue
-		}
-		if start.Name.Local != "response" {
-			if dec.Skip() != nil {
+		switch tok := t.(type) {
+		case xml.StartElement:
+			if depth++; depth > maxXMLDepth {
 				return nil, ErrNotWebDAV
 			}
-			continue
-		}
-		var r response
-		if dec.DecodeElement(&r, &start) != nil {
-			return nil, ErrNotWebDAV
-		}
-		ref, err := url.Parse(r.Href)
-		if err != nil {
-			continue
-		}
-		full := at.ResolveReference(ref)
-		full.Scheme = at.Scheme // a server behind a proxy may say http of itself: asked as before all the same
-		p := full.Path
-		if full.Host != at.Host || !strings.HasPrefix(p, at.Path) || strings.TrimSuffix(p, "/") == strings.TrimSuffix(at.Path, "/") {
-			continue // the folder itself, or anything not below it
-		}
-		rest := strings.Trim(strings.TrimPrefix(p, at.Path), "/")
-		if rest == "" || strings.Contains(rest, "/") || rest == "." || rest == ".." {
-			continue
-		}
-		if len(out) >= maxItems {
-			return nil, ErrTooMany
-		}
-		e := entry{at: full, name: path.Base("/" + rest), size: -1}
-		for _, ps := range r.Props {
-			if !strings.Contains(ps.Status, " 200") {
-				continue
+			if len(tok.Attr) > maxXMLAttrsPerElem {
+				return nil, ErrNotWebDAV
 			}
-			e.dir = ps.Prop.Type.Collection != nil
-			if ps.Prop.Length > 0 || (!e.dir && ps.Prop.Length == 0) {
-				e.size = ps.Prop.Length
+			for _, a := range tok.Attr {
+				attrBytes += len(a.Name.Space) + len(a.Name.Local) + len(a.Value) + 48
+				if attrBytes > maxXMLTotalAttrBytes {
+					return nil, ErrNotWebDAV
+				}
 			}
-			if t, err := http.ParseTime(ps.Prop.Modified); err == nil {
-				e.mtime = t.UnixMilli()
+			switch {
+			case depth == 1 && tok.Name.Local == "multistatus":
+				inMultistatus = true
+			case depth == 2 && inMultistatus && tok.Name.Local == "response":
+				inResponse = true
+				href = ""
+				props = props[:0]
+			case depth == 3 && inResponse && tok.Name.Local == "href":
+				field, fieldDepth, fieldMax = fieldHref, 3, 4097
+				textBuf.Reset()
+			case depth == 3 && inResponse && tok.Name.Local == "propstat":
+				if len(props) >= maxWebDAVPropstats {
+					return nil, ErrNotWebDAV
+				}
+				inPropstat = true
+				curProp = propstat{}
+			case depth == 4 && inPropstat && tok.Name.Local == "status":
+				field, fieldDepth, fieldMax = fieldStatus, 4, 256
+				textBuf.Reset()
+			case depth == 4 && inPropstat && tok.Name.Local == "prop":
+				inProp = true
+			case depth == 5 && inProp && tok.Name.Local == "resourcetype":
+				inResourceType = true
+			case depth == 5 && inProp && tok.Name.Local == "getcontentlength":
+				field, fieldDepth, fieldMax = fieldLength, 5, 64
+				textBuf.Reset()
+			case depth == 5 && inProp && tok.Name.Local == "getlastmodified":
+				field, fieldDepth, fieldMax = fieldModified, 5, 128
+				textBuf.Reset()
+			case depth == 6 && inResourceType && tok.Name.Local == "collection":
+				curProp.collection = true
+			}
+		case xml.CharData:
+			if field != fieldNone && depth == fieldDepth {
+				if rem := fieldMax - textBuf.Len(); rem > 0 {
+					if len(tok) > rem {
+						tok = tok[:rem]
+					}
+					textBuf.Write(tok)
+				}
+			}
+		case xml.EndElement:
+			if field != fieldNone && depth == fieldDepth {
+				switch field {
+				case fieldHref:
+					href = textBuf.String()
+				case fieldStatus:
+					curProp.status = textBuf.String()
+				case fieldLength:
+					if s := strings.TrimSpace(textBuf.String()); s != "" {
+						v, err := strconv.ParseInt(s, 10, 64)
+						if err != nil {
+							return nil, ErrNotWebDAV
+						}
+						curProp.length = v
+					}
+				case fieldModified:
+					curProp.modified = strings.TrimSpace(textBuf.String())
+				}
+				field = fieldNone
+			}
+			switch {
+			case depth == 5 && inResourceType && tok.Name.Local == "resourcetype":
+				inResourceType = false
+			case depth == 4 && inProp && tok.Name.Local == "prop":
+				inProp = false
+			case depth == 3 && inPropstat && tok.Name.Local == "propstat":
+				props = append(props, curProp)
+				inPropstat = false
+			case depth == 2 && inResponse && tok.Name.Local == "response":
+				inResponse = false
+				if len(href) <= 4096 {
+					ref, err := url.Parse(href)
+					if err == nil {
+						full := at.ResolveReference(ref)
+						full.Scheme = at.Scheme // a server behind a proxy may say http of itself: asked as before all the same
+						p := full.Path
+						if full.Host == at.Host && strings.HasPrefix(p, at.Path) && strings.TrimSuffix(p, "/") != strings.TrimSuffix(at.Path, "/") {
+							rest := strings.Trim(strings.TrimPrefix(p, at.Path), "/")
+							if rest != "" && !strings.Contains(rest, "/") && rest != "." && rest != ".." {
+								if len(out) >= maxItems {
+									return nil, ErrTooMany
+								}
+								e := entry{at: full, name: path.Base("/" + rest), size: -1}
+								if len(e.name) <= 1024 {
+									for _, ps := range props {
+										if !strings.Contains(ps.status, " 200") {
+											continue
+										}
+										e.dir = ps.collection
+										if ps.length > 0 || (!e.dir && ps.length == 0) {
+											e.size = ps.length
+										}
+										if mt, err := http.ParseTime(ps.modified); err == nil {
+											e.mtime = mt.UnixMilli()
+										}
+									}
+									if e.dir && !strings.HasSuffix(e.at.Path, "/") {
+										e.at.Path += "/"
+									}
+									sz := 128 + len(e.at.String()) + len(e.name)
+									if keptBytes+sz > maxListBytes {
+										return nil, ErrTooMany
+									}
+									keptBytes += sz
+									out = append(out, e)
+								}
+							}
+						}
+					}
+				}
+			case depth == 1 && inMultistatus && tok.Name.Local == "multistatus":
+				inMultistatus = false
+				whole = true
+			}
+			if depth > 0 {
+				depth--
 			}
 		}
-		if e.dir && !strings.HasSuffix(e.at.Path, "/") {
-			e.at.Path += "/"
-		}
-		out = append(out, e)
 	}
 	return out, nil
 }
@@ -544,4 +917,52 @@ func (c *dav) fetch(ctx context.Context, e entry, store func(io.Reader) (int64, 
 		return 0, fmt.Errorf("%s: %s", e.name, res.Status)
 	}
 	return store(res.Body)
+}
+
+// onlyHere says whether ip reaches this server itself or what only it can reach (its loopback, the link it is
+// on: a cloud's metadata address). An IPv4 address inside an IPv6 one (NAT64, 6to4, Teredo) is looked at too:
+// a translator on the way would take the request there. Private LAN addresses are allowed: importing from a
+// NAS at home is what this is for.
+func onlyHere(ip net.IP) bool {
+	near := func(ip net.IP) bool {
+		return ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast()
+	}
+	if near(ip) {
+		return true
+	}
+	if ip.To4() != nil {
+		return false
+	}
+	ip16 := ip.To16()
+	if ip16 == nil {
+		return true
+	}
+	var inside []net.IP
+	switch {
+	case ip16[0] == 0x00 && ip16[1] == 0x64 && ip16[2] == 0xff && ip16[3] == 0x9b: // NAT64, 64:ff9b::/96 and 64:ff9b:1::/48
+		inside = append(inside, net.IPv4(ip16[12], ip16[13], ip16[14], ip16[15]))
+	case ip16[0] == 0x20 && ip16[1] == 0x02: // 6to4, 2002::/16
+		inside = append(inside, net.IPv4(ip16[2], ip16[3], ip16[4], ip16[5]))
+	case ip16[0] == 0x20 && ip16[1] == 0x01 && ip16[2] == 0 && ip16[3] == 0: // Teredo, 2001::/32
+		inside = append(inside, net.IPv4(ip16[4], ip16[5], ip16[6], ip16[7]),
+			net.IPv4(^ip16[12], ^ip16[13], ^ip16[14], ^ip16[15]))
+	}
+	if allZero(ip16[:12]) { // an IPv4-compatible address, ::a.b.c.d
+		inside = append(inside, net.IPv4(ip16[12], ip16[13], ip16[14], ip16[15]))
+	}
+	for _, v4 := range inside {
+		if near(v4) {
+			return true
+		}
+	}
+	return false
+}
+
+func allZero(b []byte) bool {
+	for _, c := range b {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
 }

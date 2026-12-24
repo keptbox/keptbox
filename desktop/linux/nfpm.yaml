@@ -1,0 +1,38 @@
+# The .deb, the .rpm and Arch's package, run in the folder pack.sh put together: nfpm, https://nfpm.goreleaser.com
+name: keptbox-desktop
+arch: amd64
+version: ${VERSION}
+version_schema: none
+release: "1"
+section: net
+priority: optional
+maintainer: KeptBox <https://github.com/keptbox/keptbox/issues>
+description: |
+  Keeps folders the same as on your KeptBox server
+  Folders on this computer each kept the same as a folder on your own KeptBox server, both ways, with a window and a tray icon.
+vendor: KeptBox
+homepage: https://keptbox.github.io/keptbox/
+license: AGPL-3.0-only
+contents:
+  - src: usr
+    dst: /usr
+    type: tree
+  - src: /src/desktop/linux/copyright
+    dst: /usr/share/doc/keptbox-desktop/copyright
+    file_info: {mode: 0644}
+    packager: deb
+overrides:
+  deb:
+    depends: [libc6 (>= 2.34), libgl1, libx11-6, libxcursor1, libxrandr2, libxinerama1, libxi6, libxxf86vm1, libxkbcommon0, libwayland-client0, libwayland-cursor0, libwayland-egl1]
+    recommends: [fuse3, xdg-utils, ca-certificates]
+  rpm:
+    # By the libraries' names and not the packages', which Fedora and openSUSE call differently.
+    depends: ["libc.so.6(GLIBC_2.34)(64bit)", "libGL.so.1()(64bit)", "libX11.so.6()(64bit)", "libXcursor.so.1()(64bit)", "libXrandr.so.2()(64bit)", "libXinerama.so.1()(64bit)", "libXi.so.6()(64bit)", "libXxf86vm.so.1()(64bit)", "libxkbcommon.so.0()(64bit)", "libwayland-client.so.0()(64bit)", "libwayland-cursor.so.0()(64bit)", "libwayland-egl.so.1()(64bit)"]
+    recommends: [fuse3, xdg-utils]
+  archlinux:
+    depends: [glibc, libglvnd, libx11, libxcursor, libxrandr, libxinerama, libxi, libxxf86vm, libxkbcommon, wayland]
+rpm:
+  group: Applications/Internet
+  summary: Keeps folders the same as on your KeptBox server
+archlinux:
+  packager: KeptBox <https://github.com/keptbox/keptbox/issues>

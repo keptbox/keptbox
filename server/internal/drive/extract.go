@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/keptbox/keptbox/server/internal/ids"
 	"github.com/keptbox/keptbox/server/internal/names"
@@ -68,8 +70,8 @@ func (d *Drive) extract(ctx context.Context, userID, id, into string, takeout bo
 		into = *n.ParentID
 	}
 	var vault bool
-	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM nodes WHERE id = ? AND kind = 'dir' AND name = ?
-		AND parent_id = (SELECT id FROM nodes WHERE owner_id = ? AND parent_id IS NULL AND kind = 'dir'))`, into, VaultFolder, userID).Scan(&vault); err != nil {
+	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM nodes WHERE id = ? AND kind = 'dir' AND name_key = ?
+		AND parent_id = (SELECT id FROM nodes WHERE owner_id = ? AND parent_id IS NULL AND kind = 'dir'))`, into, names.Key(VaultFolder), userID).Scan(&vault); err != nil {
 		return Node{}, err
 	}
 	if vault {
@@ -302,6 +304,11 @@ func (d *Drive) newFolder(ctx context.Context, userID, parentID, name string) (N
 		if i > 1 {
 			try = fmt.Sprintf("%s (%d)", name, i)
 		}
+		if reserved, err := d.reservedVaultName(ctx, d.db, parentID, try); err != nil {
+			return Node{}, err
+		} else if reserved {
+			continue
+		}
 		made, err := d.Mkdir(ctx, userID, parentID, try, false)
 		if !errors.Is(err, ErrConflict) {
 			return made, err
@@ -331,7 +338,10 @@ func takeoutSidecar(zf *zip.File) (string, int64) {
 		return "", 0
 	}
 	secs, err := strconv.ParseInt(side.Taken.Timestamp, 10, 64)
-	if err != nil || secs <= 0 || strings.Contains(side.Title, "/") {
+	if err != nil || secs <= 0 || secs > math.MaxInt64/1000 || strings.Contains(side.Title, "/") {
+		return "", 0
+	}
+	if !believable(time.Unix(secs, 0).UTC(), time.Now()) {
 		return "", 0
 	}
 	return side.Title, secs * 1000

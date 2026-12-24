@@ -70,6 +70,7 @@ func (s *server) listChildren(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		items, err = s.Drive.WithDurations(r.Context(), items)
 	}
+	items, err = s.withSongs(r, items, err)
 	if err == nil {
 		// Never long: the sizes not worked out in time come from /folder-sizes (K902).
 		items, err = s.Drive.WithFolderSizesIn(r.Context(), userFrom(r.Context()).ID, items, sizeBudget)
@@ -309,6 +310,9 @@ func (s *server) listTrash(w http.ResponseWriter, r *http.Request) {
 // sizeBudget is how long a listing waits for its folders' sizes before it goes without (K902).
 var sizeBudget = 150 * time.Millisecond
 
+// searchAll is the most a search gives, or looks at to find those of the kind that is asked for.
+const searchAll = 500
+
 // folderSizes gives the sizes of a folder's folders, for a listing that went without (K902).
 func (s *server) folderSizes(w http.ResponseWriter, r *http.Request) {
 	owner := userFrom(r.Context()).ID
@@ -483,12 +487,47 @@ func (s *server) content(open opener, count counter) http.HandlerFunc {
 			return
 		}
 		defer f.Close()
+		if r.URL.Query().Get("motion") != "" {
+			s.serveMotion(w, r, f, n, count)
+			return
+		}
 		if err := count(w, r); err != nil {
 			s.fail(w, r, err)
 			return
 		}
 		s.serveContent(w, r, f, n)
 	}
+}
+
+// serveMotion hands out the short film inside a motion photo, to whoever may have the photo, and as the same download.
+func (s *server) serveMotion(w http.ResponseWriter, r *http.Request, f *os.File, n drive.Node, count counter) {
+	st, err := f.Stat()
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	at, size, err := drive.Motion(f, st.Size())
+	if errors.Is(err, drive.ErrNotMotion) {
+		writeError(w, http.StatusNotFound, "not_motion", err.Error())
+		return
+	}
+	if err == nil {
+		err = count(w, r)
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "video/mp4")
+	h.Set("Content-Disposition", "inline")
+	h.Set("Content-Security-Policy", "default-src 'none'; media-src 'self'; sandbox")
+	h.Set("Cache-Control", "private, no-cache")
+	if fromLocked(r.Context()) {
+		h.Set("Cache-Control", "no-store")
+	}
+	h.Set("ETag", fmt.Sprintf(`"%s-%d-motion"`, n.ID, n.Rev))
+	http.ServeContent(w, r, "", time.UnixMilli(n.Mtime), io.NewSectionReader(f, at, size))
 }
 
 func (s *server) serveContent(w http.ResponseWriter, r *http.Request, f *os.File, n drive.Node) {
@@ -518,6 +557,9 @@ func (s *server) serveContent(w http.ResponseWriter, r *http.Request, f *os.File
 		h.Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox")
 	}
 	h.Set("Cache-Control", "private, no-cache")
+	if fromLocked(r.Context()) {
+		h.Set("Cache-Control", "no-store")
+	}
 	switch {
 	case r.PathValue("token") != "": // through a link: what a file holds is not told by a hash of it (ADR 0007)
 		h.Set("ETag", fmt.Sprintf(`"%s-%d"`, n.ID, n.Rev))
@@ -560,26 +602,42 @@ func (s *server) search(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "since_days must be a whole number of days")
 		return
 	}
+	most, ok := wholeNumber(p.Get("limit"))
+	if !ok || most > searchAll {
+		writeError(w, http.StatusBadRequest, "bad_request", "limit is at most 500")
+		return
+	}
+	named, within := int(most), int(most)
+	if most == 0 {
+		named, within = 100, 50
+	}
 	sq.MinSize = minSize
 	if days > 0 {
 		sq.ModifiedSince = time.Now().AddDate(0, 0, -int(days)).UnixMilli()
 	}
-	items, err := s.Drive.SearchWith(r.Context(), id, sq, 100)
+	items, err := s.Drive.SearchWith(r.Context(), id, sq, named)
 	if err == nil {
 		items, err = s.Drive.WithDurations(r.Context(), items)
 	}
+	items, err = s.withSongs(r, items, err)
 	items, err = s.withFavorites(r, items, err)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	inside, err := s.Drive.SearchContent(r.Context(), id, sq.Q, 50)
+	// Narrowed, more are looked at than are given: fifty documents with the word hid every photo with it.
+	look := within
+	if sq.Filtered() || sq.NoHidden {
+		look = searchAll
+	}
+	inside, err := s.Drive.SearchContent(r.Context(), id, sq.Q, look)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	if sq.Filtered() || sq.NoHidden {
 		inside = s.Drive.SearchHits(r.Context(), id, sq, inside)
+		inside = inside[:min(len(inside), within)]
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "inside": inside})
 }
@@ -626,6 +684,13 @@ func (s *server) versionContent(w http.ResponseWriter, r *http.Request) {
 	h.Set("ETag", `"`+v.ContentHash+`"`)
 	h.Set("Cache-Control", "private, no-cache")
 	http.ServeContent(w, r, "", time.UnixMilli(v.CreatedAt), f)
+}
+
+// versionOpen is the file as it was, for its picture: with the revision it had then, by which pictures are kept.
+func (s *server) versionOpen(r *http.Request) (*os.File, drive.Node, error) {
+	f, n, v, err := s.Drive.OpenVersion(r.Context(), userFrom(r.Context()).ID, r.PathValue("id"), r.PathValue("vid"))
+	n.Rev, n.Size = v.Rev, v.Size
+	return f, n, err
 }
 
 func (s *server) restoreVersion(w http.ResponseWriter, r *http.Request) {

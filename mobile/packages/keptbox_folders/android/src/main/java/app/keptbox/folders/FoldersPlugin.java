@@ -154,7 +154,8 @@ public class FoldersPlugin implements FlutterPlugin, MethodChannel.MethodCallHan
             case "arm": {
                 Number alarm = call.argument("alarmAt");
                 Number check = call.argument("checkMinutes");
-                BackupTriggers.arm(context, Boolean.TRUE.equals(call.argument("watch")), Boolean.TRUE.equals(call.argument("waitWifi")), alarm == null ? 0 : alarm.longValue(), Boolean.TRUE.equals(call.argument("instant")), Boolean.TRUE.equals(call.argument("chargerOnly")), Boolean.TRUE.equals(call.argument("wantsCharger")), Boolean.TRUE.equals(call.argument("pending")), Boolean.TRUE.equals(call.argument("paused")), Boolean.TRUE.equals(call.argument("hot")), check == null ? 60 : check.longValue(), call.argument("title"), call.argument("text"), call.argument("hint"), call.argument("sending"), call.argument("progressName"), call.argument("readyName"));
+                PhotoNews.choose(context, call.argument("albums"));
+                BackupTriggers.arm(context, Boolean.TRUE.equals(call.argument("watch")), Boolean.TRUE.equals(call.argument("waitWifi")), alarm == null ? 0 : alarm.longValue(), Boolean.TRUE.equals(call.argument("instant")), Boolean.TRUE.equals(call.argument("chargerOnly")), Boolean.TRUE.equals(call.argument("wantsCharger")), Boolean.TRUE.equals(call.argument("pending")), Boolean.TRUE.equals(call.argument("paused")), Boolean.TRUE.equals(call.argument("hot")), check == null ? 60 : check.longValue(), call.argument("title"), call.argument("text"), call.argument("hint"), call.argument("sending"), call.argument("progressName"), call.argument("readyName"), call.argument("tileName"));
                 result.success(null);
                 break;
             }
@@ -167,6 +168,7 @@ public class FoldersPlugin implements FlutterPlugin, MethodChannel.MethodCallHan
                 state.put("sdk", Build.VERSION.SDK_INT);
                 state.put("battery", context.getSystemService(android.os.BatteryManager.class).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY));
                 state.put("plugged", BackupTriggers.plugged(context));
+                state.put("saver", BackupTriggers.saver(context));
                 state.put("celsius", BackupTriggers.celsius(context));
                 state.put("maker", Build.MANUFACTURER);
                 state.put("exact", BackupTriggers.exactAlarms(context));
@@ -213,12 +215,31 @@ public class FoldersPlugin implements FlutterPlugin, MethodChannel.MethodCallHan
                 result.success(null);
                 break;
             }
+            case "photoNews": {
+                String key = call.argument("key");
+                boolean whole = Boolean.TRUE.equals(call.argument("whole")), week = Boolean.TRUE.equals(call.argument("week"));
+                off(result, () -> PhotoNews.news(context, key, whole, week));
+                break;
+            }
+            case "photosLooked":
+                PhotoNews.looked(context, call.argument("mark"), call.argument("key"), Boolean.TRUE.equals(call.argument("whole")));
+                result.success(null);
+                break;
+            case "photosChanged": {
+                String key = call.argument("key");
+                java.util.List<String> albums = call.argument("albums");
+                off(result, () -> PhotoNews.changedFor(context, key, albums == null ? null : new java.util.HashSet<>(albums)));
+                break;
+            }
             case "tidyChannels":
                 BackupTriggers.tidyChannels(context);
                 result.success(null);
                 break;
             case "findPhoto":
                 off(result, () -> findPhoto(call.argument("name"), ((Number) call.argument("size")).longValue()));
+                break;
+            case "photoSizes":
+                off(result, () -> photoSizes(call.argument("ids")));
                 break;
             case "findPhotos": {
                 java.util.List<String> names = call.argument("names");
@@ -261,6 +282,32 @@ public class FoldersPlugin implements FlutterPlugin, MethodChannel.MethodCallHan
         try (android.database.Cursor c = context.getContentResolver().query(where, new String[] {MediaStore.MediaColumns._ID}, MediaStore.MediaColumns.DISPLAY_NAME + " = ? AND " + MediaStore.MediaColumns.SIZE + " = ?", args, null)) {
             return c != null && c.moveToFirst() ? String.valueOf(c.getLong(0)) : null;
         }
+    }
+
+    /**
+     * How long each of these photos and videos is, as the phone's list has it, in one look: a backup asks the server
+     * which lengths it has before it reads a single photo. Those the list does not know are left out.
+     */
+    private java.util.Map<String, Long> photoSizes(java.util.List<String> ids) {
+        java.util.Map<String, Long> out = new java.util.HashMap<>();
+        if (!canReadPhotos() || ids == null) return out;
+        java.util.Set<String> wanted = new java.util.HashSet<>(ids);
+        String[] cols = {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.SIZE};
+        String only = MediaStore.Files.FileColumns.MEDIA_TYPE + " IN (" + MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE + ", " + MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO + ")";
+        // A few are asked for by themselves: the whole list of a big gallery is not read for one new photo.
+        String[] few = null;
+        if (ids.size() <= 500) {
+            if (ids.isEmpty()) return out;
+            only += " AND " + MediaStore.MediaColumns._ID + " IN (" + String.join(",", java.util.Collections.nCopies(ids.size(), "?")) + ")";
+            few = ids.toArray(new String[0]);
+        }
+        try (android.database.Cursor c = context.getContentResolver().query(MediaStore.Files.getContentUri("external"), cols, only, few, null)) {
+            while (c != null && c.moveToNext()) {
+                String id = String.valueOf(c.getLong(0));
+                if (c.getLong(1) > 0 && wanted.contains(id)) out.put(id, c.getLong(1));
+            }
+        }
+        return out;
     }
 
     /**

@@ -1,0 +1,73 @@
+---
+description: "Windows, macOS veya Linux bilgisayarınızdaki klasörleri KeptBox sunucunuzdakilerle aynı tutun: masaüstü programını kurun, klasörleri seçin, isteğe bağlı dosyalar."
+---
+
+# Bilgisayarınızda
+
+Masaüstü programı, bilgisayarınızdaki klasörleri sunucunuzdakilerle iki yönde de aynı tutar. Windows ve Linux'ta (Intel veya AMD işlemcili bilgisayarlarda) ve Mac'lerde çalışır. Ayrıca web uygulaması ve dosyalarınız için bir [ağ sürücüsü](/use/webdav) var.
+
+<Shot name="computer" alt="Dosyaları aynı tutarken masaüstü programı" />
+
+## Windows'a kurma {#install-it-on-windows}
+
+Windows 10 ve sonrası için.
+
+1. [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe) dosyasını indirip açın.
+2. Windows yükleyiciyi henüz tanımaz ve "Windows bilgisayarınızı korudu" der. **Daha fazla bilgi** düğmesine, ardından **Yine de çalıştır** düğmesine tıklayın.
+3. KeptBox sizin hesabınız için kurulur ve açılır. Yönetici yetkisi gerekmez.
+
+## Mac'e kurma {#install-it-on-a-mac}
+
+macOS 13 ve sonrası, Apple veya Intel işlemcili Mac'ler için.
+
+1. [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg) dosyasını indirin, açın ve **KeptBox**'ı **Applications** klasörüne sürükleyin.
+2. KeptBox'ı Applications klasöründen açın. macOS onu henüz tanımaz ve açılmadığını söyler. *Çöp Kutusu'na Taşı* yerine **Bitti**'ye tıklayın.
+3. **Sistem Ayarları → Gizlilik ve Güvenlik** bölümünü açın, aşağı inip *"KeptBox" engellendi* yazısını bulun ve **Yine de Aç** düğmesine tıklayın. Bu yalnızca bir kez gerekir.
+
+## Linux'a kurma {#install-it}
+
+| Sisteminiz | Dosya | Nasıl |
+|---|---|---|
+| Herhangi bir Linux | [KeptBox-x86_64.AppImage](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.AppImage) | Çalıştırılabilir yapın ve açın |
+| Debian 12, Ubuntu 22.04, Mint 21 ve sonrası | [KeptBox-amd64.deb](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-amd64.deb) | `sudo apt install ./KeptBox-amd64.deb` |
+| Fedora, RHEL 9 ve sonrası | [KeptBox-x86_64.rpm](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.rpm) | `sudo dnf install ./KeptBox-x86_64.rpm` |
+| openSUSE | [KeptBox-x86_64.rpm](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.rpm) | `sudo zypper install --allow-unsigned-rpm ./KeptBox-x86_64.rpm` |
+| Arch, Manjaro, EndeavourOS | [KeptBox-x86_64.pkg.tar.zst](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-x86_64.pkg.tar.zst) | `sudo pacman -U KeptBox-x86_64.pkg.tar.zst` |
+
+**AppImage** kurulmadan çalışan tek bir dosyadır. Kalabileceği bir yere, örneğin ana klasörünüzdeki *Applications* klasörüne koyun. Sağ tıklayın, özelliklerini açın ve program olarak çalıştırılmasına izin verin (veya `chmod +x KeptBox-x86_64.AppImage`), ardından çift tıklayın. Kendini menüye ekler. FUSE eksik mi diyor? `fuse3` paketini kurun veya `--appimage-extract-and-run` ile başlatın.
+
+## Başlatın {#start}
+
+1. KeptBox'ı açın ve sunucunuzun adresi ve hesabınızla oturum açın.
+2. Neyin eşitleneceğini seçin: tüm dosyalarınız veya bazı klasörler.
+3. Pencereyi kapatın. KeptBox tepside, saatin yanında (Mac'te menü çubuğunda) çalışmaya devam eder. Bundan sonra bilgisayarla birlikte başlar; bunu ayarlardan kapatabilirsiniz.
+
+**Sunucuda birden fazla disk mi var?** Klasörün nereye gideceğini **Sunucudaki disk** altından seçin. Bir disk bağlı değilken onun klasörü bekler ve iki tarafta da hiçbir şey silinmez.
+
+Bilgisayarda yaptığınız değişiklikler yaklaşık iki saniye sonra sunucuda olur; tersi de geçerlidir. **Klasörler** altında alt klasörleri dışarıda bırakabilirsiniz: bunlar sunucuda kalır ve burada yer kaplamaz.
+
+**İsteğe bağlı dosyalar** (Linux) her dosyayı gösterir ve açtığınızda dosyayı indirir. `fuse3` gerektirir. Bir klasör eklerken veya daha sonra **Klasörler** altında açabilirsiniz.
+
+## Dosya yöneticinizde {#in-your-file-manager}
+
+**Windows'ta ve Mac'te** ayarlarda iki anahtar vardır:
+
+- **Dosyalardaki durum simgeleri**: yeşil bir onay işareti sunucudadır, mavi oklar oraya gidiyor demektir, kırmızı ise tutulamıyor. Mac'te macOS bir kez Sistem Ayarları'nda sorar; sağ tıklamada da bir KeptBox menüsü vardır. Windows'ta bir yönetici bir kez onaylar. Simgeler görünmezse oturumu kapatıp yeniden açın.
+- **Disk gibi göster**: KeptBox klasörleriniz Dosya Gezgini'nin solunda ve Bu Bilgisayar'da, ya da Finder'ın kenar çubuğunda.
+
+**Dolphin'de**, KDE'nin dosya yöneticisi, her dosya sunucuda olup olmadığını gösterir ve sağ tıklamada bir KeptBox menüsü vardır. **Ayarlar → Dolphin'de göster** altından açın. KDE Plasma 6 gerektirir.
+
+## Yeni sürümler {#new-versions}
+
+Günde bir kez KeptBox GitHub'da yeni bir sürüm arar ve bunu penceresinde gösterir. Bunu ayarlardan kapatabilirsiniz ya da oradaki **Şimdi kontrol et** düğmesine tıklayabilirsiniz. Hiçbir şey kendi kendine kurulmaz:
+
+- İmzası kontrol edildikten sonra **Kur**'a tıkladığınızda AppImage değiştirilir. Ardından **Yeniden başlat**'a tıklayın.
+- Windows'ta, Mac'te ve bir paket için **İndir** sürümün sayfasını açar. Yenisini ilki gibi kurun.
+
+## Kaldırın {#remove-it}
+
+Windows'ta: **Ayarlar → Uygulamalar → Yüklü uygulamalar → KeptBox → Kaldır**.
+
+Mac'te: ayarlardan **Bilgisayarla birlikte başla** ve **Disk gibi göster** seçeneklerini kapatın, KeptBox'ı menü çubuğundan kapatın ve onu Applications'tan çöp kutusuna taşıyın.
+
+Linux'ta: `sudo apt remove keptbox-desktop`, `sudo dnf remove keptbox-desktop`, `sudo zypper remove keptbox-desktop` veya `sudo pacman -R keptbox-desktop`. AppImage'ı silin. Eşitlenen klasörleriniz bilgisayarda ve sunucuda olduğu gibi kalır. Ayarlar Linux'ta `~/.config/KeptBox`, Windows'ta `%AppData%\KeptBox`, Mac'te `~/Library/Application Support/KeptBox` içindedir.

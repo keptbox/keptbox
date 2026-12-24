@@ -322,3 +322,19 @@ func TestTheStreamEndsWithItsSession(t *testing.T) {
 		t.Error("the device signed out still hears of changes, or this one does not")
 	}
 }
+
+// Turning a photo changes the file: in a shared folder only for those who may change files.
+func TestOnlyWhoMayChangeFilesEditsAPhoto(t *testing.T) {
+	e := newShared(t)
+	photo := e.owner.tusUpload(e.folder.ID, "beach.jpg", jpegBytes(64, 48))
+	at := "/api/v1/nodes/" + photo + "/edit"
+	for _, may := range []bool{false, true} {
+		e.owner.expect(e.owner.do("POST", "/api/v1/nodes/"+e.folder.ID+"/members", fmt.Sprintf(`{"username":"member","can_add":true,"can_change":%t,"can_delete":true}`, may)), 204)
+		want := 403
+		if may {
+			want = 200
+		}
+		e.member.expect(e.member.do("POST", at, `{"turns":1}`, "If-Match", e.member.rev(photo)), want)
+	}
+	e.stranger.expect(e.stranger.do("POST", at, `{"turns":1}`, "If-Match", `"1"`), 404)
+}

@@ -10,7 +10,10 @@ const uploadWidthKey = 'upload-at-once';
 /// helps where each file spends long on the way, on a remote connection: 16 is the most that can pay.
 /// Six fills a home connection with photos, and does not bury a small server.
 const maxUploadWidth = 16, defaultUploadWidth = 5; // the owner's choice (K701); up to 16 by hand
-Future<int> uploadWidth() async => ((await SharedPreferences.getInstance()).getInt(uploadWidthKey) ?? defaultUploadWidth).clamp(1, maxUploadWidth);
+
+/// For as long as something wants the whole line, such as the night's backup: at least so many at once.
+int? widthAtLeast;
+Future<int> uploadWidth() async => max(widthAtLeast ?? 1, ((await SharedPreferences.getInstance()).getInt(uploadWidthKey) ?? defaultUploadWidth).clamp(1, maxUploadWidth));
 
 /// Runs [work] for each item, at most [width] at a time, starting them in order. No new one starts
 /// once [stop] says so. The first error ends the run once the ones under way are done, and is thrown.

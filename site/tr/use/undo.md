@@ -33,3 +33,12 @@ Her şeyi yapamaz:
 ::: warning Yedek değildir
 Bunların hepsi dosyalarınızla aynı disktedir. Bozulan bir disk veya çalınan bir sunucu için [yedek](/run/backups) gerekir.
 :::
+
+## Bir anda birçok dosya değiştiğinde {#when-many-files-change-at-once}
+
+Bir program kısa bir süre içinde çok sayıda dosyayı değiştirir ya da silerse KeptBox bunu her sayfanın üstünde ve uygulamada söyler. Buradaki program, bir bilgisayardaki masaüstü istemcisi, WebDAV üzerinden bağlanan bir şey, herkese açık bir bağlantı, paylaşılan bir klasörün bir üyesi ya da doğrudan disk üzerinde çalışan bir şey olabilir. Tarayıcıda ya da uygulamada kendinizin yaptığı işler sayılmaz.
+
+- **Ben yaptım** uyarıyı kaldırır.
+- **Geri getir** önce kaç dosyanın geri geleceğini söyler, sonra getirir. Yalnızca uyarının söz ettiği dosyalara dokunulur.
+
+Siz yapmadıysanız önce bunu yapan şeyi durdurun: o bilgisayarı kapatın ya da *Ayarlar → Cihazlar* altından oturumunu kapatın.

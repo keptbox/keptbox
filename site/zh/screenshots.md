@@ -48,6 +48,10 @@ aside: false
 
 <Shot name="administration" alt="“管理”页面：人员、磁盘与备份" />
 
+## 在电脑上 {#on-the-computer}
+
+<Shot name="computer" alt="桌面程序正在同步文件" />
+
 ## 手机端 {#on-the-phone}
 
 <div class="phones">

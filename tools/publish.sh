@@ -1,9 +1,9 @@
 #!/bin/bash
 # Makes a release to put on GitHub (ADR 0049): the server for linux-amd64 and linux-arm64 (a Raspberry Pi with
-# a 64-bit system) and the Android app, all with the release's number, and keptbox.json, signed with the owner's key, which every KeptBox reads once a
+# a 64-bit system), the Android app and the desktop program for Linux (tools/desktop-packages.sh) and Windows (tools/desktop-windows.sh), the one for macOS made on a Mac before (tools/desktop-macos.sh), all with the release's number, and keptbox.json, signed with the owner's key, which every KeptBox reads once a
 # day to hear of it. Everything lands in dist/VERSION, to upload as the release's files.
 #
-#   tools/publish.sh VERSION KEY_FILE [--important] [--no-app]
+#   tools/publish.sh VERSION KEY_FILE [--important] [--no-app] [--no-desktop] [--mac KeptBox.dmg]
 #
 # VERSION is a release number such as 0.9.0 (the tag is vVERSION). KEY_FILE is the private key from
 # kept update keygen: it is only read by kept update sign, never copied. --important marks a security
@@ -12,16 +12,21 @@
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 V=${1:?VERSION}; KEY=${2:?KEY_FILE}; shift 2
-IMPORTANT=(); APP=1
-for a in "$@"; do
+IMPORTANT=(); APP=1; DESKTOP=1; MAC=
+while [ $# -gt 0 ]; do
+  a=$1; shift
   case $a in
+    --mac) MAC=$(realpath -- "${1:?--mac: which file}"); shift ;;
     --important) IMPORTANT=(--important) ;;
     --no-app) APP=0 ;;
+    --no-desktop) DESKTOP=0 ;;
     *) echo "unknown: $a" >&2; exit 2 ;;
   esac
 done
 [[ $V =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "$V is not a release number like 1.2.3" >&2; exit 2; }
 [ -f "$KEY" ] || { echo "no key at $KEY" >&2; exit 2; }
+# The disk image cannot be looked into here: what made it wrote its version and checksum beside it.
+[ -z "$MAC" ] || [ "$(cat "$MAC.txt" 2>/dev/null)" = "$V $(sha256sum < "$MAC" | cut -d' ' -f1)" ] || { echo "$MAC is not of $V as $MAC.txt says it: both come from tools/desktop-macos.sh $V" >&2; exit 2; }
 [ $APP = 0 ] || [ -f "$ROOT/mobile/android/key.properties" ] || { echo "the app has no signing key of its own yet: run tools/app-key.sh once (or --no-app)" >&2; exit 2; }
 [ "$(grep -cF -e "keptbox/keptbox:$V" -e "version: \"$V\"" "$ROOT/deploy/casaos/docker-compose.yml")" = 2 ] || { echo "deploy/casaos/docker-compose.yml names another release than $V: change both numbers and commit" >&2; exit 2; }
 IFS=. read -r MA MI PA <<<"$V"
@@ -64,8 +69,28 @@ if [ $APP = 1 ]; then
     --url "$BASE/KeptBox.apk" --manifest "$OUT/keptbox.json"
 fi
 
-# Nothing of whoever builds it goes out: not the name, not the home folder, also not inside the app's archive.
+# Nothing of whoever builds it goes out: not the name, not the home folder, also not inside the app's archive and the packages.
 ME=$(id -un); L=$(mktemp -d); trap 'rm -rf "$L"' EXIT
+if [ $DESKTOP = 1 ]; then
+  D="$WORK/publish-desktop"; rm -rf "$D"
+  { tools/desktop-packages.sh "$V" "$D" && tools/desktop-packages_test.sh "$D"; } > "$WORK/publish-desktop.log" 2>&1 || { tail -20 "$WORK/publish-desktop.log"; exit 1; }
+  cp "$D"/KeptBox-* "$OUT/" # without the number, as the app: releases/latest/download/... is then always the newest
+  cp "$D/keptbox-desktop" "$WORK"/dolphin-packages/bin/*.so "$L/" # what is in them, not packed: looked through below
+  bin/kept update sign --key "$KEY" --binary "$OUT/KeptBox-x86_64.AppImage" --version "$V" --platform desktop-linux-amd64 \
+    --url "$BASE/KeptBox-x86_64.AppImage" --manifest "$OUT/keptbox.json"
+  W="$WORK/publish-windows"; rm -rf "$W"
+  { tools/desktop-windows.sh "$V" "$W" && tools/desktop-windows_test.sh "$W"; } > "$WORK/publish-windows.log" 2>&1 || { tail -20 "$WORK/publish-windows.log"; exit 1; }
+  cp "$W/KeptBox-Setup.exe" "$OUT/"; cp "$W/KeptBox.exe" "$L/"
+  bin/kept update sign --key "$KEY" --binary "$OUT/KeptBox-Setup.exe" --version "$V" --platform desktop-windows-amd64 \
+    --url "$BASE/KeptBox-Setup.exe" --manifest "$OUT/keptbox.json"
+fi
+if [ -n "$MAC" ]; then
+  cp "$MAC" "$OUT/KeptBox.dmg"
+  for P in arm64 amd64; do # one file for both processors
+    bin/kept update sign --key "$KEY" --binary "$OUT/KeptBox.dmg" --version "$V" --platform desktop-darwin-$P \
+      --url "$BASE/KeptBox.dmg" --manifest "$OUT/keptbox.json"
+  done
+fi
 [ $APP = 0 ] || (cd "$L" && python3 -I -m zipfile -e "$OUT/KeptBox.apk" .)
 if grep -rlaiE "/home/|/$ME/|$ME@" "$L" "$OUT" | while read -r f; do grep -aoiE "/home/$ME|/$ME/[ -~]{0,60}|$ME@[ -~]{0,40}" "$f" | head -3 | sed "s|^|${f##*/}: |"; done | grep .; then
   echo "the files above name whoever built them: not released" >&2; rm -r "$OUT"; exit 1
@@ -78,5 +103,7 @@ cat <<NEXT
 To publish it (the tag must be v$V, so that the links in keptbox.json work):
   gh release create v$V $OUT/* --title "KeptBox $V" --notes-file docs/releases/$V.md
 The Docker image, for both processors: on GitHub, Actions → "Publish the Docker image" → Run workflow, with $V.
+$([ -n "$MAC" ] || echo "WITHOUT the program for macOS: the site and the notes link to KeptBox.dmg. On GitHub, Actions → \"The desktop program for macOS\" → Run workflow, with $V; then again with --mac.")
+$([ $DESKTOP = 1 ] && echo "For Arch's user repository, once the release is out: $WORK/publish-desktop/PKGBUILD")
 $([ $APP = 1 ] && echo "Keep $WORK/mapping-$V.txt: crash reports from this app need it.")
 NEXT

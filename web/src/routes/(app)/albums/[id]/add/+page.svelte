@@ -56,7 +56,7 @@
 	}
 </script>
 
-<svelte:head><title>{album ? t('Add to {album}', { album: album.name }) : t('Add photos')} · KeptBox</title></svelte:head>
+<svelte:head><title>{album ? t('Add to {album}', { album: album.name }) : t('Add')} · KeptBox</title></svelte:head>
 
 <div class="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 bg-accent-soft px-2 md:px-4">
 	<a href={`/albums/${id}`} class="grid size-9 place-items-center rounded-md text-muted hover:bg-hover" aria-label={t('Close')}><X size={20} /></a>

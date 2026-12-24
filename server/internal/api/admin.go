@@ -148,6 +148,9 @@ func (s *server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if u.Disabled {
+		s.dupClean.stop(u.ID)
+	}
 	used, err := s.Drive.Usage(r.Context(), u.ID)
 	if err != nil {
 		s.fail(w, r, err)

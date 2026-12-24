@@ -1,0 +1,4 @@
+# What SwiftPM makes when the packages here are built or tested on their own.
+.build/
+.swiftpm/
+Package.resolved

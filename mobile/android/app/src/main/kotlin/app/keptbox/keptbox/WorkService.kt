@@ -21,9 +21,26 @@ class WorkService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val n = notification(this, intent?.getStringExtra(TITLE), intent?.getStringExtra(TEXT))
+        val n = notification(this)
+        // Before anything else: Android ends an app whose service asked for the foreground and never came to it.
         if (Build.VERSION.SDK_INT >= 34) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(ID, n)
+        on = this
+        if (!wanted) {
+            leave(false)
+        } else if (handed) {
+            leave(true)
+        }
         return START_NOT_STICKY
+    }
+
+    private fun leave(stays: Boolean) {
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(if (stays) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        if (on == this) on = null
+        super.onDestroy()
     }
 
     // Android 15 ends a data sync after six hours a day: stop rather than be stopped.
@@ -34,10 +51,15 @@ class WorkService : Service() {
     companion object {
         const val ID = 3 // the transfers notification of lib/notify.dart
         private const val CHANNEL = "backup-progress"
-        private const val TITLE = "title"
-        private const val TEXT = "text"
 
-        private fun notification(c: Context, title: String?, text: String?): Notification {
+        @Volatile var wanted = false // something goes, in this process
+            private set
+        private var handed = false // Android's own job is there instead ([TransferJob])
+        private var on: WorkService? = null
+        private var title: String? = null
+        private var text: String? = null
+
+        fun notification(c: Context): Notification {
             val builder = if (Build.VERSION.SDK_INT >= 26) {
                 val manager = c.getSystemService(NotificationManager::class.java)
                 if (manager.getNotificationChannel(CHANNEL) == null) {
@@ -67,15 +89,41 @@ class WorkService : Service() {
 
         /** On while something goes, off when nothing does. Never a reason for a transfer to fail. */
         fun keep(c: Context, on: Boolean, title: String? = null, text: String? = null) {
+            wanted = on
+            if (on) {
+                this.title = title
+                this.text = text
+                begin(c)
+                quietly(c, "transfer job") { TransferJob.ask(c) }
+                quietly(c, "keep the engine") { EngineHold.take(c) }
+            } else {
+                handed = false
+                // One asked for and not started yet stops itself when it does.
+                this.on?.leave(false)
+                quietly(c, "transfer job") { TransferJob.end(c) }
+                quietly(c, "keep the engine") { EngineHold.release(c) }
+            }
+        }
+
+        /** Android's job shows the same notification from now on. */
+        fun handOver() {
+            handed = true
+            on?.leave(true)
+        }
+
+        private fun quietly(c: Context, what: String, act: () -> Unit) {
             try {
-                val intent = Intent(c, WorkService::class.java).putExtra(TITLE, title).putExtra(TEXT, text)
-                if (!on) {
-                    c.stopService(intent)
-                } else if (Build.VERSION.SDK_INT >= 26) {
-                    c.startForegroundService(intent)
-                } else {
-                    c.startService(intent)
-                }
+                act()
+            } catch (e: Exception) {
+                Diagnostics.note(c, "$what: ${e.javaClass.simpleName}", e)
+            }
+        }
+
+        fun begin(c: Context) {
+            handed = false
+            try {
+                val intent = Intent(c, WorkService::class.java)
+                if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(intent) else c.startService(intent)
             } catch (e: Exception) {
                 // Not allowed from the background on newer Android: the transfer goes on as it can.
                 Diagnostics.note(c, "keep working: ${e.javaClass.simpleName}", e)

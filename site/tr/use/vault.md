@@ -17,6 +17,7 @@ Hem parolayı hem de kurtarma anahtarını kaybederseniz dosyalar kalıcı olara
 ## Kullanım {#use-it}
 
 - Kasa parolasıyla açılır; etkinleştirdiyseniz geçiş anahtarı veya parmak izinizle de açabilirsiniz.
+- Fotoğraflar ve filmler her yerde olduğu gibi aynı görüntüleyicide açılır. Uygulamada bir film küçük bir pencerede ya da arka planda da oynar; o zaman telefon yalnızca kasadan bir şeyin oynadığını söyler, ne olduğunu değil.
 - **Burada sildikleriniz kalıcı olarak gider.** Kimsenin açamayacağı çöp kutusuna gitmez.
 - Kasaya taşınan dosya önce şifrelenir, ardından aslı ve eski sürümleri silinir. Yedekler gibi daha önceki kopyalar olduğu
   gibi kalır: dosya bundan sonrası için güvendedir, öncesi için değil.

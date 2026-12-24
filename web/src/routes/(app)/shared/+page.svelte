@@ -2,6 +2,7 @@
 	import { FolderCheck, FolderPlus, Images, Users } from '@lucide/svelte';
 	import { api, type SharedFolder, type SharedItem } from '#lib/api.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import Loading from '#lib/components/Loading.svelte';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import FileIcon, { kindOf } from '#lib/components/FileIcon.svelte';
@@ -60,7 +61,9 @@
 <!-- The search in a row of its own, in sight (K1741): at the top right it was missed. -->
 <div class="px-4 pb-3 md:px-6">{#if items.length + folders.length > 0}<ListSearch bind:value={query} label={t('Search shared with me')} placeholder={t('Search files or people')} wide />{/if}</div>
 
-{#if !loading && items.length === 0 && folders.length === 0}
+{#if loading && items.length === 0 && folders.length === 0}
+	<Loading />
+{:else if items.length === 0 && folders.length === 0}
 	<EmptyState icon={Users} title={t('Nothing shared yet')} body={t('Files and folders other people on this server share with you show up here.')} />
 {:else}
 	<PeopleFilter people={peopleList} bind:chosen={chosenPerson} />

@@ -9,6 +9,7 @@
 	import { api, linkUrl, type LinkChange, type Member, type Node, type Rights, type ShareLink } from '#lib/api.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { formatDate, formatSize } from './FileList.svelte';
+	import { linkOpens } from '#lib/linkOpens.ts';
 
 	// fragment: what a vault file's link carries after the #. The server never has it.
 	let { node, onclose, fragment = '' }: { node: Node; onclose: () => void; fragment?: string } = $props();
@@ -199,6 +200,7 @@
 		if (l.expires_at) parts.push(t('until {date}', { date: formatDate(l.expires_at) }));
 		if (l.max_downloads) parts.push(t('{used} of {max} downloads used', { used: l.download_count, max: l.max_downloads }));
 		else if (l.allow_download && l.download_count) parts.push(t('{n} downloads', { n: l.download_count }));
+		parts.push(linkOpens(l));
 		return parts.join(' · ');
 	}
 </script>

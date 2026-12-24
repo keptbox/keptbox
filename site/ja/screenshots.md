@@ -48,6 +48,10 @@ aside: false
 
 <Shot name="administration" alt="管理ページ：ユーザー、ディスク、バックアップ" />
 
+## パソコンで {#on-the-computer}
+
+<Shot name="computer" alt="フォルダーを同じ状態に保っているデスクトッププログラム" />
+
 ## スマートフォンで {#on-the-phone}
 
 <div class="phones">

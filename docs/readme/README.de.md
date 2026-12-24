@@ -99,8 +99,8 @@ Kein Docker, oder du möchtest auch von unterwegs zugreifen? **[Die Dokumentatio
 | | |
 |---|---|
 | **Dateien** | Uploads beliebiger Größe mit Wiederaufnahme, Suche nach Dateinamen und in Dokumentinhalten, Favoriten. PDF, Word, Excel, PowerPoint, Videos, Musik und Archive öffnen sich direkt im Browser. |
-| **Fotos** | Nach Datum, auf einer Karte, in Alben und nach abgebildeten Personen. Die Gesichtserkennung läuft auf deinem eigenen Server, sofern du sie aktivierst (das benötigt mehr Arbeitsspeicher). |
-| **Handy** | Automatisches Backup, Offline-Dateien, der Tresor und Freigaben – direkt in der Android-App. |
+| **Fotos** | Nach Datum, auf einer Karte, in Alben und nach den abgebildeten Personen. Die Suche findet Wörter, die auf einem Foto geschrieben stehen. Gesichter und Wörter werden auf deinem eigenen Server gelesen, sofern du es aktivierst (das benötigt mehr Arbeitsspeicher). |
+| **Handy** | Automatisches Backup, Offline-Dateien, ein gesperrter Ordner, der Tresor, Musik und Freigaben – direkt in der Android-App. |
 | **Teilen** | Links mit Passwort und Ablaufdatum, mit anderen geteilte Ordner und Alben sowie Upload-Links, über die andere Dateien hochladen können. |
 | **Betrieb** | Mehrere Festplatten, verschlüsseltes Backup auf eine zweite Platte, signierte Updates, WebDAV für deinen Dateimanager und rclone. Integriertes SQLite oder auf Wunsch PostgreSQL. |
 
@@ -110,7 +110,10 @@ Kein Docker, oder du möchtest auch von unterwegs zugreifen? **[Die Dokumentatio
 |---|---|
 | **Web** | Alles in jedem Browser. Wird direkt mit dem Server ausgeliefert. |
 | **Android** | Die APK findest du auf der [Releases](https://github.com/keptbox/keptbox/releases/latest)-Seite, und Obtainium hält sie aktuell. F-Droid und Google Play folgen. |
-| **Desktop, iOS** | In Arbeit. Bis dahin: die Web-App sowie WebDAV unter Windows, macOS und Linux. |
+| **Linux** | Hält die Ordner auf deinem Computer gleich, mit Dateien auf Abruf: AppImage, .deb, .rpm und Arch auf der [Releases](https://github.com/keptbox/keptbox/releases/latest)-Seite. [So installierst du es](https://keptbox.github.io/keptbox/use/computer) |
+| **Windows** | Das Synchronisierungsprogramm für Windows 10 und neuer, mit Status-Symbolen auf deinen Dateien: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
+| **macOS** | Das Synchronisierungsprogramm für macOS 13 und neuer, Apple und Intel: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
+| **iOS** | In Arbeit. Bis dahin: die Web-App. |
 
 <p>
   <a href="https://github.com/keptbox/keptbox/releases/latest"><img src="https://img.shields.io/badge/Get%20it%20on-GitHub-181717?style=for-the-badge&logo=github" alt="Auf GitHub herunterladen" height="40"></a>
@@ -141,14 +144,12 @@ Funktioniert etwas nicht oder fehlt dir etwas? [Melde ein Problem](https://githu
 
 ## Wie es weitergeht
 
-Desktop-Synchronisierung für Linux, dann Windows und macOS · eine iOS-App · F-Droid und Google Play · ein externes Sicherheitsaudit ·
+Dateien auf Abruf unter Windows · eine iOS-App · F-Droid und Google Play · ein externes Sicherheitsaudit ·
 Notizen als normale Dateien. Die Reihenfolge und wie du mitbestimmen kannst: [die Roadmap](https://keptbox.github.io/keptbox/de/about/roadmap).
 
 ## Wer dahintersteckt
 
-Ein erfahrener Softwareentwickler und Claude, eine KI, als Team. Der Entwickler entscheidet, was KeptBox ist und wie es sich anfühlen soll, betreibt es jeden Tag auf
-einem echten Heimserver und echten Handys und weist zurück, was nicht gut genug ist. Claude schreibt den Großteil des Codes. Jede Änderung – ganz gleich, wer sie
-geschrieben hat – durchläuft dieselben Tests und Reviews, und alle davon sind hier zum Nachlesen und Ausführen verfügbar.
+Ein erfahrener Softwareentwickler entscheidet, was KeptBox ist und wie es sich anfühlen soll, und betreibt es jeden Tag auf einem echten Heimserver und echten Handys. Jede Änderung durchläuft dieselben Tests und Reviews, und alle davon sind hier zum Nachlesen und Ausführen verfügbar.
 
 Möchtest du es selbst kompilieren? Mit Go 1.27+, Node.js 24+ und pnpm erzeugt `make build` `./bin/kept`. Wenn du etwas ändern möchtest: [CONTRIBUTING.md](../../CONTRIBUTING.md).
 

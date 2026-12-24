@@ -38,12 +38,14 @@ It is kept up to date with every feature that adds a way in.
 
 1. Reviewed by models and tests, not by an outside party; none of the vault's cryptography by a cryptographer.
 2. Share link tokens readable in the database.
-3. No fuzzing of the parsers; no scan from outside with a tool such as ZAP.
-4. No test under heavy concurrent load by many accounts.
-5. The server can withhold files of the vault, or give an older state of one. An older header of the vault is
+3. The server can withhold files of the vault, or give an older state of one. An older header of the vault is
    noticed by a device that has seen a newer one.
-6. No test that walks every route as every kind of asker in one place.
-7. Supply chain: no provenance, no pinned CI actions, no second factor enforced on the account
-   that will own the repository.
+4. Supply chain: no provenance, no second factor enforced on the account that owns the repository.
+5. On Windows the program lives in the person's own folder, so another program running as that person could replace
+   it, and it is this program that asks an administrator once, for the status icons. A program that far in can ask by
+   itself as well; what the Explorer loads afterwards is where only an administrator can change it.
+
+Closed in December 2026 ([how](reviews/2026-12-before-0.10.md)): fuzzing of what reads strangers' files, a scan with
+ZAP, many accounts at the same time, every route asked by every kind of asker, and CI actions pinned to a commit.
 
 Each is on our list, with what to do about it.

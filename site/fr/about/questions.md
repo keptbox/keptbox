@@ -7,8 +7,7 @@ payante. S'il vous est utile, vous pouvez [le soutenir](https://github.com/keptb
 
 ### Y a-t-il une application pour iPhone ? Pour mon ordinateur ? {#is-there-an-app-for-iphone-for-my-computer}
 
-Pas encore. Sur iPhone, utilisez l'application web dans le navigateur. Sur ordinateur, utilisez l'application web, ou accédez à vos fichiers comme à un
-[lecteur réseau](/use/webdav). Un logiciel de bureau et une application iOS figurent sur la
+Pour Windows, macOS et Linux, il existe un [programme qui garde les dossiers identiques](/use/computer). Sur un iPhone, utilisez l'application web dans le navigateur ; une application est sur la
 [feuille de route](/about/roadmap).
 
 ### Puis-je continuer à utiliser le dossier avec d'autres programmes ? {#can-i-keep-using-the-folder-with-other-programs}
@@ -36,7 +35,7 @@ Les envois sont refusés juste avant que le disque ne soit complètement plein, 
 ### Qui le développe ? {#who-makes-it}
 
 Un ingénieur logiciel senior et Claude, une IA, en équipe. L'ingénieur décide de ce qu'est KeptBox et de son expérience d'utilisation, s'en sert chaque jour
-sur un vrai serveur domestique et de vrais téléphones, teste chaque version et renvoie ce qui n'est pas assez bon. Claude écrit la majeure partie du code. KeptBox est
+sur un vrai serveur domestique et de vrais téléphones, teste chaque version et renvoie ce qui n'est pas assez bon. KeptBox est
 le fruit de centaines de ces allers-retours.
 
 Chaque changement doit passer tous les tests, et chaque décision est

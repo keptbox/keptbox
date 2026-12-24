@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -110,4 +111,36 @@ func SetStartWithTheComputer(on bool, program string) error {
 		return err
 	}
 	return os.WriteFile(f, []byte(autostartEntry(program)), 0o644)
+}
+
+// KeepStartOn has the computer start the KeptBox that was opened last, when it starts one at all: after a move from a file on its own to a
+// package, or to an AppImage elsewhere, the entry would go on starting the old one, or nothing. One changed by hand stays.
+func KeepStartOn(program string) error {
+	if runtime.GOOS == "windows" && AutostartDir == "" {
+		if StartsWithTheComputer() {
+			return SetStartWithTheComputer(true, program) // the installed one, after the file on its own
+		}
+		return nil
+	}
+	f, err := autostartFile()
+	if err != nil {
+		return err
+	}
+	was, err := os.ReadFile(f)
+	if err != nil {
+		return nil // not started with the computer
+	}
+	now := autostartEntry(program)
+	if string(was) == now || withoutProgram(string(was)) != withoutProgram(now) {
+		return nil
+	}
+	return os.WriteFile(f, []byte(now), 0o644)
+}
+
+// withoutProgram is an entry with the line that names its program left out.
+func withoutProgram(entry string) string {
+	lines := strings.SplitAfter(entry, "\n")
+	return strings.Join(slices.DeleteFunc(lines, func(l string) bool {
+		return strings.HasPrefix(l, "Exec=") && strings.HasSuffix(l, " --hidden\n") || strings.HasPrefix(l, "\t<key>ProgramArguments</key><array><string>") && strings.HasSuffix(l, "</string><string>--hidden</string></array>\n")
+	}), "")
 }

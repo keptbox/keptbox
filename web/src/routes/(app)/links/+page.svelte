@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import Loading from '#lib/components/Loading.svelte';
 	import { copyText } from '#lib/clipboard.ts';
 	import { Check, Copy, FolderOpen, Images, Inbox, KeyRound, Link2, Pencil, Trash2, Users } from '@lucide/svelte';
 	import ShareDialog from '#lib/components/ShareDialog.svelte';
+	import AlbumCover from '#lib/components/AlbumCover.svelte';
 	import { onMount } from 'svelte';
 	import { api, linkUrl, type Album, type AlbumMember, type Member, type Node, type ShareLink } from '#lib/api.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
@@ -16,6 +18,7 @@
 	import RightsLine from '#lib/components/RightsLine.svelte';
 	import { ownerSource } from '#lib/api.ts';
 	import { formatDate } from '#lib/components/FileList.svelte';
+	import { linkOpens } from '#lib/linkOpens.ts';
 	import { confirm } from '#lib/components/Dialog.svelte';
 
 	type Item = ShareLink & { node: Node | null };
@@ -31,7 +34,6 @@
 	let folders = $state<{ node: Node; members: Member[] }[]>([]);
 	// My albums others see, with whom and what each may do (the owner, 2026-12-12).
 	let albums = $state<{ album: Album; members: AlbumMember[] }[]>([]);
-	const cover = (a: Album) => `/api/v1/albums/${a.id}/items/${a.cover_id}/thumbnail?size=256&v=${a.updated_at}`;
 	const links = $derived(items.filter((l) => !l.recipient));
 	const forPeople = $derived(items.filter((l) => l.recipient));
 
@@ -118,17 +120,20 @@
 </div>
 
 {#if tab === 'people'}
-	{#if !loading && folders.length === 0 && forPeople.length === 0 && albums.length === 0}
+	{#if loading}
+		<Loading />
+	{:else if folders.length === 0 && forPeople.length === 0 && albums.length === 0}
 		<EmptyState icon={Users} title={t('Nothing shared with people')} body={t('A folder\'s Share link… dialog shares it with people on this server, with what each may do.')} />
 	{:else}
 		<PeopleFilter people={peopleList} bind:chosen={chosenPerson} />
 		<ul aria-label={t('Shared with people')} class="border-t border-line px-2 md:px-4">
 			{#each shownThings as thing, i (i)}
 				<li class="flex items-center gap-3 px-2 py-2">
-					<span class={['relative grid shrink-0 place-items-center overflow-hidden rounded-md', big ? 'size-16 bg-subtle' : 'size-10']}>
+					<span class={['relative grid shrink-0 place-items-center overflow-hidden rounded-file-picture', big ? 'size-16 bg-subtle' : 'size-10']}>
 						{#if thing.album}
-							<Images size={big ? 30 : 20} class="text-muted" />
-							{#if thing.album.cover_id}<img src={cover(thing.album)} alt="" loading="lazy" class="absolute inset-0 size-full object-cover" />{/if}
+							<AlbumCover album={thing.album} size={256}>
+								{#snippet empty()}<Images size={big ? 30 : 20} />{/snippet}
+							</AlbumCover>
 						{:else}
 							<FileIcon kind={thing.node ? kindOf(thing.node.name, thing.node.kind === 'dir') : 'other'} size={big ? 30 : 20} />
 							{#if thing.node && thing.node.kind === 'file'}<Thumbnail entry={thing.node} source={ownerSource} class="absolute inset-0 size-full object-cover" />{/if}
@@ -150,7 +155,9 @@
 			{#if query && shownThings.length === 0}<li class="px-2 py-8 text-center text-muted">{t('Nothing found')}</li>{/if}
 		</ul>
 	{/if}
-{:else if !loading && links.length === 0}
+{:else if loading && links.length === 0}
+	<Loading />
+{:else if links.length === 0}
 	<EmptyState
 		icon={Link2}
 		title={t('No shared links')}
@@ -162,7 +169,7 @@
 		{#each shownLinks as l (l.id)}
 			<li class="flex items-center gap-3 px-4 py-3 md:px-6">
 				<!-- A picture of what it shows, as in the lists (K812). -->
-				<span class={['relative grid shrink-0 place-items-center overflow-hidden rounded-md bg-subtle', big ? 'size-16' : 'size-10']} data-link-picture>
+				<span class={['relative grid shrink-0 place-items-center overflow-hidden rounded-file-picture bg-subtle', big ? 'size-16' : 'size-10']} data-link-picture>
 					{#if l.node}
 						<FileIcon kind={(l.items?.length ?? 0) > 1 ? 'other' : kindOf(l.node.name, l.node.kind === 'dir')} size={big ? 30 : 20} />
 						{#if l.node.kind === 'file' && !sealed(l) && (l.items?.length ?? 0) < 2}<Thumbnail entry={l.node} source={ownerSource} class="absolute inset-0 size-full object-cover" />{/if}
@@ -189,6 +196,7 @@
 						{#if l.allow_download}
 							<span>{l.max_downloads ? t('{used} of {max} downloads used', { used: l.download_count, max: l.max_downloads }) : t('{n} downloads', { n: l.download_count })}</span>
 						{/if}
+						{#if !l.recipient}<span>{linkOpens(l)}</span>{/if}
 						{#if !sealed(l) && l.node}
 							<a href={where(l)} class="flex items-center gap-1 hover:text-fg hover:underline"><FolderOpen size={12} /> {t('Show in folder')}</a>
 						{/if}

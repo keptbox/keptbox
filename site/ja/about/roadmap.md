@@ -1,5 +1,5 @@
 ---
-description: KeptBox のこれから。Windows、macOS、Linux 向けのプログラム、Google Play、iPhone アプリ、ノート、外部によるセキュリティ監査。
+description: KeptBox のこれから。Windows でのファイルオンデマンド表示、Google Play、iPhone アプリ、ノート、外部によるセキュリティ監査。
 ---
 
 # ロードマップ
@@ -14,6 +14,7 @@ KeptBox が今できること、これから来るもの、そしてあなたの
 - Web アプリと Android アプリ（10 言語対応）
 - スマートフォンからの写真とフォルダーのバックアップ、アルバム、地図、写真に写った人物
 - ユーザーとの共有とリンクでの共有、金庫、古いバージョン、Rewind
+- [お使いのコンピューター向けプログラム](/use/computer)。Windows、macOS、Linux 向けで、コンピューターとサーバーでフォルダーを同じ状態に保ちます。Linux ではファイルのオンデマンド表示も使えます
 - 別のディスクや別の場所への毎晩のバックアップ、KeptBox がお知らせする更新
 
 </div>
@@ -22,9 +23,9 @@ KeptBox が今できること、これから来るもの、そしてあなたの
 
 <div class="road next">
 
-- **お使いのコンピューター向けのプログラム**。まず Linux、次に Windows と macOS。選んだフォルダーを、コンピューターとサーバーで同じ状態に保ちます。
-- **インストール方法をさらに**：CasaOS、Umbrel、Runtipi、Unraid のアプリストアからも入れられます。
-- **Google Play**：このサイトからのダウンロードに加えて。
+- <strong>Windows でのファイルオンデマンド表示</strong>。Linux と同じです。
+- <strong>インストール方法をさらに</strong>：CasaOS、Umbrel、Runtipi、Unraid のアプリストアからも入れられます。
+- <strong>Google Play</strong>：このサイトからのダウンロードに加えて。
 
 </div>
 
@@ -32,11 +33,10 @@ KeptBox が今できること、これから来るもの、そしてあなたの
 
 <div class="road later">
 
-- **ファイルのオンデマンド表示**：サーバー上のすべてがコンピューターに見えていて、開いたときにダウンロードされます。
-- **iPhone と iPad 向けのアプリ。**
-- **KeptNotes**：ノートを自分のフォルダーにプレーンな Markdown ファイルとして保存。検索、共有、バックアップ、金庫もそのまま使えます。
-- **外部企業によるセキュリティ監査。**
-- **Office 文書をブラウザーで編集**（追加したい人向け）。
+- <strong>iPhone と iPad 向けのアプリ。</strong>
+- <strong>KeptNotes</strong>：ノートを自分のフォルダーにプレーンな Markdown ファイルとして保存。検索、共有、バックアップ、金庫もそのまま使えます。
+- <strong>外部企業によるセキュリティ監査。</strong>
+- <strong>Office 文書をブラウザーで編集</strong>（追加したい人向け）。
 
 </div>
 

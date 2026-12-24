@@ -25,12 +25,16 @@ func prepareLoop(ctx context.Context, log *slog.Logger, d *drive.Drive, p *previ
 		if _, err := d.IndexPhotos(ctx); err != nil && ctx.Err() == nil {
 			log.Warn("prepare: reading photos", "err", err)
 		}
+		if _, err := d.IndexSongs(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("prepare: reading songs", "err", err)
+		}
 		made, err := prepareAll(ctx, log, d, p, p.PreparesAtOnce() < 2)
 		if err != nil && ctx.Err() == nil {
 			log.Warn("prepare", "err", err)
 		}
 		if made > 0 {
 			d.WakeFaces() // what was made may have faces to read
+			d.WakeTexts() // and text
 		}
 		select {
 		case <-ctx.Done():
@@ -47,6 +51,18 @@ func prepareLoop(ctx context.Context, log *slog.Logger, d *drive.Drive, p *previ
 	}
 }
 
+// restAfter is how long to rest after a picture that took so long: four times that while an import goes on, once on
+// a small machine, else not at all.
+func restAfter(took time.Duration, small, importing bool) time.Duration {
+	switch {
+	case importing:
+		return 4 * took
+	case small:
+		return took
+	}
+	return 0
+}
+
 // prepareAll goes through what is waiting, and answers how many it was. With rest, it pauses between pictures.
 func prepareAll(ctx context.Context, log *slog.Logger, d *drive.Drive, p *preview.Service, rest bool) (made int, err error) {
 	ctx = preview.Ahead(ctx)
@@ -58,7 +74,11 @@ func prepareAll(ctx context.Context, log *slog.Logger, d *drive.Drive, p *previe
 		next := make(chan drive.Node)
 		var work sync.WaitGroup
 		var failed atomic.Pointer[error]
-		for range p.PreparesAtOnce() {
+		workers := p.PreparesAtOnce()
+		if d.BringingIn() {
+			workers = 1 // the files that come want the disk first; who looks at a picture still gets it made
+		}
+		for range workers {
 			work.Go(func() {
 				for n := range next {
 					if failed.Load() != nil {
@@ -74,10 +94,10 @@ func prepareAll(ctx context.Context, log *slog.Logger, d *drive.Drive, p *previe
 						failed.Store(&err)
 						continue
 					}
-					if rest {
+					if pause := restAfter(time.Since(started), rest, d.BringingIn()); pause > 0 {
 						select {
 						case <-ctx.Done():
-						case <-time.After(time.Since(started)):
+						case <-time.After(pause):
 						}
 					}
 				}

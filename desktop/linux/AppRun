@@ -1,0 +1,17 @@
+#!/bin/sh
+# Starts the program inside the AppImage. The system's own libraries come first; of the few small ones an AppImage cannot
+# count on, only those this system does not have are taken from in here, each from a folder of its own.
+here=$(dirname "$(readlink -f "$0")")
+program=$here/usr/lib/keptbox-desktop/keptbox-desktop
+while :; do
+	added=
+	for lib in $(LD_TRACE_LOADED_OBJECTS=1 "$program" 2>/dev/null | sed -n 's/^[[:space:]]*\([^ ]*\) => not found.*/\1/p' | sort -u); do
+		[ -e "$here/usr/lib/more/$lib/$lib" ] || continue
+		case ":$LD_LIBRARY_PATH:" in *":$here/usr/lib/more/$lib:"*) continue ;; esac
+		LD_LIBRARY_PATH=${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$here/usr/lib/more/$lib
+		added=1
+	done
+	[ "$added" ] || break
+	export LD_LIBRARY_PATH # a library brought along may need another: look again
+done
+exec "$program" "$@"

@@ -11,7 +11,7 @@ step() { # name, command line
   if "$@" > "$log" 2>&1; then echo "PASS $name"; else echo "FAIL $name  ($log)"; tail -25 "$log" | cut -c1-200; bad=1; fi
 }
 for w in $want; do case $w in
-  server) step server bash -c "cd '$ROOT/server' && go vet ./... && CGO_ENABLED=1 go test -race -count=1 -timeout 20m ./... && test -z \"\$(gofmt -l .)\"";;
+  server) step server bash -c "cd '$ROOT/server' && go vet ./... && CGO_ENABLED=1 go test -race -count=1 -timeout 60m ./... && test -z \"\$(gofmt -l .)\"";;
   # The same Go tests on PostgreSQL (ADR 0040), in a container tools/postgres.sh starts.
   postgres) step postgres bash -c "url=\$(bash '$ROOT/tools/postgres.sh') && cd '$ROOT/server' && KEPT_TEST_DB=postgres KEPT_TEST_POSTGRES=\$url go test -count=1 -p 2 ./..."
           step managed-postgres bash "$ROOT/tools/managed-postgres.sh";;
@@ -20,7 +20,7 @@ for w in $want; do case $w in
   e2e)    step build bash -c "cd '$ROOT' && make build"
           step e2e host sh -c "$MOBILE_ENV; cd '$ROOT/web' && ./node_modules/.bin/playwright test";;
   api)    step api bash -c "cd '$ROOT/web' && pnpm --package=@redocly/cli@latest dlx redocly lint ../api/openapi.yaml";;
-  mobile) step mobile host sh -c "$MOBILE_ENV; cd '$ROOT/mobile' && flutter analyze --no-pub && flutter test --no-pub && flutter build apk --debug && cd android && ./gradlew :app:testDebugUnitTest -q; r=\$?; ./gradlew --stop >/dev/null 2>&1; exit \$r";;
+  mobile) step mobile host sh -c "$MOBILE_ENV; cd '$ROOT/mobile' && flutter analyze --no-pub && flutter test --no-pub && flutter build apk --debug && cd android && ./gradlew :app:testDebugUnitTest :keptbox_folders:testDebugUnitTest -q; r=\$?; ./gradlew --stop >/dev/null 2>&1; exit \$r";;
   *) echo "unknown: $w"; bad=1;;
 esac; done
 [ $bad = 0 ] && echo ALL PASSED || echo SOMETHING FAILED

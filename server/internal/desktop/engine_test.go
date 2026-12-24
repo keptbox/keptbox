@@ -47,7 +47,7 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	ctx := context.Background()
-	cfg := config.Config{DataDir: t.TempDir()}
+	cfg := config.Config{DataDir: t.TempDir(), DiskRoots: diskRoots()}
 	if err := cfg.EnsureDirs(); err != nil {
 		t.Fatal(err)
 	}

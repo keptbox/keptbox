@@ -44,7 +44,10 @@ const shots = {
 		await p.evaluate(() => { localStorage.removeItem('kept-view'); localStorage.removeItem('kept-grid-columns'); });
 	},
 	document: async (p) => { await open(p, '/'); await p.locator('main').getByText('Garden project.docx', { exact: true }).first().dblclick(); await wait(p, 5000); },
-	photos: async (p) => open(p, '/type/media', 6000),
+	photos: async (p) => { // smaller tiles than a new browser's: more of the library in one picture
+		await p.evaluate(() => localStorage.setItem('kept-photo-size', '0'));
+		await open(p, '/type/media', 6000);
+	},
 	files: async (p) => { await open(p, '/'); await into(p, 'Documents', 'Home'); },
 	'file-menu': async (p) => { await open(p, '/'); await into(p, 'Pictures'); await menu(p, '2024 Norway'); },
 	map: async (p) => { await open(p, '/map', 1500); await p.getByRole('button', { name: 'Show the map' }).click({ timeout: 3000 }).catch(() => {}); await wait(p, 9000); },

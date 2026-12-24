@@ -6,7 +6,7 @@ Evet. KeptBox, AGPL-3.0 lisanslı özgür bir yazılımdır. İnsanların ihtiya
 
 ### iPhone için uygulama var mı? Peki bilgisayarım için? {#is-there-an-app-for-iphone-for-my-computer}
 
-Henüz yok. iPhone'da tarayıcıdan web uygulamasını kullanın. Bilgisayarda web uygulamasını kullanabilir ya da dosyalarınıza [ağ sürücüsü](/use/webdav) olarak erişebilirsiniz. Bir masaüstü programı ve iOS uygulaması [yol haritasında](/about/roadmap) yer alıyor.
+Windows, macOS ve Linux için [klasörleri aynı tutan bir program](/use/computer) var. iPhone'da tarayıcıdan web uygulamasını kullanın; bir uygulama [yol haritasında](/about/roadmap).
 
 ### Klasörü başka programlarla kullanmaya devam edebilir miyim? {#can-i-keep-using-the-folder-with-other-programs}
 
@@ -30,6 +30,6 @@ Disk tamamen dolmadan önce yüklemeler reddedilir; böylece veritabanına hâl�
 
 ### Kim geliştiriyor? {#who-makes-it}
 
-Kıdemli bir yazılım mühendisi ve bir yapay zekâ olan Claude, ekip olarak. KeptBox'ın ne olacağına ve nasıl hissettirmesi gerektiğine mühendis karar verir; her gün gerçek bir ev sunucusunda ve gerçek telefonlarda kullanır, her derlemeyi dener ve yeterince iyi olmayanları geri gönderir. Kodun çoğunu Claude yazar. KeptBox, yüzlerce böyle turun sonucunda ortaya çıktı.
+Kıdemli bir yazılım mühendisi ve bir yapay zekâ olan Claude, ekip olarak. KeptBox'ın ne olacağına ve nasıl hissettirmesi gerektiğine mühendis karar verir; her gün gerçek bir ev sunucusunda ve gerçek telefonlarda kullanır, her derlemeyi dener ve yeterince iyi olmayanları geri gönderir. KeptBox, yüzlerce böyle turun sonucunda ortaya çıktı.
 
 Her değişikliğin tüm testlerden geçmesi gerekir ve her karar [gerekçeleriyle birlikte yazılıdır](https://github.com/keptbox/keptbox/tree/main/docs/adr); böylece yapılan işi kendiniz değerlendirebilirsiniz.

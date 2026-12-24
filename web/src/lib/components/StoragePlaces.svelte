@@ -387,7 +387,7 @@
 {/if}
 
 <!-- Disks and backup places side by side where there is room, the page's whole width (K1123). -->
-<section class="grid shrink-0 gap-8 px-4 pt-8 md:px-6 lg:grid-cols-2 lg:items-start" aria-label={t('Storage')}>
+<section class="grid shrink-0 gap-8 px-4 pb-8 md:px-6 lg:grid-cols-2 lg:items-start" aria-label={t('Storage')}>
 	<div>
 		<div class="mb-1 flex items-center gap-3">
 			<h2 class="me-auto font-semibold">{t('Disks')}</h2>

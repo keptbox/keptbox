@@ -1,4 +1,5 @@
 <script lang="ts" module>
+	import { clock } from '#lib/clock.ts';
 	import { locale, t } from '#lib/i18n/index.svelte.ts';
 	import type { Node } from '#lib/api.ts';
 
@@ -395,24 +396,22 @@
 		return dot <= 0 || name.length - dot > 8 ? [name, ''] : [name.slice(0, dot), name.slice(dot)];
 	}
 
-	// 0:07, 4:31, 1:02:09.
-	function clock(ms: number) {
-		const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), two = (n: number) => String(n).padStart(2, '0');
-		return h ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
-	}
-
 	// Touch screens have no Ctrl key: pressing and holding selects.
 	let pressTimer: ReturnType<typeof setTimeout> | undefined;
 	let pressAt = { x: 0, y: 0 };
 	let longPressed = false;
 	let touching = false;
+	// A browser may defer :active while it decides whether a finger is scrolling.
+	let pressedRow = $state<string | null>(null);
 
 	function pressStart(e: PointerEvent, i: number) {
 		touching = e.pointerType === 'touch';
 		longPressed = false;
 		clearTimeout(pressTimer);
-		if (!touching || !selectable) return;
+		pressedRow = touching && !tiles ? entries[i].id : null;
+		if (!touching) return;
 		pressAt = { x: e.clientX, y: e.clientY };
+		if (!selectable) return;
 		pressTimer = setTimeout(() => {
 			longPressed = true;
 			navigator.vibrate?.(15);
@@ -438,10 +437,13 @@
 	}
 
 	function pressMove(e: PointerEvent) {
-		if (Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > 10) clearTimeout(pressTimer);
+		if (Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > 10) pressEnd();
 	}
 
-	const pressEnd = () => clearTimeout(pressTimer);
+	function pressEnd() {
+		clearTimeout(pressTimer);
+		pressedRow = null;
+	}
 
 	function focusRow(i: number) {
 		focusIndex = Math.max(0, Math.min(entries.length - 1, i));
@@ -581,15 +583,16 @@
 	{/if}
 {/snippet}
 
-{#snippet menuButtonFor(entry: Node, i: number, isSelected: boolean)}
+{#snippet menuButtonFor(entry: Node, i: number, isSelected: boolean, roomy = false)}
 	{#if onmenu}
 		<button
 			type="button"
 			tabindex="-1"
 			aria-label={t('More actions for {name}', { name: entry.name })}
 			class={[
-				'grid size-9 place-items-center rounded-md text-muted hover:bg-line hover:text-fg [@media(hover:none)]:opacity-100',
-				isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+				'grid place-items-center rounded-md hover:bg-line hover:text-fg',
+				roomy ? 'size-[48px] text-muted' : 'size-9 text-muted [@media(hover:none)]:opacity-100',
+				(roomy || isSelected) ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
 			]}
 			onclick={(e) => menuButton(e, i)}
 		>
@@ -599,13 +602,13 @@
 {/snippet}
 
 {#if !tiles}
-	<div role="grid" tabindex="-1" aria-multiselectable="true" class={['group/list min-w-0 outline-none select-none [-webkit-touch-callout:none]', !fit && 'min-h-[60vh] pb-24']} bind:this={container} onpointerdown={startDrag}>
+	<div role="grid" tabindex="-1" aria-multiselectable="true" class={['group/list min-w-0 outline-none select-none [-webkit-touch-callout:none]', !fit && 'min-h-[60vh] pb-24']} style:--row-menu-width={view === 'large' ? '48px' : '2.5rem'} bind:this={container} onpointerdown={startDrag}>
 		<div
 			role="row"
 			class={[
 				// It stays where it is when the list scrolls: following the page down it covered rows (K806).
 				'grid h-9 items-center border-b border-line bg-bg text-xs font-medium text-muted',
-				selectable ? 'grid-cols-[1.75rem_minmax(0,1fr)_8rem_6rem_2.5rem] ps-4 pe-4 sm:ps-1.5 max-sm:grid-cols-[minmax(0,1fr)_2.5rem]' : 'grid-cols-[minmax(0,1fr)_8rem_6rem_2.5rem] px-4 max-sm:grid-cols-[minmax(0,1fr)_2.5rem]'
+				selectable ? 'grid-cols-[1.75rem_minmax(0,1fr)_8rem_6rem_var(--row-menu-width)] ps-4 pe-4 sm:ps-1.5 max-sm:grid-cols-[minmax(0,1fr)_var(--row-menu-width)]' : 'grid-cols-[minmax(0,1fr)_8rem_6rem_var(--row-menu-width)] px-4 max-sm:grid-cols-[minmax(0,1fr)_var(--row-menu-width)]'
 			]}
 		>
 			{#if selectable}
@@ -634,6 +637,7 @@
 				aria-selected={isSelected}
 				data-index={i}
 				data-node={entry.id}
+				data-pressed={pressedRow === entry.id || undefined}
 				data-drop-id={entry.kind === 'dir' && onmove ? entry.id : undefined}
 				tabindex={i === focusIndex ? 0 : -1}
 				onclick={(e) => activate(e, i)}
@@ -644,31 +648,37 @@
 				oncontextmenu={(e) => contextmenu(e, i)}
 				onkeydown={(e) => onkeydown(e, i)}
 				class={[
-					'group grid cursor-pointer items-center border-b border-line/60 outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset max-sm:grid-cols-[minmax(0,1fr)_2.5rem]',
-					selectable ? 'grid-cols-[1.75rem_minmax(0,1fr)_8rem_6rem_2.5rem] ps-4 pe-4 sm:ps-1.5 max-sm:grid-cols-[minmax(0,1fr)_2.5rem]' : 'grid-cols-[minmax(0,1fr)_8rem_6rem_2.5rem] px-4 max-sm:grid-cols-[minmax(0,1fr)_2.5rem]',
-					// On a phone as the app's rows: the small list 48 px, the large 70 (K810).
+					'group grid cursor-pointer items-center outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset max-sm:grid-cols-[minmax(0,1fr)_var(--row-menu-width)]',
+					selectable ? 'grid-cols-[1.75rem_minmax(0,1fr)_8rem_6rem_var(--row-menu-width)] ps-4 pe-4 sm:ps-1.5 max-sm:grid-cols-[minmax(0,1fr)_var(--row-menu-width)]' : 'grid-cols-[minmax(0,1fr)_8rem_6rem_var(--row-menu-width)] px-4 max-sm:grid-cols-[minmax(0,1fr)_var(--row-menu-width)]',
+					// The small list as it was (on a phone 48 px, as the app's, K810), the large one the roomy one; a
+					// hairline between rows in both (2026-12-20, the owner).
 					view === 'large' ? 'h-20 max-sm:h-[70px]' : 'h-14 max-sm:h-[48px]',
-					isSelected ? 'bg-selected' : 'hover:bg-hover'
+					'[-webkit-tap-highlight-color:transparent]',
+					i < entries.length - 1 && 'border-b border-line',
+					isSelected ? 'bg-selected' : [
+						'hover:bg-hover',
+						'active:bg-line data-[pressed]:bg-line'
+					]
 				]}
 			>
 				<!-- A column of its own on a wide screen: over the picture it hid what the picture was. A phone
 				     keeps holding to choose. -->
 				{#if selectable}<span role="gridcell" class="flex max-sm:hidden">{@render checkbox(entry, i, isSelected, true)}</span>{/if}
 				<span role="gridcell" data-name class="flex min-w-0 items-center gap-3">
-					<span class={['relative grid shrink-0 place-items-center', view === 'large' ? 'size-16 max-sm:size-[50px]' : 'size-9 max-sm:size-[36px]']}>
-						<FileIcon kind={kindOf(entry.name, entry.kind === 'dir')} size={view === 'large' ? 34 : 23} />
+					<span class={['relative grid shrink-0 place-items-center', view === 'large' ? 'size-16 max-sm:size-[50px]' : 'size-10']}>
+						<FileIcon kind={kindOf(entry.name, entry.kind === 'dir')} size={view === 'large' ? 44 : 34} />
 						<!-- A page drawn 36 px wide is a white square: in the small list a document keeps its icon, and
 						     the larger views show its first page (seen in the promo, 2026-12-06). The picture is still
 						     there, unseen, so that one is made where the server cannot make it. -->
-						<Thumbnail {entry} {source} class="absolute inset-0 size-full rounded bg-subtle object-cover {view !== 'large' && pages.has(kindOf(entry.name)) ? 'opacity-0' : ''}" />
-						{#if entry.shared_by}{@render sharedMark(view === 'large' ? 13 : 10, view === 'large' ? 34 : 23)}{/if}
+						<Thumbnail {entry} {source} class="absolute inset-0 size-full rounded-file-picture bg-subtle object-cover {view !== 'large' && pages.has(kindOf(entry.name)) ? 'opacity-0' : ''}" />
+						{#if entry.shared_by}{@render sharedMark(view === 'large' ? 13 : 10, view === 'large' ? 44 : 34)}{/if}
 						{#if kindOf(entry.name) === 'video'}<span class="pointer-events-none absolute inset-0 grid place-items-center" data-video-mark><span class="grid size-4 place-items-center rounded-full bg-black/55 text-white"><Play size={9} fill="currentColor" /></span></span>{/if}
 						<span class="absolute inset-0 grid place-items-center sm:hidden">{@render checkbox(entry, i, isSelected)}</span>
 					</span>
 					<span class="min-w-0 flex-1">
-						{#if editing === entry.id}{@render nameField(entry)}{:else}<span class="flex min-w-0" data-name-text>{@render nameOf(entry.name)}{#if entry.favorite}<Heart size={12} data-testid="favorite" class="{actions ? 'lg:hidden ' : ''}ms-1.5 shrink-0 self-center fill-red-500 text-red-500" />{/if}</span>{/if}
+						{#if editing === entry.id}{@render nameField(entry)}{:else}<span class={["flex min-w-0 font-semibold", view === 'large' ? "text-[16px]" : "text-[15px]"]} data-name-text>{@render nameOf(entry.name)}{#if entry.favorite}<Heart size={12} data-testid="favorite" class="{actions ? 'lg:hidden ' : ''}ms-1.5 shrink-0 self-center fill-red-500 text-red-500" />{/if}</span>{/if}
 						<!-- A phone has no columns for these. -->
-						<span class="block truncate text-xs text-muted tabular-nums sm:hidden">{entry.kind === 'dir' ? `${formatSize(entry.size)} · ${dateText(entry)}` : `${formatSize(entry.size)} · ${formatDate(dateOf(entry))}`}</span>
+						<span class={["block truncate tabular-nums sm:hidden", view === 'large' ? "text-xs text-muted" : "text-[13px] text-muted"]}>{entry.kind === 'dir' ? `${formatSize(entry.size)} · ${dateText(entry)}` : `${formatSize(entry.size)} · ${formatDate(dateOf(entry))}`}</span>
 					</span>
 					{#if actions}
 						<!-- What is done most, without opening the menu: there on a wide screen as the mouse comes,
@@ -692,12 +702,12 @@
 						</span>
 					{/if}
 				</span>
-				<span role="gridcell" class="text-muted max-sm:hidden">{dateText(entry)}</span>
-				<span role="gridcell" class="text-end text-muted tabular-nums max-sm:hidden">
+				<span role="gridcell" class={["max-sm:hidden", view === 'large' ? "text-muted" : "text-[13px] text-muted"]}>{dateText(entry)}</span>
+				<span role="gridcell" class={["text-end tabular-nums max-sm:hidden", view === 'large' ? "text-muted" : "text-[13px] text-muted"]}>
 					{sizeText(entry)}
 				</span>
 				<span role="gridcell" class="flex justify-end">
-					{@render menuButtonFor(entry, i, isSelected)}
+					{@render menuButtonFor(entry, i, isSelected, view === 'large')}
 				</span>
 			</div>
 		{/each}

@@ -83,12 +83,12 @@ class VaultLock(private val activity: FragmentActivity) {
     private fun canAsk() = !activity.isFinishing && !activity.supportFragmentManager.isStateSaved
 
     /** Only asks: for the lock on the whole app, which guards nothing that is encrypted by it. Null: it could not ask now. */
-    fun confirm(text: Texts, done: (Boolean?) -> Unit) {
+    fun confirm(text: Texts, strong: Boolean = false, done: (Boolean?) -> Unit) {
         if (!activity.getSystemService(KeyguardManager::class.java).isDeviceSecure) return done(true) // the phone has no lock of its own
         if (!canAsk()) return done(null)
         // A fingerprint reader that needs an update, say, is no reason to let anyone in: the PIN alone, then.
         val asks = BiometricManager.from(activity)
-        val either = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
+        val either = (if (strong) BIOMETRIC_STRONG else BIOMETRIC_WEAK) or DEVICE_CREDENTIAL
         val kinds = listOf(either, DEVICE_CREDENTIAL).firstOrNull { asks.canAuthenticate(it) == BiometricManager.BIOMETRIC_SUCCESS } ?: either
         val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = done(true)

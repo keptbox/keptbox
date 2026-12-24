@@ -16,9 +16,11 @@ photo's two files is the photo. Immich has a documented REST API, and every acco
   the API is looked for there, then at the top of the host.
 - **Reached as every import is**: through the guarded client, never this server's loopback or link-local addresses, and redirects
   only to the same host, so the key does not go elsewhere. Immich on the same machine is reached at its network address.
-- **What comes**: the timeline and the archive (two searches, the same asset counted once); not the trashed, not the locked folder,
-  and not a live photo's moving part, which Immich shows with its photo. Files go into *From Immich* at the top of My files, a
-  folder for each year in which they were taken on the clock where they were (`localDateTime`), each dated by `fileCreatedAt`.
+- **What comes**: the timeline and the archive (two searches, the same asset counted once); not the trashed and not the locked
+  folder. A live photo's moving clip comes together with its photo into the same year folder, so both files are kept side by side
+  as KeptBox keeps live photos (changed 2026-12-19; earlier runs left the moving clip out). Files go into *From Immich* at the top
+  of My files, a folder for each year in which they were taken on the clock where they were (`localDateTime`), each dated by
+  `fileCreatedAt`.
 - **Albums and hearts**: each Immich album with something in it becomes an album of the same name, or is added to one of mine of
   that name made by an earlier run; a favorite gets a heart.
 - **Once only**: run again, it uses the same *From Immich* and does not bring what is in its year folder already with the same

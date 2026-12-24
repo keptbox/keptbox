@@ -48,6 +48,11 @@ func TestALongPassSaysHowFarAndGoesOnWhereItStopped(t *testing.T) {
 	}
 	there := w.there()
 	if len(there) != 120 {
+		for name := range there {
+			if len(name) != 8 {
+				t.Errorf("one too many: %q", name)
+			}
+		}
 		t.Fatalf("%d there", len(there))
 	}
 	for name := range there {

@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show Tristate;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,13 +15,13 @@ import 'package:keptbox/camera_backup.dart' show hopeless;
 import 'package:keptbox/connection.dart';
 import 'package:keptbox/disks.dart';
 import 'package:keptbox/home_layout.dart';
-import 'package:keptbox/screens/actions.dart' show pickFolder;
+import 'package:keptbox/screens/actions.dart' show pickFolder, pickFolderAt;
 import 'package:keptbox/screens/home.dart';
 import 'package:keptbox/screens/my_files.dart';
 import 'package:keptbox/screens/sections.dart' show ExcludedFoldersScreen;
 import 'package:keptbox/screens/shell.dart';
 import 'package:keptbox/ui/theme.dart';
-import 'package:keptbox/ui/widgets.dart' show formatSize;
+import 'package:keptbox/ui/widgets.dart' show Glyph, formatSize;
 import 'package:shared_preferences/shared_preferences.dart';
 
 // Disks of their own in the app (ADR 0044, K1760, K1761): tabs in My files, a deck on Home, one disk in front.
@@ -39,6 +41,7 @@ void main() {
   var withDisks = true;
   int? bigFound; // Big being listed: what it has found (K1777)
   var disksTake = Duration.zero;
+  Completer<void>? bigSlow; // what Big holds comes when this is done
   late List<Uri> asked;
   var rootMore = <Map<String, dynamic>>[]; // more folders at the top of My files
   late List<http.Request> sent; // what was changed, with its body
@@ -65,6 +68,10 @@ void main() {
                 : [],
           }), 200);
         }
+        if (path.endsWith('/nodes/sub/path')) return http.Response(jsonEncode({'items': [dir('root', '', ''), dir('big', 'Big', 'root'), dir('sub', 'Trips', 'big')]}), 200);
+        if (path.endsWith('/nodes/in/path')) return http.Response(jsonEncode({'items': [dir('root', '', ''), dir('mine', 'Mine', 'root'), dir('in', 'Trips old', 'mine')]}), 200);
+        if (path.endsWith('/search')) return http.Response(jsonEncode({'items': [dir('sub', 'Trips', 'big'), dir('in', 'Trips old', 'mine')], 'inside': []}), 200);
+        if (path.endsWith('/nodes/big/children') && bigSlow != null) await bigSlow!.future;
         if (path.endsWith('/nodes/root/children')) return http.Response(jsonEncode({'items': [...rootMore, dir('big', 'Big', 'root'), dir('mine', 'Mine', 'root')], 'total': 2 + rootMore.length}), 200);
         if (path.endsWith('/nodes/big/children')) return http.Response(jsonEncode({'items': [file('f1', 'film.mkv', 'big'), dir('sub', 'Trips', 'big')], 'total': 2}), 200);
         if (path.endsWith('/nodes/sub/children')) return http.Response(jsonEncode({'items': [], 'total': 0}), 200);
@@ -91,6 +98,7 @@ void main() {
     withDisks = true;
     disksTake = Duration.zero;
     bigFound = null;
+    bigSlow = null;
     rootMore = [];
     Disks.instance.reset();
     SharedPreferences.setMockInitialValues({});
@@ -195,6 +203,9 @@ void main() {
     await settle(tester);
     expect(find.byKey(const ValueKey('disk-deck')), findsOneWidget);
     expect(find.textContaining('1 of 3'), findsOneWidget);
+    // The line at the top says that there are more, with its arrow: no stripes under the space (the owner, 2026-12-24).
+    final stripes = find.descendant(of: find.byKey(const ValueKey('disk-deck')), matching: find.byWidgetPredicate((w) => w is Container && w.constraints?.maxHeight == 3 && w.child == null));
+    expect(stripes, findsNothing);
     // A slow pull counts by how far it went; pushed back up slowly, it closes.
     await tester.timedDrag(find.byKey(const ValueKey('disk-card-keptbox')), const Offset(0, 120), const Duration(seconds: 2));
     await tester.pumpAndSettle();
@@ -380,5 +391,129 @@ void main() {
     await tester.tap(find.text('Move here'));
     await settle(tester);
     expect(chosen, 'big');
+  });
+
+  // The owner, 2026-12-23: disks above, folders below looked as if the folders were on that disk, and one got lost.
+  group('the folder picker', () {
+    Object? chosen;
+    Future<void> open(WidgetTester tester, {Set<String> skip = const {}, bool at = false}) async {
+      tester.view.physicalSize = const Size(393, 852);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      chosen = 'none';
+      final api = server();
+      await tester.runAsync(() => Disks.instance.load(api));
+      await tester.pumpWidget(MaterialApp(
+        theme: themeOf(KB.dark, Brightness.dark),
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => chosen = at ? await pickFolderAt(context, appOf(api), title: 'Move to…', action: 'Move here') : await pickFolder(context, appOf(api), title: 'Move to…', action: 'Move here', skip: skip),
+            child: const Text('open'),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open'));
+      await settle(tester);
+    }
+
+    bool on(WidgetTester tester, String key) => tester.getSemantics(find.byKey(ValueKey(key))).flagsCollection.isSelected == Tristate.isTrue;
+    Future<void> tap(WidgetTester tester, Finder what) async {
+      await tester.tap(what);
+      await settle(tester);
+    }
+
+    testWidgets('My files and each disk are places side by side, and the list is of the one chosen', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await open(tester);
+      expect(on(tester, 'place-mine'), isTrue);
+      expect(on(tester, 'disk-big'), isFalse);
+      expect(tester.getTopLeft(find.byKey(const ValueKey('place-mine'))).dy, tester.getTopLeft(find.byKey(const ValueKey('disk-big'))).dy);
+      expect(find.text('Mine'), findsOneWidget);
+      await tap(tester, find.byKey(const ValueKey('disk-big')));
+      expect(on(tester, 'disk-big'), isTrue);
+      expect(on(tester, 'place-mine'), isFalse);
+      expect(find.text('Mine'), findsNothing);
+      expect(find.text('Trips'), findsOneWidget);
+      await tap(tester, find.byKey(const ValueKey('place-mine')));
+      expect(find.text('Mine'), findsOneWidget);
+      expect(find.text('Trips'), findsNothing);
+      semantics.dispose();
+    });
+
+    testWidgets('folders look as everywhere else, and the path leads back up', (tester) async {
+      await open(tester);
+      await tap(tester, find.byKey(const ValueKey('disk-big')));
+      expect(find.byType(Glyph), findsOneWidget);
+      await tap(tester, find.text('Trips'));
+      expect(find.text('No folders here'), findsOneWidget);
+      await tap(tester, find.byKey(const ValueKey('trail-0')));
+      expect(find.byType(Glyph), findsOneWidget, reason: 'back in Big');
+      await tap(tester, find.text('Trips'));
+      await tap(tester, find.text('Move here'));
+      expect(chosen, 'sub');
+    });
+
+    testWidgets('the phone\'s back goes up, then to My files, then out', (tester) async {
+      await open(tester);
+      await tap(tester, find.byKey(const ValueKey('disk-big')));
+      await tap(tester, find.text('Trips'));
+      Future<void> back() async {
+        await tester.binding.handlePopRoute();
+        await settle(tester);
+      }
+      await back();
+      expect(find.byType(Glyph), findsOneWidget);
+      await back();
+      expect(find.text('Mine'), findsOneWidget);
+      await back();
+      expect(find.text('Move here'), findsNothing);
+      expect(chosen, isNull);
+    });
+
+    testWidgets('a folder is found by name wherever it is, with its place under it, and opened there', (tester) async {
+      await open(tester);
+      await tester.enterText(find.byType(TextField), 'tri');
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+      final search = asked.lastWhere((u) => u.path.endsWith('/search'));
+      expect(search.queryParameters, containsPair('type', 'folders'));
+      expect(find.text('Mine'), findsNothing, reason: 'only what was found, and where it is is said below it');
+      expect(find.text('Big'), findsNWidgets(2), reason: 'the place, and where the found folder is');
+      expect(find.text('My files › Mine'), findsOneWidget);
+      await tap(tester, find.text('Trips'));
+      expect(find.byKey(const ValueKey('trail-0')), findsOneWidget);
+      await tap(tester, find.text('Move here'));
+      expect(chosen, 'sub');
+    });
+
+    testWidgets('what is being moved is not found inside itself', (tester) async {
+      await open(tester, skip: {'mine'});
+      await tester.enterText(find.byType(TextField), 'tri');
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+      expect(find.text('Trips'), findsOneWidget);
+      expect(find.text('Trips old'), findsNothing);
+    });
+
+    testWidgets('a path is asked for: only disks inside My files, and the disk is part of it', (tester) async {
+      await open(tester, at: true);
+      expect(find.byKey(const ValueKey('disk-old')), findsNothing);
+      await tap(tester, find.byKey(const ValueKey('disk-big')));
+      await tap(tester, find.text('Trips'));
+      await tap(tester, find.text('Move here'));
+      expect(chosen, ('sub', 'Big/Trips'));
+    });
+
+    testWidgets('a slow answer of a place left meanwhile does not show in the next', (tester) async {
+      await open(tester);
+      bigSlow = Completer();
+      await tester.tap(find.byKey(const ValueKey('disk-big')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tap(tester, find.byKey(const ValueKey('place-mine')));
+      bigSlow!.complete();
+      await settle(tester);
+      expect(find.text('Mine'), findsOneWidget);
+      expect(find.text('Trips'), findsNothing);
+    });
   });
 }

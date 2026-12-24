@@ -27,4 +27,11 @@ class FileTypeTest {
         }
         assertEquals("*/*", toOpen("", "strange.xyz"))
     }
+
+    @Test fun severalFilesUseTheMostSpecificCommonType() {
+        assertEquals("image/jpeg", FileType.common(listOf("image/jpeg", "image/jpeg")))
+        assertEquals("image/*", FileType.common(listOf("image/jpeg", "image/png")))
+        assertEquals("*/*", FileType.common(listOf("text/plain", "image/png")))
+        assertEquals("*/*", FileType.common(listOf("*/*", "image/jpeg")))
+    }
 }

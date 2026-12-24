@@ -7,8 +7,7 @@ paywall. If it is useful to you, you can [support it](https://github.com/keptbox
 
 ### Is there an app for iPhone? For my computer?
 
-Not yet. On an iPhone, use the web app in the browser. On a computer, use the web app, or your files as a
-[network drive](/use/webdav). A desktop program and an iOS app are on the
+For Windows, macOS and Linux there is a [program that keeps folders the same](/use/computer). On an iPhone, use the web app in the browser; an app is on the
 [roadmap](/about/roadmap).
 
 ### Can I keep using the folder with other programs?
@@ -36,7 +35,7 @@ Uploads are refused before the disk is quite full, so that the database can stil
 ### Who makes it?
 
 One senior software engineer and Claude, an AI, as a team. The engineer decides what KeptBox is and how it should feel, uses it every day
-on a real home server and real phones, tries every build, and sends back what is not good enough. Claude writes most of the code. KeptBox is
+on a real home server and real phones, tries every build, and sends back what is not good enough. KeptBox is built with Claude Code as a development tool, and it is
 what came out of hundreds of those rounds.
 
 Every change has to pass all the tests, and every decision is

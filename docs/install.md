@@ -150,7 +150,7 @@ for the data folder.
 
 1. Open the address. The first visit asks you to **create the administrator account**, then how to find faces in
    photos (the one for the server's memory is chosen already).
-2. Add the people who should have access under *Settings → Account → Administration → Add person*,
+2. Add the people who should have access under *Settings → Account → Administration → People → Add person*,
    with a storage limit if you like. Nobody can sign up on their own.
 3. Optional: add a **passkey** (*Settings → Account → Passkeys*) to sign in with your fingerprint or
    phone. This needs HTTPS with a domain name: see [Reaching it from outside](#3-reaching-it-from-outside).
@@ -298,7 +298,7 @@ database with `kept database copy --from <copy> --to postgres://…`.
 
 <!-- #region backups-web -->
 
-An administrator adds the places under *Administration → Backup places*: another disk on this server, or
+An administrator adds the places under *Administration → Storage and backup*: another disk on this server, or
 any of the 70 or so cloud services of [rclone](https://rclone.org). Each person then turns on their own
 backup under *Settings → Files → Backup* and chooses the place. Backups run each night at an hour the
 administrator chooses (03:00 unless changed, in the server's own time), and send only what is new or
@@ -308,7 +308,7 @@ changed. The Backup window shows how much room each place has, and how a run is 
 30 days. Encrypting it is a choice. **On a cloud** it is always encrypted, with a passphrase only you know.
 
 **Other clouds.** Run `rclone config` once on the server, as the user KeptBox runs as. The service then
-appears under Administration → Backup places → Another cloud. rclone talks to the service directly, so
+appears under Administration → Storage and backup → Another cloud. rclone talks to the service directly, so
 nothing has to be mounted as a disk.
 
 **Getting files back.** In the Backup window choose Bring back, and a date. Files come back as a new folder
@@ -329,7 +329,7 @@ KeptBox asks GitHub once a day whether a newer release is out, unless you turned
 the setup or on the Administration page (or start it with `KEPT_UPDATE_URL=off`). Nothing about
 your server is sent: GitHub only sees that some server asked, and from which address. An
 administrator sees a new version as a quiet line beside the version at the foot of the sidebar, and
-under *Administration → Updates*. Only a fix for a security flaw shows as a strip at the top of every
+under *Administration → Server → Updates*. Only a fix for a security flaw shows as a strip at the top of every
 page. Only a release signed with the key built into KeptBox is believed.
 
 With Docker the image is updated, where `compose.yml` is:
@@ -454,7 +454,7 @@ The files stay in the data folder; only the accounts, shares and settings go to 
 folder and its database are tied together on the first start: another folder's database, or an empty
 one where there was one, stops the start with a message (`--new-data` ties them anew).
 
-Moving between the two later: on the admin page, under Database, with your password. The server starts
+Moving between the two later: on the admin page, under Server → Database, with your password. The server starts
 again, copies everything while it serves nothing, checks every table, and only then works with the copy;
 the database it leaves is not changed (SQLite's file goes to `.kept/backups/`). If it fails, the database
 in use stays and the admin page says why. Where `KEPT_DATABASE` is set, change it there instead; or, the
@@ -483,13 +483,26 @@ the rest works as usual and it tries again every hour. The Docker image has them
 On a Raspberry Pi (arm64) without Docker it fetches none: install the system's own, then restart KeptBox:
 `sudo apt install ffmpeg poppler-utils python3-opencv`.
 
-The setup asks how to find faces, and the admin page has the same choice under Faces in photos: *Off*, *Light (SFace)*,
+The setup asks how to find faces, and the admin page has the same choice under *Photos and search*, as has the Android app under Administration: *Off*, *Light (SFace)*,
 free for any use, about 0.5 GB of memory while new photos are read, or *More accurate (ArcFace)*, better at telling people
 apart, about 1.2 GB and 174 MB more to fetch, its weights for non-commercial use only. The one for the server's memory is
 chosen already: off under 3 GB, Light under 8 GB, ArcFace from 8 GB. The memory is given back 5 minutes after the last new photo.
 
 `KEPT_HELPERS=off` fetches nothing; then what the system has is used (`ffmpeg`, `pdftoppm`, `python3` with
-OpenCV 4.8 or newer for the better face finder), and `KEPT_FACES_PYTHON` can name another Python.
+OpenCV 4.8 or newer for the better face finder, 4.10 or newer for text), and `KEPT_FACES_PYTHON` can name another Python.
+
+### Text in photos
+
+Off until you turn it on: *Administration → Photos and search*. KeptBox then reads what is written in photos, such as receipts, signs and
+screenshots, so that search finds them. It is read on your server, with the same Python and OpenCV as the faces; `KEPT_FACES=off` leaves
+both out.
+
+- It fetches 13 MB once, from Hugging Face, checked against a SHA-256 written in KeptBox.
+- It uses 0.4 to 0.7 GB of memory while it reads, not at the same time as the faces, and gives it back after.
+- A photo takes about a second on four processors, longer when it is full of text: a big library takes hours, or days on a small box. Whoever uses
+  the server meanwhile goes first. New photos are read as they come.
+- Languages written with Latin letters only. The vault and the locked folder are never read.
+- Turned off again, nothing more is read; what was read before is still found.
 
 <!-- #endregion faces -->
 
@@ -497,7 +510,7 @@ OpenCV 4.8 or newer for the better face finder), and `KEPT_FACES_PYTHON` can nam
 
 <!-- #region disks -->
 
-The easiest way is in the web app: *Administration → Disks → Attach a disk*. You choose a
+The easiest way is in the web app: *Administration → Storage and backup → Attach a disk*. You choose a
 disk and a folder on it, or make a new one: the main disk (the home folder of the user KeptBox runs as, without what is hidden
 there), or anything below `/mnt`, `/media`, `/run/media` or `/srv` (set others with `KEPT_DISK_ROOTS`, separated by
 `:`), how it shows (one shared folder with the disk's files as they are, or a folder each), who may reach
@@ -520,7 +533,7 @@ sudo mkdir /mnt/remote && sudo chown "$USER" /mnt/remote
 rclone mount myremote: /mnt/remote --vfs-cache-mode writes --daemon
 ```
 
-Then attach `/mnt/remote` in *Administration → Disks*. While the mount is down the folder is empty, so the disk
+Then attach `/mnt/remote` in *Administration → Storage and backup*. While the mount is down the folder is empty, so the disk
 shows as not connected and nothing on it counts as deleted. Changes made on the other side are seen at the
 next scan, not within seconds, and big folders list more slowly than on a disk of the server. To mount it at
 every start, run the same `rclone mount` without `--daemon` from a systemd service that starts before KeptBox.

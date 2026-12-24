@@ -17,8 +17,11 @@ small: no Tika, no Elasticsearch, no outside programs.
   and `ods` (a zip with XML inside, read with the standard library). **Not PDFs:** that
   needs a PDF parser in the server, which ADR 0006 keeps out. (Changed: see the amendment below.)
 - **Bounded:** files up to 50 MB, at most 1 MiB of text each, at most 32 MiB of XML read
-  once unzipped. A binary file with a text name is skipped (NUL bytes, invalid UTF-8).
-  XML entities are not expanded by Go's decoder, and broken XML keeps what was read.
+  once unzipped, with XML nesting capped at 64, tokens at 500,000, any single tag/comment/directive
+  at 64 KiB, attributes at 256 per element and 4 MiB in all (documents exceeding these bounds are
+  taken as text-less). A binary file with a text name is skipped (NUL bytes,
+  invalid UTF-8). XML entities are not expanded by Go's decoder, and broken XML keeps what
+  was read.
 - **When:** a background job after each scan round, one file at a time, so within seconds of
   an upload when the watcher is on, otherwise at the next scan. Text is stored once per
   revision; a file is read again when its revision changes, which a move also does.

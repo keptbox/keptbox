@@ -9,7 +9,7 @@ test('a disk and a backup place are chosen in Administration, with no console', 
 	page.on('pageerror', (e) => pageErrors.push(e.message));
 	await page.request.post('/api/v1/setup', { data: account }); // refused once set up
 	await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
-	await page.goto('/admin');
+	await page.goto('/admin#storage');
 
 	await page.getByRole('button', { name: 'Attach a disk' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Attach a disk' });
@@ -48,8 +48,8 @@ test('a disk and a backup place are chosen in Administration, with no console', 
 	await page.mouse.move(600, 500);
 	await page.mouse.move(610, 520);
 	await expect(page.getByRole('menuitem', { name: /Holiday pictures/ })).toHaveCount(0);
-	// Moving something: the disk first in the folder picker, with a disk's icon and its room, before the
-	// folders, even one whose name comes first (the owner, 2026-12-06).
+	// Moving something: each disk is a place beside My files, with a disk's icon and its room, not a line above the
+	// folders of My files (the owner, 2026-12-23), and choosing one shows what is on it alone.
 	const root = (await (await page.request.get('/api/v1/me')).json()).root_id as string;
 	for (const name of ['Aardvark', 'To move']) expect((await page.request.post(`/api/v1/nodes/${root}/children`, { data: { name, kind: 'dir', exist_ok: true } })).ok()).toBeTruthy();
 	await page.reload();
@@ -57,14 +57,18 @@ test('a disk and a backup place are chosen in Administration, with no console', 
 	await page.getByRole('button', { name: 'Move to…' }).click();
 	const moving = page.getByRole('dialog', { name: 'Move to…' });
 	const choices = moving.getByRole('list', { name: 'Folders' }).getByRole('listitem');
-	await expect(choices.first()).toContainText('Holiday pictures');
-	await expect(choices.first()).toContainText('free');
-	await expect(choices.first().locator('.lucide-hard-drive')).toHaveCount(1);
+	const holiday = moving.getByRole('button', { name: /^Holiday pictures/ });
+	await expect(holiday).toContainText('free');
+	await expect(holiday.locator('.lucide-hard-drive')).toHaveCount(1);
+	await expect(moving.getByRole('button', { name: 'My files' })).toHaveAttribute('aria-pressed', 'true');
 	await expect(choices.filter({ hasText: 'Aardvark' })).toHaveCount(1);
-	const texts = await choices.allInnerTexts();
-	const disksAt = await choices.evaluateAll((items) => items.flatMap((li, i) => (li.querySelector('.lucide-hard-drive') ? [i] : [])));
-	expect(Math.max(...disksAt)).toBeLessThan(texts.findIndex((x) => x.includes('Aardvark')));
-	expect(disksAt).toEqual([...disksAt.keys()]); // all of them first, none among the folders
+	await expect(choices.filter({ hasText: 'Holiday pictures' })).toHaveCount(0);
+	await expect(choices.filter({ hasText: 'To move' })).toHaveCount(0); // not into itself
+	await holiday.click();
+	await expect(holiday).toHaveAttribute('aria-pressed', 'true');
+	await expect(moving.getByRole('navigation', { name: 'Breadcrumb' })).toHaveText('Holiday pictures');
+	await expect(choices.filter({ hasText: 'Aardvark' })).toHaveCount(0);
+	if (process.env.SHOT) await moving.screenshot({ path: process.env.SHOT });
 	// A disk only looked at cannot take what is moved: there, and not to be chosen.
 	await expect(moving.getByRole('button', { name: /^Old Disk/ })).toBeDisabled();
 	await expect(moving.getByRole('button', { name: /^Old Disk/ })).toContainText('Only looking');
@@ -85,7 +89,7 @@ test('a disk and a backup place are chosen in Administration, with no console', 
 	const card = left.getByRole('region', { name: 'Holiday pictures' });
 	await card.getByRole('button', { name: 'Exclude a folder on this disk' }).click();
 	const picker = page.getByRole('dialog', { name: 'Exclude a folder' });
-	await expect(picker.getByText('Holiday pictures', { exact: true })).toBeVisible();
+	await expect(picker.getByRole('navigation', { name: 'Breadcrumb' })).toHaveText('Holiday pictures');
 	await picker.getByRole('button', { name: 'Beach' }).click();
 	await picker.getByRole('button', { name: 'Exclude this folder' }).click();
 	await expect(card.getByText('Beach')).toBeVisible();
@@ -94,7 +98,7 @@ test('a disk and a backup place are chosen in Administration, with no console', 
 	await expect(card.getByText('Beach')).toHaveCount(0);
 	await left.getByRole('button', { name: 'Close' }).click();
 
-	await page.goto('/admin');
+	await page.goto('/admin#storage');
 	// Changed afterwards: who reaches it, the limit, Photos.
 	await page.getByRole('button', { name: 'Change Holiday pictures' }).first().click();
 	const change = page.getByRole('dialog', { name: 'Holiday pictures' });
@@ -105,19 +109,12 @@ test('a disk and a backup place are chosen in Administration, with no console', 
 	await expect.poll(async () => (await (await page.request.get('/api/v1/admin/storage')).json()).disks[0].in_photos).toBe(true);
 	await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
 	expect(pageErrors).toEqual([]);
-	// Disks and backup places side by side on a wide screen, the custom CSS under them, no gap beside it (K1123).
+	// Disks and backup places side by side on a wide screen (K1123).
 	await page.setViewportSize({ width: 1440, height: 900 });
-	// Measured once every card is there: the Database card can come up to a second later (it knocks on
-	// the names a PostgreSQL may have), and until then the next card takes its place.
-	await expect(page.getByRole('region', { name: 'Database' })).toBeVisible();
 	const disks =(await page.getByRole('heading', { name: 'Disks' }).boundingBox())!;
 	const places = (await page.getByRole('heading', { name: 'Backup places' }).boundingBox())!;
-	// The rest as cards on the same width below (K1739): their left edge where the disks' heading is.
-	const css = (await page.getByRole('region', { name: 'Appearance' }).boundingBox())!;
 	expect(places.x).toBeGreaterThan(disks.x + 300);
 	expect(Math.abs(places.y - disks.y)).toBeLessThan(10);
-	expect(Math.abs(css.x - disks.x)).toBeLessThan(4);
-	expect(css.y).toBeGreaterThan(disks.y);
 	await page.setViewportSize({ width: 1360, height: 860 });
 	// Each night at an hour the administrator chooses (K1040).
 	await page.getByRole('combobox', { name: 'Backup hour' }).selectOption('4');
@@ -147,7 +144,7 @@ test('a disk and a backup place are chosen in Administration, with no console', 
 
 test('the main disk is there too, a folder is made on it, and what is wrong is said where it is', async ({ page }) => {
 	await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
-	await page.goto('/admin');
+	await page.goto('/admin#storage');
 	await page.getByRole('button', { name: 'Attach a disk' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Attach a disk' });
 	const add = dialog.getByRole('button', { name: 'Add', exact: true });
@@ -226,7 +223,7 @@ test('the disk KeptBox’s data is on can be attached whole, its own folder left
 		const disk = u.searchParams.get('for') === 'disk';
 		return r.fulfill({ json: { items: [{ path: '/mnt/hdd/Archive', name: 'Archive' }], here: disk ? { choose: true, write: true, hides: 'keptbox' } : { choose: false, write: true, why: 'this place holds the data folder, or is inside it' } } });
 	});
-	await page.goto('/admin');
+	await page.goto('/admin#storage');
 	await page.getByRole('button', { name: 'Attach a disk' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Attach a disk' });
 	await expect(dialog.getByText('KeptBox’s own files are here')).toBeVisible();

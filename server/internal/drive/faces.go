@@ -73,7 +73,7 @@ func (d *Drive) PhotosToScan(ctx context.Context, limit int) ([]Node, error) {
 		FROM photo_facts p JOIN nodes n ON n.id = p.node_id
 		LEFT JOIN face_scans s ON s.node_id = n.id
 		WHERE p.rev = n.rev AND n.kind = 'file' AND n.trashed_at IS NULL AND n.mime LIKE 'image/%'
-		AND (s.rev IS NULL OR s.rev != n.rev)`+notVault("n.")+`
+		AND (s.rev IS NULL OR s.rev != n.rev)`+notVault("n.")+wantsPeople+`
 		ORDER BY p.taken_at IS NULL, p.taken_at DESC, n.mtime DESC LIMIT ?`, limit))
 }
 
@@ -204,7 +204,7 @@ func (d *Drive) FacesScanned(ctx context.Context, ownerID string) (done, total i
 	}()
 	err = d.db.QueryRowContext(ctx, `SELECT count(*), count(CASE WHEN s.rev = n.rev THEN 1 END)
 		FROM photo_facts p JOIN nodes n ON n.id = p.node_id LEFT JOIN face_scans s ON s.node_id = n.id
-		WHERE n.owner_id = ? AND p.rev = n.rev AND n.kind = 'file' AND n.trashed_at IS NULL AND n.mime LIKE 'image/%'`+notVault("n."),
+		WHERE n.owner_id = ? AND p.rev = n.rev AND n.kind = 'file' AND n.trashed_at IS NULL AND n.mime LIKE 'image/%'`+notVault("n.")+wantsPeople,
 		ownerID).Scan(&total, &done)
 	return done, total, err
 }
@@ -219,7 +219,7 @@ type keptCount struct {
 func (d *Drive) FacesScannedAll(ctx context.Context) (done, total int, err error) {
 	err = d.db.QueryRowContext(ctx, `SELECT count(*), count(CASE WHEN s.rev = n.rev THEN 1 END)
 		FROM photo_facts p JOIN nodes n ON n.id = p.node_id LEFT JOIN face_scans s ON s.node_id = n.id
-		WHERE p.rev = n.rev AND n.kind = 'file' AND n.trashed_at IS NULL AND n.mime LIKE 'image/%'`+notVault("n.")).Scan(&total, &done)
+		WHERE p.rev = n.rev AND n.kind = 'file' AND n.trashed_at IS NULL AND n.mime LIKE 'image/%'`+notVault("n.")+wantsPeople).Scan(&total, &done)
 	return done, total, err
 }
 
@@ -239,6 +239,9 @@ func (d *Drive) SaveFaces(ctx context.Context, n Node, found []FoundFace) error 
 		return err
 	}
 	defer tx.Rollback()
+	if wanted, err := stillWanted(ctx, tx, n, false); err != nil || !wanted {
+		return err
+	}
 	// The names of the people in it before, and who was hidden: a face in the same place joins someone who
 	// has that name, or gives it to the new person it starts (another recognizer reads every photo again,
 	// K1716); a hidden one's new person starts hidden (K1747).
@@ -500,13 +503,18 @@ func addToPerson(ctx context.Context, tx *sql.Tx, person string, emb []float32, 
 // People answers an owner's people with enough faces to show, or a name (one brought from Immich may be in
 // a photo or two, ADR 0057), those with a name first, then the most photographed; hidden ones only when asked.
 func (d *Drive) People(ctx context.Context, ownerID string, hidden bool) ([]Person, error) {
-	rows, err := d.db.QueryContext(ctx, leftOut+`SELECT p.id, p.name, p.hidden, p.faces,
+	// The faces counted are those in photos Photos shows: a stored total would tell of pictures in the vault or
+	// in folders left out.
+	rows, err := d.db.QueryContext(ctx, leftOut+`SELECT id, name, hidden, shown, photos, cover FROM (SELECT p.id, p.name, p.hidden,
+			(SELECT count(*) FROM faces f JOIN nodes n ON n.id = f.node_id WHERE f.person_id = p.id AND n.trashed_at IS NULL
+				AND NOT `+outOfPhotos("n.parent_id")+`) AS shown,
 			(SELECT count(DISTINCT f.node_id) FROM faces f JOIN nodes n ON n.id = f.node_id WHERE f.person_id = p.id AND n.trashed_at IS NULL
-				AND NOT `+outOfPhotos("n.parent_id")+`),
+				AND NOT `+outOfPhotos("n.parent_id")+`) AS photos,
 			(SELECT f.id FROM faces f JOIN nodes n ON n.id = f.node_id WHERE f.person_id = p.id AND n.trashed_at IS NULL
-				AND NOT `+outOfPhotos("n.parent_id")+` ORDER BY f.score * f.w DESC LIMIT 1)
-		FROM people p WHERE p.owner_id = ? AND (p.faces >= ? OR p.name <> '') AND (p.hidden = 0 OR ? = 1)
-		ORDER BY p.name = '', p.faces DESC, p.id`, ownerID, ownerID, ownerID, PersonShows, hidden)
+				AND NOT `+outOfPhotos("n.parent_id")+` ORDER BY f.score * f.w DESC LIMIT 1) AS cover
+		FROM people p WHERE p.owner_id = ? AND (p.hidden = 0 OR ? = 1)) people_shown
+		WHERE shown >= ? OR name <> ''
+		ORDER BY name = '', shown DESC, id`, ownerID, ownerID, ownerID, hidden, PersonShows)
 	if err != nil {
 		return nil, err
 	}
@@ -714,7 +722,14 @@ func (d *Drive) Face(ctx context.Context, ownerID, faceID string) (Node, [4]floa
 		return Node{}, box, ErrNotFound
 	}
 	n, err := d.Get(ctx, ownerID, nodeID)
-	return n, box, err
+	if err != nil {
+		return n, box, err
+	}
+	// A face found before its photo went into the vault is not shown from there (K813).
+	if in, err := d.InVault(ctx, ownerID, nodeID); err != nil || in {
+		return Node{}, box, ErrNotFound
+	}
+	return n, box, nil
 }
 
 func encodeFace(v []float32) []byte {

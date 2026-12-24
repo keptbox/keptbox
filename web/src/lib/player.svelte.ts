@@ -61,8 +61,33 @@ class Player {
 		remember('kept-loop', this.loop);
 	}
 
+	/** The minutes left until it stops by itself, 'end' for the end of this song, or null. */
+	sleep = $state<number | 'end' | null>(null);
+	private sleepAt = 0;
+	private sleepTimer: ReturnType<typeof setInterval> | undefined;
+
+	sleepIn(what: number | 'end' | null) {
+		clearInterval(this.sleepTimer);
+		this.sleep = what;
+		if (typeof what !== 'number') return;
+		this.sleepAt = Date.now() + what * 60_000;
+		this.sleepTimer = setInterval(() => {
+			const left = this.sleepAt - Date.now();
+			if (left > 0) this.sleep = Math.ceil(left / 60_000);
+			else {
+				this.sleepIn(null);
+				this.element?.pause();
+			}
+		}, 1000);
+	}
+
 	/** At the end of a song. */
 	ended() {
+		if (this.sleep === 'end') {
+			this.sleepIn(null);
+			this.playing = false;
+			return;
+		}
 		if (this.loop === 'one') {
 			this.seek(0);
 			this.element?.play().catch(() => {});
@@ -74,6 +99,28 @@ class Player {
 	play(list: Node[], id: string) {
 		this.queue = list.filter(isAudio);
 		this.index = this.queue.findIndex((n) => n.id === id);
+	}
+
+	/** All of them, from the first on or from any one. */
+	playAll(list: Node[], shuffle: boolean) {
+		const songs = list.filter(isAudio);
+		if (!songs.length) return;
+		if (this.shuffle !== shuffle) this.toggleShuffle();
+		this.play(songs, songs[shuffle ? Math.floor(Math.random() * songs.length) : 0].id);
+	}
+
+	/** To this one of the queue. */
+	jump(index: number) {
+		if (index === this.index) this.seek(0);
+		else this.index = index;
+	}
+
+	/** Out of the queue; the last one ends it. */
+	remove(index: number) {
+		if (this.queue.length <= 1) return this.stop();
+		const last = index === this.queue.length - 1;
+		this.queue = this.queue.filter((_, i) => i !== index);
+		if (index < this.index || (index === this.index && last)) this.index--;
 	}
 
 	toggle() {
@@ -101,6 +148,7 @@ class Player {
 	}
 
 	stop() {
+		this.sleepIn(null);
 		this.element?.pause();
 		this.queue = [];
 		this.index = -1;

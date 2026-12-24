@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { FolderCog, Map as MapIcon, Minus, Plus, Satellite } from '@lucide/svelte';
+	import { FolderCog, Map as MapIcon, MapPin, Minus, Plus, Satellite } from '@lucide/svelte';
+	import { page } from '$app/state';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { confirm } from '#lib/components/Dialog.svelte';
 	import { onMount } from 'svelte';
@@ -52,10 +53,24 @@
 	// Far out a dot is larger, as there is room; coming closer it shrinks, so the map shows (K817).
 	const dotSize = $derived(Math.round(Math.max(44, Math.min(68, 68 - (zoom - 4) * 2.4))));
 
-	const mercator = (p: PhotoPlace) => {
-		const s = Math.sin((p.lat * Math.PI) / 180);
+	const mercator = (p: Pick<PhotoPlace, 'lat' | 'lon'>) => {
+		const s = Math.sin((Math.max(-85.051129, Math.min(85.051129, p.lat)) * Math.PI) / 180);
 		return { x: (p.lon + 180) / 360, y: 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI) };
 	};
+
+	const focus = $derived.by(() => {
+		const lat = page.url.searchParams.get('lat'), lon = page.url.searchParams.get('lon');
+		if (!lat?.trim() || !lon?.trim() || !(Math.abs(Number(lat)) <= 90 && Math.abs(Number(lon)) <= 180)) return null;
+		return mercator({ lat: Number(lat), lon: Number(lon) });
+	});
+	$effect(() => {
+		if (focus) {
+			cancelAnimationFrame(gliding);
+			closePlace();
+			center = focus;
+			zoom = 15;
+		}
+	});
 
 	// zoom moves smoothly; the tiles come in whole levels, drawn larger or smaller to fit. The level
 	// below is drawn under them, so a level whose tiles are still on their way shows no holes.
@@ -223,7 +238,7 @@
 	});
 
 	function fit() {
-		if (!places?.length) return;
+		if (focus || !places?.length) return;
 		const all = places.map(mercator);
 		const xs = all.map((w) => w.x);
 		const ys = all.map((w) => w.y);
@@ -310,7 +325,7 @@
 </div>
 {#if excluding}<ExcludedFolders kind="media" label={t('Photos')} onclose={() => (excluding = false)} onchanged={loadPlaces} />{/if}
 
-{#if places && places.length === 0}
+{#if !focus && places && places.length === 0}
 	<EmptyState icon={MapIcon} title={t('No photos with a place yet')} body={t('Photos taken with location on show up here. It may take a few minutes after they arrive.')} />
 {:else if !tiles}
 	<div class="mx-4 max-w-xl space-y-3 md:mx-6">
@@ -348,6 +363,12 @@
 				{#if dot.items.length > 1}<span class="relative rounded bg-black/55 px-1 text-xs text-white">{dot.items.length}</span>{/if}
 			</button>
 		{/each}
+		{#if focus}
+			{@const pin = screen(focus)}
+			<span class="pointer-events-none absolute -translate-x-1/2 -translate-y-full text-accent" style:left={`${pin.x}px`} style:top={`${pin.y}px`} role="img" aria-label={t('Photo location')}>
+				<MapPin size={28} class="fill-bg" />
+			</span>
+		{/if}
 		<button
 			type="button"
 			aria-pressed={satellite}

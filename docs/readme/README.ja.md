@@ -99,8 +99,8 @@ Docker を使わない場合や、自宅の外からアクセスしたい場合�
 | | |
 |---|---|
 | **ファイル** | サイズ制限なし・中断再開可能なアップロード、ファイル名および文書内の全文検索、お気に入り機能。PDF、Word、Excel、PowerPoint、動画、音楽、アーカイブをブラウザー上で直接開けます。 |
-| **写真** | 日付別、地図上、アルバム別、さらに写っている人物ごとに整理。顔認識を有効にすると自宅サーバー上で処理されます（より多くのメモリが必要です）。 |
-| **スマートフォン** | Android アプリで自動バックアップ、オフライン利用のためのファイル保存、暗号化保管庫（Vault）、共有機能を利用できます。 |
+| **写真** | 日付別、地図上、アルバム別、さらに写っている人物ごとに整理。写真に書かれた文字も検索で見つかります。顔と文字は、オンにすると自宅サーバー上で読み取られます（より多くのメモリが必要です）。 |
+| **スマートフォン** | Android アプリで自動バックアップ、オフライン利用のためのファイル保存、ロックされたフォルダ、暗号化保管庫（Vault）、音楽、共有機能を利用できます。 |
 | **共有** | パスワードと有効期限付きのリンク、他のユーザーとのフォルダー・アルバム共有、相手がファイルをアップロードできるリンクに対応。 |
 | **運用** | 複数ディスク対応、別のディスクへの暗号化バックアップ、署名付きアップデート、ファイルマネージャーや rclone 向けの WebDAV。内蔵 SQLite、またはお好みで PostgreSQL を使用できます。 |
 
@@ -110,7 +110,10 @@ Docker を使わない場合や、自宅の外からアクセスしたい場合�
 |---|---|
 | **Web** | あらゆるブラウザーですべての機能を利用可能。サーバーに同梱されています。 |
 | **Android** | APK は [Releases](https://github.com/keptbox/keptbox/releases/latest) ページにあり、Obtainium で常に最新に保てます。F-Droid と Google Play にも対応予定です。 |
-| **デスクトップ・iOS** | 開発中。それまでは Web アプリ、および Windows、macOS、Linux での WebDAV をご利用いただけます。 |
+| **Linux** | ファイルのオンデマンド表示とともに、コンピューター上のフォルダーをサーバーと同じ状態に保ちます。AppImage、.deb、.rpm、Arch 版は [Releases](https://github.com/keptbox/keptbox/releases/latest) ページにあります。[インストール方法](https://keptbox.github.io/keptbox/ja/use/computer) |
+| **Windows** | Windows 10 以降向けの同期プログラム。ファイルに状態アイコンが表示されます：[KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe)。 |
+| **macOS** | macOS 13 以降（Apple・Intel）向けの同期プログラム：[KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg)。 |
+| **iOS** | 開発中。それまでは Web アプリをご利用いただけます。 |
 
 <p>
   <a href="https://github.com/keptbox/keptbox/releases/latest"><img src="https://img.shields.io/badge/Get%20it%20on-GitHub-181717?style=for-the-badge&logo=github" alt="GitHub で入手" height="40"></a>
@@ -137,12 +140,12 @@ KeptBox は英語、トルコ語、アラビア語、中国語、フランス語
 
 ## 今後の予定
 
-Linux 向けデスクトップ同期（続いて Windows および macOS） · iOS アプリ · F-Droid および Google Play · 外部セキュリティ監査 ·
+Windows 向けファイルのオンデマンド表示 · iOS アプリ · F-Droid および Google Play · 外部セキュリティ監査 ·
 プレーンファイルとして保存するメモ機能。優先順位とご意見の送り方は[ロードマップ](https://keptbox.github.io/keptbox/ja/about/roadmap)をご覧ください。
 
 ## 開発体制
 
-シニアソフトウェアエンジニア 1 名と AI の Claude がチームとして開発しています。エンジニアが KeptBox の方向性や使い心地を決め、実際の自宅サーバーやスマートフォンで毎日運用しながら、基準に満たない箇所を差し戻します。コードの大半は Claude が書いています。誰が書いた変更であっても同じテストとレビューを経ており、そのすべてをこのリポジトリで閲覧・実行できます。
+シニアソフトウェアエンジニアが 1 名、KeptBox の方向性や使い心地を決め、実際の自宅サーバーやスマートフォンで毎日運用しています。すべての変更は同じテストとレビューを経ており、そのすべてをここで閲覧・実行できます。
 
 自分でビルドしてみたい場合は、Go 1.27+、Node.js 24+、pnpm があれば `make build` で `./bin/kept` を生成できます。変更を加える際は [CONTRIBUTING.md](../../CONTRIBUTING.md) をご覧ください。
 

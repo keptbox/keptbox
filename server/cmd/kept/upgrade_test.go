@@ -11,12 +11,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -310,44 +311,64 @@ func unpack(t *testing.T, file, to string) {
 }
 
 // startServer runs the real serve path. stop may be called more than once.
+// heard keeps what a server logs, and tells once where it listens.
+type heard struct {
+	mu   sync.Mutex
+	all  bytes.Buffer
+	told bool
+	at   chan string
+}
+
+var listensAt = regexp.MustCompile(`listening"? addr=(\S+)`)
+
+func (h *heard) Write(p []byte) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.all.Write(p)
+	if m := listensAt.FindSubmatch(h.all.Bytes()); m != nil && !h.told {
+		h.told = true
+		h.at <- string(m[1])
+	}
+	return len(p), nil
+}
+
+func (h *heard) String() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.all.String()
+}
+
 func startServer(t *testing.T, data string) (stop func(), base string) {
 	t.Helper()
 	// Nothing from the internet: the programs KeptBox fetches for faces and previews were still being unpacked
 	// here when the test was over and took its folder away.
 	t.Setenv("KEPT_HELPERS", "off")
 	t.Setenv("KEPT_FACES", "off")
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	l.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
+	// The server takes a free port itself and says which. A port chosen here and let go of could be another
+	// test's server by the time ours is up, with an account of the same name and none of these files.
+	said := &heard{at: make(chan string, 1)}
 	go func() {
 		// The data folders were made on a day that only gets further away: nothing is let go of for its age,
 		// or the trash and the old versions they hold empty themselves a month later (2026-12-06).
-		done <- serveUntil(ctx, []string{"--listen", addr, "--data-dir", data, "--scan-interval", "200ms", "--trash-days", "0", "--version-days", "0"}, io.Discard)
+		done <- serveUntil(ctx, []string{"--listen", "127.0.0.1:0", "--data-dir", data, "--scan-interval", "200ms", "--trash-days", "0", "--version-days", "0"}, said)
 	}()
-	base = "http://" + addr
-	for i := 0; ; i++ {
-		res, err := http.Get(base + "/api/v1/health")
-		if err == nil {
-			res.Body.Close()
-			break
-		}
-		select {
-		case err := <-done:
-			cancel()
-			t.Fatalf("the server did not start: %v", err)
-		default:
-		}
-		if i == 200 {
-			cancel()
-			t.Fatal("the server did not answer")
-		}
-		time.Sleep(25 * time.Millisecond)
+	select {
+	case addr := <-said.at:
+		base = "http://" + addr
+	case err := <-done:
+		cancel()
+		t.Fatalf("the server did not start: %v\n%s", err, said)
+	case <-time.After(2 * time.Minute):
+		cancel()
+		t.Fatalf("the server did not say where it listens\n%s", said)
 	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("the server at %s said:\n%s", base, said)
+		}
+	})
 	stopped := false
 	stop = func() {
 		if stopped {

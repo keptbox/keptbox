@@ -1,9 +1,13 @@
 package desktop
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"sync"
+	"testing"
 	"time"
 )
 
@@ -59,6 +63,7 @@ func (c *Client) UseHTTP(hc *http.Client) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.remote = NewRemote(c.s.Server, c.s.Token, hc)
+	c.applyLimits()
 }
 
 // Touched is what the watcher heard changed since the last pass.
@@ -81,3 +86,39 @@ func SetPatience(answer, still time.Duration) (back func()) {
 
 // RenameHere is renameHere, for a disk that does not tell large letters from small.
 func RenameHere(from, to string) error { return renameHere(from, to) }
+
+// WriteSettings writes a settings file, as a program before this start left it.
+func WriteSettings(file string, s Settings) error {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(file, b, 0o600)
+}
+
+// AtOnce is how many files a pass moves together.
+const AtOnce = atOnce
+
+// The disk these run on may be a small one that others fill: only a test that says so runs out of room.
+func init() { spaceOf = func(string) (int64, int64, error) { return 1 << 40, 1 << 41, nil } }
+
+func (e *Engine) SetSpace(free, total int64) {
+	e.space = func(string) (int64, int64, error) { return free, total, nil }
+}
+
+func (c *Client) Pass(ctx context.Context) { c.pass(ctx) }
+
+func (c *Client) SettingsFile() string { return c.path }
+
+// SetForeignFor sets how long a listing of a folder in somebody else's files holds.
+func SetForeignFor(d time.Duration) (back func()) {
+	was := foreignFor
+	foreignFor = d
+	return func() { foreignFor = was }
+}
+
+// MarksWhenAsked has the file manager's part hear of the folders only while the person wants marks, as on macOS and Windows.
+func MarksWhenAsked(t *testing.T, on bool) {
+	was := marksWhenAsked.Swap(on)
+	t.Cleanup(func() { marksWhenAsked.Store(was) })
+}

@@ -406,6 +406,275 @@ paths:
         "204": { description: Turned off }
         "404": { $ref: "#/components/responses/Error" }
 
+  /locked:
+    get:
+      operationId: lockedState
+      summary: Whether the locked folder is open for this session (ADR 0064)
+      description: |
+        The locked folder holds files that are in no list, search, album, link or sync. A session alone does not
+        open it, and nothing here says what or how much is in it. What is below `/locked` answers 403 `locked`
+        until it was opened, except for putting files in. It closes by itself when nothing was asked of it for
+        `idle_seconds`. A server without this path (404) has no locked folder.
+      tags: [locked]
+      responses:
+        "200": { $ref: "#/components/responses/LockedState" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /locked/open:
+    post:
+      operationId: openLocked
+      summary: Open the locked folder for this session
+      description: With the account's password (rate limited, like a sign-in) or with the key of POST /locked/key.
+      tags: [locked]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                password: { type: string }
+                key: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/LockedState" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /locked/close:
+    post:
+      operationId: closeLocked
+      summary: Close it again at once
+      tags: [locked]
+      responses:
+        "204": { description: Closed }
+        default: { $ref: "#/components/responses/Error" }
+
+  /locked/key:
+    post:
+      operationId: makeLockedKey
+      summary: A key for the app to open the locked folder with
+      description: |
+        For the account's password, and only for the app (`app_only` otherwise). It works in this session only and
+        ends with it; another one takes its place. The app keeps it where only the phone's own lock gets it out.
+        Opens the locked folder too.
+      tags: [locked]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [password], properties: { password: { type: string } } } } }
+      responses:
+        "200":
+          description: The key, shown this once
+          content: { application/json: { schema: { type: object, required: [key], properties: { key: { type: string } } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: dropLockedKey
+      summary: End this session's key
+      tags: [locked]
+      responses:
+        "204": { description: Ended }
+        default: { $ref: "#/components/responses/Error" }
+
+  /locked/items:
+    get:
+      operationId: listLocked
+      summary: What is in the locked folder, newest first
+      tags: [locked]
+      parameters:
+        - { name: offset, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 1000 } }
+      responses:
+        "200":
+          description: A part of it, and how many there are in all
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Node" } }
+                  total: { type: integer }
+        "403": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: lockItems
+      summary: Move files into the locked folder
+      description: |
+        It need not be open. Files of one's own only, not folders, nor files in the vault or on an attached disk.
+        Links to them end, and they leave every album. Devices hear of it as of a file deleted for good.
+      tags: [locked]
+      requestBody: { $ref: "#/components/requestBodies/LockedFiles" }
+      responses:
+        "200":
+          description: What went and what did not
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [locked, refused]
+                properties:
+                  locked: { type: array, items: { type: string } }
+                  refused:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, code, message]
+                      properties:
+                        id: { type: string }
+                        code: { type: string, description: "for example is_a_folder, vault_folder, lock_on_disk, not_owner, not_found" }
+                        message: { type: string }
+        default: { $ref: "#/components/responses/Error" }
+
+  /locked/restore:
+    post:
+      operationId: unlockItems
+      summary: Take files out of the locked folder
+      description: Each goes back to the folder it was in, or to My files when that is gone. A name that is taken there is numbered.
+      tags: [locked]
+      requestBody: { $ref: "#/components/requestBodies/LockedFiles" }
+      responses:
+        "200":
+          description: What came out and what did not
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [restored, refused]
+                properties:
+                  restored: { type: array, items: { $ref: "#/components/schemas/Node" } }
+                  refused:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, code, message]
+                      properties:
+                        id: { type: string }
+                        code: { type: string, description: "for example not_found" }
+                        message: { type: string }
+        default: { $ref: "#/components/responses/Error" }
+
+  /locked/purge:
+    post:
+      operationId: purgeLocked
+      summary: Delete files in the locked folder for good
+      description: They do not go through the trash.
+      tags: [locked]
+      requestBody: { $ref: "#/components/requestBodies/LockedFiles" }
+      responses:
+        "200":
+          description: What went and what did not
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [purged, refused]
+                properties:
+                  purged: { type: array, items: { type: string } }
+                  refused:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, code, message]
+                      properties:
+                        id: { type: string }
+                        code: { type: string, description: "for example not_found" }
+                        message: { type: string }
+        default: { $ref: "#/components/responses/Error" }
+
+  /locked/items/{id}/content:
+    get:
+      operationId: lockedContent
+      summary: A locked file, whole or in parts (Range)
+      tags: [locked]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: The file, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        "206": { description: A part of it }
+        "403": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /locked/items/{id}/thumbnail:
+    get:
+      operationId: lockedThumbnail
+      summary: Its picture, as of any other file, never kept by the browser
+      tags: [locked]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: size, in: query, schema: { type: integer } }
+      responses:
+        "200": { description: The picture, content: { image/jpeg: { schema: { type: string, format: binary } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: putLockedThumbnail
+      summary: A picture of a video or PDF, made by the device that has it
+      tags: [locked]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: rev, in: query, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content: { image/jpeg: { schema: { type: string, format: binary } } }
+      responses:
+        "204": { description: Stored }
+        "403": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /locked/held:
+    post:
+      operationId: lockedHeld
+      summary: Which of these files are in the locked folder now
+      description: >-
+        For a phone that keeps what it put there out of its backup: one that was taken out or deleted from another
+        device meanwhile is to be backed up again, and one that is not whole on the server's disk any more is not
+        among them. The folder need not be open. Only for the app.
+      tags: [locked]
+      requestBody: { $ref: "#/components/requestBodies/LockedFiles" }
+      responses:
+        "200": { description: Those that are, content: { application/json: { schema: { type: object, required: [held], properties: { held: { type: array, items: { type: string } } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /locked/items/{id}/verify:
+    post:
+      operationId: verifyLocked
+      summary: Whether a locked file holds exactly these bytes
+      description: >-
+        For a phone about to delete the only other copy of what it just put into the locked folder. The server reads
+        the file from its disk and hashes it now. The folder need not be open. Only for the app.
+      tags: [locked]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sha256, size]
+              properties:
+                sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+                size: { type: integer, format: int64, minimum: 0 }
+      responses:
+        "200": { description: The answer, content: { application/json: { schema: { type: object, required: [same], properties: { same: { type: boolean } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /locked/items/{id}/details:
+    get:
+      operationId: lockedDetails
+      summary: What a locked photo or video says about itself, as GET /nodes/{id}/details
+      tags: [locked]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: The details, content: { application/json: { schema: { $ref: "#/components/schemas/PhotoDetails" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
   /me/vault/app-only:
     put:
       operationId: setVaultAppOnly
@@ -1228,7 +1497,7 @@ paths:
     post:
       operationId: cleanDuplicates
       summary: Move the extra copies of same files to the trash
-      description: K1775. For each group the one kept and those to go, at the revisions seen. Each is first compared with the one kept, byte for byte; one that differs stays, refused with `not_same`.
+      description: K1775. For each group the one kept and those to go, at the revisions seen. Each is first compared with the one kept, byte for byte (reading each file once per group); one that differs stays, refused with `not_same`. The kept copy is verified live in the same transaction so the last copy is never removed.
       tags: [nodes]
       requestBody:
         required: true
@@ -1258,6 +1527,74 @@ paths:
                 properties:
                   trashed: { type: array, items: { type: string } }
                   refused: { type: array, items: { $ref: "#/components/schemas/Refused" } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/duplicates/cleaning:
+    get:
+      operationId: duplicateCleaningStatus
+      summary: Progress of cleaning up all extra copies
+      description: Returns the person's running or most recent background duplicate-cleanup job, or null when none has run since the server started.
+      tags: [nodes]
+      responses:
+        "200":
+          description: Job status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job]
+                properties:
+                  job:
+                    oneOf:
+                      - $ref: "#/components/schemas/DuplicateCleanJob"
+                      - type: "null"
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: duplicateCleaningStart
+      summary: Start cleaning up every duplicate group in the background
+      description: >-
+        Starts a background job that checks every duplicate group byte for byte (reading each file once per
+        group) and moves extra copies to the trash while never deleting the last copy. Finishes even if the
+        client closes. Does not survive a server restart. At most one job runs per account; a second start
+        while one is running is refused with 409 (`clean_running`).
+      tags: [nodes]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                keep:
+                  type: array
+                  description: Optional node IDs explicitly chosen to stay in their groups (every one of them stays); any other group keeps its oldest arrival.
+                  items: { type: string }
+                account:
+                  type: string
+                  description: The ID of the account the list was shown for. When given and another account is signed in now, the request is refused (409 account_changed). The run stops when the session that started it signs out or its account is disabled.
+      responses:
+        "202":
+          description: Job started (or finished immediately when no duplicates remain)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job]
+                properties:
+                  job: { $ref: "#/components/schemas/DuplicateCleanJob" }
+        "409":
+          description: Already running (`clean_running`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: duplicateCleaningStop
+      summary: Stop the running background duplicate cleanup
+      description: Cancels a running job; copies already moved stay in the trash and remaining groups are left alone.
+      tags: [nodes]
+      responses:
+        "204": { description: Stop requested }
         default: { $ref: "#/components/responses/Error" }
 
   /albums/{album}/items/remove:
@@ -1346,9 +1683,56 @@ paths:
       parameters:
         - { $ref: "#/components/parameters/NodeId" }
         - { name: download, in: query, schema: { type: string }, description: Any value forces Content-Disposition attachment }
+        - name: motion
+          in: query
+          schema: { type: string }
+          description: >-
+            Any value: the short film inside a motion photo, as video/mp4, instead of the photo (ADR 0066). 404
+            `not_motion` when the file holds none; HEAD says which without sending it. Works the same for an album's
+            items, the locked folder and share links, where it counts as the same download as the photo.
       responses:
         "200": { description: Content }
         "206": { description: Partial content }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}/edit:
+    post:
+      operationId: editPicture
+      summary: Turn and crop a photo
+      description: >-
+        The result is a new version of the same file, which keeps its name, date and place; what it was is among its
+        versions (ADR 0066). JPEG and PNG only, others 415 `not_editable`. A JPEG that is only turned keeps its picture
+        as it is, byte for byte, and changes only how it is to be held. Needs the right to change files.
+      tags: [files]
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                turns: { type: integer, minimum: 0, maximum: 3, description: Quarter turns to the right }
+                crop:
+                  type: object
+                  description: What to keep, in parts (0 to 1) of the picture as it is once turned
+                  required: [x, y, w, h]
+                  properties:
+                    x: { type: number }
+                    y: { type: number }
+                    w: { type: number }
+                    h: { type: number }
+      responses:
+        "200":
+          description: The photo as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "412": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
 
   /nodes/{id}/extract:
     post:
@@ -1386,7 +1770,8 @@ paths:
       summary: The SHA-256 of a file as stored, with the revision read
       description: >-
         For an app that uploaded bytes it made itself (a sealed vault file) to check what the server
-        holds without reading it all back. Owner only; not under shared folders or links. Reads the
+        holds without reading it all back, and for a phone that backs up into a shared folder to see
+        what is there. The owner and members of a shared folder; not under links. Reads the
         whole file.
       tags: [files]
       parameters:
@@ -1404,11 +1789,32 @@ paths:
                   rev: { type: integer, format: int64 }
         default: { $ref: "#/components/responses/Error" }
 
+  /nodes/{id}/details:
+    get:
+      operationId: photoDetails
+      summary: What a photo or video says about itself, for its info panel
+      description: |
+        Read from the file each time: a JPEG's EXIF and frame, a PNG's header, an MP4 or QuickTime video's
+        track header. What the background work found (a date in the name, a HEIC's date and place) fills what
+        the file does not say here. Every field may be missing; what makes no sense is left out. Any other
+        file gives `{}`.
+      tags: [files]
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+      responses:
+        "200":
+          description: The details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PhotoDetails" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /nodes/{id}/thumbnail:
     get:
       operationId: thumbnail
       summary: JPEG thumbnail of an image (JPEG, PNG, GIF, BMP, WebP), upright
       description: |
+        Of a music file, the picture inside it, if it has one (ADR 0077).
         `size` is 256 (default) or 1024, the longest side; images are never upscaled. Pass
         `v=<rev>` to get a response that can be cached for a year. 415 `no_preview` for other
         types, 413 `too_large_to_preview` above 40 megapixels (a JPEG up to 120 megapixels is
@@ -1425,9 +1831,9 @@ paths:
         "415": { $ref: "#/components/responses/Error" }
     put:
       operationId: putThumbnail
-      summary: Store a picture of a video or PDF, made by the owner's browser
+      summary: Store a picture of a video, a PDF or an iPhone's photo, made by the owner's browser or phone
       description: |
-        The server has no video or PDF decoders, so the web app makes the picture itself. Only
+        The server has no decoders for videos, PDFs, HEIC and AVIF, so the web app or the phone makes the picture. Only
         JPEG, at most 2 MiB and 2048 pixels on the longest side. It is decoded and encoded
         again, so only its pixels are kept. Refused for other file types (415).
       tags: [files]
@@ -1486,6 +1892,24 @@ paths:
         "200": { description: application/octet-stream }
         "404": { $ref: "#/components/responses/Error" }
 
+  /nodes/{id}/versions/{vid}/thumbnail:
+    get:
+      operationId: versionThumbnail
+      summary: JPEG thumbnail of an earlier version of a picture or a video
+      description: As `/nodes/{id}/thumbnail`, for the content the file had then.
+      tags: [files]
+      parameters:
+        - { $ref: "#/components/parameters/NodeId" }
+        - { name: vid, in: path, required: true, schema: { type: string } }
+        - { name: size, in: query, schema: { type: integer, enum: [256, 512, 768, 1024, 2048] } }
+        - { name: v, in: query, description: "The version's `rev`: the answer can be cached for a year then.", schema: { type: integer } }
+      responses:
+        "200": { description: image/jpeg }
+        "304": { description: Not modified }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+
   /nodes/{id}/versions/{vid}/restore:
     post:
       operationId: restoreVersion
@@ -1504,11 +1928,22 @@ paths:
       operationId: text
       summary: The first 1 MiB of a text file as text/plain
       description: |
-        Decided by content: 415 `not_text` for binary files. The header `Kept-Truncated: true` is set if the file was cut.
+        Decided by content. Binary files return 415 `not_text`.
       tags: [files]
       parameters: [{ $ref: "#/components/parameters/NodeId" }]
       responses:
-        "200": { description: text/plain; charset=utf-8 }
+        "200":
+          description: text/plain; charset=utf-8
+          headers:
+            Kept-Truncated:
+              description: Set to true if the file was cut.
+              schema: { type: boolean }
+            Kept-UTF8-BOM:
+              description: Set to true if a leading UTF-8 BOM was stripped from the response body.
+              schema: { type: boolean }
+            Kept-Can-Edit:
+              description: Set to true for a complete file the signed-in user has rights to replace.
+              schema: { type: boolean }
         "415": { $ref: "#/components/responses/Error" }
 
   /nodes/{id}/archive:
@@ -1667,21 +2102,7 @@ paths:
           description: The steps, planned or done
           content:
             application/json:
-              schema:
-                type: object
-                required: [items, unknown, failed]
-                properties:
-                  items:
-                    type: array
-                    items:
-                      type: object
-                      required: [node, action]
-                      properties:
-                        node: { $ref: "#/components/schemas/Node" }
-                        action: { type: string, enum: [version, restore, trash] }
-                        version: { type: string }
-                  unknown: { type: array, items: { $ref: "#/components/schemas/Node" } }
-                  failed: { type: integer }
+              schema: { $ref: "#/components/schemas/Rollback" }
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
@@ -2119,9 +2540,10 @@ paths:
         - { name: min_size, in: query, description: Files of at least this many bytes, schema: { type: integer, minimum: 0 } }
         - { name: since_days, in: query, description: Changed within this many days, schema: { type: integer, minimum: 0 } }
         - { name: no_hidden, in: query, description: 1 leaves hidden files and folders out, schema: { type: string, enum: ["1"] } }
+        - { name: limit, in: query, description: "At most this many names, and as many files with the words in them", schema: { type: integer, minimum: 1, maximum: 500 } }
       responses:
         "200":
-          description: Up to 100 names and 50 files with the words in them
+          description: Up to 100 names and 50 files with the words in them, unless `limit` says otherwise
           content:
             application/json:
               schema:
@@ -2755,7 +3177,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [categories, largest_files, largest_folders, trash_bytes]
+                required: [categories, largest_files, largest_folders, trash_bytes, locked_bytes]
                 properties:
                   free_bytes: { type: integer, description: "What this person can still use: the rest of their quota, within what the disk has" }
                   total_bytes: { type: integer, description: "Their quota, or without one the size of the disk" }
@@ -2782,6 +3204,7 @@ paths:
                         node: { $ref: "#/components/schemas/Node" }
                         bytes: { type: integer }
                   trash_bytes: { type: integer }
+                  locked_bytes: { type: integer, description: "How much is in the locked folder (ADR 0064), and nothing of what" }
 
   /me/duplicates:
     get:
@@ -2789,8 +3212,12 @@ paths:
       summary: Your identical files, those wasting the most first
       description: >-
         Files with the same content, wherever they are in your files. Nothing in the trash or the vault,
-        no empty files, no files not hashed yet. At most 200 groups; the totals are of all of them.
+        no empty files, no files not hashed yet. Returns up to `limit` groups starting at `offset`
+        (default 200, max 500); `total_groups` and `wasted_bytes` are always of all of them.
       tags: [nodes]
+      parameters:
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 200 } }
       responses:
         "200":
           description: The groups
@@ -2819,6 +3246,92 @@ paths:
                             properties:
                               node: { $ref: "#/components/schemas/Node" }
                               folder: { type: string, description: 'Its folder from the root of My files; empty for the root' }
+
+  /me/clean-photos:
+    get:
+      operationId: cleanPhotos
+      summary: Photos to look through for cleaning up (ADR 0068)
+      description: >-
+        Your own photos as Photos shows them, in three lists; each photo is in one of them only. `similar`: groups taken
+        one after another that look alike, with the one that is best to keep (a favorite, or else the sharpest).
+        `blurred`: nothing in them is sharp, the least sharp first. `screenshots`: by their name or folder, the newest
+        first. Without `kind` the answer has only how many each has. Nothing is deleted by itself: what you choose goes
+        to the trash like any file. A server without this path (404) has no such lists.
+      tags: [nodes]
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [similar, blurred, screenshots] } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        "200":
+          description: How many there are, or one of the lists
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [similar, blurred, screenshots, waiting]
+                    properties:
+                      similar: { $ref: "#/components/schemas/CleanTotal" }
+                      blurred: { $ref: "#/components/schemas/CleanTotal" }
+                      screenshots: { $ref: "#/components/schemas/CleanTotal" }
+                      waiting: { type: integer, description: Photos the server has not looked at yet }
+                  - type: object
+                    description: With `kind=similar`
+                    required: [groups, total, more]
+                    properties:
+                      total: { type: integer }
+                      more: { type: boolean }
+                      groups:
+                        type: array
+                        items:
+                          type: object
+                          required: [best, items, kept]
+                          properties:
+                            best: { type: string, description: The ID of the one to keep }
+                            kept:
+                              type: array
+                              description: The IDs of those the person said stay (`POST /me/clean-photos/keep`), here because a photo like them came later
+                              items: { type: string }
+                            items:
+                              type: array
+                              description: In the order they were taken
+                              items: { $ref: "#/components/schemas/Node" }
+                  - type: object
+                    description: With `kind=blurred` or `kind=screenshots`
+                    required: [items, total, more]
+                    properties:
+                      total: { type: integer }
+                      more: { type: boolean }
+                      items: { type: array, items: { $ref: "#/components/schemas/Node" } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/clean-photos/keep:
+    post:
+      operationId: keepPhotos
+      summary: These photos stay, do not offer them again
+      description: Until a photo changes. IDs that are not your own photos are passed over.
+      tags: [nodes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids: { type: array, minItems: 1, maxItems: 1000, items: { type: string } }
+      responses:
+        "200":
+          description: How many were noted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kept]
+                properties:
+                  kept: { type: integer }
+        default: { $ref: "#/components/responses/Error" }
 
   /me/favorites:
     get:
@@ -3041,6 +3554,20 @@ paths:
         "304": { description: Not modified }
         "404": { $ref: "#/components/responses/Error" }
 
+  /albums/{album}/items/{id}/details:
+    parameters: [{ $ref: "#/components/parameters/AlbumId" }, { $ref: "#/components/parameters/NodeId" }]
+    get:
+      operationId: albumItemDetails
+      summary: An item's details, for anyone in the album, as /nodes/{id}/details
+      tags: [albums]
+      responses:
+        "200":
+          description: The details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PhotoDetails" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /albums/{album}/members:
     parameters: [{ $ref: "#/components/parameters/AlbumId" }]
     post:
@@ -3218,6 +3745,55 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
 
+  /admin/photo-text:
+    get:
+      operationId: adminPhotoText
+      summary: Whether the text in photos is read here, and how far that is (ADR 0071)
+      tags: [admin]
+      responses:
+        "200":
+          description: The state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available, on, read, photos]
+                properties:
+                  available: { type: boolean, description: "Whether the program it needs is here: Python with OpenCV, as for the faces" }
+                  on: { type: boolean }
+                  read: { type: integer, description: "Photos looked at for text, on the whole server" }
+                  photos: { type: integer, description: Photos there are }
+                  download:
+                    type: object
+                    description: A model on its way, or why it does not work
+                    properties:
+                      file: { type: string, description: Empty when nothing is coming }
+                      done: { type: integer }
+                      total: { type: integer }
+                      error: { type: string }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      operationId: setAdminPhotoText
+      summary: Turn reading the text in photos on or off
+      description: |
+        Off until it is turned on; then 13 MB of models are fetched once and the photos are read one by one, the newest
+        first. What is found is in `GET /search` under `inside` and in a photo's details. Off again, nothing more is
+        read, and what was read stays.
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [on]
+              properties:
+                on: { type: boolean }
+      responses:
+        "204": { description: Done }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
   /people/{id}:
     parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
     patch:
@@ -3335,6 +3911,9 @@ paths:
         now. Only a file the person can reach, not in the trash and not sealed in the vault, of this exact
         SHA-256 and size. At most 100 at a time.
         With known, a sum this revision got earlier will do: for finding candidates, never for what is about to be deleted.
+        With trashed, it asks about files the person moved to the trash themselves instead (not one inside a
+        trashed folder, not sealed in the vault), always read from the disk: the desktop app lets go of its
+        safety copy of a file deleted through its view only on this answer.
       tags: [files]
       requestBody:
         required: true
@@ -3345,6 +3924,8 @@ paths:
               required: [items]
               properties:
                 known: { type: boolean }
+                trashed: { type: boolean }
+                backup: { type: boolean, description: "What a phone's backup need not send: wherever the file is, attached disks too; an earlier sum will do. Not with trashed. (0.9.0)" }
                 items:
                   type: array
                   maxItems: 100
@@ -3372,6 +3953,121 @@ paths:
                         sha256: { type: string }
                         size: { type: integer, format: int64 }
                         id: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /files/compare:
+    post:
+      operationId: compareFiles
+      summary: Whether these files hold what a phone has
+      description: >-
+        For a phone about to delete photos it shows as backed up: each names the file it is backed up by, and what the
+        phone holds. Unlike /files/verify it asks about that one file, wherever the person can reach it: in a folder
+        somebody shares with them and on an attached disk too. The server opens each file, and reads it unless known.
+        At most 100 at a time. (0.9.0)
+      tags: [files]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                known: { type: boolean, description: "A sum made earlier will do, while the file's length and time are as KeptBox last saw them." }
+                items:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [id, sha256, size]
+                    properties:
+                      id: { type: string }
+                      sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+                      size: { type: integer, format: int64, minimum: 1 }
+      responses:
+        "200":
+          description: One answer for each, in the same order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, state]
+                      properties:
+                        id: { type: string }
+                        state:
+                          type: string
+                          enum: [same, edited, other, gone]
+                          description: >-
+                            same: it holds these bytes. edited: it was changed here since, and an earlier version still
+                            holds them. other: it holds something else. gone: it is not there or not to be reached.
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /files/sizes:
+    post:
+      operationId: haveSizes
+      summary: Which of these lengths some file of the person has
+      description: >-
+        For a phone's backup, before it hashes anything: a photo of a length nothing here has is new, and need not be
+        read twice. A length that is here says only that the phone should ask with the sum (/files/verify). At most 500.
+      tags: [files]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sizes]
+              properties:
+                sizes: { type: array, maxItems: 500, items: { type: integer, format: int64, minimum: 1 } }
+      responses:
+        "200":
+          description: Those that some live file has
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sizes]
+                properties:
+                  sizes: { type: array, items: { type: integer, format: int64 } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /files/gone:
+    post:
+      operationId: goneFiles
+      summary: Which of these files are no longer here
+      description: >-
+        For a phone that shows its photos as backed up by files here: one that was deleted, is in the trash or is inside
+        something that is, backs up nothing. An id nobody has is gone as well, and so is a file this person cannot get at.
+        At most 500.
+      tags: [files]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids: { type: array, maxItems: 500, items: { type: string } }
+      responses:
+        "200":
+          description: Those that are gone
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [gone]
+                properties:
+                  gone: { type: array, items: { type: string } }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
 
@@ -3459,6 +4155,215 @@ paths:
       responses:
         "204": { description: "Deleted; its files are removed in the background (ADR 0053)" }
 
+  /me/timeline:
+    get:
+      operationId: photoTimeline
+      summary: The whole list of photos or videos by month, for a client that keeps it (ADR 0069)
+      description: |
+        Without `month`, every month with how many files it has and a tag, newest first. The tag is another one as soon as
+        anything changed that a list shows of the month's files, so only those months need to be read again. With `month`,
+        the files of those months, in the order of `GET /files?sort=taken`: whole months, as many as fit into about 2,000
+        files, at least one. A month that is not in the answer did not fit, or has no files any more.
+      tags: [nodes]
+      parameters:
+        - { name: type, in: query, required: true, schema: { type: string, enum: [images, videos] } }
+        - { name: no_hidden, in: query, description: 1 leaves out hidden files, schema: { type: string, enum: ["1"] } }
+        - name: month
+          in: query
+          description: Give it several times for several months.
+          schema: { type: array, items: { type: string, example: 2026-12 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [months]
+                properties:
+                  months:
+                    type: array
+                    items:
+                      type: object
+                      required: [month, count, tag]
+                      properties:
+                        month: { type: string, example: 2026-12 }
+                        count: { type: integer }
+                        tag: { type: string }
+                        items: { type: array, items: { $ref: "#/components/schemas/Node" } }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /me/alarm:
+    get:
+      operationId: alarm
+      summary: Whether many files changed or went in a short time, not by one's own hand (ADR 0070)
+      description: |
+        Counts files changed or deleted by a program (the desktop client, WebDAV, a public link, something outside KeptBox on the
+        disk) or by a member of a shared folder, within an hour, in the last seven days and since the warning was last put away.
+        What one does in the web or the app is not counted. `alarm` is null when there is nothing to warn of.
+      tags: [nodes]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [alarm]
+                properties:
+                  alarm:
+                    type: [object, "null"]
+                    required: [from, to, changed, deleted, via]
+                    properties:
+                      from: { type: integer, format: int64, description: "The first of these changes, in Unix milliseconds; `GET /nodes/{id}/at` just before it shows the files as they were" }
+                      to: { type: integer, format: int64, description: The last one }
+                      changed: { type: integer, description: Files whose content changed }
+                      deleted: { type: integer, description: "Files that went, with those in folders" }
+                      via:
+                        type: array
+                        description: Through what they came, the most first
+                        items:
+                          type: object
+                          required: [kind, files]
+                          properties:
+                            kind: { type: string, enum: [desktop, webdav, link, member, disk] }
+                            name: { type: string, description: The name of the computer or of the member }
+                            files: { type: integer }
+
+  /me/alarm/undo:
+    post:
+      operationId: undoAlarm
+      summary: Make the files the warning speaks of as they were just before it
+      description: |
+        What went comes back and what changed has its old contents; what the files held meanwhile stays as a version. Nothing
+        else is touched, nor a file one has changed by hand since. Without `apply` it only says what it would do.
+      tags: [nodes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to]
+              properties:
+                to: { type: integer, format: int64, description: "`to` of the warning" }
+                apply: { type: boolean, default: false }
+      responses:
+        "200":
+          description: What it did, or would do
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Rollback" }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /me/alarm/seen:
+    post:
+      operationId: alarmSeen
+      summary: Put the warning away
+      tags: [nodes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to]
+              properties:
+                to: { type: integer, format: int64, description: "`to` of the warning: later changes warn again" }
+      responses:
+        "204": { description: Put away }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /me/photo-reading:
+    get:
+      operationId: photoReading
+      summary: Whether faces are looked for and text is read in one's own photos (ADR 0082)
+      tags: [auth]
+      responses:
+        "200":
+          description: One's own choice, and whether the administrator has it on for the server; it is done when both are true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [people, texts]
+                properties:
+                  people: { $ref: "#/components/schemas/PhotoReadingChoice" }
+                  texts: { $ref: "#/components/schemas/PhotoReadingChoice" }
+    put:
+      operationId: setPhotoReading
+      summary: Choose whether faces are looked for and text is read in one's own photos
+      description: |
+        One left out stays as it is. Turned off, what was found is deleted: the text of one's photos, or the faces, the
+        people made of them and the names given to them. The photos stay. Turned on again, they are read again.
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                people: { type: boolean }
+                texts: { type: boolean }
+      responses:
+        "204": { description: Done }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /me/arrivals:
+    get:
+      operationId: arrivals
+      summary: What others sent through one's open links and is not seen yet (ADR 0079)
+      description: |
+        Files that came through a link that takes uploads, in the last seven days, by the folder they lie in now. What is in the
+        trash is left out. `arrivals` is null when there is nothing new.
+      tags: [nodes]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [arrivals]
+                properties:
+                  arrivals:
+                    type: [object, "null"]
+                    required: [files, at, to, folders]
+                    properties:
+                      files: { type: integer }
+                      at: { type: integer, format: int64, description: "When the last of them came, in Unix milliseconds" }
+                      to: { type: integer, format: int64, description: What to say seen }
+                      folders:
+                        type: array
+                        description: The one with the newest first
+                        items:
+                          type: object
+                          required: [id, name, files]
+                          properties:
+                            id: { type: string }
+                            name: { type: string }
+                            files: { type: integer }
+
+  /me/arrivals/seen:
+    post:
+      operationId: arrivalsSeen
+      summary: Put them away, on every device
+      tags: [nodes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to]
+              properties:
+                to: { type: integer, format: int64, description: "`to` of the arrivals: what comes later is new again" }
+      responses:
+        "204": { description: Put away }
+        "400": { $ref: "#/components/responses/Error" }
+
   /changes:
     get:
       operationId: listChanges
@@ -3517,6 +4422,12 @@ paths:
         Include `replaces` in the metadata with the file ID to detect a reused name.
         The server checks the revision at creation. It saves the ID and revision
         and checks both again when the last bytes arrive, even after a resume.
+        `once` = `1` makes no second file when the very same one (the same bytes, under the same name) is in
+        the folder already: the upload ends as that file. For a program that sends a file again after it was cut
+        off, while the server may still be finishing the first. A server that does not know this makes a copy.
+        `locked` = `1` sends the file straight into the locked folder (ADR 0064), in no list on the way. It
+        replaces nothing, and `parent_id`, which may be left out, is where it goes when it is taken out. A server
+        that does not know this would put it among the other files: ask GET /locked first.
       parameters:
         - { name: If-Match, in: header, required: false, schema: { type: string }, description: Required for replace_if_match. }
       tags: [uploads]
@@ -3561,6 +4472,14 @@ paths:
 
 components:
   requestBodies:
+    LockedFiles:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ids]
+            properties: { ids: { type: array, minItems: 1, maxItems: 10000, items: { type: string } } }
     BackupTarget:
       required: true
       content:
@@ -3603,6 +4522,17 @@ components:
       schema: { type: string }
 
   responses:
+    LockedState:
+      description: Whether it is open now, and whether this session has a key that opens it
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [open, has_key, idle_seconds]
+            properties:
+              open: { type: boolean }
+              has_key: { type: boolean }
+              idle_seconds: { type: integer }
     Error:
       description: Error
       content:
@@ -3610,6 +4540,48 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
 
   schemas:
+    PhotoReadingChoice:
+      type: object
+      required: [on, server]
+      properties:
+        on: { type: boolean, description: One's own choice }
+        server: { type: boolean, description: Whether the server does it at all }
+    Song:
+      type: object
+      description: >-
+        What a music file says about itself (ADR 0077), in lists of files, once the server has read it. Every field is
+        left out when the file says nothing.
+      properties:
+        title: { type: string }
+        artist: { type: string }
+        album: { type: string }
+        album_artist: { type: string, description: Whose album it is }
+        track: { type: integer }
+        disc: { type: integer }
+        year: { type: integer }
+        cover: { type: boolean, description: "The file has a picture, which its thumbnail is" }
+        folder: { type: string, description: "The name of the folder it lies in; only in GET /files" }
+    Rollback:
+      type: object
+      required: [items, unknown, failed]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [node, action]
+            properties:
+              node: { $ref: "#/components/schemas/Node" }
+              action: { type: string, enum: [version, restore, trash] }
+              version: { type: string }
+        unknown: { type: array, items: { $ref: "#/components/schemas/Node" } }
+        failed: { type: integer }
+    CleanTotal:
+      type: object
+      required: [count, bytes]
+      properties:
+        count: { type: integer, description: 'Photos; of `similar`, groups' }
+        bytes: { type: integer, description: 'What deleting them frees; of `similar`, all but the best' }
     Updates:
       type: object
       required: [check, address, current, latest, how]
@@ -3634,6 +4606,22 @@ components:
         id: { type: string }
         code: { type: string }
         message: { type: string }
+    DuplicateCleanJob:
+      type: object
+      description: Progress and result of a background duplicate-cleanup run
+      required: [state, total_groups, done_groups, trashed, freed_bytes, skipped_groups, refused_count, refused, started_at]
+      properties:
+        state: { type: string, enum: [running, done, stopped, failed] }
+        total_groups: { type: integer }
+        done_groups: { type: integer }
+        trashed: { type: integer }
+        freed_bytes: { type: integer, format: int64 }
+        skipped_groups: { type: integer }
+        refused_count: { type: integer }
+        refused: { type: array, items: { $ref: "#/components/schemas/Refused" } }
+        error: { type: string }
+        started_at: { type: integer, format: int64 }
+        finished_at: { type: integer, format: int64 }
     DiskPerson:
       type: object
       required: [user_id, write]
@@ -3677,6 +4665,10 @@ components:
         expires_at: { type: [integer, "null"], format: int64 }
         max_downloads: { type: [integer, "null"] }
         download_count: { type: integer }
+        max_upload_bytes: { type: [integer, "null"], format: int64, description: "Upload links: the most it takes in all; null for no cap" }
+        uploaded_bytes: { type: integer, format: int64, description: "Upload links: what it has taken so far" }
+        open_count: { type: integer, description: "How often others opened it, a visit counting once an hour in one browser. Never by whom" }
+        opened_at: { type: [integer, "null"], format: int64, description: "When it was opened last; null if never" }
         created_at: { type: integer, format: int64 }
 
     PublicLinkInfo:
@@ -3821,7 +4813,7 @@ components:
 
     Album:
       type: object
-      required: [id, name, owner, mine, can_add, count, cover_id, members, created_at, updated_at]
+      required: [id, name, owner, mine, can_add, count, cover_id, covers, members, created_at, updated_at]
       properties:
         id: { type: string }
         name: { type: string }
@@ -3836,9 +4828,32 @@ components:
         can_add: { type: boolean, description: You may put your own photos in }
         count: { type: integer }
         cover_id: { type: [string, "null"], description: An item to show for it }
+        covers:
+          type: array
+          maxItems: 4
+          items: { type: string }
+          description: Up to four items to show for it, the chosen cover first, then the newest; empty when it is empty
         members: { type: integer }
         created_at: { type: integer }
         updated_at: { type: integer }
+    PhotoDetails:
+      type: object
+      properties:
+        taken_at: { type: integer, description: "Unix milliseconds; a photo's camera clock read as UTC" }
+        width: { type: integer, description: "As it is shown, turned when the file says it is turned" }
+        height: { type: integer }
+        make: { type: string, description: "Printable characters only, at most 64" }
+        model: { type: string }
+        lens: { type: string }
+        iso: { type: integer }
+        f_number: { type: number, description: "1.8 for f/1.8" }
+        exposure_time: { type: number, description: Seconds }
+        focal_length: { type: number, description: Millimetres }
+        focal_length_35mm: { type: integer, description: "The 35 mm equivalent, in millimetres" }
+        lat: { type: number }
+        lon: { type: number }
+        duration_ms: { type: integer, description: Videos }
+        text: { type: string, description: "What is written in the picture, a line a line, where the server reads that (`/admin/photo-text`)" }
     Person:
       type: object
       required: [id, name, hidden, faces, photos, cover_face_id]
@@ -3874,18 +4889,21 @@ components:
         parent_id: { type: [string, "null"] }
         name: { type: string }
         kind: { type: string, enum: [file, dir] }
-        size: { type: integer, format: int64 }
+        size: { type: integer, format: int64, description: "Of a folder in a listing: what is in it; -1 while it is worked out and nothing older is known (GET /nodes/{id}/folder-sizes has it a moment later)." }
+        size_old: { type: boolean, description: "A folder's size of before the last change: the new one is being worked out, and GET /nodes/{id}/folder-sizes has it. Left out otherwise." }
         content_hash: { type: [string, "null"], description: BLAKE3 hex }
         mime: { type: [string, "null"] }
         rev: { type: integer, format: int64 }
         mtime: { type: integer, format: int64, description: Unix milliseconds }
         trashed_at: { type: [integer, "null"], format: int64 }
+        edited_from: { type: integer, format: int64, description: "Of a photo edited here (POST /nodes/{id}/edit): how many bytes it had as it came. Left out otherwise." }
         favorite: { type: boolean, description: "In lists: you marked it with a heart. Left out otherwise." }
         thumbhash: { type: string, description: "In lists: a very small picture of it (a ThumbHash in base64), to draw at once while the preview comes. Left out when there is none yet." }
         taken_at:
           type: integer
           format: int64
           description: When it was taken, as the file itself says (EXIF, or a video's header). EXIF has no time zone, so it is the camera's clock read as UTC. Only in folder lists, /files and search.
+        song: { $ref: "#/components/schemas/Song" }
         duration_ms:
           type: integer
           format: int64
