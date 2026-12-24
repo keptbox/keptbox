@@ -34,7 +34,7 @@
 </div>
 
 <p align="center">
-  <img src="../../docs/assets/files.jpg" width="100%" alt="Web アプリ上のファイルとフォルダー">
+  <img src="../../docs/assets/hero.jpg" width="100%" alt="Web アプリ上のファイルとフォルダー">
 </p>
 
 <table align="center">
@@ -61,7 +61,7 @@
   <tr>
     <td width="33%"><img src="../../docs/assets/photos.jpg" alt="KeptBox Web アプリの写真ページ：家族の写真を日付順のタイムラインで表示"></td>
     <td width="33%"><img src="../../docs/assets/map.jpg" alt="地図上に表示された写真"></td>
-    <td width="33%"><img src="../../docs/assets/document.jpg" alt="ブラウザー上で開いた Word ドキュメント"></td>
+    <td width="33%"><img src="../../docs/assets/my-files-dark.jpg" alt="マイファイル"></td>
   </tr>
   <tr>
     <td><img src="../../docs/assets/share.jpg" alt="パスワードと有効期限を設定した共有リンク"></td>

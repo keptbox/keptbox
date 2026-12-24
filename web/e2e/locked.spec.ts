@@ -16,7 +16,7 @@ async function upload(name: string) {
 const tile = (name: string) => page.locator('main').getByRole('button', { name, exact: true });
 const unlock = async (password: string) => {
 	await page.getByLabel('Account password', { exact: true }).fill(password);
-	await page.getByRole('button', { name: 'Open', exact: true }).click();
+	await page.getByRole('main').getByRole('button', { name: 'Open', exact: true }).click();
 };
 
 test.beforeAll(async ({ browser }) => {

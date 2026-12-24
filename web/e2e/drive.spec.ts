@@ -820,7 +820,7 @@ test('files by type, the storage report and recent activity', async () => {
 	await page.goto('/');
 
 	await page.getByRole('link', { name: 'Storage report' }).click();
-	await expect(page.getByRole('heading', { name: 'Clean up' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Clean up', exact: true })).toBeVisible();
 	await expect(page.getByRole('region', { name: 'By type' }).getByRole('link', { name: /Photos/ })).toBeVisible();
 
 	await page.getByRole('link', { name: 'Recent', exact: true }).click();

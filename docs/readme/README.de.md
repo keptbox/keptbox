@@ -34,7 +34,7 @@ Ein kleines Programm auf einem Computer, der dir gehört. Kostenlos und Open Sou
 </div>
 
 <p align="center">
-  <img src="../../docs/assets/files.jpg" width="100%" alt="Dateien und Ordner in der Web-App">
+  <img src="../../docs/assets/hero.jpg" width="100%" alt="Dateien und Ordner in der Web-App">
 </p>
 
 <table align="center">
@@ -61,7 +61,7 @@ Ein kleines Programm auf einem Computer, der dir gehört. Kostenlos und Open Sou
   <tr>
     <td width="33%"><img src="../../docs/assets/photos.jpg" alt="Die Fotos-Seite der KeptBox-Web-App: eine Zeitleiste der Familienfotos nach Datum"></td>
     <td width="33%"><img src="../../docs/assets/map.jpg" alt="Fotos auf einer Karte"></td>
-    <td width="33%"><img src="../../docs/assets/document.jpg" alt="Ein im Browser geöffnetes Word-Dokument"></td>
+    <td width="33%"><img src="../../docs/assets/my-files-dark.jpg" alt="Meine Dateien"></td>
   </tr>
   <tr>
     <td><img src="../../docs/assets/share.jpg" alt="Ein Freigabelink mit Passwort und Ablaufdatum"></td>

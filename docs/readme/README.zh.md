@@ -34,7 +34,7 @@
 </div>
 
 <p align="center">
-  <img src="../../docs/assets/files.jpg" width="100%" alt="Web 应用中的文件和文件夹">
+  <img src="../../docs/assets/hero.jpg" width="100%" alt="Web 应用中的文件和文件夹">
 </p>
 
 <table align="center">
@@ -61,7 +61,7 @@
   <tr>
     <td width="33%"><img src="../../docs/assets/photos.jpg" alt="KeptBox Web 应用的照片页面：按日期排列的家庭照片时间线"></td>
     <td width="33%"><img src="../../docs/assets/map.jpg" alt="在地图上查看照片"></td>
-    <td width="33%"><img src="../../docs/assets/document.jpg" alt="在浏览器中打开的 Word 文档"></td>
+    <td width="33%"><img src="../../docs/assets/my-files-dark.jpg" alt="我的文件"></td>
   </tr>
   <tr>
     <td><img src="../../docs/assets/share.jpg" alt="带有密码和有效期的分享链接"></td>

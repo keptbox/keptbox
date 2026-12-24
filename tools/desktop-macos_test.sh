@@ -56,6 +56,10 @@ program() {
   "$app" --hidden > "$W/one.log" 2>&1 & P=$!
   is "it starts" until_ 20 test -S "$sock"
   sleep 2
+  # A virtual Mac without a graphics card (GitHub's) cannot open any window: nothing more to try there.
+  if ! kill -0 $P 2>/dev/null && grep -q 'NSGL: Failed to find a suitable pixel format' "$W/one.log"; then
+    echo "      no graphics card here: starting, staying and ending are NOT tried"; P=; return
+  fi
   alive "and stays" $P "$W/one.log"
   "$app" > "$W/two.log" 2>&1 & two=$!
   is "a second start ends by itself" until_ 10 bash -c "! kill -0 $two"

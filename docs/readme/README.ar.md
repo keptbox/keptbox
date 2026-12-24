@@ -34,7 +34,7 @@
 </div>
 
 <p align="center">
-  <img src="../../docs/assets/files.jpg" width="100%" alt="الملفات والمجلدات في تطبيق الويب">
+  <img src="../../docs/assets/hero.jpg" width="100%" alt="الملفات والمجلدات في تطبيق الويب">
 </p>
 
 <table align="center">
@@ -61,7 +61,7 @@
   <tr>
     <td width="33%"><img src="../../docs/assets/photos.jpg" alt="صفحة الصور في تطبيق KeptBox للويب: خط زمني لصور عائلة مرتبة حسب التاريخ"></td>
     <td width="33%"><img src="../../docs/assets/map.jpg" alt="صور موزعة على الخريطة"></td>
-    <td width="33%"><img src="../../docs/assets/document.jpg" alt="مستند Word مفتوح داخل المتصفح"></td>
+    <td width="33%"><img src="../../docs/assets/my-files-dark.jpg" alt="ملفاتي"></td>
   </tr>
   <tr>
     <td><img src="../../docs/assets/share.jpg" alt="رابط مشاركة بكلمة مرور وتاريخ انتهاء"></td>

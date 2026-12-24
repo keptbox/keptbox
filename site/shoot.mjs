@@ -43,7 +43,6 @@ const shots = {
 		await open(p, '/', 4500);
 		await p.evaluate(() => { localStorage.removeItem('kept-view'); localStorage.removeItem('kept-grid-columns'); });
 	},
-	document: async (p) => { await open(p, '/'); await p.locator('main').getByText('Garden project.docx', { exact: true }).first().dblclick(); await wait(p, 5000); },
 	photos: async (p) => { // smaller tiles than a new browser's: more of the library in one picture
 		await p.evaluate(() => localStorage.setItem('kept-photo-size', '0'));
 		await open(p, '/type/media', 6000);

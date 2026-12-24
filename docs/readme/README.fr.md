@@ -34,7 +34,7 @@ Un petit programme sur un ordinateur qui vous appartient. Gratuit et open source
 </div>
 
 <p align="center">
-  <img src="../../docs/assets/files.jpg" width="100%" alt="Fichiers et dossiers dans l'application web">
+  <img src="../../docs/assets/hero.jpg" width="100%" alt="Fichiers et dossiers dans l'application web">
 </p>
 
 <table align="center">
@@ -61,7 +61,7 @@ Un petit programme sur un ordinateur qui vous appartient. Gratuit et open source
   <tr>
     <td width="33%"><img src="../../docs/assets/photos.jpg" alt="La page Photos de l'application web KeptBox : une chronologie des photos d'une famille par date"></td>
     <td width="33%"><img src="../../docs/assets/map.jpg" alt="Photos sur une carte"></td>
-    <td width="33%"><img src="../../docs/assets/document.jpg" alt="Un document Word ouvert dans le navigateur"></td>
+    <td width="33%"><img src="../../docs/assets/my-files-dark.jpg" alt="Mes fichiers"></td>
   </tr>
   <tr>
     <td><img src="../../docs/assets/share.jpg" alt="Un lien de partage avec mot de passe et date d'expiration"></td>

@@ -133,8 +133,6 @@ home:
 gallery:
   - name: my-files
     text: ملفاتي
-  - name: document
-    text: مستند Word مفتوح في المتصفح
   - name: phone-files
     text: ملفاتي على الهاتف
     phone: true

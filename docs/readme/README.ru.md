@@ -34,7 +34,7 @@
 </div>
 
 <p align="center">
-  <img src="../../docs/assets/files.jpg" width="100%" alt="Файлы и папки в веб-приложении">
+  <img src="../../docs/assets/hero.jpg" width="100%" alt="Файлы и папки в веб-приложении">
 </p>
 
 <table align="center">
@@ -61,7 +61,7 @@
   <tr>
     <td width="33%"><img src="../../docs/assets/photos.jpg" alt="Страница «Фото» в веб-приложении KeptBox: лента семейных фотографий по датам"></td>
     <td width="33%"><img src="../../docs/assets/map.jpg" alt="Фотографии на карте"></td>
-    <td width="33%"><img src="../../docs/assets/document.jpg" alt="Документ Word, открытый в браузере"></td>
+    <td width="33%"><img src="../../docs/assets/my-files-dark.jpg" alt="Мои файлы"></td>
   </tr>
   <tr>
     <td><img src="../../docs/assets/share.jpg" alt="Ссылка для обмена с паролем и сроком действия"></td>

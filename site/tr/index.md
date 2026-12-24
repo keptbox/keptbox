@@ -133,8 +133,6 @@ home:
 gallery:
   - name: my-files
     text: Dosyalarım
-  - name: document
-    text: Tarayıcıda açılmış bir Word belgesi
   - name: phone-files
     text: Telefonda dosyalarım
     phone: true

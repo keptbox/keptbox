@@ -34,7 +34,7 @@ Sahip olduğunuz bir bilgisayarda çalışan tek bir küçük program. Ücretsiz
 </div>
 
 <p align="center">
-  <img src="../../docs/assets/files.jpg" width="100%" alt="Web uygulamasındaki dosyalar ve klasörler">
+  <img src="../../docs/assets/hero.jpg" width="100%" alt="Web uygulamasındaki dosyalar ve klasörler">
 </p>
 
 <table align="center">
@@ -61,7 +61,7 @@ Sahip olduğunuz bir bilgisayarda çalışan tek bir küçük program. Ücretsiz
   <tr>
     <td width="33%"><img src="../../docs/assets/photos.jpg" alt="KeptBox web uygulamasının Fotoğraflar sayfası: bir ailenin tarihe göre sıralanmış fotoğraf zaman tüneli"></td>
     <td width="33%"><img src="../../docs/assets/map.jpg" alt="Harita üzerinde fotoğraflar"></td>
-    <td width="33%"><img src="../../docs/assets/document.jpg" alt="Tarayıcıda açılmış bir Word belgesi"></td>
+    <td width="33%"><img src="../../docs/assets/my-files-dark.jpg" alt="Dosyalarım"></td>
   </tr>
   <tr>
     <td><img src="../../docs/assets/share.jpg" alt="Parolalı ve son kullanma tarihli bir paylaşım bağlantısı"></td>

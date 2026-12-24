@@ -133,8 +133,6 @@ home:
 gallery:
   - name: my-files
     text: Mis archivos
-  - name: document
-    text: Un documento de Word abierto en el navegador
   - name: phone-files
     text: Mis archivos en el teléfono
     phone: true

@@ -133,8 +133,6 @@ home:
 gallery:
   - name: my-files
     text: 我的文件
-  - name: document
-    text: 在浏览器中打开的 Word 文档
   - name: phone-files
     text: 手机上的“我的文件”
     phone: true

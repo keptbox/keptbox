@@ -26,6 +26,9 @@ test('what a visitor sends through a link is said once, with the way to it', asy
 		expect((await visitor.request.patch(made.headers().location, { headers: { ...h, 'Upload-Offset': '0', 'Content-Type': 'application/offset+octet-stream' }, data: 'hello' })).status()).toBe(204);
 	};
 	const strip = page.locator('[data-arrivals]');
+	// What the tests before this one sent through a link is put away first.
+	const before = (await (await page.request.get('/api/v1/me/arrivals')).json()).arrivals;
+	if (before) expect((await page.request.post('/api/v1/me/arrivals/seen', { data: { to: before.to } })).ok()).toBeTruthy();
 	await page.goto('/trash');
 	await expect(page.getByRole('navigation', { name: 'Main' }).or(page.locator('nav').first()).first()).toBeVisible();
 	await expect(strip).toHaveCount(0);

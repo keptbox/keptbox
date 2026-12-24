@@ -133,8 +133,6 @@ home:
 gallery:
   - name: my-files
     text: マイファイル
-  - name: document
-    text: ブラウザで開いたWord文書
   - name: phone-files
     text: スマートフォンのマイファイル
     phone: true

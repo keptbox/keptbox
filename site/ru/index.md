@@ -133,8 +133,6 @@ home:
 gallery:
   - name: my-files
     text: Мои файлы
-  - name: document
-    text: Документ Word, открытый в браузере
   - name: phone-files
     text: Мои файлы на телефоне
     phone: true

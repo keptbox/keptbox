@@ -32,7 +32,7 @@ One small program on a computer you own. Free and open source.
 </div>
 
 <p align="center">
-  <img src="docs/assets/files.jpg" width="100%" alt="Files and folders in the web app">
+  <img src="docs/assets/hero.jpg" width="100%" alt="Files and folders in the web app">
 </p>
 
 <table align="center">
@@ -59,7 +59,7 @@ One small program on a computer you own. Free and open source.
   <tr>
     <td width="33%"><img src="docs/assets/photos.jpg" alt="The Photos page of the KeptBox web app: a timeline of a family's photos by date"></td>
     <td width="33%"><img src="docs/assets/map.jpg" alt="Photos on a map"></td>
-    <td width="33%"><img src="docs/assets/document.jpg" alt="A Word document opened in the browser"></td>
+    <td width="33%"><img src="docs/assets/my-files-dark.jpg" alt="My files"></td>
   </tr>
   <tr>
     <td><img src="docs/assets/share.jpg" alt="A share link with a password and an end date"></td>
