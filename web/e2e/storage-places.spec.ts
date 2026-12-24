@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { signedIn } from './helpers.ts';
 
 const account = { username: 'alice', email: 'alice@example.com', password: 'correct horse battery' };
 
@@ -8,7 +9,7 @@ test('a disk and a backup place are chosen in Administration, with no console', 
 	const pageErrors: string[] = [];
 	page.on('pageerror', (e) => pageErrors.push(e.message));
 	await page.request.post('/api/v1/setup', { data: account }); // refused once set up
-	await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
+	await signedIn(page.request, account);
 	await page.goto('/admin#storage');
 
 	await page.getByRole('button', { name: 'Attach a disk' }).click();
@@ -106,7 +107,7 @@ test('a disk and a backup place are chosen in Administration, with no console', 
 	await change.getByLabel('Account password').fill(account.password);
 	await change.getByRole('button', { name: 'Save' }).click();
 	await expect(change).toHaveCount(0);
-	await expect.poll(async () => (await (await page.request.get('/api/v1/admin/storage')).json()).disks[0].in_photos).toBe(true);
+	await expect.poll(async () => (await (await page.request.get('/api/v1/admin/storage')).json()).disks.find((d: { name: string }) => d.name === 'Holiday pictures')?.in_photos).toBe(true);
 	await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
 	expect(pageErrors).toEqual([]);
 	// Disks and backup places side by side on a wide screen (K1123).
@@ -143,7 +144,7 @@ test('a disk and a backup place are chosen in Administration, with no console', 
 });
 
 test('the main disk is there too, a folder is made on it, and what is wrong is said where it is', async ({ page }) => {
-	await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
+	await signedIn(page.request, account);
 	await page.goto('/admin#storage');
 	await page.getByRole('button', { name: 'Attach a disk' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Attach a disk' });
@@ -214,7 +215,7 @@ test('the main disk is there too, a folder is made on it, and what is wrong is s
 });
 
 test('the disk KeptBox’s data is on can be attached whole, its own folder left out (the owner, 2026-12-12)', async ({ page }) => {
-	await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
+	await signedIn(page.request, account);
 	const asked: string[] = [];
 	await page.route('**/api/v1/admin/folders**', (r) => {
 		const u = new URL(r.request().url());

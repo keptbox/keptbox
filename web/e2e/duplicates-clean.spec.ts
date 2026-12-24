@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { signedIn } from './helpers.ts';
 
 // Background duplicate cleanup on /storage: progress (groups done of all, space freed),
 // real group count above 200, stopping mid-run, and full end-to-end cleanup.
@@ -12,7 +13,7 @@ let root = '';
 test.beforeAll(async ({ browser }) => {
 	page = await browser.newPage();
 	await page.request.post('/api/v1/setup', { data: account });
-	await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
+	await signedIn(page.request, account);
 	root = (await (await page.request.get('/api/v1/me')).json()).root_id;
 });
 

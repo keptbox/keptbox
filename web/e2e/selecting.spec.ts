@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { signedIn } from './helpers.ts';
 
 // With a mouse, the list works like a file manager. Runs after drive.spec.ts.
 test.describe.configure({ mode: 'serial' });
@@ -13,7 +14,7 @@ const chosen = () => page.locator('[role=row][aria-selected=true], [role=gridcel
 test.beforeAll(async ({ browser }) => {
 	page = await browser.newPage();
 	await page.request.post('/api/v1/setup', { data: account }); // refused once set up
-	await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
+	await signedIn(page.request, account);
 	const me = await (await page.request.get('/api/v1/me')).json();
 	folder = (await (await page.request.post(`/api/v1/nodes/${me.root_id}/children`, { data: { name: `Desk ${Date.now()}`, kind: 'dir' } })).json()).id;
 	for (const name of ['Inbox', 'Shelf']) await page.request.post(`/api/v1/nodes/${folder}/children`, { data: { name, kind: 'dir' } });

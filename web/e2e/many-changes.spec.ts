@@ -1,11 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
+import { signedIn } from './helpers.ts';
 
 // Many files changed at once by a program are said, with the way back (ADR 0070).
 const account = { username: 'alice', email: 'alice@example.com', password: 'correct horse battery' };
 
 async function signIn(page: Page) {
 	await page.request.post('/api/v1/setup', { data: account }); // refused once set up
-	expect((await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } })).ok()).toBeTruthy();
+	await signedIn(page.request, account);
 	return (await (await page.request.get('/api/v1/me')).json()).root_id as string;
 }
 

@@ -280,9 +280,9 @@ test('a session that runs out keeps the drafts, and another account signing in r
 	const otherKey = 'kept-note-draft:' + JSON.stringify(['other-account', 'other-file', 'file']);
 	await page.evaluate((key) => localStorage.setItem(key, 'another account’s draft'), otherKey);
 	await page.locator('input[autocomplete="username"]').fill(account.username);
-	await page.locator('input[autocomplete="current-password"]').fill(account.password);
 	// All the tests come from one address, so the limit on sign-ins may be reached here; it lets one in again within a minute.
 	await expect(async () => {
+		await page.locator('input[autocomplete="current-password"]').fill(account.password, { timeout: 1000 }); // empty again after a refusal
 		await page.locator('button[type="submit"]').click({ timeout: 1000 });
 		await expect(page).not.toHaveURL(/\/login/, { timeout: 5000 });
 	}).toPass({ timeout: 70_000, intervals: [5000] });
@@ -304,7 +304,7 @@ test('shows Edit only to a shared-folder member who can replace the file', async
 	};
 	await setRights(false);
 	const reader = await browser.newPage({ storageState: await page.context().storageState() });
-	expect((await reader.request.post('/api/v1/auth/login', { data: { login: member.username, password: member.password } })).ok()).toBeTruthy();
+	await signedIn(reader.request, member);
 	const openShared = async () => {
 		await reader.goto(path);
 		await reader.getByRole('row').getByText('Shared.md', { exact: true }).click();

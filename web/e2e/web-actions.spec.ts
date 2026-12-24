@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { signedIn } from './helpers.ts';
 
 // What the owner's second test asked for, on the web.
 test.describe.configure({ mode: 'serial' });
@@ -11,7 +12,7 @@ let root = '';
 test.beforeAll(async ({ browser }) => {
 	page = await browser.newPage();
 	await page.request.post('/api/v1/setup', { data: account }); // refused once set up
-	await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
+	await signedIn(page.request, account);
 	root = (await (await page.request.get('/api/v1/me')).json()).root_id;
 });
 
@@ -202,7 +203,7 @@ test('Shared with me is searched by name or by whom (K1131)', async ({ browser }
 	await page.request.post('/api/v1/admin/users', { data: { username: 'sharer', email: 'sharer@example.com', password: 'a long enough password', is_admin: false, quota_bytes: null } });
 	const ctx = await browser.newContext({ baseURL: new URL(page.url()).origin });
 	const p = await ctx.newPage();
-	await p.request.post('/api/v1/auth/login', { data: { login: 'sharer', password: 'a long enough password' } });
+	await signedIn(p.request, { username: 'sharer', password: 'a long enough password' });
 	const theirRoot = (await (await p.request.get('/api/v1/me')).json()).root_id;
 	for (const name of ['Recipes', 'Holidays']) {
 		const id = (await (await p.request.post(`/api/v1/nodes/${theirRoot}/children`, { data: { name, kind: 'dir' } })).json()).id;
@@ -226,7 +227,7 @@ test('the Photos list of folders left out has those shared with me, each with it
 	const me = (await (await page.request.get('/api/v1/me')).json()).user.id as string;
 	const ctx = await browser.newContext({ baseURL: new URL(page.url()).origin });
 	const p = await ctx.newPage();
-	await p.request.post('/api/v1/auth/login', { data: { login: 'sharer-k1710', password: 'a long enough password' } });
+	await signedIn(p.request, { username: 'sharer-k1710', password: 'a long enough password' });
 	const theirRoot = (await (await p.request.get('/api/v1/me')).json()).root_id;
 	const shared = (await (await p.request.post(`/api/v1/nodes/${theirRoot}/children`, { data: { name: 'Family K1710', kind: 'dir' } })).json()).id as string;
 	await p.request.post(`/api/v1/nodes/${shared}/members`, { data: { username: account.username, can_add: true, can_change: false, can_delete: false } });
@@ -1441,7 +1442,7 @@ test('a vault whose password and recovery key are both lost can be started over,
 	await page.request.post('/api/v1/admin/users', { data: { username: 'forgetful', email: 'forgetful@example.com', password: 'a long enough password', is_admin: false, quota_bytes: null } });
 	const ctx = await browser.newContext();
 	const p = await ctx.newPage();
-	await p.request.post('/api/v1/auth/login', { data: { login: 'forgetful', password: 'a long enough password' } });
+	await signedIn(p.request, { username: 'forgetful', password: 'a long enough password' });
 	await p.goto('/vault');
 	await p.getByLabel('Vault password', { exact: true }).fill('a long vault password');
 	await p.getByLabel('Repeat the vault password').fill('a long vault password');
@@ -2160,7 +2161,7 @@ test('albums: chosen on Photos into a new one, shared, left, deleted, the photos
 
 	const ctx = await browser.newContext({ baseURL: new URL(page.url()).origin });
 	const friend = await ctx.newPage();
-	await friend.request.post('/api/v1/auth/login', { data: { login: 'albumfriend', password: 'a long enough password' } });
+	await signedIn(friend.request, { username: 'albumfriend', password: 'a long enough password' });
 	await friend.goto('/albums');
 	const theirs = friend.locator('[data-album]').filter({ hasText: 'Summer K301' });
 	await expect(theirs).toContainText(`From ${account.username}`);

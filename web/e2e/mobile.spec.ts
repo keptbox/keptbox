@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { pdf } from './helpers.ts';
+import { pdf, signedIn } from './helpers.ts';
 import { readFileSync } from 'node:fs';
 import { serverName } from '../src/lib/names.ts';
 
@@ -17,7 +17,7 @@ async function signIn(page: Page) {
 		await page.context().addCookies(cookies);
 	} else {
 		await page.request.post('/api/v1/setup', { data: account }); // refused once set up
-		const res = await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
+		const res = await signedIn(page.request, account);
 		expect(res.ok()).toBeTruthy();
 		cookies = await page.context().cookies();
 	}

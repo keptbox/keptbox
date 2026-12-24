@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { signedIn } from './helpers.ts';
 import { expect, test } from '@playwright/test';
 import { safeNext } from '../src/lib/safeNext.ts';
 
@@ -35,13 +36,13 @@ test('a password field can show what was typed', async ({ page }) => {
 test('two-factor sign-in, from turning it on to signing in with a code', async ({ browser, page }) => {
 	const username = 'twofactor';
 	const password = 'correct horse battery';
-	const admin = await page.request.post('/api/v1/auth/login', { data: { login: 'alice', password: 'correct horse battery' } });
+	const admin = await signedIn(page.request, { username: 'alice', password: 'correct horse battery' });
 	expect(admin.ok()).toBe(true);
 	await page.request.post('/api/v1/admin/users', { data: { username, email: 'two@example.com', password, is_admin: false, quota_bytes: null } });
 
 	const context = await browser.newContext({ baseURL: new URL(admin.url()).origin });
 	const p = await context.newPage();
-	await p.request.post('/api/v1/auth/login', { data: { login: username, password } });
+	await signedIn(p.request, { username, password });
 	await p.goto('/');
 	await p.getByRole('button', { name: /^Account/ }).click();
 	await p.getByRole('menuitem', { name: 'Settings' }).click();
@@ -107,7 +108,7 @@ test('two-factor sign-in, from turning it on to signing in with a code', async (
 });
 
 test('administrators are told about a new version, and update', async ({ page }) => {
-	await page.request.post('/api/v1/auth/login', { data: { login: 'alice', password: 'correct horse battery' } });
+	await signedIn(page.request, { username: 'alice', password: 'correct horse battery' });
 	await page.evaluate(() => localStorage.removeItem('kept.update.hidden')).catch(() => {});
 	let how = 'container';
 	await page.route('**/api/v1/admin/updates', (route) =>
@@ -183,7 +184,7 @@ test('the app signs in through this page, and only with a yes', async ({ page })
 	await page.goto(`/app-login?challenge=short&state=${'s'.repeat(20)}`);
 	await expect(page.getByRole('alert')).toContainText('not valid');
 
-	const res = await page.request.post('/api/v1/auth/login', { data: { login: 'alice', password: 'correct horse battery' } });
+	const res = await signedIn(page.request, { username: 'alice', password: 'correct horse battery' });
 	expect(res.ok()).toBeTruthy();
 	await page.goto(`/app-login?challenge=${challenge}&state=${'s'.repeat(20)}`);
 	await expect(page.getByRole('heading', { name: /as alice/ })).toBeVisible();
@@ -196,7 +197,7 @@ test('the app signs in through this page, and only with a yes', async ({ page })
 
 test('Help and feedback opens the project\'s page, which does not hear where this server is', async ({ page, context }) => {
 	await page.request.post('/api/v1/setup', { data: { username: 'alice', email: 'alice@example.com', password: 'correct horse battery' } }); // refused once set up
-	await page.request.post('/api/v1/auth/login', { data: { login: 'alice', password: 'correct horse battery' } });
+	await signedIn(page.request, { username: 'alice', password: 'correct horse battery' });
 	const asked: { url: string; referer?: string }[] = [];
 	await context.route('https://keptbox.github.io/**', async (route) => {
 		asked.push({ url: route.request().url(), referer: (await route.request().allHeaders()).referer });
@@ -214,6 +215,7 @@ test('Help and feedback opens the project\'s page, which does not hear where thi
 
 // check-a finding 3: a next path a browser reads as another server's address is not followed after sign-in.
 test('signing in never leaves for another server through next', async ({ page, baseURL }) => {
+	test.setTimeout(120_000);
 	await page.request.post('/api/v1/setup', { data: { username: 'alice', email: 'alice@example.com', password: 'correct horse battery' } });
 	const home = new URL(baseURL!).origin;
 	// Each try signs in once, and sign-in is limited: the rest are checked without the browser below.
@@ -221,9 +223,12 @@ test('signing in never leaves for another server through next', async ({ page, b
 		await page.context().clearCookies();
 		await page.goto(`/login?next=${next}`);
 		await page.locator('input[autocomplete="username"]').fill('alice');
-		await page.locator('input[autocomplete="current-password"]').fill('correct horse battery');
-		await page.locator('button[type="submit"]').click();
-		await expect(page).not.toHaveURL(/\/login/);
+		// Refused when the tests before this one have used up the minute's sign-ins: then the password is asked for anew.
+		await expect(async () => {
+			await page.locator('input[autocomplete="current-password"]').fill('correct horse battery', { timeout: 1000 });
+			await page.locator('button[type="submit"]').click({ timeout: 1000 });
+			await expect(page).not.toHaveURL(/\/login/, { timeout: 5000 });
+		}).toPass({ timeout: 70_000 });
 		expect(new URL(page.url()).origin, next).toBe(home);
 	}
 });

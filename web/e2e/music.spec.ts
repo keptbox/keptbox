@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { signedIn } from './helpers.ts';
 import { readFileSync } from 'node:fs';
 import { albumsOf, arranged, artistsOf, foldersOf, pick } from '../src/lib/songs.ts';
 import type { Node } from '../src/lib/api.ts';
@@ -37,7 +38,7 @@ test('the page of music: songs, an album with its picture, search, the queue and
 	test.setTimeout(150_000);
 	page = await browser.newPage();
 	await page.request.post('/api/v1/setup', { data: account });
-	await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
+	await signedIn(page.request, account);
 	const root = (await (await page.request.get('/api/v1/me')).json()).root_id;
 	const folder = (await (await page.request.post(`/api/v1/nodes/${root}/children`, { data: { name: 'Kaset', kind: 'dir', exist_ok: true } })).json()).id;
 	const b64 = (s: string) => Buffer.from(s).toString('base64');

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { signedIn } from './helpers.ts';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1209,7 +1210,7 @@ test('sharing with another account: only that account can open it', async ({ bro
 
 	const friendContext = await browser.newContext({ baseURL: new URL(address).origin });
 	const friend = await friendContext.newPage();
-	await friend.request.post('/api/v1/auth/login', { data: { login: 'friend', password: 'correct horse battery' } });
+	await signedIn(friend.request, { username: 'friend', password: 'correct horse battery' });
 	await friend.goto('/shared');
 	await expect(friend.getByRole('link', { name: /for-a-friend\.txt/ })).toBeVisible();
 	await friend.goto(address);
@@ -1251,7 +1252,7 @@ test('a shared folder: everyone in it adds and deletes, and anyone can bring thi
 	const context = await browser.newContext({ baseURL: new URL(page.url()).origin });
 	const friend = await context.newPage();
 	const friendRow = (name: string) => friend.getByRole('row').filter({ has: friend.getByText(name, { exact: true }) });
-	await friend.request.post('/api/v1/auth/login', { data: { login: 'friend', password: 'correct horse battery' } });
+	await signedIn(friend.request, { username: 'friend', password: 'correct horse battery' });
 	await friend.goto('/shared');
 	// Nothing lands in the friend's own files by itself; keeping it there is their choice (K603).
 	await friend.getByRole('button', { name: 'Add to My files' }).click();
@@ -1336,7 +1337,7 @@ test('a shared folder: everyone in it adds and deletes, and anyone can bring thi
 	await page.keyboard.press('Escape');
 	const again = await browser.newContext({ baseURL: new URL(page.url()).origin });
 	const adder = await again.newPage();
-	await adder.request.post('/api/v1/auth/login', { data: { login: 'friend', password: 'correct horse battery' } });
+	await signedIn(adder.request, { username: 'friend', password: 'correct horse battery' });
 	const mine = await (await adder.request.get('/api/v1/shared-with-me')).json();
 	const family = mine.folders.find((f: { node: { name: string } }) => f.node.name === 'Family');
 	expect(family.can_change).toBe(false);
@@ -1456,9 +1457,9 @@ test('search finds words inside files', async () => {
 test('other devices can be signed out', async ({ browser }) => {
 	const other = await browser.newContext({ baseURL: new URL(page.url()).origin });
 	const phone = await other.newPage();
-	await phone.request.post('/api/v1/auth/login', { data: { login: user.username, password: user.password } });
+	await signedIn(phone.request, user);
 	// The desktop program, named by the computer it runs on.
-	await phone.request.post('/api/v1/auth/login', { data: { login: user.username, password: user.password }, headers: { 'User-Agent': 'KeptBox-Desktop (ada-laptop; Linux)' } });
+	await signedIn(phone.request, user, { 'User-Agent': 'KeptBox-Desktop (ada-laptop; Linux)' });
 	await page.goto('/');
 	await page.getByRole('button', { name: /^Account/ }).click();
 	await page.getByRole('menuitem', { name: 'Settings' }).click();

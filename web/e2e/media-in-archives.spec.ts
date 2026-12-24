@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { signedIn } from './helpers.ts';
 import { crc32 } from 'node:zlib';
 
 // Music and films inside an archive, in a real browser. Nothing is unpacked to disk.
@@ -63,7 +64,7 @@ for (const [title, options] of [
 
 		test('a song in an archive can be seen, played and moved through', async ({ page }) => {
 			await page.request.post('/api/v1/setup', { data: account }); // refused once set up
-			await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
+			await signedIn(page.request, account);
 			await page.goto('/');
 			const name = `music-${title.replace(' ', '-').replace(' ', '-')}.zip`;
 			await page.locator('input[type=file]').first().setInputFiles({ name, mimeType: 'application/zip', buffer: zip('song.wav', wav(4)) });

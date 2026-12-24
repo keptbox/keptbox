@@ -23,6 +23,7 @@ type Scanner struct {
 	log      *slog.Logger
 	Interval time.Duration // full scan period; 0 disables
 	Debounce time.Duration // quiet time after a change before scanning
+	MostWait time.Duration // how long a scan waits for that quiet, at most
 	Watch    bool
 
 	mu    sync.Mutex
@@ -34,7 +35,7 @@ type Scanner struct {
 }
 
 func (d *Drive) NewScanner(interval time.Duration, watch bool) *Scanner {
-	return &Scanner{d: d, log: d.log, Interval: interval, Debounce: 2 * time.Second, Watch: watch,
+	return &Scanner{d: d, log: d.log, Interval: interval, Debounce: 2 * time.Second, MostWait: 5 * time.Minute, Watch: watch,
 		dirty: map[string]bool{}, kick: make(chan struct{}, 1), idle: make(chan struct{})}
 }
 
@@ -65,20 +66,26 @@ func (s *Scanner) Run(ctx context.Context) {
 		case <-tick:
 			s.ScanAll(ctx)
 		case <-s.kick:
-			// Wait until changes settle, so a large copy is scanned once.
+			// Wait until changes settle, so a large copy is scanned once; but not for ever, as a long backup never settles.
 			timer := time.NewTimer(s.Debounce)
+			enough := time.NewTimer(s.MostWait)
 		settle:
 			for {
 				select {
 				case <-ctx.Done():
 					timer.Stop()
+					enough.Stop()
 					return
 				case <-s.kick:
 					timer.Reset(s.Debounce)
 				case <-timer.C:
 					break settle
+				case <-enough.C:
+					break settle
 				}
 			}
+			timer.Stop()
+			enough.Stop()
 			s.mu.Lock()
 			users := s.dirty
 			s.dirty = map[string]bool{}

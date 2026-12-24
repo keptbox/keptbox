@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { signedIn } from './helpers.ts';
 import { paced } from '../src/lib/events.ts';
 import { allTaken, newestFirst } from '../src/lib/pages.ts';
 
@@ -54,7 +55,7 @@ let page: Page, root = '';
 test.beforeAll(async ({ browser }) => {
 	page = await browser.newPage();
 	await page.request.post('/api/v1/setup', { data: account }); // refused once set up
-	await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
+	await signedIn(page.request, account);
 	root = (await (await page.request.get('/api/v1/me')).json()).root_id;
 });
 test.afterAll(() => page.close());

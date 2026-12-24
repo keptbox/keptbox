@@ -1,10 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
+import { signedIn } from './helpers.ts';
 
 const account = { username: 'alice', email: 'alice@example.com', password: 'correct horse battery' };
 
 async function login(page: Page) {
 	await page.request.post('/api/v1/setup', { data: account });
-	await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
+	await signedIn(page.request, account);
 	const me = await (await page.request.get('/api/v1/me')).json();
 	return me.root_id as string;
 }

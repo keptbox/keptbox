@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { signedIn } from './helpers.ts';
 import { expect, test, type Page } from '@playwright/test';
 import { filmPlace, noteFilmPlace } from '../src/lib/film-places.ts';
 
@@ -35,7 +36,7 @@ test.describe('in the browser', () => {
 	test.beforeAll(async ({ browser }) => {
 		page = await browser.newPage();
 		await page.request.post('/api/v1/setup', { data: account }); // refused once set up
-		expect((await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } })).ok()).toBe(true);
+		await signedIn(page.request, account);
 		await page.goto('/');
 		await page.locator('input[type=file]').first().setInputFiles({ name: 'three-minutes.webm', mimeType: 'video/webm', buffer: readFileSync('e2e/files/three-minutes.webm') });
 		await expect(page.getByRole('row').getByText('three-minutes.webm')).toBeVisible();

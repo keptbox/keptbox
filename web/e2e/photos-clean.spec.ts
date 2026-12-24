@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { signedIn } from './helpers.ts';
 
 // Photos to clean up (ADR 0068). What the server finds is told by its own tests (Go), as it looks every few minutes;
 // here its answer is given by hand, about files that are really there, and choosing, keeping and the trash are real.
@@ -15,7 +16,7 @@ const kept: string[] = [];
 test.beforeAll(async ({ browser }) => {
 	page = await browser.newPage();
 	await page.request.post('/api/v1/setup', { data: account });
-	await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
+	await signedIn(page.request, account);
 	const root = (await (await page.request.get('/api/v1/me')).json()).root_id;
 	const b64 = (s: string) => Buffer.from(s).toString('base64');
 	for (const name of ['c1.png', 'c2.png', 'c3.png', 'c4.png', 'c5.png', 'soft1.png', 'soft2.png']) {

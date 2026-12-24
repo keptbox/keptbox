@@ -450,6 +450,26 @@ func TestWatcherPicksUpChangesQuickly(t *testing.T) {
 	}
 }
 
+// While something is written all the time (a phone's long backup), there is never a quiet moment: what somebody put on the
+// disk was then not seen before the end of it, also not by the periodic scan.
+func TestWatcherDoesNotWaitForQuietForever(t *testing.T) {
+	e := setup(t)
+	s := e.d.NewScanner(0, true)
+	s.Debounce, s.MostWait = 300*time.Millisecond, 600*time.Millisecond
+	ctx, cancel := context.WithCancel(e.ctx)
+	defer cancel()
+	go s.Run(ctx)
+	time.Sleep(100 * time.Millisecond)
+	e.write("by-hand.txt", "hello")
+	for start := time.Now(); time.Since(start) < 5*time.Second; time.Sleep(50 * time.Millisecond) {
+		e.write("busy.txt", time.Now().String())
+		if _, ok := e.find("by-hand.txt"); ok {
+			return
+		}
+	}
+	t.Fatal("a file added on disk was not picked up while another was being written")
+}
+
 // A photo put on the disk itself has its picture made at once, as an uploaded one (ADR 0052): it waited for
 // the next look, up to ten minutes.
 func TestPhotosFoundOnDiskArePreparedAtOnce(t *testing.T) {

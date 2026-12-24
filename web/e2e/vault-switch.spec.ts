@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { signedIn } from './helpers.ts';
 
 // K1779 (audit A1): one person signs out and another signs in in the same tab. Nothing of the first one's
 // vault may be there for the second: no row, no text, no open vault; they are asked for their own.
@@ -13,7 +14,7 @@ const secretName = 'switch-secret-file.txt';
 test('after a sign-out, the next person in the tab sees nothing of the vault left open', async ({ browser }) => {
 	const page = await browser.newPage();
 	await page.request.post('/api/v1/setup', { data: admin }); // refused once set up
-	await page.request.post('/api/v1/auth/login', { data: { login: admin.username, password: admin.password } });
+	await signedIn(page.request, admin);
 	for (const u of [A, B]) await page.request.post('/api/v1/admin/users', { data: u });
 	await page.request.post('/api/v1/auth/logout');
 	const row = (name: string) => page.getByRole('row').filter({ has: page.getByText(name, { exact: true }) });

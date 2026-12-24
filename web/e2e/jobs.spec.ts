@@ -1,10 +1,11 @@
 import { expect, test } from '@playwright/test';
+import { signedIn } from './helpers.ts';
 
 const account = { username: 'alice', email: 'alice@example.com', password: 'correct horse battery' };
 
 test('an upload that cannot go on says what it waits for, and goes on by itself', async ({ page, context }) => {
 	await page.request.post('/api/v1/setup', { data: account }); // refused once set up
-	await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
+	await signedIn(page.request, account);
 	const root = (await (await page.request.get('/api/v1/me')).json()).root_id;
 	const folder = (await (await page.request.post(`/api/v1/nodes/${root}/children`, { data: { name: `Waits ${Date.now()}`, kind: 'dir' } })).json()).id;
 	await page.goto(`/folder/${folder}`);

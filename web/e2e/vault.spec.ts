@@ -4,7 +4,7 @@ import { createCipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pdf } from './helpers.ts';
+import { pdf, signedIn } from './helpers.ts';
 import { DROPPED, dropBoxPublic, sealPhones, unlockWithRecovery, vaultKeys, type Keys } from '../src/lib/vault/crypto.ts';
 
 // The whole vault in a real browser against a real server: what the server ends
@@ -21,7 +21,7 @@ let recovery = '';
 test.beforeAll(async ({ browser }) => {
 	page = await browser.newPage();
 	await page.request.post('/api/v1/setup', { data: account }); // refused once set up
-	await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
+	await signedIn(page.request, account);
 });
 
 test.afterAll(() => page.close());
@@ -1061,7 +1061,7 @@ test('over plain http, where browsers do not encrypt, the page says so and files
 	await expect(p.getByRole('alert')).toContainText('encrypt only over https');
 	await expect(p.getByRole('button', { name: 'Download' })).toHaveCount(0);
 
-	await p.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
+	await signedIn(p.request, account);
 	await p.goto('/vault');
 	await expect(p.getByRole('alert')).toContainText('needs a secure address');
 	await expect(p.getByRole('button', { name: 'Open the vault' })).toHaveCount(0);

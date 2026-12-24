@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs';
+import { signedIn } from './helpers.ts';
 import { resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { cropOf, dragCrop, turnCrop, whole, type Crop } from '../src/lib/crop.ts';
@@ -37,7 +38,7 @@ const account = { username: 'alice', email: 'alice@example.com', password: 'corr
 test.beforeAll(async ({ browser }) => {
 	page = await browser.newPage();
 	await page.request.post('/api/v1/setup', { data: account }); // refused once set up
-	await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
+	await signedIn(page.request, account);
 	root = (await (await page.request.get('/api/v1/me')).json()).root_id;
 });
 test.afterAll(async () => {
@@ -176,7 +177,7 @@ test('on a disk of its own, which keeps no versions, the photo as it was goes to
 	expect(added.ok(), await added.text()).toBeTruthy();
 	const disk = await added.json();
 	const mine = async () => (await (await page.request.get('/api/v1/me/disks')).json()).items.find((d: { name: string }) => d.name === 'Edits');
-	await expect.poll(mine).toBeTruthy();
+	await expect.poll(mine, { timeout: 25_000 }).toBeTruthy(); // there once all of the account's files are looked through
 	const id = await put('disk.jpg', await picture(), (await mine()).node_id);
 	const n = await (await page.request.get(`/api/v1/nodes/${id}`)).json();
 	await page.goto(`/folder/${n.parent_id}`);

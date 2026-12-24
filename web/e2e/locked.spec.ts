@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { signedIn } from './helpers.ts';
 
 // The locked folder (ADR 0064): in from Photos, seen nowhere else, open for the password only, closed on leaving.
 test.describe.configure({ mode: 'serial' });
@@ -22,7 +23,7 @@ const unlock = async (password: string) => {
 test.beforeAll(async ({ browser }) => {
 	page = await browser.newPage();
 	await page.request.post('/api/v1/setup', { data: account }); // refused once set up
-	await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
+	await signedIn(page.request, account);
 	const root = (await (await page.request.get('/api/v1/me')).json()).root_id;
 	folder = (await (await page.request.post(`/api/v1/nodes/${root}/children`, { data: { name: `Private ${Date.now()}`, kind: 'dir' } })).json()).id;
 	for (const name of ['hush-1.png', 'hush-2.png', 'open.png']) await upload(name);

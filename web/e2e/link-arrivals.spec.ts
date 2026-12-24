@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { signedIn } from './helpers.ts';
 
 const account = { username: 'alice', email: 'alice@example.com', password: 'correct horse battery' };
 const b64 = (s: string) => Buffer.from(s).toString('base64');
@@ -8,7 +9,7 @@ let page: Page, box = '', token = '';
 test.beforeAll(async ({ browser }) => {
 	page = await browser.newPage();
 	await page.request.post('/api/v1/setup', { data: account }); // refused once set up
-	expect((await page.request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } })).ok()).toBe(true);
+	await signedIn(page.request, account);
 	const root = (await (await page.request.get('/api/v1/me')).json()).root_id;
 	box = (await (await page.request.post(`/api/v1/nodes/${root}/children`, { data: { name: `Wedding ${Date.now()}`, kind: 'dir' } })).json()).id;
 	const link = await page.request.post(`/api/v1/nodes/${box}/links`, { data: { allow_upload: true } });

@@ -2,12 +2,13 @@ import { expect, test, type APIRequestContext } from '@playwright/test';
 
 /** Signs in. The server takes ten sign-ins a minute for one account from one place, and the tests are all in one: a test that comes
     after many others waits its turn. */
-export async function signedIn(request: APIRequestContext, account: { username: string; password: string }) {
-	const login = () => request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password } });
+export async function signedIn(request: APIRequestContext, account: { username: string; password: string }, headers?: Record<string, string>) {
+	const login = () => request.post('/api/v1/auth/login', { data: { login: account.username, password: account.password }, headers });
 	let answer = await login();
 	if (answer.status() === 429) test.setTimeout(test.info().timeout + 70_000);
 	for (const until = Date.now() + 65_000; answer.status() === 429 && Date.now() < until; answer = await login()) await new Promise((r) => setTimeout(r, 3000));
 	expect(answer.status()).toBe(200);
+	return answer;
 }
 
 // The smallest PDF with real text in a font it does not embed, on n pages.
