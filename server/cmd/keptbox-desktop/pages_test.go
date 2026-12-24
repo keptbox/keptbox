@@ -122,7 +122,7 @@ func TestPausingFromTheWindow(t *testing.T) {
 	defer test.NewApp()
 	c, _ := desktop.Open(filepath.Join(t.TempDir(), "desktop.json"))
 	u := newUI(a, c)
-	c.OnChange(func(desktop.Status) {}) // the states are shown by hand here; the test's window has no thread of its own to show the client's on
+	u.over.Store(true) // the client's states are not drawn: they are shown by hand here, and the test's window has no thread of its own for both
 	u.statusPage(desktop.Status{State: desktop.Idle, Last: time.Now()})
 	m := u.pauseMenu()
 	if len(m.Items) != 4 || m.Items[1].Label != "For 8 hours" {
