@@ -22,8 +22,10 @@ import (
 // purge would delete it. So every path below files/ is resolved inside an
 // os.Root opened at files/<username>: a link that leads out of it is an
 // error. (A link that stays inside the user's own folder only reaches their
-// own files.) The data folder's own paths (.kept/: uploads, trash, versions)
-// are written only by KeptBox and are used as they are.
+// own files.) The data folder's own paths (.kept/: uploads, versions) are
+// written only by KeptBox and are used as they are. The trash and the locked
+// folder take in what was in a person's folder as it is, so in there no link
+// is followed (inOwn).
 //
 // On an attached disk no link is followed at all, not even one that stays on
 // it: the disk may hold the data folder (ADR 0059), which is refused by name,
@@ -49,7 +51,7 @@ func (d *Drive) rootFor(p string, dir bool) (root *os.Root, rel string, ok bool,
 	}
 	r, err := filepath.Rel(d.filesDir, p)
 	if err != nil || r == "." || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
-		return nil, "", false, nil
+		return d.inOwn(p, dir)
 	}
 	user, rest, _ := strings.Cut(r, string(filepath.Separator))
 	first, tail, _ := strings.Cut(rest, string(filepath.Separator))
@@ -73,6 +75,23 @@ func (d *Drive) rootFor(p string, dir bool) (root *os.Root, rel string, ok bool,
 		rest = "."
 	}
 	return root, rest, true, nil
+}
+
+// inOwn is rootFor for what is in the trash or the locked folder of the data folder. A folder in the trash still holds all that was in it,
+// and with it a link somebody put there: following it would read, bring back or delete what is somebody else's.
+func (d *Drive) inOwn(p string, dir bool) (root *os.Root, rel string, ok bool, err error) {
+	for _, own := range []string{d.trashDir, d.lockedDir} {
+		r, err := filepath.Rel(own, p)
+		if err != nil || r == "." || !inside(p, own) {
+			continue
+		}
+		if _, err := os.Lstat(own); errors.Is(err, fs.ErrNotExist) {
+			return nil, "", false, nil // nothing was ever put there
+		}
+		root, rel, err = openOnDisk(own, r, dir)
+		return root, rel, true, err
+	}
+	return nil, "", false, nil
 }
 
 // inKeptOnDisk says whether p is in KeptBox's own folder on an attached disk: the disk, and p on it.
@@ -162,16 +181,6 @@ func (d *Drive) openRead(p string) (*os.File, error) {
 		return nil, ErrKeptBoxOwn
 	}
 	root, rel, ok, err := d.inUserRoot(p)
-	if !ok {
-		// The trash and the locked folder hold what was in a person's folder, and with it a link that was put there in a file's place.
-		for _, own := range []string{d.trashDir, d.lockedDir} {
-			if r, rerr := filepath.Rel(own, p); rerr == nil && r != "." && inside(p, own) {
-				root, rel, err = openOnDisk(own, r, false)
-				ok = true
-				break
-			}
-		}
-	}
 	if !ok {
 		return os.Open(p)
 	}

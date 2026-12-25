@@ -253,3 +253,42 @@ func TestALinkIsNotFollowedFromTheTrash(t *testing.T) {
 		f.Close()
 	}
 }
+
+// A folder goes to the trash with all that is in it, also with a link that was put in the place of a folder. What is brought back or deleted
+// out of it must not be what the link leads to.
+func TestALinkInTheTrashLeadsToNobodysFiles(t *testing.T) {
+	for _, deleted := range []bool{false, true} {
+		e := setup(t)
+		bob := addUser(t, e, "bob")
+		theirs := filepath.Join(e.cfg.FilesDir(), "bob", "Private")
+		if err := errors.Join(os.MkdirAll(theirs, 0o750), os.WriteFile(filepath.Join(theirs, "a.txt"), []byte("of Bob"), 0o640)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.d.ScanUser(e.ctx, bob.ID); err != nil {
+			t.Fatal(err)
+		}
+		box := e.mkdir(e.root, "box")
+		sub := e.mkdir(box, "sub")
+		n, beside := e.upload(sub, "a.txt", "mine", ""), e.upload(box, "beside.txt", "mine too", "")
+		if err := errors.Join(os.RemoveAll(e.disk("box", "sub")), os.Symlink(theirs, e.disk("box", "sub"))); err != nil {
+			t.Fatal(err)
+		}
+		box, _ = e.d.Get(e.ctx, e.user.ID, box.ID)
+		if err := e.d.Trash(e.ctx, e.user.ID, box.ID, box.Rev); err != nil {
+			t.Fatal(err)
+		}
+		if deleted {
+			if err := errors.Join(e.d.Purge(e.ctx, e.user.ID, n.ID), e.d.FinishDeleting(e.ctx)); err != nil {
+				t.Logf("deleting: %v", err)
+			}
+		} else if back, err := e.d.Restore(e.ctx, e.user.ID, n.ID); err == nil {
+			t.Errorf("brought back: %q", e.read(back.ID))
+		}
+		if got, err := os.ReadFile(filepath.Join(theirs, "a.txt")); string(got) != "of Bob" {
+			t.Errorf("deleted %v: Bob's file is gone: %q %v", deleted, got, err)
+		}
+		if back, err := e.d.Restore(e.ctx, e.user.ID, beside.ID); err != nil || e.read(back.ID) != "mine too" {
+			t.Errorf("what is beside the link: %v", err)
+		}
+	}
+}
