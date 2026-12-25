@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -18,7 +20,7 @@ var errSettings = errors.New("choose a folder outside the KeptBox settings")
 // wait for it while holding the settings lock.
 func (c *Client) startFolder(p Pair, r *Remote) (*Engine, error) {
 	c.mu.Lock()
-	e, device, out := c.engines[p.RemoteID], c.s.Device, c.s.LeftOut[p.RemoteID]
+	e, device, out, what := c.engines[p.RemoteID], c.s.Device, c.s.LeftOut[p.RemoteID], c.s.Files[p.RemoteID]
 	c.mu.Unlock()
 	if e != nil {
 		return e, nil
@@ -28,7 +30,24 @@ func (c *Client) startFolder(p Pair, r *Remote) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.Way == "" && e.oneWay && !p.OnDemand {
+		// An older version wrote the settings since, without what it does not know. The state still says it.
+		p.Way = Up
+		c.mu.Lock()
+		for i := range c.s.Folders {
+			if c.s.Folders[i].RemoteID == p.RemoteID {
+				c.s.Folders[i].Way = Up
+			}
+		}
+		err := c.save()
+		c.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+	}
+	e.F.UpOnly = p.Way == Up && !p.OnDemand
 	e.LeaveOut(out)
+	e.Choose(what)
 	c.watch(e)
 	if p.OnDemand {
 		if err := c.recoverView(p.Local); err != nil {
@@ -96,14 +115,19 @@ func (c *Client) SetOnDemand(id string, on bool) error {
 		}
 		c.mu.Lock()
 		c.s.Folders[i].OnDemand = on
-		out := c.s.LeftOut[id]
 		if on {
-			c.setOut(id, nil) // all of it is shown now, and none of it downloaded
+			c.s.Folders[i].Way = Both
+		}
+		out, what := c.s.LeftOut[id], c.s.Files[id]
+		if on { // all of it is shown now, and none of it downloaded
+			c.setOut(id, nil)
+			c.setFiles(id, Choice{})
 		}
 		err := c.save()
 		if err != nil {
 			c.s.Folders[i] = p
 			c.setOut(id, out)
+			c.setFiles(id, what)
 		}
 		c.mu.Unlock()
 		c.set(func(s *Status) {
@@ -159,6 +183,102 @@ func (c *Client) SetLeftOut(id string, out []Out) error {
 	c.mu.Unlock()
 	c.SyncNow()
 	return err
+}
+
+// setFiles keeps the choice, none when it is all of them; the caller holds c.mu and saves.
+func (c *Client) setFiles(id string, what Choice) {
+	all := maps.Clone(c.s.Files)
+	if all == nil {
+		all = map[string]Choice{}
+	}
+	if delete(all, id); !what.Clean().All() {
+		all[id] = what.Clean()
+	}
+	c.s.Files = all
+}
+
+// SetChoice says which files of a kept folder are synced from now on. It removes nothing: what is no longer synced stays on both sides,
+// and what is synced again is put together as at the first pass.
+func (c *Client) SetChoice(id string, what Choice) error {
+	c.lockWindow(false)
+	defer c.work.Unlock()
+	c.mu.Lock()
+	i := slices.IndexFunc(c.s.Folders, func(p Pair) bool { return p.RemoteID == id })
+	if i < 0 {
+		c.mu.Unlock()
+		return ErrNoFolder
+	}
+	if c.s.Folders[i].OnDemand {
+		c.mu.Unlock()
+		return errOutOnDemand
+	}
+	local, was := c.s.Folders[i].Local, c.s.Files[id]
+	c.setFiles(id, what)
+	err := c.save()
+	if err != nil {
+		c.setFiles(id, was)
+	} else {
+		delete(c.engines, id) // it has no mount; it starts anew with the choice
+	}
+	c.mu.Unlock()
+	if err == nil {
+		c.set(func(s *Status) { s.forgetFailures(id) }) // some may be about files that are left aside now; the rest is said again
+	}
+	c.marksChanged(local)
+	c.SyncNow()
+	return err
+}
+
+// SetWay says whether a kept folder goes both ways or is only backed up. It removes nothing: from a backup to both ways, the two sides are
+// put together as at the first pass.
+func (c *Client) SetWay(id, way string) error {
+	c.lockWindow(false)
+	defer c.work.Unlock()
+	c.mu.Lock()
+	i := slices.IndexFunc(c.s.Folders, func(p Pair) bool { return p.RemoteID == id })
+	if i < 0 {
+		c.mu.Unlock()
+		return ErrNoFolder
+	}
+	if c.s.Folders[i].OnDemand && way == Up {
+		c.mu.Unlock()
+		return errOutOnDemand
+	}
+	was, out := c.s.Folders[i], c.s.LeftOut[id]
+	c.s.Folders[i].Way = way
+	c.setOut(id, nil) // a backup brings no folder, and a file here under the name of one left out is backed up too
+	err := c.save()
+	if err == nil && (was.Way == Up) != (way == Up) {
+		err = parted(c.statePath(id))
+	}
+	if err != nil {
+		c.s.Folders[i] = was
+		c.setOut(id, out)
+		c.save()
+	} else {
+		delete(c.engines, id) // it has no mount; it starts anew the other way
+	}
+	c.mu.Unlock()
+	if err == nil {
+		c.set(func(s *Status) { s.forgetFailures(id) })
+	}
+	c.marksChanged(was.Local)
+	c.SyncNow()
+	return err
+}
+
+// parted writes in a folder's state that its two sides are not kept the same any more. From here on nothing in it says that a file is to be
+// deleted: not even when it goes both ways again before a pass was made the other way.
+func parted(state string) error {
+	if _, err := os.Stat(state); errors.Is(err, fs.ErrNotExist) {
+		return nil // no pass was made yet
+	}
+	e, err := NewEngine(Folder{State: state}, nil)
+	if err != nil {
+		return err
+	}
+	e.oneWay, e.review = true, nil
+	return e.save()
 }
 
 // LeftOutNow is the list with each folder's path as it is on the server now. One that is not in the kept

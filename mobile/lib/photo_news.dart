@@ -27,11 +27,12 @@ class PhotoNews {
 Set<String> changedIn(Map<String, Set<String>> changed, String album) => {...?changed[album], ...?changed[PhotoNews.anyAlbum]};
 
 /// What a look depends on besides the photos: chosen otherwise, all of them are looked at once more.
-String lookKey(String rootId, Set<String>? albums, Map<String, String> places, {required bool videos}) => jsonEncode([
+String lookKey(String rootId, Set<String>? albums, Map<String, String> places, {required bool videos, DateTime? from}) => jsonEncode([
       rootId,
       if (albums == null) null else [...albums]..sort(),
       [for (final k in places.keys.toList()..sort()) [k, places[k]]],
       videos,
+      if (from != null) from.millisecondsSinceEpoch, // none: as it was before there was one, and nothing is looked at anew
     ]);
 
 const _missedKey = 'camera-missed';

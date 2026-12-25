@@ -62,7 +62,7 @@ class PhoneSpace extends ChangeNotifier {
     final mine = ++_look, first = !looked, out = <SpaceItem>[];
     looking = true;
     _gone.clear();
-    notifyListeners();
+    scheduleMicrotask(notifyListeners); // a page asks while it is built itself, and the one below it listens too
     final since = Stopwatch()..start();
     void show({bool whole = false}) {
       if (mine != _look || !whole && (!first || since.elapsedMilliseconds < 300 && version > 0)) return;
@@ -77,11 +77,12 @@ class PhoneSpace extends ChangeNotifier {
       denied = !await library.access(ask: ask);
       if (!denied) {
         final status = await PhotoStatus.read();
+        final had = <String>{}; // a photo that comes meanwhile pushes others onto the next page
         Future<void> read(bool video) async {
           for (PhonePhoto? last;;) {
             final page = await library.page(video, null, last, 500);
             if (mine != _look || page.isEmpty || page.last.asset == last?.asset) return;
-            out.addAll([for (final p in page) if (p.size > 0) SpaceItem.photo(p, status.nodeOf(p.asset, p.size))]);
+            out.addAll([for (final p in page) if (p.size > 0 && had.add(p.asset)) SpaceItem.photo(p, status.nodeOf(p.asset, p.size))]);
             last = page.last;
             show();
           }

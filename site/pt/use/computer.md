@@ -4,7 +4,7 @@ description: "Mantenha as pastas do seu computador Windows, macOS ou Linux iguai
 
 # No seu computador
 
-O programa para desktop mantém as pastas do seu computador iguais às do seu servidor, nos dois sentidos. É para Windows e Linux, em PCs com processador Intel ou AMD, e para Macs. Também há o aplicativo web e os seus arquivos como uma [unidade de rede](/use/webdav).
+O programa para computador mantém as pastas do seu computador iguais às do seu servidor, ou apenas faz backup delas. É para Windows e Linux, em PCs com processador Intel ou AMD, e para Macs. Também há o aplicativo web e os seus arquivos como uma [unidade de rede](/use/webdav).
 
 <Shot name="computer" alt="O programa para computador enquanto mantém as pastas iguais" />
 
@@ -22,7 +22,7 @@ Para macOS 13 ou mais recente, em Macs com processador Apple ou Intel.
 
 1. Baixe o [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg), abra-o e arraste o **KeptBox** para **Aplicativos**.
 2. Abra o KeptBox em Aplicativos. O macOS ainda não o conhece e diz que ele não foi aberto. Clique em **Concluído**, não em *Mover para o Lixo*.
-3. Abra **Configurações do Sistema → Privacidade e Segurança**, desça até *"KeptBox" foi bloqueado* e clique em **Abrir mesmo assim**. Isso só é necessário uma vez.
+3. Abra **Configurações do Sistema → Privacidade e Segurança**, desça até *"KeptBox" foi bloqueado* e clique em **Abrir mesmo assim**. O macOS pode pedir isso novamente a cada nova versão que você baixar.
 
 ## Instalar no Linux {#install-it}
 
@@ -36,6 +36,36 @@ Para macOS 13 ou mais recente, em Macs com processador Apple ou Intel.
 
 **O AppImage** é um único arquivo que roda sem ser instalado. Coloque-o onde ele possa ficar, como em uma pasta *Applications* na sua pasta pessoal. Clique com o botão direito nele, abra as propriedades e permita que ele seja executado como programa (ou `chmod +x KeptBox-x86_64.AppImage`), depois clique duas vezes nele. Ele se adiciona ao menu. Aparece que o FUSE está faltando? Instale o `fuse3` ou inicie-o com `--appimage-extract-and-run`.
 
+### Novas versões com as atualizações do seu sistema {#repository}
+
+Adicione o repositório de pacotes do KeptBox uma vez, e as novas versões do programa de computador vêm junto com as outras atualizações do seu sistema. Ele é assinado, então o seu sistema recusa pacotes que não são nossos.
+Não importa se o KeptBox já está instalado.
+
+**Debian, Ubuntu, Mint**
+
+```sh
+sudo wget -O /etc/apt/keyrings/keptbox.asc https://keptbox.github.io/keptbox/apt/keptbox.asc
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/keptbox.asc] https://keptbox.github.io/keptbox/apt stable main" | sudo tee /etc/apt/sources.list.d/keptbox.list
+sudo apt update
+sudo apt install keptbox-desktop
+```
+
+**Fedora, RHEL**
+
+```sh
+sudo curl -o /etc/yum.repos.d/keptbox.repo https://keptbox.github.io/keptbox/rpm/keptbox.repo
+sudo dnf install keptbox-desktop
+```
+
+**openSUSE**
+
+```sh
+sudo zypper addrepo https://keptbox.github.io/keptbox/rpm/keptbox.repo
+sudo zypper install keptbox-desktop
+```
+
+`dnf` e `zypper` perguntam uma vez se deve confiar na chave dos pacotes do KeptBox.
+
 ## Iniciar {#start}
 
 1. Abra o KeptBox e faça login com o endereço do seu servidor e a sua conta.
@@ -44,14 +74,39 @@ Para macOS 13 ou mais recente, em Macs com processador Apple ou Intel.
 
 **Mais de um disco no servidor?** Escolha em **Disco no servidor** onde a pasta fica. Enquanto um disco não está conectado, a pasta dele espera, e nada é excluído de nenhum dos lados.
 
-O que você altera no computador fica no servidor cerca de dois segundos depois, e vice-versa. Em **Folders**, você pode deixar subpastas de fora: elas ficam no servidor e não ocupam espaço aqui.
+O que você altera no computador aparece no servidor cerca de dois segundos depois, e vice-versa.
+
+### Nos dois sentidos, ou apenas backup {#backup-only}
+
+Você escolhe isso para cada pasta ao adicioná-la e pode mudar depois em **Folders**:
+
+| O que acontece | Keep both the same | Back up only |
+| --- | --- | --- |
+| Um arquivo é novo ou alterado no computador | Vai para o servidor | Vai para o servidor, e o antigo fica nas suas [versões](/use/undo#old-versions) |
+| Um arquivo é excluído no computador | Vai para a lixeira no servidor | Fica no servidor |
+| Um arquivo é novo ou alterado no servidor | Vem para o computador | Não vem |
+| Um arquivo é excluído no servidor | Também sai do computador | Fica no computador e só é enviado de novo quando você o altera |
+
+Mudar isso não exclui nada. Quando você volta para **Keep both the same**, o que está apenas no servidor também vem para o computador.
+
+### Apenas algumas pastas ou arquivos {#only-some}
+
+Em **Folders**, você pode deixar subpastas de fora: elas ficam no servidor e não ocupam espaço aqui.
+
+Em **Files to sync** (ou **Files to back up**), você escolhe quais arquivos vão, para cada pasta:
+
+- **Only what I choose**: apenas fotos, vídeos, músicas ou documentos, ou arquivos pelo final do nome, como `mp3, flac`.
+- **All but what I choose**: tudo exceto esses, como `iso, zip`.
+- **Hidden files**: desative e arquivos como `.env` ou `.git` ficam onde estão.
+
+Isso nunca exclui um arquivo. Um arquivo que deixa de ser sincronizado continua no computador e no servidor, e as alterações nele não passam mais de um para o outro.
 
 **Files on demand** (Linux) mostra todos os arquivos e baixa um quando você o abre. Precisa do `fuse3`. Ative-o ao adicionar uma pasta ou mais tarde em **Folders**.
 
 ## Área de trabalho, Documentos e Imagens {#own-folders}
 
 **Fazer backup deste computador**, na página inicial e em **Pastas**, mantém essas três pastas no seu servidor na hora. Elas continuam onde estão. No servidor, elas ficam
-em uma pasta com o nome do computador. Pastas mantidas pelo OneDrive ficam de fora, assim como as bibliotecas de Fotos, Música e TV no Mac.
+em uma pasta com o nome do computador. Elas têm apenas backup, então o que você exclui no computador fica no servidor; escolha **Keep both the same** se quiser de outro jeito. Pastas mantidas pelo OneDrive ficam de fora, assim como as bibliotecas de Fotos, Música e TV no Mac.
 
 ## Na bateria {#on-battery}
 
@@ -79,7 +134,8 @@ Arquivos que não estão em nenhuma das suas pastas do KeptBox podem ser enviado
 Uma vez por dia, o KeptBox procura uma nova versão no GitHub e a mostra na sua janela. Você pode desativar isso nas configurações, ou clicar em **Verificar agora** ali. Nada é instalado por conta própria:
 
 - O AppImage é substituído quando você clica em **Install**, após a verificação da assinatura. Depois clique em **Start again**. O AppImageUpdate e programas semelhantes também podem atualizá-lo, baixando apenas o que mudou.
-- No Windows, no Mac e para um pacote, **Download** abre a página da versão. Instale a nova como a primeira.
+- Um pacote para Linux vem com as atualizações do seu sistema se você adicionou [o repositório](#repository).
+- No Windows, no Mac e para um pacote sem o repositório, **Download** abre a página da versão. Instale a nova como a primeira.
 
 ## Remover {#remove-it}
 

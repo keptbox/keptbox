@@ -16,6 +16,8 @@ looks in `~/.local/opt` and `~/Android/Sdk`, and is the place to name others.
 | `dolphin.sh [--look D]` | Dolphin's plugin built in a container and tried against the desktop program's socket; `--look` draws Dolphin with it into D (ADR 0046). Not in the gate: run by hand when `desktop/dolphin` or the socket changes |
 | `desktop-packages.sh VERSION FOLDER` | The desktop program for Linux as an AppImage, .deb, .rpm and Arch's package, built in containers (ADR 0083). Only podman is needed |
 | `desktop-packages_test.sh FOLDER [name…]` | Installs them on eight systems in containers, starts them there, and removes them. Not in the gate: `publish.sh` runs it |
+| `package-repo.sh key\|make\|sign …` | The repository those packages are updated from with apt, dnf and zypper (ADR 0102). The key is the owner's |
+| `package-repo_test.sh REPOSITORY.tar.gz OLD_FOLDER [name…]` | Updates an older KeptBox from it on six systems in containers, and tries forged ones |
 | `release.sh` | The server and the release APKs of the commit checked out |
 | `app-key.sh` | Makes the Android app's own signing key, once; `publish.sh` refuses to release the app without it |
 | `desktop-windows.sh VERSION FOLDER` | The desktop program for Windows and its installer, built in a container (ADR 0086). Only podman is needed |

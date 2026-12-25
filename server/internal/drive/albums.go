@@ -314,7 +314,7 @@ func (d *Drive) albumItems(ctx context.Context, viewerID, albumID, only string) 
 			SELECT DISTINCT n.parent_id, n.parent_id FROM album_items i CROSS JOIN nodes n WHERE n.id = i.node_id AND n.parent_id IS NOT NULL AND i.album_id = ?`+one+`
 			UNION ALL
 			SELECT up.item, n.parent_id FROM up JOIN nodes n ON n.id = up.id WHERE n.parent_id IS NOT NULL
-		), dead AS (SELECT DISTINCT up.item FROM up JOIN nodes n ON n.id = up.id WHERE n.trashed_at IS NOT NULL),
+		), dead AS (SELECT DISTINCT up.item FROM up CROSS JOIN nodes n WHERE n.id = up.id AND n.trashed_at IS NOT NULL),
 		left_out AS (SELECT DISTINCT up.item FROM up JOIN type_exclusions x ON x.folder_id = up.id
 			WHERE x.user_id = ? AND x.category IN ('images', 'videos')),
 		kept_to AS (SELECT DISTINCT up.item FROM up JOIN type_inclusions k ON k.folder_id = up.id JOIN nodes f ON f.id = up.id

@@ -20,6 +20,7 @@ import 'package:keptbox/locked.dart';
 import 'package:keptbox/locked_phone.dart';
 import 'package:keptbox/network_wait.dart';
 import 'package:keptbox/offline.dart';
+import 'package:keptbox/photo_layout.dart';
 import 'package:keptbox/phone.dart' show RealPhone;
 import 'package:keptbox/phone_copies.dart';
 import 'package:keptbox/phone_delete.dart';
@@ -713,6 +714,22 @@ void main() {
       expect((c.name, c.mtime, c.path, c.dest, c.asset, c.wanted, c.node), ('x.jpg', 1700000000000, 'DCIM/Camera/', 'Camera', 'x', false, null));
       expect(order, ['delete x'], reason: 'no server is asked for anything');
       expect(gallery, isEmpty);
+    });
+
+    test('with folders by date it is to lie in those of its month, should it leave the locked folder', () async {
+      gallery['x'] = [7, 7, 7];
+      LockedMover.pathOf = (_) async => 'DCIM/Camera/';
+      await saveLayout(const PhotoLayout(dates: DateFolders.month));
+      await LockedMover(server.api, 'ada').run([], [phonePhoto('x')]);
+      expect((await here()).single.dest, 'Camera/2023/11');
+    });
+
+    test('and into the main folder of all albums, with its own album in it', () async {
+      gallery['x'] = [7, 7, 7];
+      LockedMover.pathOf = (_) async => 'DCIM/Camera/';
+      await saveLayout(const PhotoLayout(main: 'Photos', dates: DateFolders.year, dateFirst: true));
+      await LockedMover(server.api, 'ada').run([], [phonePhoto('x')]);
+      expect((await here()).single.dest, 'Photos/2023/Camera');
     });
 
     test('without the server it goes in all the same', () async {

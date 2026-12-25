@@ -36,7 +36,7 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	}
 	q.Set("_txlock", "immediate") // take the write lock at BEGIN, avoiding upgrade deadlocks
 
-	d, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
+	d, err := sql.Open(readyDriver, "file:"+path+"?"+q.Encode())
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}

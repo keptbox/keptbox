@@ -40,7 +40,7 @@ void main() {
 
   // Clean up said "3 groups" in Turkish too: a text handed on in a variable is seen by no list. These are, by other means.
   test('a text is written in its t(), or known to be in the lists', () {
-    const known = {'search_filters.dart: t(name)', 'files.dart: t(e.value)', 'photos.dart: t(f.value)', 'sections.dart: t(label)'};
+    const known = {'search_filters.dart: t(name)', 'files.dart: t(e.value)', 'photos.dart: t(f.value)', 'sections.dart: t(label)', 'shell.dart: t(w.message)', 'works.dart: t(end.message)'};
     final found = {
       for (final f in Directory('lib').listSync(recursive: true))
         if (f is File && f.path.endsWith('.dart') && !f.path.endsWith('i18n.dart'))

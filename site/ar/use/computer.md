@@ -4,7 +4,7 @@ description: "حافظ على المجلدات في حاسوبك الذي يعم
 
 # على حاسوبك
 
-يحافظ برنامج سطح المكتب على تطابق المجلدات في حاسوبك مع تلك الموجودة على خادمك، في الاتجاهين. وهو لنظامَي Windows وLinux، على أجهزة الحاسوب المزودة بمعالج Intel أو AMD، ولأجهزة Mac. ويتوفر أيضًا تطبيق الويب، وملفاتك على شكل [محرك أقراص شبكة](/use/webdav).
+يبقي برنامج الكمبيوتر المجلدات على جهازك مطابقة لما هو على خادمك، أو ينسخها احتياطيًا فقط. وهو لنظامَي Windows وLinux، على أجهزة الحاسوب المزودة بمعالج Intel أو AMD، ولأجهزة Mac. ويتوفر أيضًا تطبيق الويب، وملفاتك على شكل [محرك أقراص شبكة](/use/webdav).
 
 <Shot name="computer" alt="برنامج سطح المكتب أثناء مطابقة الملفات" />
 
@@ -22,7 +22,7 @@ description: "حافظ على المجلدات في حاسوبك الذي يعم
 
 1. نزّل [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg)، وافتحه ثم اسحب **KeptBox** إلى **Applications**.
 2. افتح KeptBox من Applications. لا يعرفه macOS بعد ويعرض أنه لم يُفتح. انقر على **Done**، لا على *Move to Trash*.
-3. افتح **System Settings ← Privacy & Security**، وانزل إلى *"KeptBox" was blocked* ثم انقر على **Open Anyway**. هذا مطلوب مرة واحدة فقط.
+3. افتح **System Settings ← Privacy & Security**، وانزل إلى *"KeptBox" was blocked* ثم انقر على **Open Anyway**. قد يطلب macOS ذلك مرة أخرى مع كل إصدار جديد يتم تنزيله.
 
 ## التثبيت على Linux {#install-it}
 
@@ -36,6 +36,36 @@ description: "حافظ على المجلدات في حاسوبك الذي يعم
 
 <strong>AppImage</strong> هو ملف واحد يعمل دون تثبيت. ضعه في مكان يمكن أن يبقى فيه، مثل مجلد <em>Applications</em> في مجلدك الرئيسي. انقر عليه بزر الفأرة الأيمن، وافتح خصائصه، واسمح بتشغيله كبرنامج (أو استخدم `chmod +x KeptBox-x86_64.AppImage`)، ثم انقر عليه نقرًا مزدوجًا. يضيف نفسه إلى القائمة. هل تظهر رسالة تفيد بأن FUSE مفقود؟ ثبّت `fuse3` أو شغّله باستخدام `--appimage-extract-and-run`.
 
+### إصدارات جديدة مع تحديثات نظامك {#repository}
+
+أضف مستودع حزم KeptBox مرة واحدة، وستصل الإصدارات الجديدة من برنامج الحاسوب مع بقية تحديثات نظامك. إنه موقَّع، لذا يرفض نظامك الحزم التي ليست من عندنا.
+لا يهم ما إذا كان KeptBox مثبَّتًا بالفعل.
+
+**Debian, Ubuntu, Mint**
+
+```sh
+sudo wget -O /etc/apt/keyrings/keptbox.asc https://keptbox.github.io/keptbox/apt/keptbox.asc
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/keptbox.asc] https://keptbox.github.io/keptbox/apt stable main" | sudo tee /etc/apt/sources.list.d/keptbox.list
+sudo apt update
+sudo apt install keptbox-desktop
+```
+
+**Fedora, RHEL**
+
+```sh
+sudo curl -o /etc/yum.repos.d/keptbox.repo https://keptbox.github.io/keptbox/rpm/keptbox.repo
+sudo dnf install keptbox-desktop
+```
+
+**openSUSE**
+
+```sh
+sudo zypper addrepo https://keptbox.github.io/keptbox/rpm/keptbox.repo
+sudo zypper install keptbox-desktop
+```
+
+يسألك `dnf` و`zypper` مرة واحدة ما إذا كنت تثق بمفتاح حزم KeptBox.
+
 ## البدء {#start}
 
 1. افتح KeptBox وسجّل الدخول بعنوان خادمك وحسابك.
@@ -44,13 +74,38 @@ description: "حافظ على المجلدات في حاسوبك الذي يعم
 
 **لديك أكثر من قرص على الخادم؟** اختر ضمن **Disk on the server** أين يذهب المجلد. وما دام القرص غير متصل، ينتظر مجلده، ولا يُحذف أي شيء على أي من الطرفين.
 
-ما تغيّره على الحاسوب يظهر على الخادم بعد نحو ثانيتين، والعكس بالعكس. ضمن <strong>Folders</strong> يمكنك استبعاد المجلدات الفرعية: فهي تبقى على الخادم ولا تشغل مساحة هنا.
+ما تغيّره على الكمبيوتر يظهر على الخادم بعد نحو ثانيتين، والعكس صحيح.
+
+### في الاتجاهين، أو نسخة احتياطية فقط {#backup-only}
+
+تختار ذلك لكل مجلد عند إضافته، ويمكنك تغييره لاحقًا ضمن <strong>Folders</strong>:
+
+| ما الذي يحدث | Keep both the same | Back up only |
+| --- | --- | --- |
+| ملف جديد أو معدّل على الكمبيوتر | ينتقل إلى الخادم | ينتقل إلى الخادم، وتبقى النسخة القديمة ضمن [إصداراته](/use/undo#old-versions) |
+| ملف محذوف على الكمبيوتر | ينتقل إلى سلة المهملات على الخادم | يبقى على الخادم |
+| ملف جديد أو معدّل على الخادم | يصل إلى الكمبيوتر | لا يصل |
+| ملف محذوف على الخادم | يُحذف من الكمبيوتر أيضًا | يبقى على الكمبيوتر، ولا يُرسل مجددًا إلا عند تعديله |
+
+تغيير ذلك لا يحذف شيئًا. عند العودة إلى <strong>Keep both the same</strong>، يصل إلى الكمبيوتر أيضًا ما هو موجود على الخادم فقط.
+
+### بعض المجلدات أو الملفات فقط {#only-some}
+
+ضمن <strong>Folders</strong> يمكنك استبعاد المجلدات الفرعية: فهي تبقى على الخادم ولا تشغل مساحة هنا.
+
+ضمن <strong>Files to sync</strong> (أو <strong>Files to back up</strong>) تختار الملفات التي تُرسل لكل مجلد:
+
+- <strong>Only what I choose</strong>: الصور أو الفيديوهات أو الموسيقى أو المستندات فقط، أو الملفات حسب نهاية اسمها، مثل `mp3, flac`.
+- <strong>All but what I choose</strong>: كل شيء ما عدا تلك، مثل `iso, zip`.
+- <strong>Hidden files</strong>: أوقف تشغيله وتبقى ملفات مثل `.env` أو `.git` في مكانها.
+
+لا يحذف هذا أي ملف أبدًا. الملف الذي لم يعد متزامنًا يبقى على الحاسوب وعلى الخادم، ولا تعود التغييرات فيه تنتقل من أحدهما إلى الآخر.
 
 تعرض <strong>Files on demand</strong> (Linux) كل الملفات وتنزّل الملف عند فتحه. وتحتاج إلى `fuse3`. فعّلها عند إضافة مجلد، أو لاحقًا ضمن <strong>Folders</strong>.
 
 ## سطح المكتب والمستندات والصور {#own-folders}
 
-يُبقي خيار **Back up this computer**، في الصفحة الأولى وضمن <strong>Folders</strong>، هذه المجلدات الثلاثة على خادمك دفعة واحدة. تبقى في مكانها. وعلى الخادم توضع في مجلد باسم الحاسوب. وتُستبعد المجلدات التي يحتفظ بها OneDrive، وكذلك مكتبات Photos وMusic وTV على Mac.
+يُبقي خيار **Back up this computer**، في الصفحة الأولى وضمن <strong>Folders</strong>، هذه المجلدات الثلاثة على خادمك دفعة واحدة. تبقى في مكانها. وعلى الخادم توضع في مجلد باسم الحاسوب. تُنسخ احتياطيًا فقط، لذا فإن ما تحذفه على الكمبيوتر يبقى على الخادم؛ اختر <strong>Keep both the same</strong> إذا كنت تريد غير ذلك. وتُستبعد المجلدات التي يحتفظ بها OneDrive، وكذلك مكتبات Photos وMusic وTV على Mac.
 
 ## على البطارية {#on-battery}
 
@@ -78,7 +133,8 @@ description: "حافظ على المجلدات في حاسوبك الذي يعم
 مرة واحدة يوميًا، يبحث KeptBox على GitHub عن إصدار جديد ويعرضه في نافذته. يمكنك إيقاف ذلك من الإعدادات، أو النقر على <strong>Look now</strong> هناك. لا يُثبَّت أي شيء تلقائيًا:
 
 - يُستبدل AppImage عند النقر على <strong>Install</strong> بعد التحقق من توقيعه. ثم انقر على <strong>Start again</strong>. يمكن لبرنامج AppImageUpdate والبرامج المشابهة تحديثه أيضًا، وتنزيل الأجزاء التي تغيّرت فقط.
-- على Windows وMac وبالنسبة إلى حزمة، يفتح <strong>Download</strong> صفحة الإصدار. ثبّت الإصدار الجديد كما ثبّت الأول.
+- تصل حزمة Linux مع تحديثات نظامك إذا أضفت [المستودع](#repository).
+- على Windows وMac وبالنسبة إلى حزمة دون المستودع، يفتح <strong>Download</strong> صفحة الإصدار. ثبّت الإصدار الجديد كما ثبّت الأول.
 
 ## إزالته {#remove-it}
 

@@ -260,6 +260,13 @@ func (s *server) verifyContents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if !in.Known { // whole files are read
+		release, err := s.summing.wait(r.Context(), userFrom(r.Context()).ID)
+		if err != nil {
+			return // the client went away while waiting
+		}
+		defer release()
+	}
 	var found []drive.Content
 	var err error
 	if in.Backup {
@@ -303,6 +310,13 @@ func (s *server) compareFiles(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "bad_request", "each item needs an id, a sha256 and a size")
 			return
 		}
+	}
+	if !in.Known { // whole files are read
+		release, err := s.summing.wait(r.Context(), userFrom(r.Context()).ID)
+		if err != nil {
+			return // the client went away while waiting
+		}
+		defer release()
 	}
 	states, err := s.Drive.Compare(r.Context(), userFrom(r.Context()).ID, in.Items, in.Known)
 	if err != nil {

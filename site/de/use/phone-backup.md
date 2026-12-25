@@ -19,6 +19,12 @@ nichts. Einmal pro Woche, während das Telefon lädt, schaut sie sich jedes Foto
 
 Ein Foto, das du auf dem Telefon bearbeitest, geht noch einmal. Das zuvor gesendete bleibt auch auf deinem Server.
 
+**Welche Fotos gesichert werden**: alle, nur die ab heute aufgenommenen oder die ab einem Datum, das du auswählst. Ältere bleiben nur auf dem Telefon. Ein Foto, das du selbst sendest, geht immer mit, egal wie alt es ist.
+
+**Ordner auf dem Server**: Alles landet in einem Hauptordner, etwa *Photos*. Darin kannst du einen Ordner pro Album anlegen oder keinen, sowie Ordner nach Jahr, nach Monat oder nach Tag. Du wählst auch, was zuerst kommt: *Photos/Camera/2026* oder *Photos/2026/Camera*. Die Seite zeigt, wie es aussehen wird. Ein Album kann trotzdem einen eigenen Ordner woanders haben.
+
+Wenn du das später änderst, fragt die App, ob die Fotos, die schon auf deinem Server liegen, auch verschoben werden sollen, und zeigt dir eines davon: wo es ist und wohin es kommt. Nichts wird gelöscht oder erneut gesendet, und was in deinen Alben und Favoriten ist, bleibt darin. Wenn du Nein sagst, kannst du es später auf derselben Seite noch tun.
+
 **Fotoalben** zeigen außerdem an, wie viel von jedem Album gesichert ist. **Alle erneut prüfen** sucht dort jedes Foto auf deinem Server und sendet, was fehlt, auch was du dort gelöscht hast.
 
 ## Andere Ordner {#other-folders}
@@ -26,6 +32,7 @@ Ein Foto, das du auf dem Telefon bearbeitest, geht noch einmal. Das zuvor gesend
 Mit **Ordner hinzufügen** auf der Sicherungsseite wählst du einen beliebigen Ordner des Telefons aus, etwa den mit den WhatsApp-Bildern. Jeder Ordner hat eine
 eigene Karte und dahinter eigene Einstellungen: wohin er geht (**Meine Dateien** oder der [Tresor](/use/vault)), wann gesichert wird, ob auch über mobile Daten
 und wie viele ältere Kopien behalten werden.
+Wenn unter **Ab welchem Datum** ein Datum eingestellt ist, bleiben Dateien, die davor zuletzt geändert wurden, nur auf dem Telefon.
 
 Ein Album oder ein Ordner kann auch in einen Ordner kommen, den jemand auf deinem Server mit dir teilt: Tippe auf das Ziel und wähle **Mit mir geteilt**. Wenn er nicht mehr mit dir geteilt wird, wartet dieser Teil und meldet es.
 

@@ -76,7 +76,7 @@ func Key(name string) string {
 }
 
 // Numbered returns name with " (n)" before the extension: "a.txt" -> "a (2).txt".
-// Folders and dotfiles keep the whole name as the base.
+// Folders and dotfiles keep the whole name as the base. A name too long for the number gives up the end of its base.
 func Numbered(name string, n int, isDir bool) string {
 	ext := ""
 	if !isDir {
@@ -85,5 +85,23 @@ func Numbered(name string, n int, isDir bool) string {
 			ext = ""
 		}
 	}
-	return fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(name, ext), n, ext)
+	return Fit(strings.TrimSuffix(name, ext), fmt.Sprintf(" (%d)%s", n, ext))
+}
+
+// Fit is stem and tail together, with as much of the end of stem left out as a name is too long.
+func Fit(stem, tail string) string {
+	if len(stem)+len(tail) <= MaxBytes {
+		return stem + tail
+	}
+	if len(tail) > MaxBytes-utf8.UTFMax { // all ending: then it is no ending
+		stem, tail = stem+tail, ""
+	}
+	end := MaxBytes - len(tail)
+	for end > 0 && !utf8.RuneStart(stem[end]) {
+		end--
+	}
+	if stem = stem[:end]; tail == "" {
+		return strings.TrimRight(stem, " .")
+	}
+	return stem + tail
 }

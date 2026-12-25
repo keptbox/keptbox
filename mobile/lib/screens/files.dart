@@ -676,10 +676,7 @@ class _FilesScreenState extends State<FilesScreen> {
   }
 
   Future<void> _dropInto(List<Node> nodes, Node folder) async {
-    ManyResult? r;
-    if (await guard(context, () async => r = await api.moveMany(nodes, folder.id)) && mounted) {
-      saidMoved(context, api, [for (final n in nodes) if (r!.done.contains(n.id)) n], now: r!.nodes, refused: r!.refused);
-    }
+    await carry(context, api, nodes, folder.id);
     await _after();
   }
 

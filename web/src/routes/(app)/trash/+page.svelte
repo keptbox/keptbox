@@ -8,7 +8,8 @@
 	import { onFilesChanged } from '#lib/events.ts';
 	import { api, ownerSource, type FileSource, type Node } from '#lib/api.ts';
 	import { session } from '#lib/session.svelte.ts';
-	import { sayNotBack } from '#lib/photoActions.svelte.ts';
+	import { askForGood, sayFreed, sayNotBack, sayNotDeleted } from '#lib/photoActions.svelte.ts';
+	import { outOfSight, staying } from '#lib/leaving.svelte.ts';
 	import { sortNodes } from '#lib/sort.ts';
 	import { fileView } from '#lib/view.svelte.ts';
 	import SelectionBar from '#lib/components/SelectionBar.svelte';
@@ -16,7 +17,7 @@
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { confirm } from '#lib/components/Dialog.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
-	import FileList, { formatSize, formatDate } from '#lib/components/FileList.svelte';
+	import FileList, { formatDate } from '#lib/components/FileList.svelte';
 	import Deleting, { deletingNow } from '#lib/components/Deleting.svelte';
 	import Menu, { type MenuItem } from '#lib/components/Menu.svelte';
 
@@ -38,7 +39,7 @@
 		typing = setTimeout(load, 250);
 	}
 	let items = $state<Node[]>([]);
-	const shown = $derived(sortNodes(items, fileView.sortKey, fileView.sortDescending, (n) => n.trashed_at ?? n.mtime, fileView.firsts));
+	const shown = $derived(sortNodes(staying(items), fileView.sortKey, fileView.sortDescending, (n) => n.trashed_at ?? n.mtime, fileView.firsts));
 	let loading = $state(true);
 	let selected = $state(new Set<string>());
 	let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
@@ -53,26 +54,38 @@
 		return days <= 1 ? t('Deleted within a day') : t('{n} days left', { n: days });
 	}
 
+	let loads = 0; // only the newest fills the list: two at once would put the same part in twice
 	async function load() {
+		const mine = ++loads;
 		try {
-			if (!sharedFolder) keepDays = await api.trashDays();
+			const days = sharedFolder ? 0 : await api.trashDays();
+			if (mine !== loads) return;
+			keepDays = days;
 			searching = !sharedFolder && !inside && query.trim().length >= 2;
 			if (inside) {
 				insideName = page.url.searchParams.get('name') ?? '';
-				items = await api.trashChildren(inside);
+				const got = await api.trashChildren(inside);
+				if (mine !== loads) return;
+				items = got;
 			} else if (searching) {
-				items = await api.trashSearch(query.trim());
+				const got = await api.trashSearch(query.trim());
+				if (mine !== loads) return;
+				items = got;
 			} else if (sharedFolder) {
-				items = await api.folderTrash(sharedFolder);
+				const got = await api.folderTrash(sharedFolder);
+				if (mine !== loads) return;
+				items = got;
 			} else {
 				// A big trash: its first part at once, the rest following, counted (K901).
 				const first = await api.trashPage(0, 300);
+				if (mine !== loads) return;
 				items = first.items;
 				loading = false;
 				const total = first.total ?? items.length;
 				while (items.length < total) {
 					arriving = { have: items.length, total };
 					const next = await api.trashPage(items.length, 2000);
+					if (mine !== loads) return;
 					if (!next.items.length) break;
 					items = [...items, ...next.items];
 				}
@@ -80,9 +93,9 @@
 			}
 			selected = new Set([...selected].filter((id) => items.some((n) => n.id === id)));
 		} catch (e) {
-			toasts.error(e);
+			if (mine === loads) toasts.error(e);
 		} finally {
-			loading = false;
+			if (mine === loads) loading = false;
 		}
 	}
 	onMount(load);
@@ -123,32 +136,21 @@
 		load();
 	}
 
-	// What the storage figures say, not a sum of sizes: identical files are kept once.
-	async function sayFreed(before: number) {
-		await session.refresh();
-		const freed = before - (session.me?.used_bytes ?? before);
-		toasts.success(freed > 0 ? t('{size} freed', { size: formatSize(freed) }) : t('Done'));
-	}
-
 	async function purge(list: Node[]) {
-		const ok = await confirm({
-			title: list.length === 1 ? t('Delete forever?') : t('Delete {n} items forever?', { n: list.length }),
-			body:
-				list.length === 1
-					? t('“{name}” will be deleted permanently. This cannot be undone.', { name: list[0].name })
-					: t('These items will be deleted permanently. This cannot be undone.'),
-			confirm: t('Delete forever'),
-			danger: true
-		});
-		if (!ok) return;
+		if (!list.length || !(await askForGood(list))) return;
 		const before = session.me?.used_bytes ?? 0;
+		const back = outOfSight(list);
+		selected = new Set();
 		await api
 			.purgeMany(list) // in one request (K1774)
-			.then((r) => r.refused.length && toasts.error(r.refused.length === 1 ? t('1 not deleted: {why}', { why: r.refused[0].message }) : t('{n} not deleted: {why}', { n: r.refused.length, why: r.refused[0].message })))
+			.then((r) => {
+				items = items.filter((n) => !r.done.has(n.id));
+				sayNotDeleted(r.refused);
+			})
 			.catch((e) => toasts.error(e));
 		deletingNow();
+		load().finally(back);
 		await sayFreed(before);
-		load();
 	}
 
 	async function emptyTrash() {
@@ -160,6 +162,8 @@
 		});
 		if (!ok) return;
 		const before = session.me?.used_bytes ?? 0;
+		const back = outOfSight(items);
+		selected = new Set();
 		try {
 			await api.emptyTrash();
 			items = []; // gone for everyone already; the files follow
@@ -168,7 +172,7 @@
 		} catch (e) {
 			toasts.error(e);
 		}
-		load();
+		load().finally(back);
 	}
 
 	function showMenu(n: Node, x: number, y: number) {
@@ -212,7 +216,7 @@
 			<input type="search" bind:value={query} oninput={typed} placeholder={t('Search the trash')} aria-label={t('Search the trash')} class="h-full w-full rounded-md border border-line bg-bg ps-8 pe-2 text-sm" />
 		</label>
 	{/if}
-	{#if items.length > 0}
+	{#if shown.length > 0}
 		{#if !sharedFolder && !inside && !searching}
 			<button type="button" class="flex h-9 items-center gap-2 rounded-md px-3 text-danger hover:bg-hover" onclick={emptyTrash}>
 				<Trash2 size={16} /> {t('Empty trash')}
@@ -248,13 +252,13 @@
 	<p class="px-4 pb-2 text-sm text-muted md:px-6" role="status">{t('{have} of {total} loaded…', { have: arriving.have.toLocaleString(), total: arriving.total.toLocaleString() })}</p>
 {/if}
 
-{#if loading && items.length === 0}
+{#if loading && shown.length === 0}
 	<Loading />
-{:else if items.length === 0 && (searching || inside)}
+{:else if shown.length === 0 && (searching || inside)}
 	<p class="px-4 py-12 text-center text-muted md:px-6">{searching ? t('Nothing found') : t('This folder is empty')}</p>
-{:else if items.length === 0}
+{:else if shown.length === 0}
 	<EmptyState icon={Trash2} title={t('Trash is empty')} body={t('Deleted files stay here until you remove them for good.')} />
-{:else if items.length > 0}
+{:else if shown.length > 0}
 	<p class="px-4 pb-3 text-muted md:px-6">{t('Items here still use storage, and go for good after 30 days.')}</p>
 	<FileList
 		entries={shown}

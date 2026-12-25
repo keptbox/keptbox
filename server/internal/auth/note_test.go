@@ -26,7 +26,7 @@ func TestBeingSeenWaitsForNoOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, _, err := s.CreateSession(ctx, u.ID, auth.SessionMeta{UserAgent: "a browser"})
+	token, _, err := s.CreateSession(ctx, u.ID, auth.Proof{}, auth.SessionMeta{UserAgent: "a browser"})
 	if err != nil {
 		t.Fatal(err)
 	}

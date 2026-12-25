@@ -41,7 +41,7 @@ file into the release and into the signed list, as `desktop-darwin-arm64` and `d
 
 ## Not done
 
-- **Not signed by Apple.** That costs money every year. macOS stops the first start; *System Settings → Privacy & Security → Open Anyway*, once.
+- **Not signed by Apple.** That costs money every year. macOS stops the first start; *System Settings → Privacy & Security → Open Anyway*, for each version downloaded.
 - No files on demand and no marks in the Finder. Both need extensions that Apple only lets signed programs have.
 
 ## Checked

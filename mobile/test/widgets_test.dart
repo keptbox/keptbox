@@ -22,6 +22,53 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  // Found on the emulator (2026-12-26): only the small switch itself took a touch, the words beside it did nothing.
+  testWidgets('a row with a switch is turned by a touch anywhere on it, once', (tester) async {
+    var on = false, turned = 0;
+    Widget page({bool can = true, VoidCallback? own}) => MaterialApp(
+          theme: themeOf(KB.light, Brightness.light),
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (_, set) => RowGroup([
+                Row2(
+                  icon: Icons.movie,
+                  title: 'Include videos',
+                  onTap: own,
+                  trailing: Switch(
+                    value: on,
+                    onChanged: !can
+                        ? null
+                        : (v) => set(() {
+                              on = v;
+                              turned++;
+                            }),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        );
+    await tester.pumpWidget(page());
+    await tester.tap(find.text('Include videos'));
+    await tester.pumpAndSettle();
+    expect((on, turned), (true, 1));
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect((on, turned), (false, 2));
+    final said = tester.getSemantics(find.byType(Switch));
+    expect(said.label, contains('Include videos'));
+    expect(said.flagsCollection.isButton, isFalse);
+    await tester.pumpWidget(page(can: false));
+    await tester.tap(find.text('Include videos'));
+    await tester.pumpAndSettle();
+    expect((on, turned), (false, 2));
+    var opened = 0;
+    await tester.pumpWidget(page(own: () => opened++));
+    await tester.tap(find.text('Include videos'));
+    await tester.pumpAndSettle();
+    expect((on, opened), (false, 1));
+  });
+
   // 2026-12-20, the owner: the small list as it was, its names semibold; the large list the roomy one,
   // with 16 px names and a 48 px menu target; a hairline under every row but the last in both.
   testWidgets('file rows: the small list as it was, the large one roomy, a hairline between rows in both', (t) async {

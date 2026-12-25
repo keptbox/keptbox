@@ -583,10 +583,10 @@ func (d *Drive) applyMove(ctx context.Context, m, a planItem) (bool, error) {
 		if s, err := d.sibling(ctx, tx, a.parentID, a.e.name); err == nil && s.ID != n.ID {
 			return nil, nil
 		}
-		n.ParentID, n.Name, n.Rev, n.Mtime = &a.parentID, a.e.name, n.Rev+1, d.now().UnixMilli()
+		n.ParentID, n.Name, n.Rev = &a.parentID, a.e.name, n.Rev+1 // and its date stays, as in updateTx
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE nodes SET moved_at = CASE WHEN parent_id = ? THEN moved_at ELSE ? END, parent_id = ?, name = ?, name_key = ?, rev = ?, mtime = ?, disk_ino = ?, disk_mtime = ? WHERE id = ?`,
-			a.parentID, n.Mtime, a.parentID, n.Name, names.Key(n.Name), n.Rev, n.Mtime, int64(inode(fi)), fi.ModTime().UnixNano(), n.ID); err != nil {
+			`UPDATE nodes SET moved_at = CASE WHEN parent_id = ? THEN moved_at ELSE ? END, parent_id = ?, name = ?, name_key = ?, rev = ?, disk_ino = ?, disk_mtime = ? WHERE id = ?`,
+			a.parentID, d.now().UnixMilli(), a.parentID, n.Name, names.Key(n.Name), n.Rev, int64(inode(fi)), fi.ModTime().UnixNano(), n.ID); err != nil {
 			return nil, err
 		}
 		applied = true

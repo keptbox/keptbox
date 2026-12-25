@@ -199,7 +199,7 @@ class MainActivity : AudioServiceFragmentActivity() {
                             runOnUiThread { result.error("media", "Cannot read photo details", null) }
                         }
                     }
-                    "mediaPage", "mediaFolders", "mediaFolderCounts", "mediaPresent" -> thread {
+                    "mediaPage", "mediaFolders", "mediaFolderCounts", "mediaPresent", "mediaTouched" -> thread {
                         try {
                             val rows = PhoneLibrary(this@MainActivity).read(call)
                             runOnUiThread { result.success(rows) }

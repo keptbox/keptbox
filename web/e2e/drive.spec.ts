@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { signedIn } from './helpers.ts';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
@@ -154,6 +154,25 @@ test('uploads files', async () => {
 	await expect(row('notes.txt')).toBeVisible();
 	await expect(row('Fotoğraf listesi.txt')).toBeVisible();
 	await page.getByRole('region', { name: 'Uploads' }).getByRole('button', { name: 'Close' }).click();
+});
+
+// The server takes no date before 1970 and none ahead of its clock: such a file goes without one, rather than not at all.
+test('a file with an impossible date is uploaded too', async () => {
+	const me = await (await page.request.get('/api/v1/me')).json();
+	const dir = await (await page.request.post(`/api/v1/nodes/${me.root_id}/children`, { data: { name: 'Impossible dates', kind: 'dir' } })).json();
+	await page.goto(`/folder/${dir.id}`);
+	const at = mkdtempSync(join(tmpdir(), 'kept-dates-'));
+	const files = Object.entries({ 'old.txt': -147_000_000, 'zero.txt': 0, 'ahead.txt': Date.now() / 1000 + 400 * 86400 }).map(([name, seconds]) => {
+		writeFileSync(join(at, name), name);
+		utimesSync(join(at, name), seconds, seconds);
+		return join(at, name);
+	});
+	await page.locator('input[type=file][multiple]:not([accept])').setInputFiles(files);
+	await uploadsDone();
+	const there = (await (await page.request.get(`/api/v1/nodes/${dir.id}/children`)).json()).items as { name: string }[];
+	expect(there.map((n) => n.name).sort()).toEqual(['ahead.txt', 'old.txt', 'zero.txt']);
+	await page.getByRole('region', { name: 'Uploads' }).getByRole('button', { name: 'Close' }).click();
+	await page.goto('/');
 });
 
 // K1801: in a long folder, what was just uploaded is brought into view and lit up, not left below.
@@ -1290,7 +1309,7 @@ test('a shared folder: everyone in it adds and deletes, and anyone can bring thi
 	await friendRow('recipe.txt').getByRole('button', { name: /More actions/ }).click();
 	await friend.getByRole('menuitem', { name: 'Copy to My files' }).click();
 	await friend.getByRole('dialog').getByRole('button', { name: 'Copy here' }).click();
-	await expect(friend.getByText('Copied 1 items')).toBeVisible();
+	await expect(friend.getByText('Copied “recipe.txt”')).toBeVisible();
 	const friendRoot = (await (await friend.request.get('/api/v1/me')).json()).root_id;
 	await expect.poll(async () => ((await (await friend.request.get(`/api/v1/nodes/${friendRoot}/children`)).json()).items as { name: string }[]).map((n) => n.name)).toContain('recipe.txt');
 	await expect(friendRow('recipe.txt')).toBeVisible(); // theirs stays

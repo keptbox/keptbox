@@ -209,10 +209,12 @@ func (d *Drive) ApplyRollback(ctx context.Context, userID, rootID string, at int
 	if err != nil {
 		return plan, err
 	}
-	return d.carryOut(ctx, userID, plan), nil
+	return d.carryOut(ctx, userID, plan)
 }
 
-func (d *Drive) carryOut(ctx context.Context, userID string, plan Rollback) Rollback {
+// carryOut does the steps. Where the storage takes nothing (it is full, or only read), it says so once instead of
+// failing at each: what went stays, and asked again the rest goes.
+func (d *Drive) carryOut(ctx context.Context, userID string, plan Rollback) (Rollback, error) {
 	ctx = context.WithoutCancel(ctx) // a phone that asked and left: half gone back would be worse than either
 	// New items first: they may hold the names of what comes back.
 	order := map[string]int{"trash": 0, "restore": 1, "version": 2}
@@ -229,8 +231,11 @@ func (d *Drive) carryOut(ctx context.Context, userID string, plan Rollback) Roll
 		}
 		if err != nil {
 			d.log.Warn("rollback step failed", "node", item.Node.ID, "action", item.Action, "err", err)
+			if known := StorageError(err); errors.Is(known, ErrDiskFull) || errors.Is(known, ErrStorageReadOnly) || errors.Is(known, ErrStorageOffline) {
+				return plan, err
+			}
 			plan.Failed++
 		}
 	}
-	return plan
+	return plan, nil
 }

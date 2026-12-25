@@ -247,6 +247,9 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 			steadily(ctx, log, panicWait, work)
 		}()
 	}
+	asked := func(work func(ending context.Context)) { // what somebody asked for, once
+		background.Go(func() { work(ctx) })
+	}
 	inBackground(func() { maintenance(ctx, log, cfg, database, authSvc, drv, prev, newRounds(), time.Minute) })
 	drv.OnDeleted = func(ids []string) { prev.Forget(ids...) }
 	inBackground(func() { drv.DeleteLoop(ctx) })
@@ -324,7 +327,7 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 	stopping := make(chan struct{})
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           api.New(api.Deps{Restart: askRestart, Stopping: stopping, DB: database, Config: cfg, Log: log, Backup: backups, Updates: updates, InstallUpdate: installUpdate, UpdateHow: updateHow, Auth: authSvc, Drive: drv, Preview: prev, Share: links, FacesOn: facesOn, FacesOpenCV: facesOpenCV, FacesStatus: facesStatus, TextsStatus: textsStatus}),
+		Handler:           api.New(api.Deps{Restart: askRestart, Stopping: stopping, Background: asked, DB: database, Config: cfg, Log: log, Backup: backups, Updates: updates, InstallUpdate: installUpdate, UpdateHow: updateHow, Auth: authSvc, Drive: drv, Preview: prev, Share: links, FacesOn: facesOn, FacesOpenCV: facesOpenCV, FacesStatus: facesStatus, TextsStatus: textsStatus}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		// No Read/WriteTimeout: large uploads and downloads must not be cut off.

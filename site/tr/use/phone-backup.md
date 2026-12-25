@@ -18,6 +18,16 @@ Uygulama her seferinde albümlerinizi tek tek dolaşmaz: telefona neyin yeni old
 
 Telefonda düzenlediğiniz bir fotoğraf yeniden gönderilir. Önce gönderilen kopya da sunucunuzda kalır.
 
+**Hangi fotoğraflar gitsin**: tümü, bugünden itibaren çektikleriniz ya da seçtiğiniz bir tarihten sonrakiler. Daha eskiler yalnızca telefonda kalır. Kendi elinizle gönderdiğiniz bir fotoğraf ne kadar eski olursa olsun her zaman gider.
+
+**Sunucudaki klasörler**: her şey *Photos* gibi tek bir ana klasöre gider. İçinde her albüme ayrı klasör olabilir ya da olmayabilir; ayrıca
+yıl, ay veya güne göre klasörler oluşturabilirsiniz. Hangisinin önce geleceğini de seçersiniz: *Photos/Camera/2026* ya da *Photos/2026/Camera*.
+Sayfa nasıl görüneceğini gösterir. Bir albümün yine başka bir yerde kendi klasörü olabilir.
+
+Daha sonra değiştirirseniz uygulama, sunucunuzda zaten bulunan fotoğrafların da taşınıp taşınmayacağını sorar ve içlerinden birini gösterir:
+şu an nerede olduğunu ve nereye gideceğini. Hiçbir şey silinmez ya da yeniden gönderilmez; albümlerinizde ve favorilerinizde olanlar orada
+kalır. Hayır derseniz bunu daha sonra aynı sayfadan yine yapabilirsiniz.
+
 **Fotoğraf albümleri** her albümün ne kadarının yedeklendiğini de belirtir. Oradaki **Tümünü tekrar kontrol et**, her fotoğrafı sunucunuzda arar ve eksik olanı ve orada sildiklerinizi de gönderir.
 
 ## Diğer klasörler {#other-folders}
@@ -25,6 +35,7 @@ Telefonda düzenlediğiniz bir fotoğraf yeniden gönderilir. Önce gönderilen 
 Yedekleme sayfasındaki **Klasör ekle**, WhatsApp resimlerinin bulunduğu klasör gibi telefondaki herhangi bir klasörü alır. Her klasörün
 kendi kartı ve arkasında kendi seçenekleri vardır: nereye gideceği (**Dosyalarım** veya [kasa](/use/vault)), ne zaman, mobil veride de
 olup olmayacağı ve kaç eski kopyanın saklanacağı.
+**Hangi tarihten itibaren** altında bir tarih seçersen, son değişikliği ondan önce olan dosyalar yalnızca telefonda kalır.
 
 Bir albüm veya klasör, sunucunuzdaki birinin sizinle paylaştığı bir klasöre de gidebilir: nereye gideceğine dokunun ve **Benimle paylaşılanlar** seçeneğini seçin. Artık sizinle paylaşılmıyorsa o kısım bekler ve bunu bildirir.
 

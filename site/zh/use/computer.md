@@ -4,7 +4,7 @@ description: "让你的 Windows、macOS 或 Linux 电脑上的文件夹与 KeptB
 
 # 在你的电脑上
 
-桌面程序让电脑上的文件夹与服务器上的文件夹双向保持同步。它适用于装有 Intel 或 AMD 处理器的 Windows 和 Linux 电脑，也适用于 Mac。你也可以使用网页应用，或者把文件当作[网络驱动器](/use/webdav)。
+桌面程序会让电脑上的文件夹与服务器保持一致，或只做备份。它适用于装有 Intel 或 AMD 处理器的 Windows 和 Linux 电脑，也适用于 Mac。你也可以使用网页应用，或者把文件当作[网络驱动器](/use/webdav)。
 
 <Shot name="computer" alt="桌面程序正在同步文件" />
 
@@ -22,7 +22,7 @@ description: "让你的 Windows、macOS 或 Linux 电脑上的文件夹与 KeptB
 
 1. 下载 [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg)，打开后把 **KeptBox** 拖到 **Applications** 文件夹。
 2. 从 Applications 打开 KeptBox。macOS 还不认识它，会提示无法打开。点击 **完成**，不要点 *移到废纸篓*。
-3. 打开 **系统设置 → 隐私与安全性**，向下滚动到 *“KeptBox”已被阻止*，然后点击 **仍要打开**。这只需要做一次。
+3. 打开 **系统设置 → 隐私与安全性**，向下滚动到 *“KeptBox”已被阻止*，然后点击 **仍要打开**。每次你下载新版本时，macOS 可能都会再次询问。
 
 ## 在 Linux 上安装 {#install-it}
 
@@ -36,6 +36,36 @@ description: "让你的 Windows、macOS 或 Linux 电脑上的文件夹与 KeptB
 
 <strong>AppImage</strong> 是一个无需安装即可运行的单文件程序。把它放在一个可以长期存放的位置，比如主目录下的 <em>Applications</em> 文件夹。右键点击它，打开属性，允许它作为程序运行（或执行 `chmod +x KeptBox-x86_64.AppImage`），然后双击运行。它会把自己添加到菜单中。如果提示缺少 FUSE，请安装 `fuse3`，或用 `--appimage-extract-and-run` 启动它。
 
+### 随系统更新获取新版本 {#repository}
+
+只需添加一次 KeptBox 的软件包仓库，电脑程序的新版本就会随系统的其他更新一起到来。该仓库经过签名，因此你的系统会拒绝非我们提供的软件包。
+KeptBox 是否已经安装并不影响。
+
+**Debian, Ubuntu, Mint**
+
+```sh
+sudo wget -O /etc/apt/keyrings/keptbox.asc https://keptbox.github.io/keptbox/apt/keptbox.asc
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/keptbox.asc] https://keptbox.github.io/keptbox/apt stable main" | sudo tee /etc/apt/sources.list.d/keptbox.list
+sudo apt update
+sudo apt install keptbox-desktop
+```
+
+**Fedora, RHEL**
+
+```sh
+sudo curl -o /etc/yum.repos.d/keptbox.repo https://keptbox.github.io/keptbox/rpm/keptbox.repo
+sudo dnf install keptbox-desktop
+```
+
+**openSUSE**
+
+```sh
+sudo zypper addrepo https://keptbox.github.io/keptbox/rpm/keptbox.repo
+sudo zypper install keptbox-desktop
+```
+
+`dnf` 和 `zypper` 会询问一次是否信任 KeptBox 软件包的密钥。
+
 ## 启动 {#start}
 
 1. 打开 KeptBox，用服务器地址和你的账户登录。
@@ -44,13 +74,38 @@ description: "让你的 Windows、macOS 或 Linux 电脑上的文件夹与 KeptB
 
 **服务器上有多块磁盘？** 可以在 **服务器上的磁盘** 下选择文件夹要放到哪里。磁盘未连接时，它的文件夹会等待，两边都不会删除任何内容。
 
-你在电脑上做的更改大约两秒后就会出现在服务器上，反过来也一样。在 <strong>Folders</strong> 下可以不包含子文件夹：它们会留在服务器上，不占用这里的空间。
+你在电脑上做的修改大约两秒后会出现在服务器上，反过来也一样。
+
+### 双向同步，还是仅备份 {#backup-only}
+
+添加每个文件夹时可以选择方式，之后也可以在 <strong>Folders</strong> 中修改：
+
+| 发生什么 | Keep both the same | Back up only |
+| --- | --- | --- |
+| 电脑上新建或修改了文件 | 会传到服务器 | 会传到服务器，旧文件会保留在它的[版本](/use/undo#old-versions)中 |
+| 电脑上删除了文件 | 会移到服务器的回收站 | 会留在服务器上 |
+| 服务器上新建或修改了文件 | 会传到电脑 | 不会传到电脑 |
+| 服务器上删除了文件 | 也会从电脑上移除 | 会留在电脑上，只有在你修改它时才会重新上传 |
+
+切换方式不会删除任何文件。改回 <strong>Keep both the same</strong> 后，只在服务器上的文件也会传到电脑。
+
+### 只选部分文件夹或文件 {#only-some}
+
+在 <strong>Folders</strong> 下可以不包含子文件夹：它们会留在服务器上，不占用这里的空间。
+
+在 <strong>Files to sync</strong>（或 <strong>Files to back up</strong>）中，你可以为每个文件夹选择要同步或备份的文件：
+
+- <strong>Only what I choose</strong>：仅照片、视频、音乐或文档，或按文件名后缀指定的文件，例如 `mp3, flac`。
+- <strong>All but what I choose</strong>：除这些以外的全部，例如 `iso, zip`。
+- <strong>Hidden files</strong>：关闭后，像 `.env` 或 `.git` 这样的文件会留在原处。
+
+这不会删除任何文件。不再同步的文件会同时留在电脑和服务器上，对它的更改不再从一端同步到另一端。
 
 <strong>Files on demand</strong>（Linux）会显示所有文件，并在你打开某个文件时下载它。它需要 `fuse3`。你可以在添加文件夹时开启，也可以稍后在 <strong>文件夹</strong> 下开启。
 
 ## 桌面、文档和图片 {#own-folders}
 
-首页和 **文件夹** 下的 **备份此电脑** 会立即把这三个文件夹保存在服务器上，它们本身仍留在原处。在服务器上，它们位于以这台电脑命名的文件夹里。由 OneDrive 同步的文件夹会被排除，Mac 上的“照片”“音乐”和“电视”资料库也一样。
+首页和 **文件夹** 下的 **备份此电脑** 会立即把这三个文件夹保存在服务器上，它们本身仍留在原处。在服务器上，它们位于以这台电脑命名的文件夹里。它们只会备份，所以你在电脑上删除的内容会留在服务器上；如果你想保持两边一致，请选择 <strong>Keep both the same</strong>。由 OneDrive 同步的文件夹会被排除，Mac 上的“照片”“音乐”和“电视”资料库也一样。
 
 ## 使用电池时 {#on-battery}
 
@@ -78,7 +133,8 @@ description: "让你的 Windows、macOS 或 Linux 电脑上的文件夹与 KeptB
 KeptBox 每天会在 GitHub 上查找一次新版本，并在窗口中显示出来。你可以在设置中关闭此功能，也可以在那里点击 **立即查看**。不会有任何东西自动安装：
 
 - 点击 <strong>Install</strong> 后，AppImage 会在其签名验证通过后替换为新版本。然后点击 <strong>Start again</strong>。AppImageUpdate 及类似程序也可以更新它，并且只下载发生更改的部分。
-- 在 Windows、Mac 上以及对于软件包，<strong>下载</strong> 会打开该版本的页面。像第一次那样安装新版本即可。
+- 如果你添加了[仓库](#repository)，Linux 软件包会随你的系统更新一起到来。
+- 在 Windows、Mac 上以及对于没有仓库的软件包，<strong>下载</strong> 会打开该版本的页面。像第一次那样安装新版本即可。
 
 ## 移除 {#remove-it}
 

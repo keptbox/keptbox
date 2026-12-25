@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:keptbox_folders/keptbox_folders.dart' show Folders;
 import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -17,9 +18,9 @@ import 'locked_phone.dart';
 import 'native_cipher.dart' show nativeSha256;
 import 'network_wait.dart';
 import 'offline.dart';
-import 'phone.dart' show RealPhone, forgetPhoneFiles, phoneFile;
+import 'phone.dart' show RealPhone, loadRules, forgetPhoneFiles, phoneFile;
 import 'phone_delete.dart' show PhoneDelete;
-import 'phone_media.dart' show PhoneLibrary, PhonePhoto, PhotoStatus;
+import 'phone_media.dart' show PhoneFolder, PhoneLibrary, PhonePhoto, PhotoStatus;
 import 'phone_words.dart';
 import 'pool.dart';
 import 'settings_now.dart';
@@ -662,7 +663,8 @@ class LockedMover {
     var before = 0;
     try {
       await letGo({for (final p in alone) p.asset}, () => _stopped);
-      final dests = await RealPhone().albumDestinations(), plain = (await PhotoStatus.read()).server;
+      final dests = await RealPhone().albumDestinations(), rules = await loadRules(), plain = (await PhotoStatus.read()).server;
+      final names = {for (final f in await _asked(PhoneLibrary.instance.folders) ?? const <PhoneFolder>[]) f.id: f.name};
       final here = {for (final c in await LockedPhone.instance.of(account)) c.asset: c};
       for (final p in alone) {
         if (_stopped) break;
@@ -675,8 +677,10 @@ class LockedMover {
             off[p.asset] = had;
             await LockedAssets.add({p.asset: had.node});
           } else {
+            final clock = p.video ? null : await _asked(() => Folders.pictureClock(file.path));
+            final at = rules.layout.of(names[p.bucket] ?? cameraFolder, ownPlace(dests[p.bucket]));
             final copy = await LockedPhone.instance.put(account, file,
-              name: p.name, mime: p.mime!, mtime: p.mtime, asset: p.asset, dest: ownPlace(dests[p.bucket]) ?? cameraFolder, video: p.video, durationMs: p.durationMs,
+              name: p.name, mime: p.mime!, mtime: p.mtime, asset: p.asset, dest: [ownPlace(at.folder) ?? cameraFolder, ...at.below(rules.below(p.mtime, clock))].where((x) => x.isNotEmpty).join('/'), video: p.video, durationMs: p.durationMs,
               path: await _asked(() => pathOf(p.asset)),
               picture: await _asked(() => PhoneLibrary.instance.thumbnail(p.asset, p.video)),
               details: await _asked(() => PhoneLibrary.instance.said(p)) ?? const {},

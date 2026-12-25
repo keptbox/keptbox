@@ -298,7 +298,18 @@ func (s *Service) SessionAddresses(ctx context.Context, userID string) ([]string
 	return out, rows.Err()
 }
 
-func (s *Service) Login(ctx context.Context, login, password string) (User, error) {
+// Proof is what a new session rests on. CreateSession makes one only while that still holds: checking a password
+// takes a moment, and in it an administrator may set another one, which ends every session there is but would not
+// know of the one about to come.
+type Proof struct {
+	password string // the hash that was checked
+	session  string // the session that vouched
+}
+
+// VouchedBy is the proof of somebody whom a session vouches for.
+func VouchedBy(token string) Proof { return Proof{session: token} }
+
+func (s *Service) Login(ctx context.Context, login, password string) (User, Proof, error) {
 	login = strings.TrimSpace(login)
 	var hash sql.NullString
 	var id string
@@ -307,24 +318,24 @@ func (s *Service) Login(ctx context.Context, login, password string) (User, erro
 		login, login).Scan(&id, &hash)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !hash.Valid) {
 		VerifyPassword(dummyHash, password) // equalise timing
-		return User{}, ErrBadCredentials
+		return User{}, Proof{}, ErrBadCredentials
 	}
 	if err != nil {
-		return User{}, err
+		return User{}, Proof{}, err
 	}
 	ok, err := VerifyPassword(hash.String, password)
 	if err != nil {
-		return User{}, err
+		return User{}, Proof{}, err
 	}
 	if !ok {
-		return User{}, ErrBadCredentials
+		return User{}, Proof{}, ErrBadCredentials
 	}
 	u, err := s.User(ctx, id)
 	if err == nil && u.Disabled {
 		// Only said after a correct password, so it does not reveal accounts.
-		return User{}, ErrDisabled
+		return User{}, Proof{}, ErrDisabled
 	}
-	return u, err
+	return u, Proof{password: hash.String}, err
 }
 
 type SessionMeta struct {
@@ -340,8 +351,53 @@ func hashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// CreateSession returns a new session token for the user.
-func (s *Service) CreateSession(ctx context.Context, userID string, meta SessionMeta) (token string, expires time.Time, err error) {
+// holdAccount keeps the account's row to tx, so that what ends its sessions (a new password, "sign out everywhere")
+// comes wholly before it or wholly after: a session or an app password made at the same moment is refused, or ended.
+func holdAccount(ctx context.Context, tx *sql.Tx, userID string) error {
+	res, err := tx.ExecContext(ctx, `UPDATE users SET updated_at = updated_at WHERE id = ? AND disabled_at IS NULL`, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrDisabled
+	}
+	return nil
+}
+
+// stillIn says ErrSessionNotFound when the session of token is not there any more. Called after holdAccount.
+func (s *Service) stillIn(ctx context.Context, tx *sql.Tx, userID, token string) error {
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE token_hash = ? AND user_id = ? AND expires_at > ?`,
+		hashToken(token), userID, s.now().UnixMilli()).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrSessionNotFound
+	}
+	return nil
+}
+
+// whileIn runs f, which makes a way in that outlives the session, only while that session is there.
+func (s *Service) whileIn(ctx context.Context, userID, session string, f func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := holdAccount(ctx, tx, userID); err != nil {
+		return err
+	}
+	if err := s.stillIn(ctx, tx, userID, session); err != nil {
+		return err
+	}
+	if err := f(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// CreateSession returns a new session token for the user, if by still holds.
+func (s *Service) CreateSession(ctx context.Context, userID string, by Proof, meta SessionMeta) (token string, expires time.Time, err error) {
 	token = ids.Token()
 	now := s.now()
 	expires = now.Add(SessionTTL)
@@ -349,11 +405,35 @@ func (s *Service) CreateSession(ctx context.Context, userID string, meta Session
 	if len(ua) > 300 {
 		ua = ua[:300]
 	}
-	_, err = s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	defer tx.Rollback()
+	if err := holdAccount(ctx, tx, userID); err != nil {
+		return "", time.Time{}, err
+	}
+	if by.password != "" {
+		var hash sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ?`, userID).Scan(&hash); err != nil {
+			return "", time.Time{}, err
+		}
+		if hash.String != by.password {
+			return "", time.Time{}, ErrBadCredentials
+		}
+	}
+	if by.session != "" {
+		if err := s.stillIn(ctx, tx, userID, by.session); err != nil {
+			return "", time.Time{}, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO sessions (token_hash, user_id, user_agent, ip, created_at, last_seen_at, expires_at, app)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		hashToken(token), userID, ua, meta.IP, now.UnixMilli(), now.UnixMilli(), expires.UnixMilli(), meta.App)
-	return token, expires, err
+		hashToken(token), userID, ua, meta.IP, now.UnixMilli(), now.UnixMilli(), expires.UnixMilli(), meta.App); err != nil {
+		return "", time.Time{}, err
+	}
+	return token, expires, tx.Commit()
 }
 
 // Authenticate resolves a session token. Active sessions slide forward, so
@@ -658,8 +738,9 @@ func (s *Service) UpdateUser(ctx context.Context, actorID, id string, c UserChan
 }
 
 // ChangePassword lets a user change their own password. Every other session
-// of theirs is signed out; the one making the change (keepToken) stays.
-func (s *Service) ChangePassword(ctx context.Context, userID, current, next, keepToken string) error {
+// of theirs is signed out; the one making the change (keepToken) stays. Their app passwords end too, unless keepApps:
+// all of it or nothing, else a failure in between leaves the old ways in open behind a new password.
+func (s *Service) ChangePassword(ctx context.Context, userID, current, next, keepToken string, keepApps bool) error {
 	var hash sql.NullString
 	if err := s.db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ?`, userID).Scan(&hash); err != nil {
 		return err
@@ -697,6 +778,11 @@ func (s *Service) ChangePassword(ctx context.Context, userID, current, next, kee
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`, userID, hashToken(keepToken)); err != nil {
 		return err
+	}
+	if !keepApps {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM app_passwords WHERE user_id = ?`, userID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

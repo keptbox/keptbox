@@ -16,11 +16,17 @@ L'application ne parcourt pas vos albums à chaque fois : elle demande au télé
 
 Une photo que vous modifiez sur le téléphone repart. Celle envoyée avant reste aussi sur votre serveur.
 
+**Quelles photos envoyer** : toutes, celles que vous prenez à partir d'aujourd'hui, ou celles à partir d'une date que vous choisissez. Les plus anciennes restent uniquement sur le téléphone. Une photo que vous envoyez vous-même part toujours, quel que soit son âge.
+
+**Dossiers sur le serveur** : tout va dans un dossier principal, comme *Photos*. À l'intérieur, vous pouvez avoir un dossier par album ou aucun, et des dossiers par année, par mois ou par jour. Vous choisissez aussi l'ordre : *Photos/Camera/2026* ou *Photos/2026/Camera*. La page montre à quoi cela ressemblera. Un album peut toujours avoir son propre dossier ailleurs.
+
+Si vous changez cela plus tard, l'application demande si les photos déjà sur votre serveur doivent aussi être déplacées, et vous en montre une : où elle est, et où elle ira. Rien n'est supprimé ni renvoyé, et ce qui est dans vos albums et vos favoris y reste. Si vous dites non, vous pourrez toujours le faire plus tard sur la même page.
+
 **Albums photo** indiquent aussi quelle part de chaque album est sauvegardée. **Tout vérifier à nouveau** y cherche chaque photo sur votre serveur et envoie ce qui manque, ainsi que ce que vous y avez supprimé.
 
 ## Autres dossiers {#other-folders}
 
-**Ajouter un dossier**, sur la page Sauvegarde, prend n'importe quel dossier du téléphone, comme celui des images WhatsApp. Chaque dossier a sa propre carte, et derrière elle ses propres réglages : destination (**Mes fichiers** ou le [coffre](/use/vault)), fréquence, envoi ou non via les données mobiles et nombre d'anciennes copies à conserver.
+**Ajouter un dossier**, sur la page Sauvegarde, prend n'importe quel dossier du téléphone, comme celui des images WhatsApp. Chaque dossier a sa propre carte, et derrière elle ses propres réglages : destination (**Mes fichiers** ou le [coffre](/use/vault)), fréquence, envoi ou non via les données mobiles et nombre d'anciennes copies à conserver. Avec une date sous **À partir de quelle date**, les fichiers modifiés pour la dernière fois avant celle-ci restent uniquement sur le téléphone.
 
 Un album ou un dossier peut aussi aller dans un dossier qu'une personne de votre serveur partage avec vous : touchez la destination et choisissez **Partagé avec moi**. S'il n'est plus partagé avec vous, cette partie attend et le signale.
 

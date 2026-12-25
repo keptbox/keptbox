@@ -51,7 +51,7 @@ func TestAResetWinsOverAChangeUnderWay(t *testing.T) {
 	}
 	done := make(chan error)
 	go func() {
-		done <- s.ChangePassword(t.Context(), u.ID, "the first password", "what the thief wanted", "")
+		done <- s.ChangePassword(t.Context(), u.ID, "the first password", "what the thief wanted", "", false)
 	}()
 	// Checking the old one and hashing the new one take a moment each: this lands between them.
 	time.Sleep(15 * time.Millisecond)
@@ -61,7 +61,7 @@ func TestAResetWinsOverAChangeUnderWay(t *testing.T) {
 	if err := <-done; err == nil {
 		t.Error("the change went through")
 	}
-	if _, err := s.Login(t.Context(), "alice", "what the administrator set"); err != nil {
+	if _, _, err := s.Login(t.Context(), "alice", "what the administrator set"); err != nil {
 		t.Errorf("the administrator's password: %v", err)
 	}
 }

@@ -127,8 +127,8 @@ class _SongShelvesState extends State<SongShelves> {
           if (widget.own.isNotEmpty || groups[0].isNotEmpty) ...[
             _Title(name, onAll: () => widget.onPart(1)),
             _shelf([
-              for (final a in widget.own.take(SongShelves.most)) (a.id, OwnAlbumCover(api: api, album: a, radius: 14), a.name, a.mine ? '' : t('From {name}', {'name': a.owner.name}), () => widget.onOwn(a)),
-              for (final g in groups[0].take(max(4, SongShelves.most - widget.own.length))) (g.key, SongCover(api: api, node: g.cover, name: g.name, radius: 14), g.name, g.line, () => widget.onGroup(g, 1)),
+              for (final a in widget.own.take(SongShelves.most)) (a.id, OwnAlbumCover(api: api, album: a, radius: 14), a.name, a.mine ? '' : t('From {name}', {'name': a.owner.name}), () => widget.onOwn(a), () => unawaited(songAlbumMenu(context, widget.app, a))),
+              for (final g in groups[0].take(max(4, SongShelves.most - widget.own.length))) (g.key, SongCover(api: api, node: g.cover, name: g.name, radius: 14), g.name, g.line, () => widget.onGroup(g, 1), () => unawaited(songGroupMenu(context, widget.app, g))),
             ]),
           ],
         ];
@@ -138,7 +138,7 @@ class _SongShelvesState extends State<SongShelves> {
           if (groups[part - 1].isNotEmpty) ...[
             _Title(name, onAll: () => widget.onPart(part)),
             _shelf([
-              for (final g in groups[part - 1]) ('$id-${g.key}', SongCover(api: api, node: g.cover, name: g.name, icon: icon, radius: part == 2 ? 56 : 14), g.name.isEmpty ? t('My files') : g.name, g.line, () => widget.onGroup(g, part)),
+              for (final g in groups[part - 1]) ('$id-${g.key}', SongCover(api: api, node: g.cover, name: g.name, icon: icon, radius: part == 2 ? 56 : 14), g.name.isEmpty ? t('My files') : g.name, g.line, () => widget.onGroup(g, part), null),
             ]),
           ],
         ];
@@ -148,7 +148,7 @@ class _SongShelvesState extends State<SongShelves> {
         if (list.isEmpty || id == 'most' && list.length < 4) return const [];
         return [
           _Title(name, onAll: () => _open(id, '', list)),
-          _shelf([for (final s in list.take(SongShelves.most)) ('$id-${s.id}', SongCover(api: api, node: s, radius: 14), s.songTitle, s.songArtist, () => unawaited(playSongs(context, api, list, s)))]),
+          _shelf([for (final s in list.take(SongShelves.most)) ('$id-${s.id}', SongCover(api: api, node: s, radius: 14), s.songTitle, s.songArtist, () => unawaited(playSongs(context, api, list, s)), null)]),
         ];
     }
   }
@@ -182,7 +182,8 @@ class _SongShelvesState extends State<SongShelves> {
     );
   }
 
-  Widget _shelf(List<(String, Widget, String, String, VoidCallback)> cards) {
+  /// Each with its key, picture, name, the line under it, what a tap does, and what holding it does.
+  Widget _shelf(List<(String, Widget, String, String, VoidCallback, VoidCallback?)> cards) {
     const side = 112.0;
     return SizedBox(
       height: side + 8 + MediaQuery.textScalerOf(context).scale(38),
@@ -192,13 +193,14 @@ class _SongShelvesState extends State<SongShelves> {
         itemCount: cards.length,
         separatorBuilder: (_, _) => const SizedBox(width: 12),
         itemBuilder: (context, i) {
-          final (key, cover, name, line, tap) = cards[i];
+          final (key, cover, name, line, tap, hold) = cards[i];
           return SizedBox(
             width: side,
             child: Tap(
               key: ValueKey('shelf-$key'),
               borderRadius: BorderRadius.circular(14),
               onTap: tap,
+              onLongPress: hold,
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 SizedBox.square(dimension: side, child: cover),
                 const SizedBox(height: 6),

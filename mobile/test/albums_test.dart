@@ -106,6 +106,7 @@ class _Server {
       final id = m.group(1)!, rest = m.group(2) ?? '';
       final a = albums.firstWhere((x) => x['id'] == id);
       if (rest == '' && r.method == 'GET') return http.Response(jsonEncode({'album': a, 'members': members[id] ?? []}), 200);
+      if (rest == '' && r.method == 'PATCH') return http.Response(jsonEncode(a..['name'] = jsonDecode(r.body)['name']), 200);
       if (rest == '/items' && r.method == 'GET') {
         await albumItemsHold?.future;
         return http.Response(jsonEncode({'items': items[id] ?? []}), 200);
@@ -710,6 +711,26 @@ void main() {
     final out = server.seen.where((r) => r.method == 'POST' && r.url.path == '/api/v1/albums/a1/items/remove').single; // in one request (K1774)
     expect(jsonDecode(out.body)['ids'], ['p1']);
     expect(find.byType(Preview), findsOneWidget);
+  });
+
+  testWidgets('one album held is renamed from the bar; several, or somebody else\'s, are not', (tester) async {
+    server.albums = [_album('a1', 'Summer 2026'), _album('a3', 'Kept')];
+    await tester.pumpWidget(wrap(Scaffold(body: AlbumsView(app: app))));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('Summer 2026'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Kept'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('albums-rename')), findsNothing);
+    await tester.tap(find.text('Kept'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('albums-rename')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'Summer');
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+    expect(jsonDecode(server.seen.singleWhere((r) => r.method == 'PATCH' && r.url.path == '/api/v1/albums/a1').body), {'name': 'Summer'});
+    expect(find.byKey(const ValueKey('albums-selection')), findsNothing);
   });
 
   testWidgets('albums chosen with a hold, deleted (or left) together, with Undo (K1734, K1736)', (tester) async {

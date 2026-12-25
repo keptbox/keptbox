@@ -22,6 +22,7 @@
 			keys: [
 				[['←', '→'], t('The one before, the next')],
 				[['I'], t('Details')],
+				[['Delete'], t('Move to trash')],
 				[['<', '>'], t('Play slower, faster')]
 			]
 		},
@@ -36,6 +37,7 @@
 				[['Backspace'], t('The folder above')],
 				[['F2'], t('Rename')],
 				[['Delete'], t('Move to trash')],
+				[['Shift', 'Delete'], t('Delete forever')],
 				[['Ctrl', 'C'], t('Copy')],
 				[['Ctrl', 'X'], t('Cut')],
 				[['Ctrl', 'V'], t('Paste')],

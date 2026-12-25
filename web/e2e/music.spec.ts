@@ -173,5 +173,29 @@ test('several songs chosen go into an album, and one more from My files', async 
 	await expect(page.locator('[data-own-album]')).toHaveCount(1);
 	await page.getByRole('button', { name: 'Undo' }).last().click();
 	await expect(page.locator('[data-own-album]')).toHaveCount(2);
+});
+
+test('an album right where it stands: renamed and deleted with the right button, and one made of what the files name', async () => {
+	const own = page.locator('[data-own-album]'), dialog = page.getByRole('dialog');
+	await own.filter({ hasText: 'Two of them' }).click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Rename album' }).click();
+	await dialog.getByRole('textbox').fill('Just two');
+	await dialog.getByRole('button', { name: 'Rename' }).click();
+	await expect(own.filter({ hasText: 'Just two' })).toContainText('2 songs');
+	await own.filter({ hasText: 'Just two' }).click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Delete album' }).click();
+	await expect(own).toHaveCount(1);
+	await page.getByRole('button', { name: 'Undo' }).last().click();
+	await expect(own).toHaveCount(2);
+
+	const named = page.getByRole('main').locator('li:not([data-own-album]) a[href*="of="]').first();
+	const name = (await named.locator('.font-medium').innerText()).trim();
+	await named.click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Make it an album of your own' }).click();
+	await expect(dialog.getByRole('textbox')).toHaveValue(name);
+	await dialog.getByRole('textbox').fill('Mine now');
+	await dialog.getByRole('button', { name: 'Create' }).click();
+	await expect(page.getByRole('heading', { name: 'Mine now' })).toBeVisible();
+	await expect(page.getByRole('main').getByRole('list', { name: 'Songs' }).getByRole('listitem').first()).toBeVisible();
 	await page.close();
 });

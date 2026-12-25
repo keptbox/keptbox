@@ -1127,24 +1127,29 @@ class Row2 extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final kb = context.kb;
-    return Tap(
-      onTap: onTap,
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 16, vertical: picture != null ? 8 : 13),
-        child: Row(children: [
-          if (picture != null) picture! else Icon(icon, size: 20, color: color ?? kb.muted),
-          SizedBox(width: picture != null ? 12 : 15),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(title, style: context.type.titleMedium?.copyWith(fontWeight: FontWeight.w500, color: color == kb.danger ? kb.danger : null)),
-              if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 2), child: Text(subtitle!, style: context.type.bodySmall)),
-              if (below != null) Padding(padding: const EdgeInsets.only(top: 3), child: below),
-            ]),
-          ),
-          if (trailing != null) trailing! else if (onTap != null && chevron) Icon(LucideIcons.chevronRight, size: 18, color: kb.faint),
-        ]),
-      ),
+    final row = Padding(
+      padding: EdgeInsets.symmetric(horizontal: 16, vertical: picture != null ? 8 : 13),
+      child: Row(children: [
+        if (picture != null) picture! else Icon(icon, size: 20, color: color ?? kb.muted),
+        SizedBox(width: picture != null ? 12 : 15),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: context.type.titleMedium?.copyWith(fontWeight: FontWeight.w500, color: color == kb.danger ? kb.danger : null)),
+            if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 2), child: Text(subtitle!, style: context.type.bodySmall)),
+            if (below != null) Padding(padding: const EdgeInsets.only(top: 3), child: below),
+          ]),
+        ),
+        if (trailing != null) trailing! else if (onTap != null && chevron) Icon(LucideIcons.chevronRight, size: 18, color: kb.faint),
+      ]),
     );
+    // A switch is turned by a touch anywhere on its row. For a screen reader the row stays that one switch.
+    if ((onTap, trailing) case (null, Switch(:final value, :final onChanged?))) {
+      return Material(
+        type: MaterialType.transparency,
+        child: InkWell(excludeFromSemantics: true, canRequestFocus: false, enableFeedback: false, onTap: () => onChanged(!value), child: row),
+      );
+    }
+    return Tap(onTap: onTap, child: row);
   }
 }
 

@@ -117,7 +117,7 @@ test('the folder to move to is found by its name, and its path leads back up', a
 	await list.getByRole('button', { name: 'Inner place' }).click();
 	await expect(list).toContainText('No folders here');
 	await dialog.getByRole('button', { name: 'Move here' }).click();
-	await expect(page.getByText('Moved 1 items')).toBeVisible();
+	await expect(page.getByText('Moved “Taken along”')).toBeVisible();
 	expect(await names(inner)).toContain('Taken along');
 });
 
@@ -129,13 +129,13 @@ test('a file can be copied and moved to a folder chosen from a list', async () =
 
 	await act('copied.txt', 'Copy to…');
 	await pick('Destination', 'Copy here');
-	await expect(page.getByText('Copied 1 items')).toBeVisible();
+	await expect(page.getByText('Copied “copied.txt”')).toBeVisible();
 	expect(await names(place)).toContain('copied.txt');
 	expect(await names(root)).toContain('copied.txt');
 
 	await act('moved.txt', 'Move to…');
 	await pick('Destination', 'Move here');
-	await expect(page.getByText('Moved 1 items')).toBeVisible();
+	await expect(page.getByText('Moved “moved.txt”')).toBeVisible();
 	expect(await names(place)).toContain('moved.txt');
 	expect(await names(root)).not.toContain('moved.txt');
 });
@@ -1672,7 +1672,7 @@ test('Ctrl+C, X, V and Z work on what is selected, across folders, and say what 
 	await expect(row('keys-a.txt')).toHaveAttribute('aria-selected', 'false');
 	await go('Keys to'); // with something selected a link still goes where it says
 	await page.keyboard.press('Control+v');
-	await said(/Copied 1 items/);
+	await said(/Copied “keys-a.txt”/);
 	await expect.poll(() => names(to)).toContain('keys-a.txt');
 	expect(await names(from)).toContain('keys-a.txt');
 	await page.keyboard.press('Control+z'); // the copy goes, the original stays
@@ -1686,7 +1686,7 @@ test('Ctrl+C, X, V and Z work on what is selected, across folders, and say what 
 	await said(/1 ready to move/);
 	await go('Keys to');
 	await page.keyboard.press('Control+v');
-	await said(/Moved 1 items/);
+	await said(/Moved “keys-b.txt”/);
 	await expect.poll(() => names(to)).toContain('keys-b.txt');
 	expect(await names(from)).not.toContain('keys-b.txt');
 	await page.keyboard.press('Control+z'); // and back

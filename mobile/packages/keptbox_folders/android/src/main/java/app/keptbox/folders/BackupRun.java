@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import androidx.work.ExistingWorkPolicy;
 import androidx.work.OneTimeWorkRequest;
 import androidx.work.WorkManager;
@@ -56,6 +57,21 @@ final class BackupRun {
         return (w.isEmpty() || w.startsWith(process + " ")) && Math.abs(untouchedMs) < STALE_MS;
     }
 
+    private static long aheadAt, aheadSince;
+
+    /**
+     * How long a lock with this time has not been touched. A time after now says that the clock was set back, and nothing more: it
+     * counts from when it was first seen so.
+     */
+    static synchronized long untouched(long at, long now, long uptime) {
+        if (at <= now + 5000) return now - at;
+        if (at != aheadAt) {
+            aheadAt = at;
+            aheadSince = uptime;
+        }
+        return uptime - aheadSince;
+    }
+
     private static String holder(Context c) {
         try {
             return new String(Files.readAllBytes(lock(c).toPath()), StandardCharsets.UTF_8);
@@ -67,7 +83,8 @@ final class BackupRun {
     /** Whether one goes on now, in this process or another. */
     static boolean going(Context c) {
         String who = BackupTriggers.prefs(c).getString("run", null) == null ? null : holder(c);
-        return who != null && alive(who, process(), System.currentTimeMillis() - lock(c).lastModified());
+        long at = lock(c).lastModified();
+        return who != null && alive(who, process(), untouched(at, System.currentTimeMillis(), SystemClock.elapsedRealtime()));
     }
 
     static void begins(Context c, String token, boolean byHand, boolean onScreen) {
@@ -96,8 +113,12 @@ final class BackupRun {
         else e.remove("cutOff").remove("byHand");
         e.apply();
         BackupTile.refresh(c);
-        if (soon) look(c, nextLook(cutOff), ExistingWorkPolicy.REPLACE);
-        else WorkManager.getInstance(c).cancelUniqueWork(CONTINUE);
+        if (soon) {
+            look(c, nextLook(cutOff), ExistingWorkPolicy.REPLACE);
+            BackupTriggers.listen(c, ExistingWorkPolicy.REPLACE);
+        } else {
+            WorkManager.getInstance(c).cancelUniqueWork(CONTINUE);
+        }
     }
 
     /** The engine a run was in is gone, and the run with it. Its lock goes too, or it would look alive for a while. */

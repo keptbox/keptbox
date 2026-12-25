@@ -150,6 +150,9 @@ func (s *server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if u.Disabled {
 		s.dupClean.stop(u.ID)
+		s.works.shut(u.ID)
+	} else {
+		s.works.open(u.ID)
 	}
 	used, err := s.Drive.Usage(r.Context(), u.ID)
 	if err != nil {
@@ -177,17 +180,12 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	err := s.Auth.ChangePassword(r.Context(), u.ID, in.Current, in.New, tokenFrom(r))
+	err := s.Auth.ChangePassword(r.Context(), u.ID, in.Current, in.New, tokenFrom(r),
+		in.RemoveAppPasswords != nil && !*in.RemoveAppPasswords)
 	checked(err)
 	if err != nil {
 		s.fail(w, r, err)
 		return
-	}
-	if in.RemoveAppPasswords == nil || *in.RemoveAppPasswords {
-		if err := s.Auth.RemoveAppPasswords(r.Context(), u.ID); err != nil {
-			s.fail(w, r, err)
-			return
-		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

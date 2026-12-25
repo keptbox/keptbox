@@ -22,6 +22,7 @@ pazartesi yenilenen şarkılar. Çaldıklarınız yalnızca telefonda sayılır 
 - Bir şarkıyı ve diğerlerini seçmek için basılı tutun, ardından **Albüme ekle** deyin. Tarayıcıda bir şarkının yanındaki kutuyu işaretleyin.
 - Şarkılar verdiğiniz sırada çalar: birini tutamacından çekip başka bir yere taşıyın.
 - **Paylaş**, sunucunuzdaki diğer kişilerin dinlemesine ve izin verirseniz kendi şarkılarını eklemesine olanak tanır.
+- Bir albümü yeniden adlandırmak, şarkı eklemek, paylaşmak veya silmek için listede üzerine basılı tutun. Tarayıcıda sağ tuş onu yeniden adlandırır veya siler. Yalnızca dosyalarınızda adı geçen bir albümü de aynı şekilde kendi albümünüz yapabilirsiniz.
 
 Bir albüm yalnızca şarkılarınıza işaret eder. Bir şarkıyı çıkarmak ya da albümü silmek hiçbir dosyayı silmez.
 

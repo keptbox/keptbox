@@ -32,6 +32,7 @@ class PhoneMatch extends ChangeNotifier {
   Future<Directory> Function() place = getApplicationSupportDirectory;
   Future<Map<String, String>> Function(Api) locked = LockedAssets.still;
   Future<String> Function(File) sum = nativeSha256;
+  DateTime Function() clock = DateTime.now;
 
   /// Counts up whenever some were found, once they are written down.
   final joined = ValueNotifier(0);
@@ -48,7 +49,7 @@ class PhoneMatch extends ChangeNotifier {
   Future<void>? _writing;
 
   Future<void> run(Api api, {bool byHand = false}) async {
-    if (going || !byHand && (_last != null && DateTime.now().difference(_last!) < every || BackupMonitor.instance.live != null)) return;
+    if (going || !byHand && (_last != null && clock().difference(_last!).abs() < every || BackupMonitor.instance.live != null)) return;
     final mine = ++_run;
     bool over() => mine != _run || !byHand && BackupMonitor.instance.live != null; // a backup reads the same files
     going = true;
@@ -57,7 +58,7 @@ class PhoneMatch extends ChangeNotifier {
     notifyListeners();
     try {
       await Patience.held(Patience(stop: over, answer: Patience.part), () => _compare(api, over));
-      if (!over()) _last = DateTime.now();
+      if (!over()) _last = clock();
     } on Object {
       // Offline, an older server, not a phone: nothing is known, so nothing is joined. The next time is soon enough.
       if (mine == _run) failed = true;
@@ -72,13 +73,13 @@ class PhoneMatch extends ChangeNotifier {
   Future<void> _compare(Api api, bool Function() over) async {
     final phone = PhoneLibrary.instance;
     if (!await phone.access()) return;
-    final all = <PhonePhoto>[];
+    final all = <PhonePhoto>[], listed = <String>{};
     for (final video in [false, true]) {
       for (PhonePhoto? last;;) {
         final page = await phone.page(video, null, last, 500);
         if (over()) return;
-        if (page.isEmpty) break; // not by its length: how many it gives at most is Android's side to say
-        all.addAll(page);
+        if (page.isEmpty || page.last.asset == last?.asset) break; // not by its length: how many it gives at most is Android's side to say
+        all.addAll([for (final p in page) if (listed.add(p.asset)) p]);
         last = page.last;
       }
     }

@@ -33,6 +33,14 @@ class GoingUp extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Signed out.
+  void clear() {
+    _waiting.clear();
+    _through.clear();
+    _parts = {};
+    notifyListeners();
+  }
+
   /// The pages know by themselves now how it went with these.
   void forget(Iterable<String> assets) {
     for (final a in assets) {

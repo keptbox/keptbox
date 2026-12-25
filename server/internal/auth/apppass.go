@@ -49,17 +49,23 @@ func normalizeAppSecret(s string) string {
 	return strings.ToLower(strings.NewReplacer("-", "", " ", "").Replace(strings.TrimSpace(s)))
 }
 
-// CreateAppPassword makes a new app password and returns it with its secret.
-func (s *Service) CreateAppPassword(ctx context.Context, userID, name string) (AppPassword, string, error) {
+// CreateAppPassword makes a new app password and returns it with its secret, while the session that asks is there.
+func (s *Service) CreateAppPassword(ctx context.Context, userID, session, name string) (AppPassword, string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 100 {
 		return AppPassword{}, "", fmt.Errorf("%w: give the app password a name of up to 100 characters, e.g. “Laptop”", ErrInvalidInput)
 	}
 	secret := newAppSecret()
 	a := AppPassword{ID: ids.New(), Name: name, CreatedAt: s.now().UnixMilli()}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO app_passwords (id, user_id, name, hash, created_at) VALUES (?, ?, ?, ?, ?)`,
-		a.ID, userID, name, hashToken(normalizeAppSecret(secret)), a.CreatedAt)
-	return a, secret, err
+	err := s.whileIn(ctx, userID, session, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO app_passwords (id, user_id, name, hash, created_at) VALUES (?, ?, ?, ?, ?)`,
+			a.ID, userID, name, hashToken(normalizeAppSecret(secret)), a.CreatedAt)
+		return err
+	})
+	if err != nil {
+		return AppPassword{}, "", err
+	}
+	return a, secret, nil
 }
 
 // RenameAppPassword changes what an app password is called, not the secret.

@@ -20,6 +20,17 @@ starts nothing. Once a week, while the phone charges, it looks at every photo to
 
 A photo you edit on the phone goes again. The one sent before stays on your server too.
 
+**Which photos go**: all of them, those you take from today on, or those from a date you choose. Older ones stay on the phone only. A photo
+you send yourself always goes, however old it is.
+
+**Folders on the server**: everything goes into one main folder, such as *Photos*. In it you can have a folder for each album or none, and
+folders by year, by month or by day. You also choose which comes first: *Photos/Camera/2026* or *Photos/2026/Camera*. The page shows how it
+will look. An album can still have a folder of its own somewhere else.
+
+If you change it later, the app asks whether the photos already on your server are to move too, and shows you one of them: where it is, and
+where it goes. Nothing is deleted or sent again, and what is in your albums and favorites stays in them. If you say no, you can still do it
+later on the same page.
+
 **Photo albums** also says how much of each album is backed up. **Check all again** there looks for every photo on your server and sends
 what is missing, also what you deleted there.
 
@@ -28,6 +39,7 @@ what is missing, also what you deleted there.
 **Add a folder** on the Backup page takes any folder of the phone, such as the one with WhatsApp's pictures. Each folder has its
 own card, and behind it its own choices: where it goes (**My files** or the [vault](/use/vault)), when, whether on mobile data too,
 and how many older copies to keep.
+With a date under **From which date**, files last changed before it stay on the phone only.
 
 An album or a folder can also go into a folder somebody on your server shares with you: tap where it goes and choose **Shared with me**.
 If it is no longer shared with you, that part waits and says so.

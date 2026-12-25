@@ -297,7 +297,14 @@ class _FreeUpScreenState extends State<FreeUpScreen> {
   Future<void> _delete() async {
     final all = _chosen.toList(), phone = PhoneDelete.instance;
     if (all.isEmpty || going != null) return;
-    final held = {for (final i in all) if (i.photo case final p? when i.node != null) i.node!: p.asset};
+    // Two photos of the phone can be one file on the server: the second goes by its own name.
+    final held = <String, String>{}, twins = <String, String>{};
+    for (final i in all) {
+      if ((i.photo, i.node) case (final p?, final node?)) {
+        if (held.containsKey(node)) twins[i.key] = node;
+        held[held.containsKey(node) ? i.key : node] = p.asset;
+      }
+    }
     final alone = [for (final i in all) if (i.photo case final p? when i.node == null) p.asset], files = [for (final i in all) ?i.file];
     final trash = await phone.hasTrash();
     if (!mounted) return;
@@ -328,7 +335,7 @@ class _FreeUpScreenState extends State<FreeUpScreen> {
         final sure = <String>[];
         if (held.isNotEmpty) {
           // For good, so that the room is there at once: both sides have read the file before it goes.
-          final states = await phone.compare(widget.api, held, known: false, onProgress: said, stop: () => stopped);
+          final states = await phone.compare(widget.api, held, twins: twins, known: false, onProgress: said, stop: () => stopped);
           if (stopped) return;
           if (states.values.contains(PhoneSame.away)) {
             wrong = t('KeptBox did not answer. Nothing was deleted.');

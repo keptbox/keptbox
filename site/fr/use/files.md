@@ -24,9 +24,13 @@ Faites un clic droit sur un fichier ou un dossier, ou cliquez sur ses trois poin
 | Échap | Effacer la sélection |
 | Ctrl C, Ctrl X, Ctrl V | Copier, couper et coller dans le dossier que vous ouvrez ensuite |
 | Ctrl Z | Annuler la dernière action |
+| Suppr | Mettre à la corbeille |
+| Maj Suppr | Supprimer définitivement, après confirmation |
 | Ctrl K | Rechercher |
 
 Sur Mac, utilisez ⌘ à la place de Ctrl.
+
+Une copie, ou un déplacement vers un autre disque, peut prendre un moment. Une barre indique où en est l'opération, et vous pouvez l'arrêter là : ce qui n'est pas encore fait reste à sa place. Elle continue si vous fermez la page ou l'application.
 
 ## Les consulter {#looking-at-them}
 

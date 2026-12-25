@@ -51,6 +51,8 @@ public final class PhotoLibrary {
         case "mediaFolders": later { [self] in folders() }
         case "mediaFolderCounts": later { [self] in counts(a["changes"] as? [[Any]] ?? []) }
         case "mediaPresent": later { [self] in sizes(ids) }
+        case "mediaTouched": // anything written to it changes the date, a heart too
+            later { [self] in Dictionary(assets(ids).map { ($0.localIdentifier, "\($0.modificationDate?.timeIntervalSince1970 ?? 0)") }, uniquingKeysWith: { a, _ in a }) }
         case "photoSizes": later { [self] in sizes(ids).filter { $0.value > 0 } } // one left out is not known
         case "mediaDetails": later { [self] in assets([id]).first.map(details) ?? [:] }
         case "mediaThumb": later { [self] in one { assets([id]).first.flatMap { picture($0, whole: (a["whole"] as? NSNumber)?.intValue) }.map { FlutterStandardTypedData(bytes: $0) } } }

@@ -171,6 +171,19 @@ class PhoneCopies {
     }
   }
 
+  /// Every photo that went, as long as it was, each time.
+  Future<List<PhotoReceipt>> went() async {
+    await _writes;
+    try {
+      return [
+        for (final entry in await _entries())
+          if (entry case [String _, String asset, int size]) (asset: asset, size: size),
+      ];
+    } on Exception {
+      return const []; // no uploads yet
+    }
+  }
+
   /// The server files with a receipt that the server said are gone, and has not had back since.
   Future<Set<String>> gone() async {
     await _writes;

@@ -701,6 +701,16 @@ class _AlbumsViewState extends State<AlbumsView> with WidgetsBindingObserver, Si
             IconButton(tooltip: t('Clear selection'), icon: const Icon(LucideIcons.x), onPressed: () => setState(chosen.clear)),
             Expanded(child: Text(t('{n} selected', {'n': chosen.length}), style: context.type.titleMedium)),
             if (chosen.length < list.length) IconButton(tooltip: t('Select all'), icon: const Icon(LucideIcons.checkCheck), onPressed: () => setState(() => chosen.addAll(list.map((a) => a.id)))),
+            if (picked.length == 1 && picked.single.mine)
+              IconButton(
+                key: const ValueKey('albums-rename'),
+                tooltip: t('Rename album'),
+                icon: const Icon(LucideIcons.pencil),
+                onPressed: () async {
+                  await renameAlbum(context, widget.app.api, picked.single);
+                  if (mounted) setState(chosen.clear);
+                },
+              ),
             // Shared with someone, from the bar (K7201): one album, its members; several, a person each of mine
             // gets. Others' albums are not mine to share.
             if (picked.any((a) => a.mine))
@@ -855,6 +865,13 @@ class AlbumCover extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Asks for another name for an album of one's own, of photos or of songs.
+Future<void> renameAlbum(BuildContext context, Api api, ServerAlbum album) async {
+  final name = await askText(context, title: t('Rename album'), label: t('Name'), confirm: t('Rename'), value: album.name);
+  if (name == null || name.trim().isEmpty || name.trim() == album.name || !context.mounted) return;
+  if (await guard(context, () => api.renameAlbum(album.id, name.trim()))) albumsChanged.value++;
 }
 
 /// Asks for a name and makes the album, with [items] in it if given.
@@ -1034,11 +1051,7 @@ class _AlbumScreenState extends State<AlbumScreen> {
     }
   }
 
-  Future<void> _rename() async {
-    final name = await askText(context, title: t('Rename album'), label: t('Name'), confirm: t('Rename'), value: album.name);
-    if (name == null || name.trim().isEmpty || name.trim() == album.name || !mounted) return;
-    if (await guard(context, () => api.renameAlbum(album.id, name.trim()))) albumsChanged.value++;
-  }
+  Future<void> _rename() => renameAlbum(context, api, album);
 
   // Deleted at once, no question; Undo within the notice's while (K1736). Every photo stays.
   Future<void> _delete() async {

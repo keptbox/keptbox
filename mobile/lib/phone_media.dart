@@ -244,6 +244,12 @@ class PhoneLibrary {
     return await _phone.invokeMapMethod<String, int>('mediaPresent', {'ids': ids}) ?? {};
   }
 
+  /// What the phone itself says of when each was last written to: other words, and something was.
+  Future<Map<String, String>> touched(List<String> ids) async {
+    if (ids.isEmpty) return {};
+    return await _phone.invokeMapMethod<String, String>('mediaTouched', {'ids': ids}) ?? {};
+  }
+
   Future<List<PhonePhoto>> page(bool video, String? album, PhonePhoto? last, int limit) => _rows(video, album, last, limit);
 
   /// On an iPhone: those of [ids] that are in the album.

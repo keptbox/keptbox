@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:keptbox/api.dart';
 import 'package:keptbox/audio.dart';
+import 'package:keptbox/phone_media.dart';
 import 'package:keptbox/screens/gallery.dart';
 import 'package:keptbox/screens/viewer.dart';
 import 'package:keptbox/ui/theme.dart';
@@ -57,7 +58,7 @@ class _Phone extends VideoPlayerPlatform {
   @override
   Future<Duration> getPosition(int id) async => const Duration(seconds: 7);
   @override
-  Future<void> dispose(int id) async {}
+  Future<void> dispose(int id) async => said.add('gone $id');
   @override
   Future<void> setMixWithOthers(bool mix) async {}
   @override
@@ -162,6 +163,65 @@ void main() {
     tearDown(() {
       VideoPlayerPlatform.instance = before;
       videoAway.value = videoInOrder.value = false;
+    });
+
+    // The owner, 2026-12-25: a film was moved to the locked folder, and one was still heard, with no picture and nothing
+    // in the notifications to stop it. The page was drawn again while the film was on its way (a list that changed), and
+    // began it a second time; the first was nobody's from then on.
+    testWidgets('a page drawn again while its film is on the way has one player, and leaves none behind', (tester) async {
+      final way = <Completer<VideoPlayerController>>[];
+      Widget page(int drawn) => MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: Scaffold(body: VideoPage(key: const ValueKey('film'), active: true, startAt: Duration(seconds: drawn), open: () => (way..add(Completer())).last.future)));
+      await tester.pumpWidget(page(0));
+      await tester.pumpWidget(page(1));
+      await tester.pumpWidget(page(2));
+      for (final w in way) {
+        w.complete(VideoPlayerController.networkUrl(Uri.parse('https://k/film')));
+      }
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(phone.said.where((x) => x.startsWith('play')), hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50))); // the phone's word is waited for
+      await tester.pump();
+      expect({for (final id in phone.events.keys) 'gone $id'}.difference(phone.said.toSet()), isEmpty, reason: 'heard on, with no button anywhere');
+      await tester.pump(const Duration(seconds: 10));
+    });
+
+    testWidgets('moved to the locked folder, it is not heard any more, nor twice the one after it', (tester) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('keptbox/platform'), (c) async => null);
+      PhonePhoto film(String n) => PhonePhoto(n, '$n.mp4', 10, 0, 'video/mp4', 'cam', 1, true);
+      final all = [for (final n in ['11', '12', '13']) film(n)];
+      final list = ValueNotifier<List<Node>>(all);
+      addTearDown(list.dispose);
+      Future<void> passes([int n = 6]) async {
+        for (var i = 0; i < n; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+          await tester.pump(const Duration(milliseconds: 60));
+        }
+      }
+
+      await tester.pumpWidget(MaterialApp(
+        theme: themeOf(KB.dark, Brightness.dark),
+        home: ImageScreen(api: api, images: all, following: list, phone: PhoneActions(badge: (_) => PhotoBadge.notBackedUp, delete: (_) async => false, upload: (_) async => null, tile: (n) => n.id, lock: (p) async => true)),
+      ));
+      await passes();
+      await tester.tap(find.byTooltip('More actions'));
+      await passes();
+      await tester.tap(find.text('Move to locked folder'));
+      // The page behind says more than once what it has now, while the next film is opened.
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+        list.value = all.sublist(1);
+        list.value = [...all.sublist(1)];
+      }
+      await passes();
+      final heard = {for (final x in phone.said) if (x.startsWith('play ')) x.substring(5)}.difference({for (final x in phone.said) if (x.startsWith('gone ')) x.substring(5)});
+      expect(heard, hasLength(1), reason: 'the one on the screen: ${phone.said}');
+      await tester.pumpWidget(const SizedBox());
+      await passes();
+      expect({for (final id in phone.events.keys) 'gone $id'}.difference(phone.said.toSet()), isEmpty);
+      await tester.pump(const Duration(seconds: 10));
     });
 
     Future<void> open(WidgetTester tester) async {

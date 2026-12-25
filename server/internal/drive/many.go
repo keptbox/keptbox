@@ -127,7 +127,8 @@ func (d *Drive) RestoreMany(ctx context.Context, userID string, ids []string) ([
 }
 
 // MoveMany moves these into parentID, each at the revision the person saw, as Update does each. Those
-// going to another disk are copied, compared and their originals trashed one at a time, as ever.
+// going to another disk are copied, compared and their originals trashed one at a time, as ever. When ctx ends
+// in the middle, it answers with those that went, and the others are where they were.
 func (d *Drive) MoveMany(ctx context.Context, userID string, items []TrashItem, parentID string) ([]Node, []TrashRefusal, error) {
 	ids := make([]string, len(items))
 	for i, it := range items {
@@ -164,12 +165,21 @@ func (d *Drive) MoveMany(ctx context.Context, userID string, items []TrashItem, 
 	if err != nil {
 		return collect(nodes, went), refusals(ids, refusedAcross), err
 	}
+	across := make([]string, len(far))
+	for k, i := range far {
+		across[k] = items[i].ID
+	}
+	d.Expect(ctx, userID, across)
 	for _, i := range far {
 		n, err := d.moveAcross(ctx, userID, items[i].ID, items[i].Rev, parentID, nil)
+		if ctx.Err() != nil && err != nil { // stopped, which says nothing about this one
+			return collect(nodes, went), refusals(ids, refusedAcross), ctx.Err()
+		}
 		if err != nil {
 			refusedAcross[i] = err
 			continue
 		}
+		n.Was = items[i].ID
 		nodes[i], went[i] = n, true
 	}
 	return collect(nodes, went), refusals(ids, refusedAcross), nil

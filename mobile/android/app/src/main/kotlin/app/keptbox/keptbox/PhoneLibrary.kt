@@ -200,6 +200,22 @@ internal class PhoneLibrary(context: Context) {
             }
             return present
         }
+        // When each was last written to, by all that knows it: the gallery's own count of changes (Android 11 on), its
+        // date in seconds, and the file itself, which a program may write to without the gallery hearing of it.
+        if (call.method == "mediaTouched") {
+            val touched = mutableMapOf<String, String>()
+            val counted = Build.VERSION.SDK_INT >= 30
+            for (ids in call.argument<List<String>>("ids").orEmpty().chunked(400)) {
+                val where = "$visible AND _id IN (" + ids.joinToString(",") { "?" } + ")"
+                resolver.query(uri, arrayOf("_id", "date_modified", "_data", if (counted) "generation_modified" else "_id"), where, ids.toTypedArray(), null)?.use { c ->
+                    while (c.moveToNext()) {
+                        val file = c.getString(2)?.let(::File)
+                        touched[c.getString(0)] = "${c.getLong(1)}|${if (counted) c.getLong(3) else 0}|${file?.lastModified() ?: 0}|${file?.length() ?: 0}"
+                    }
+                }
+            }
+            return touched
+        }
 
         val album = call.argument<String>("album")
         val video = call.argument<Boolean>("video")!!

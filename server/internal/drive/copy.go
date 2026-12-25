@@ -2,10 +2,12 @@ package drive
 
 import (
 	"context"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"slices"
 
@@ -51,20 +53,24 @@ func (d *Drive) CopyAcross(ctx context.Context, fromUser, toUser, id, parentID s
 		return Node{}, err
 	}
 	defer h.Release()
-	return d.copyNode(WithHold(ctx, h), fromUser, userID, src, parentID, map[string]bool{})
+	return d.copyNode(WithHold(ctx, h), fromUser, userID, src, parentID, map[string]string{})
 }
 
-// copyNode copies src and what it holds into parentID. made are the folders made so far: the one the copy goes
-// to can be moved into what is copied while that goes on, and the copy would then be copied without end.
-func (d *Drive) copyNode(ctx context.Context, fromUser, userID string, src Node, parentID string, made map[string]bool) (Node, error) {
+// copyNode copies src and what it holds into parentID. made is what was made so far, each with what it is a copy of: the
+// folder the copy goes to can be moved into what is copied while that goes on, and the copy would then be copied without end.
+func (d *Drive) copyNode(ctx context.Context, fromUser, userID string, src Node, parentID string, made map[string]string) (Node, error) {
 	if !src.IsDir() {
-		return d.copyFile(ctx, fromUser, userID, src, parentID)
+		n, err := d.copyFile(ctx, fromUser, userID, src, parentID)
+		if err == nil {
+			made[n.ID] = src.ID
+		}
+		return n, err
 	}
 	dir, err := d.freeFolder(ctx, userID, parentID, src.Name)
 	if err != nil {
 		return Node{}, err
 	}
-	made[dir.ID] = true
+	made[dir.ID] = src.ID
 	if d.beforeCopyList != nil {
 		d.beforeCopyList()
 	}
@@ -73,7 +79,7 @@ func (d *Drive) copyNode(ctx context.Context, fromUser, userID string, src Node,
 		return dir, err
 	}
 	for _, c := range children {
-		if made[c.ID] {
+		if made[c.ID] != "" {
 			continue
 		}
 		if _, err := d.copyNode(ctx, fromUser, userID, c, dir.ID, made); err != nil {
@@ -117,8 +123,10 @@ func (d *Drive) copyFile(ctx context.Context, fromUser, userID string, src Node,
 	if h := holdOf(ctx); h != nil {
 		from = h.Reader(ctx, in) // the room was kept for what was there at the start; more can have come since
 	}
+	p := progressOf(ctx)
+	p.name.Store(&src.Name)
 	read := blake3.New()
-	size, err := io.Copy(tmp, io.TeeReader(from, read))
+	size, err := io.Copy(tmp, io.TeeReader(going{ctx, p, from}, read))
 	if err == nil {
 		err = tmp.Sync()
 	}
@@ -130,7 +138,7 @@ func (d *Drive) copyFile(ctx context.Context, fromUser, userID string, src Node,
 	}
 	// The copy is read back and compared with what was read, and with what the original is known to
 	// hold: a move across disks removes the original only after this (ADR 0044).
-	sum, err := d.hashFile(tmp.Name())
+	sum, err := d.readBack(ctx, tmp.Name())
 	if err != nil {
 		return Node{}, err
 	}
@@ -138,7 +146,11 @@ func (d *Drive) copyFile(ctx context.Context, fromUser, userID string, src Node,
 		return Node{}, ErrCopyDiffers
 	}
 	u := Upload{ID: ids.New(), UserID: userID, ParentID: parentID, Name: src.Name, Size: size, OnConflict: "rename", Mtime: src.Mtime}
-	return d.commitFile(ctx, u, tmp.Name(), sum, nodeMime(src))
+	n, err := d.commitFile(ctx, u, tmp.Name(), sum, nodeMime(src))
+	if err == nil {
+		p.doneFiles.Add(1)
+	}
+	return n, err
 }
 
 // ErrCopyDiffers is a copy that does not read back as what was read: nothing is removed then.
@@ -197,7 +209,7 @@ func (d *Drive) acrossDisks(ctx context.Context, userID, id, parentID string) (b
 
 // moveAcross moves an item to another disk (ADR 0044): it is copied, each file read back and compared,
 // and only then does the original go to its own trash, from where it can still come back. Shares and
-// links of the original stay with it there; the copy is new.
+// links of the original stay with it there; hearts and albums have the new one too.
 func (d *Drive) moveAcross(ctx context.Context, userID, id string, baseRev int64, parentID string, newName *string) (Node, error) {
 	n, anc, err := d.live(ctx, d.db, userID, id)
 	if err != nil {
@@ -256,7 +268,11 @@ func (d *Drive) moveAcross(ctx context.Context, userID, id string, baseRev int64
 	defer h.Release()
 	src := n
 	src.Name = name
-	copied, err := d.copyNode(WithHold(ctx, h), userID, userID, src, parentID, map[string]bool{})
+	made := map[string]string{}
+	copied, err := d.copyNode(WithHold(ctx, h), userID, userID, src, parentID, made)
+	if err == nil {
+		err = d.follows(ctx, made)
+	}
 	if err != nil {
 		if copied.ID != "" { // a folder half made: to the trash, the original untouched; also when the person left
 			ctx := context.WithoutCancel(ctx)
@@ -286,4 +302,30 @@ func (d *Drive) roomFor(ctx context.Context, fromUser, userID, id, dirPath strin
 		total += e.Size
 	}
 	return d.holdAt(ctx, userID, dirPath, total)
+}
+
+// follows puts the copies where their originals were (each by its new ID, with the old one): into the same albums, as their
+// picture, and with the hearts. The originals keep their places, for when they are taken back out of the trash.
+func (d *Drive) follows(ctx context.Context, made map[string]string) error {
+	now, fresh := d.now().UnixMilli(), slices.Sorted(maps.Keys(made))
+	return d.write(ctx, func(tx *sql.Tx) (func(), error) {
+		for _, id := range fresh {
+			was := made[id]
+			for _, q := range []struct {
+				sql  string
+				args []any
+			}{
+				{`INSERT INTO album_items (album_id, node_id, added_by, added_at, place) SELECT album_id, ?, added_by, added_at, place FROM album_items WHERE node_id = ? ON CONFLICT DO NOTHING`, []any{id, was}},
+				{`UPDATE albums SET updated_at = ? WHERE id IN (SELECT album_id FROM album_items WHERE node_id = ?)`, []any{now, id}},
+				{`UPDATE albums SET cover_id = ? WHERE cover_id = ?`, []any{id, was}},
+				{`INSERT INTO favorites (user_id, node_id, created_at) SELECT user_id, ?, created_at FROM favorites WHERE node_id = ? ON CONFLICT DO NOTHING`, []any{id, was}},
+				{`INSERT INTO photo_albums (node_id, album) SELECT ?, album FROM photo_albums WHERE node_id = ? ON CONFLICT DO NOTHING`, []any{id, was}},
+			} {
+				if _, err := tx.ExecContext(ctx, q.sql, q.args...); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return nil, nil
+	})
 }

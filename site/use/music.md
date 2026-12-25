@@ -25,6 +25,8 @@ Monday. What you play is counted on the phone alone and is not sent anywhere.
 - Hold a song to choose it and others, then **Add to album**. In the browser, tick the box beside a song.
 - The songs play in the order you give them: draw one by its handle to another place.
 - **Share** lets others on your server listen, and add songs of theirs if you allow it.
+- Hold an album in the list to rename it, add songs, share or delete it. In the browser the right button renames or deletes it. An album that
+  only your files name can be made into one of your own in the same way.
 
 An album only points to your songs. Taking one out, or deleting the album, deletes no file.
 

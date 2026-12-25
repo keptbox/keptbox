@@ -24,9 +24,13 @@ Clique com o botão direito em um arquivo ou pasta, ou clique nos três pontinho
 | Esc | Limpar a seleção |
 | Ctrl C, Ctrl X, Ctrl V | Copiar, recortar e colar na próxima pasta que você abrir |
 | Ctrl Z | Desfazer a última dessas ações |
+| Delete | Mover para a lixeira |
+| Shift Delete | Excluir para sempre, depois de perguntar |
 | Ctrl K | Pesquisar |
 
 No Mac, use ⌘ no lugar de Ctrl.
+
+Uma cópia, ou um movimento para outro disco, pode levar um tempo. Uma barra mostra o andamento, e você pode parar por lá: o que ainda não terminou continua onde estava. Tudo segue acontecendo mesmo se você fechar a página ou o app.
 
 ## Visualizar arquivos {#looking-at-them}
 

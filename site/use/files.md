@@ -26,9 +26,14 @@ Right-click a file or folder, or press its three dots, for everything you can do
 | Esc | Clear the selection |
 | Ctrl C, Ctrl X, Ctrl V | Copy, cut, and paste in the folder you open next |
 | Ctrl Z | Undo the last of these |
+| Delete | Move to the trash |
+| Shift Delete | Delete forever, after asking |
 | Ctrl K | Search |
 
 On a Mac, use ⌘ in place of Ctrl.
+
+A copy, or a move to another disk, can take a while. A bar shows how far it is, and you can stop it there: what is not done yet stays
+where it was. It goes on if you close the page or the app.
 
 ## Looking at them
 

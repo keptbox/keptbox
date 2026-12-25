@@ -92,7 +92,7 @@ func (s *backupSource) Extra(ctx context.Context) (json.RawMessage, error) {
 	if err != nil || header.Header == nil {
 		return nil, err
 	}
-	rows, err := s.d.db.QueryContext(ctx, `SELECT n.name, v.meta FROM vault_items v JOIN nodes n ON n.id = v.node_id WHERE n.owner_id = ?`, s.userID)
+	rows, err := s.d.db.QueryContext(ctx, `SELECT n.name, v.meta FROM vault_items v CROSS JOIN nodes n WHERE n.id = v.node_id AND n.owner_id = ?`, s.userID)
 	if err != nil {
 		return nil, err
 	}

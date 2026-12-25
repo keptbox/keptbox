@@ -6,7 +6,9 @@ import 'dart:typed_data';
 import 'api.dart';
 import 'by_hand.dart' show ByHand;
 import 'data_limit.dart';
+import 'names.dart';
 import 'native_cipher.dart';
+import 'photo_layout.dart';
 import 'photo_news.dart';
 import 'pool.dart';
 import 'shared_place.dart';
@@ -14,10 +16,11 @@ import 'waits.dart' show stopWord;
 
 /// A photo or video on the phone. [version] changes when it is edited.
 class MediaItem {
-  MediaItem(this.id, this.name, this.open, {this.version = '', this.isVideo = false, this.poster, this.taken});
+  MediaItem(this.id, this.name, this.open, {this.version = '', this.isVideo = false, this.poster, this.taken, this.clock});
   final String id, name, version;
   final int? taken; // when the phone says it was made, in milliseconds: a file with no date inside keeps it
   final bool isVideo;
+  final Future<String?> Function(File file)? clock; // when the picture itself says it was taken: "2026:12:25 16:40:00", by the camera's clock
   final Future<Uint8List?> Function()? poster; // a picture of a video, as JPEG
   final Future<File?> Function() open;
 }
@@ -28,7 +31,7 @@ class Album {
   final Future<List<MediaItem>> Function() media;
   final Future<List<MediaItem>> Function(Set<String> ids)? some; // only these of it, without a look through the rest
   final Future<Uint8List?> Function()? cover; // a small picture of what is in it
-  final Future<List<({String id, bool isVideo})>> Function()? ids; // what is in it, without names or files: quick
+  final Future<List<({String id, bool isVideo, int? taken})>> Function()? ids; // what is in it, without names or files: quick
   final int count;
   final bool isCamera; // where the phone's camera saves
   final bool madeByPhone; // a list the phone makes by itself (iPhone): no album on KeptBox comes of it
@@ -43,7 +46,7 @@ abstract class Phone {
   /// The albums to back up; null means all of them.
   Future<Set<String>?> chosenAlbums();
 
-  /// Where each album goes, as a folder path from the root. An album missing here goes to Camera.
+  /// The albums with a folder of their own, and which, as a path from the root. The others go where the layout says.
   Future<Map<String, String>> albumDestinations();
   Future<Set<String>> sent();
   Future<void> markSent(Set<String> ids);
@@ -97,10 +100,37 @@ class BackupResult {
 /// What may go over which network. Out of the house the photos can go, and the videos wait for
 /// Wi-Fi. Nothing uses mobile data until someone says so.
 class MediaRules {
-  const MediaRules({this.photosOnData = false, this.videos = true, this.videosOnData = false});
+  const MediaRules({this.photosOnData = false, this.videos = true, this.videosOnData = false, this.from, this.layout = const PhotoLayout()});
   final bool photosOnData, videos, videosOnData;
 
-  bool wanted(MediaItem m) => videos || !m.isVideo;
+  /// What was taken before this day stays on the phone (issue 3). Null: everything goes.
+  final DateTime? from;
+
+  /// Which folder each goes to (ADR 0107).
+  final PhotoLayout layout;
+
+  /// [edited]: it went before, and is another photo since: it goes again however old it is.
+  bool wanted(MediaItem m, {bool edited = false}) => wants(m.isVideo, m.taken, edited: edited);
+  bool wants(bool isVideo, int? taken, {bool edited = false}) => (videos || !isVideo) && (edited || from == null || taken == null || taken >= from!.millisecondsSinceEpoch);
+
+  /// The folders by date that one taken then goes into: none for one the phone has no date of. What the picture
+  /// itself says ([clock], [MediaItem.clock]) goes first, as on the server's Photos page: for an old photo that was copied to
+  /// the phone Android often knows only the day it came.
+  List<String> below(int? taken, [String? clock]) {
+    if (layout.dates == DateFolders.none) return const [];
+    final said = RegExp(r'^(\d{4}):(\d\d):(\d\d) ').firstMatch(clock ?? '');
+    final year = int.parse(said?[1] ?? '0'), month = int.parse(said?[2] ?? '0'), day = int.parse(said?[3] ?? '0');
+    if (year >= 1900 && year < 2200 && month >= 1 && month <= 12 && day >= 1 && day <= 31) return layout.dates.of(DateTime(year, month, day));
+    return taken == null ? const [] : layout.dates.of(DateTime.fromMillisecondsSinceEpoch(taken));
+  }
+
+  MediaRules copyWith({bool? photosOnData, bool? videos, bool? videosOnData, DateTime? Function()? from, PhotoLayout? layout}) => MediaRules(
+      photosOnData: photosOnData ?? this.photosOnData,
+      videos: videos ?? this.videos,
+      videosOnData: videosOnData ?? this.videosOnData,
+      from: from == null ? this.from : from(),
+      layout: layout ?? this.layout);
+
   bool allows(MediaItem m, {required bool wifi}) => wifi || (m.isVideo ? videosOnData : photosOnData);
 }
 
@@ -123,7 +153,7 @@ class BackupTiming {
       final at = DateTime(now.year, now.month, now.day, minute ~/ 60, minute % 60);
       return days.contains(now.weekday) && !now.isBefore(at) && (last == null || last.isBefore(at));
     }
-    return last == null || now.difference(last).inMinutes >= minutes - (minutes >= 60 ? 5 : 1);
+    return last == null || _setBack(now, last) || now.difference(last).inMinutes >= minutes - (minutes >= 60 ? 5 : 1);
   }
 
   /// When it is next due, for the alarm. One already due and waiting for something does not ring every
@@ -170,6 +200,10 @@ class PhotoState {
 /// Stopped for something that Wi-Fi ends: there was none, or the limit on mobile data was reached.
 bool waitsForWifi(String? stopped) => stopped == 'wifi' || stopped == 'data';
 
+/// The phone's clock was set back since [then]: how long ago that was is not known, and it counts as long enough. Waiting
+/// for the clock to come by again took days. A few minutes are the phone putting its own clock right.
+bool _setBack(DateTime now, DateTime then) => then.difference(now) > const Duration(minutes: 5);
+
 /// How long Stop, and what waits for Wi-Fi, hold with nothing else saying so.
 const photosAtLeast = Duration(hours: 6);
 
@@ -178,11 +212,11 @@ const photosAtLeast = Duration(hours: 6);
 bool photosWanted({required bool cameraOn, BackupTiming? timing, DateTime? ranAt, required bool newPhoto, PhotoState? state, required DateTime now, required bool charging, required bool wifi}) {
   if (!cameraOn) return false;
   // The person said stop. That holds until the charger is on, or for a good while.
-  if (state != null && state.paused) return charging || now.difference(state.at) >= photosAtLeast;
+  final waited = state == null ? Duration.zero : _setBack(now, state.at) ? photosAtLeast : now.difference(state.at);
+  if (state != null && state.paused) return charging || waited >= photosAtLeast;
   if (state?.open ?? false) return true; // one was cut off: it goes on, whatever its time
   if (timing != null) return timing.due(now, ranAt); // ranAt only moves when a run finished
   if (newPhoto || state == null) return true;
-  final waited = now.difference(state.at);
   if (waitsForWifi(state.stopped)) return wifi || waited >= photosAtLeast;
   if (state.left > 0 || (state.stopped != null && state.stopped != 'paused' && state.stopped != 'unshared')) return true;
   // Nothing left and nothing new: there is nothing to look for (ADR 0089).
@@ -384,11 +418,12 @@ const _tooBigTries = 20;
 /// the file in hand. [onThere] is told of each that was on the server already, and as which file. [albumsToo] is given, at the end of a run not stopped, each album with what was found
 /// in it and where it goes, and the folders' ids: the albums made on the server (K1713). [data] counts what
 /// goes over mobile data, and holds back what would go over its limit. [byHand]: the lengths of the files the person is
-/// sending: a photo taken in the app is one of those and lies in the gallery too, and goes once.
+/// sending: a photo taken in the app is one of those and lies in the gallery too, and goes once. [edited]: what went before
+/// and was changed since, which goes again also when it is older than the rules' date.
 Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
     {required MediaRules rules, MobileData? data, int width = 1, Future<void> Function(List<String>)? onQueue, void Function(BackupProgress)? onProgress, FutureOr<void> Function(String name, int size, String? id, String node)? onSent, FutureOr<void> Function(int size, String id, String node)? onThere, void Function(String name)? onFailed, bool Function()? stop, bool Function(String key)? skip, Map<String, Set<String>>? changed,
     Future<void> Function(List<(Album, List<MediaItem>, String)> found, Map<String, String> places)? albumsToo,
-    Future<String> Function(File) sum = nativeSha256, Future<Set<int>> Function()? byHand}) async {
+    Future<String> Function(File) sum = nativeSha256, Future<Set<int>> Function()? byHand, Set<String> edited = const {}}) async {
   final res = BackupResult();
   final now = BackupProgress();
   onProgress?.call(now);
@@ -396,7 +431,7 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
   final hand = byHand ?? ByHand.instance.lengths;
   final locked = await phone.locked(api);
   final sent = await phone.sent(), chosen = await phone.chosenAlbums(), dests = await phone.albumDestinations(), seen = <String>{};
-  final todo = <(MediaItem, String)>[], albumOf = <String, String>{};
+  final todo = <(MediaItem, String)>[], albumOf = <String, Album>{};
   final found = <(Album, List<MediaItem>, String)>[];
   final ids = await phone.placeIds(), looked = <String, bool>{}, ended = <String, bool>{};
   // The albums on the server follow once the files are there; never in the way of a backup.
@@ -424,8 +459,7 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
       ..where = album.name
       ..step += 1;
     onProgress?.call(now);
-    // Albums chosen before each had its own place went to Camera, and still do.
-    final dest = dests[album.id] ?? cameraFolder;
+    final dest = rules.layout.of(album.name, dests[album.id]).folder;
     final shared = SharedPlace.of(dest);
     if (shared != null && (ended[shared.id] ??= await shareEnded(api, shared))) {
       res.ended.add(shared.label);
@@ -442,7 +476,8 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
       res.unread.add('${album.name}: ${'$e'.split('\n').first}');
       continue;
     }
-    found.add((album, media, dest));
+    // Not those that stay on the phone: the albums would look for them by name, and find another photo.
+    found.add((album, [for (final m in media) if (sent.contains(m.id) || rules.wanted(m, edited: edited.contains(m.id))) m], dest));
     if (sent.isNotEmpty && !looked.containsKey(dest)) {
       final found = await findPlace(api, rootId, dest, ids[dest]);
       looked[dest] = found.gone;
@@ -452,9 +487,9 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
     if (changed != null && (looked[dest] ?? false)) return res..whole = true;
     if (looked[dest] ?? false) sent.removeAll(media.map((m) => m.id));
     for (final m in media) {
-      if (!rules.wanted(m) || sent.contains(m.id) || !seen.add(m.id)) continue;
+      if (!rules.wanted(m, edited: edited.contains(m.id)) || sent.contains(m.id) || !seen.add(m.id)) continue;
       todo.add((m, dest));
-      albumOf[m.id] = album.id;
+      albumOf[m.id] = album;
     }
     now
       ..checked += media.length
@@ -493,6 +528,30 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
         await phone.savePlaceIds(ids);
         return id;
       }();
+  // Those by date and by album in it are below the folder that is asked after.
+  final below = <String, Future<String>>{};
+  Future<String> placeOf(MediaItem m, File file, String dest) async {
+    var id = await place(dest), path = dest;
+    final album = albumOf[m.id]!;
+    String? clock;
+    try {
+      if (rules.layout.dates != DateFolders.none) clock = await m.clock?.call(file);
+    } on Exception {
+      // The phone's own date, then.
+    }
+    for (final part in rules.layout.of(album.name, dests[album.id]).below(rules.below(m.taken, clock))) {
+      final parent = id;
+      path = '$path/$part';
+      try {
+        id = await (below[path] ??= api.mkdir(parent, part, existOk: true).then((n) => n.id));
+      } catch (_) {
+        below.remove(path); // the next photo of it asks again
+        rethrow;
+      }
+    }
+    return id;
+  }
+
   final there = AlreadyThere(api, sum), inShared = InShared(api);
   // The photos being looked at or sent now, by length: the same photo kept in two albums of the phone goes once, the
   // second waits until the first is on the server, and takes its place there. Two different ones of one length do not
@@ -525,7 +584,7 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
 
   void failed(MediaItem m) {
     res.failed++;
-    (res.missed[albumOf[m.id]!] ??= {}).add(m.id);
+    (res.missed[albumOf[m.id]!.id] ??= {}).add(m.id);
     onFailed?.call(m.name);
     now
       ..failed = res.failed
@@ -534,7 +593,7 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
 
   // It goes by hand just now, by its length: the next run looks whether it has arrived.
   void later(MediaItem m) {
-    (res.missed[albumOf[m.id]!] ??= {}).add(m.id);
+    (res.missed[albumOf[m.id]!.id] ??= {}).add(m.id);
     now.done += 1;
   }
 
@@ -580,7 +639,9 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
       mine = InHand(() => there.sum(file));
       final String? twin;
       if (shared) {
-        twin = await inShared.find(await place(dest), m.name, size, () => mine!.sum);
+        final own = await placeOf(m, file, dest), all = await place(dest);
+        // It may be there from before the folders of the months.
+        twin = await inShared.find(own, m.name, size, () => mine!.sum) ?? (own == all ? null : await inShared.find(all, m.name, size, () => mine!.sum));
       } else {
         final alike = inHand[size] ??= [], before = [...alike];
         alike.add(mine); // before the first wait: of two, only the later one waits
@@ -602,7 +663,7 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
       } else if (goes) {
         return later(m);
       } else {
-        final folder = await place(dest);
+        final folder = await placeOf(m, file, dest);
         going[key] = 0;
         final live = now.files[key] = LiveFile(key, m.name, size);
         final net = FileNetwork(phone.onWifi, onData: rules.allows(m, wifi: false), data: data);
@@ -612,7 +673,7 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
           // that begins after it finds this one, and has it let go ([LockedMover.letGo]).
           tell(m.name);
           if (await movedIn()) throw const Cancelled();
-          node = await api.upload(file, folder, name: m.name, mtime: m.taken, resume: await phone.upload(key), started: (at) => phone.saveUpload(key, at), before: net.before,
+          node = await api.upload(file, folder, name: m.name, mtime: m.taken, album: albumOf[m.id]!.madeByPhone ? null : serverName(albumOf[m.id]!.name), resume: await phone.upload(key), started: (at) => phone.saveUpload(key, at), before: net.before,
               // Stop is at once (K704): the file in flight ends at its next chunk and is kept on the server
               // to go on from there next time; skipped, it is dropped.
               cancelled: () => (skip?.call(key) ?? false) || (stop?.call() ?? false), keep: () => stop?.call() ?? false, progress: (sent, _) {

@@ -63,7 +63,8 @@ void main() {
   // No phone here: nothing has an original on it, so a delete asks nothing of the phone (K1765).
   setUp(() => PhoneDelete.instance = PhoneDelete()
     ..originals = ((_) async => const {})
-    ..present = ((assets) async => {for (final a in assets) a: 10}));
+    ..present = ((assets) async => {for (final a in assets) a: 10})
+    ..touched = ((assets) async => {for (final a in assets) a: 'then'}));
   tearDown(() => PhoneDelete.instance = PhoneDelete());
   final modes = <String>[];
 

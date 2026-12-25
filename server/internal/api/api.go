@@ -60,6 +60,9 @@ type Deps struct {
 	Restart func()
 	// Stopping is closed when the server is told to stop: the streams of news end, which nothing else would end.
 	Stopping <-chan struct{}
+	// Background runs work that a stopping server waits for; its context ends when the server is to stop. nil: on
+	// its own, for tests.
+	Background func(work func(ending context.Context))
 	// Places lists the disks; nil asks the system. Tests describe a machine here.
 	Places func(current string) []disks.Place
 	// FacesOn: the faces helper runs here (ADR 0039); without it People says it is not available.
@@ -93,6 +96,8 @@ type server struct {
 	passkeys     ceremonies
 	imports      importer.Manager // bringing files in from another service (K1041)
 	dupClean     duplicateCleaner // cleaning up extra copies in the background
+	works        works            // moves and copies in the background (work.go)
+	working      perUser          // of those, how many go at once
 
 	// The set-up's steps one at a time (K1791, audit A10): the first account, and the choices of where the
 	// data lives and which database, each checked and done under it. Once a choice sends the server to start
@@ -136,7 +141,7 @@ func New(d Deps) http.Handler {
 		totpWrong:  auth.NewSlowLimiter(48*time.Minute, 30),
 		newBackups: auth.NewSlowLimiter(10*time.Minute, 20), newLinks: auth.NewLimiter(20, 30),
 		// What one account does at once, so that it leaves the server to the others too.
-		streams: perUser{most: 32}, unpacking: perUser{most: 2}, summing: perUser{most: 4}}
+		streams: perUser{most: 32}, unpacking: perUser{most: 2}, summing: perUser{most: 4}, working: perUser{most: 3}}
 	s.imports.Drive, s.imports.Log, s.imports.DropboxKey, s.imports.Listen = d.Drive, d.Log, d.Config.DropboxAppKey, d.Config.Listen
 	s.dupClean.drive, s.dupClean.log = d.Drive, d.Log
 	mux := http.NewServeMux()
@@ -351,6 +356,11 @@ func New(d Deps) http.Handler {
 	mux.Handle("GET /api/v1/me/export", s.authed(s.exportAll))
 	mux.Handle("POST /api/v1/nodes/{id}/compress", s.authed(s.sharedWith(canAdd, "add", s.compress)))
 	mux.Handle("POST /api/v1/nodes/{id}/copy", s.authed(s.copyNode))
+	mux.Handle("POST /api/v1/nodes/copy", s.authed(s.copyMany))          // ADR 0104
+	mux.Handle("POST /api/v1/photos/arrange", s.authed(s.arrangePhotos)) // ADR 0107
+	mux.Handle("GET /api/v1/me/work", s.authed(s.listWork))
+	mux.Handle("GET /api/v1/me/work/{work}", s.authed(s.getWork))
+	mux.Handle("DELETE /api/v1/me/work/{work}", s.authed(s.stopWork))
 	mux.Handle("POST /api/v1/nodes/{id}/extract", s.authed(s.extract))
 	mux.Handle("GET /api/v1/activity", s.authed(s.activity))
 	mux.Handle("GET /api/v1/me/storage", s.authed(s.storageReport))
@@ -401,7 +411,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /custom.css", s.customCSS)
 	mux.Handle("/", web.Handler())
 
-	return s.recoverer(s.logRequests(s.hsts(securityHeaders(appCSP(web.InlineScriptHashes()), textGuard(s.storageGuard(mux))))))
+	return s.recoverer(s.present(s.logRequests(s.hsts(securityHeaders(appCSP(web.InlineScriptHashes()), textGuard(s.storageGuard(mux)))))))
 }
 
 // textGuard refuses an address with what no text can hold, a zero byte or broken UTF-8: the database cannot take
@@ -700,6 +710,18 @@ func (s *server) logRequests(next http.Handler) http.Handler {
 			s.Log.Warn("slow answer", "path", logPath(r), "type", r.URL.Query().Get("type"), "sort", r.URL.Query().Get("sort"), "took", took.Round(time.Millisecond))
 		}
 		s.Log.Debug("request", "method", r.Method, "path", logPath(r), "status", rec.status, "duration", time.Since(start))
+	})
+}
+
+// present tells the drive that somebody is asking for something, for as long as the answer takes: what it does in
+// the background gives way to them (ADR 0103). What only waits for news, or asks how far the background work
+// is, is not somebody to give way to.
+func (s *server) present(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p := r.URL.Path; p != "/api/v1/events" && p != "/api/v1/trash/deleting" && p != "/api/v1/changes" && !strings.HasPrefix(p, "/api/v1/me/work") {
+			defer s.Drive.Asking()()
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 

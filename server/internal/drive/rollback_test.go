@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keptbox/keptbox/server/internal/db/dbtest"
 	"github.com/keptbox/keptbox/server/internal/drive"
 )
 
@@ -356,5 +357,31 @@ func TestAFolderOnADiskIsShownAsItWas(t *testing.T) {
 		if len(found) != 1 || found[0].Size != size || found[0].Trashed != (size == 6) {
 			t.Errorf("shown %d times: %+v", len(found), found)
 		}
+	}
+}
+
+// On a full disk nothing can be put back. That is said, not answered as so many files that failed.
+func TestGoingBackOnAFullDisk(t *testing.T) {
+	if dbtest.OnPostgres() {
+		t.Skip("the disk is made full with a trigger of SQLite's")
+	}
+	e := setup(t)
+	docs := e.mkdir(e.root, "Docs")
+	e.upload(docs, "a.txt", "a", "")
+	at := mark()
+	for _, name := range []string{"b.txt", "c.txt"} {
+		e.upload(docs, name, name, "")
+	}
+	if _, err := e.db.Exec(`CREATE TRIGGER full BEFORE UPDATE ON nodes BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if plan, err := e.d.ApplyRollback(e.ctx, e.user.ID, docs.ID, at); err == nil || !errors.Is(drive.StorageError(err), drive.ErrDiskFull) {
+		t.Fatalf("answered %+v, %v", plan, err)
+	}
+	if _, err := e.db.Exec(`DROP TRIGGER full`); err != nil {
+		t.Fatal(err)
+	}
+	if plan, err := e.d.ApplyRollback(e.ctx, e.user.ID, docs.ID, at); err != nil || plan.Failed != 0 {
+		t.Fatalf("with room again: %+v, %v", plan, err)
 	}
 }

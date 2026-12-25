@@ -12,6 +12,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
 import 'api.dart';
+import 'going_up.dart';
+import 'photo_timeline.dart' show PhotoMarks;
 import 'text_drafts.dart';
 import 'alarm.dart' show AlarmWatch;
 import 'arrivals.dart' show ArrivalWatch;
@@ -38,6 +40,7 @@ import 'phone_delete.dart' show PhoneDelete;
 import 'phone_match.dart';
 import 'phone_media.dart' show PhoneLibrary, PhonePhoto;
 import 'phone_space.dart';
+import 'photo_layout.dart';
 import 'share_in.dart' show lastPlaceKey, platform;
 import 'song_plays.dart';
 import 'transfers.dart' show SavedFiles, Transfers;
@@ -62,6 +65,7 @@ Future<bool> chargingNow() async {
   }
 }
 const _photosDataKey = 'camera-photos-data', _videosKey = 'camera-videos', _videosDataKey = 'camera-videos-data';
+const _photosFromKey = 'camera-photos-from';
 const taskName = 'keptbox-camera-backup';
 
 /// The one task iOS runs for backups, as Info.plist and AppDelegate name it (ADR 0088).
@@ -103,7 +107,9 @@ Future<void> _remove(FileSystemEntity entry) async {
 Future<void> forgetPhone() async {
   Transfers.instance.cancelAll();
   PhoneSpace.instance.forget();
-  PhoneDelete.instance.forgetAhead();
+  PhoneDelete.instance
+    ..forgetAhead()
+    ..forgetExpected();
   MediaExclusions.instance.clear();
   Favorites.instance.clear();
   await Disks.instance.forget();
@@ -120,9 +126,13 @@ Future<void> forgetPhone() async {
     // They name nothing here any more.
   }
   final prefs = await SharedPreferences.getInstance();
-  for (final key in prefs.getKeys().where((k) => k.startsWith('camera-')).toList()) {
+  // Where the albums and folders went, too: another account would have sent its photos into a folder shared with this one.
+  // How much mobile data may be used is the phone's, and stays.
+  for (final key in prefs.getKeys().where((k) => k.startsWith('camera-') || k.startsWith('backup-') && !k.startsWith('backup-data-') || k == albumDestKey || k == placesKey).toList()) {
     await prefs.remove(key);
   }
+  GoingUp.instance.clear();
+  await PhotoMarks.instance.forget();
   await TextDraft.forgetAll(prefs);
   await prefs.remove(_accountKey);
   await SavedFiles.forgetAll();
@@ -197,6 +207,14 @@ Future<void> forgetPhoneFiles() async {
   if (onIOS) await Folders.forgetPhotoFiles();
 }
 
+/// When it was taken, in milliseconds. For one whose date Android cannot read it gives the day it came to the phone, and an old
+/// photo copied here would be today's: its file's own time is nearer, when that is earlier. (What a file without a time has is
+/// long before there were phones.)
+int takenAt(AssetEntity a) {
+  final came = a.createDateSecond ?? 0, changed = a.modifiedDateSecond ?? 0;
+  return (changed < came && changed >= 946684800 /* 2000 */ ? changed : came) * 1000;
+}
+
 class RealPhone implements Phone {
   /// [ask] shows Android's permission question, which needs the app on screen.
   RealPhone({this.ask = false});
@@ -243,15 +261,15 @@ class RealPhone implements Phone {
       for (final (i, f) in (await phone.folders()).indexed)
         Album(f.id, f.name, () async => [for (final a in await all(f.id)) item(a)], some: (ids) async => ids.length > 500
             ? [for (final a in await all(f.id)) item(a)]
-            : [for (final video in [false, true]) for (final a in await phone.some(video, f.id, [...ids])) item(a)], cover: () => phone.thumbnail(f.covers.first.asset, f.covers.first.video), ids: () async => [for (final a in await all(f.id)) (id: a.asset, isVideo: a.video)], count: f.count, isCamera: i == 0, madeByPhone: f.madeByPhone),
+            : [for (final video in [false, true]) for (final a in await phone.some(video, f.id, [...ids])) item(a)], cover: () => phone.thumbnail(f.covers.first.asset, f.covers.first.video), ids: () async => [for (final a in await all(f.id)) (id: a.asset, isVideo: a.video, taken: a.mtime)], count: f.count, isCamera: i == 0, madeByPhone: f.madeByPhone),
     ];
   }
 
-  Future<List<({String id, bool isVideo})>> _ids(AssetPathEntity album) async {
+  Future<List<({String id, bool isVideo, int? taken})>> _ids(AssetPathEntity album) async {
     final total = await album.assetCountAsync;
     return [
       for (var page = 0; page * 1000 < total; page++)
-        for (final a in await album.getAssetListPaged(page: page, size: 1000)) (id: a.id, isVideo: a.type == AssetType.video),
+        for (final a in await album.getAssetListPaged(page: page, size: 1000)) (id: a.id, isVideo: a.type == AssetType.video, taken: takenAt(a)),
     ];
   }
 
@@ -293,7 +311,7 @@ class RealPhone implements Phone {
   }
 
   Future<MediaItem> _item(AssetEntity a) async =>
-      MediaItem(a.id, await a.titleAsync, () => a.originFile, version: '${a.modifiedDateSecond}', taken: a.createDateTime.millisecondsSinceEpoch, isVideo: a.type == AssetType.video, poster: () => a.thumbnailDataWithSize(a.type == AssetType.video ? const ThumbnailSize(640, 640) : const ThumbnailSize(2048, 2048), format: ThumbnailFormat.jpeg));
+      MediaItem(a.id, await a.titleAsync, () => a.originFile, version: '${a.modifiedDateSecond}', taken: takenAt(a), clock: a.type == AssetType.image ? (f) => Folders.pictureClock(f.path) : null, isVideo: a.type == AssetType.video, poster: () => a.thumbnailDataWithSize(a.type == AssetType.video ? const ThumbnailSize(640, 640) : const ThumbnailSize(2048, 2048), format: ThumbnailFormat.jpeg));
 
   Future<SharedPreferences> get _prefs async {
     final p = await SharedPreferences.getInstance();
@@ -310,12 +328,8 @@ class RealPhone implements Phone {
     return saved == null ? {} : Map<String, String>.from(jsonDecode(saved));
   }
 
-  /// Sets where an album goes. A path from the root, like "Camera" or "Phone/WhatsApp Images".
-  Future<void> setAlbumDestination(String album, String path) async {
-    final all = await albumDestinations();
-    all[album] = path;
-    await (await _prefs).setString(albumDestKey, jsonEncode(all));
-  }
+  /// The folders of their own the albums have, by the albums' ids. A path from the root, like "Camera" or "Phone/WhatsApp Images".
+  Future<void> saveAlbumDestinations(Map<String, String> all) async => (await _prefs).setString(albumDestKey, jsonEncode(all));
 
   /// Chooses the albums. With a new one among them the last run says nothing any more: it did not look there.
   Future<void> choose(Set<String> ids) async {
@@ -347,7 +361,7 @@ class RealPhone implements Phone {
   }
 
   @override
-  Future<Map<String, String>> placeIds() async => (jsonDecode((await _prefs).getString(_placesKey) ?? '{}') as Map).cast<String, String>();
+  Future<Map<String, String>> placeIds() async => {for (final at in await placesNew()) at: '', ...(jsonDecode((await _prefs).getString(_placesKey) ?? '{}') as Map).cast<String, String>()};
 
   @override
   Future<void> savePlaceIds(Map<String, String> ids) async => (await _prefs).setString(_placesKey, jsonEncode(ids));
@@ -466,7 +480,8 @@ Future<MediaRules> loadRules() async {
   final p = await SharedPreferences.getInstance();
   await p.reload();
   final data = !(p.getBool(wifiKey) ?? true);
-  return MediaRules(photosOnData: p.getBool(_photosDataKey) ?? data, videos: p.getBool(_videosKey) ?? true, videosOnData: p.getBool(_videosDataKey) ?? data);
+  return MediaRules(photosOnData: p.getBool(_photosDataKey) ?? data, videos: p.getBool(_videosKey) ?? true, videosOnData: p.getBool(_videosDataKey) ?? data,
+      from: switch (p.getInt(_photosFromKey)) { final ms? => DateTime.fromMillisecondsSinceEpoch(ms), _ => null }, layout: await loadLayout());
 }
 
 Future<void> saveRules(MediaRules r) async {
@@ -474,6 +489,7 @@ Future<void> saveRules(MediaRules r) async {
   await p.setBool(_photosDataKey, r.photosOnData);
   await p.setBool(_videosKey, r.videos);
   await p.setBool(_videosDataKey, r.videosOnData);
+  r.from == null ? await p.remove(_photosFromKey) : await p.setInt(_photosFromKey, r.from!.millisecondsSinceEpoch);
 }
 
 /// What native code asks to run: "keptbox-send:photo", and likewise for time, charger, wifi and restart.
@@ -546,7 +562,9 @@ Future<void> _handGoesOn() async {
       if (!RunLock.held(await lockFile())) await runEnds(null, soon: true);
       return;
     }
-    await goOnByHand(api, (await api.me()).rootId, waits: false);
+    final me = await api.me();
+    if (await answersForAnother(me)) return;
+    await goOnByHand(api, me.rootId, waits: false);
   } on Exception catch (e) {
     await BackupLog.error('photos sent by hand', e);
   }
@@ -634,6 +652,11 @@ void backgroundTask() {
         return true;
       }
       final me = await api.me();
+      if (await answersForAnother(me)) {
+        await BackupLog.add('the server answered for another account: nothing is sent');
+        await armBackup();
+        return true;
+      }
       await AlarmWatch.instance.look(api, tell: true);
       await ArrivalWatch.instance.look(api, tell: true);
       if (only) {

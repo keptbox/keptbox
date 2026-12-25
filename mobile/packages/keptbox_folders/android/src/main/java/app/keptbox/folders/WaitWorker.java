@@ -22,6 +22,11 @@ public class WaitWorker extends Worker {
             else BackupTriggers.sendIfWaiting(c, "cool");
             return Result.success();
         }
+        if (BackupTriggers.isLeft(name)) {
+            BackupTriggers.note(c, "Android says that Wi-Fi was left: the next one is listened for");
+            BackupTriggers.listen(c, ExistingWorkPolicy.REPLACE);
+            return Result.success();
+        }
         boolean charger = BackupTriggers.isCharger(name);
         BackupTriggers.note(c, charger ? "Android says the charger is on" : "Android says Wi-Fi is on");
         BackupTriggers.sendIfWaiting(c, charger ? "charger" : "wifi");

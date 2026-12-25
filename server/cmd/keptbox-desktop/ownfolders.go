@@ -43,6 +43,9 @@ func (u *ui) ownPage(back func()) fyne.CanvasObject {
 	at := place{name: T("My files")}
 	var all []place
 	wanted := map[string]desktop.OwnFolder{}
+	var what desktop.Choice // which of their files go
+	way := desktop.Up       // what is deleted on the computer is kept, but for who wants it otherwise (the owner, 2026-12-25)
+	files, filesAgain := u.filesRow(&what, &way)
 	var start *btn
 	ready := func() {
 		if all == nil || len(wanted) == 0 {
@@ -103,7 +106,7 @@ func (u *ui) ownPage(back func()) fyne.CanvasObject {
 				own = append(own, f)
 			}
 		}
-		to := at
+		to, way := at, way
 		start.Disable()
 		wrong.Say("")
 		go func() {
@@ -122,7 +125,7 @@ func (u *ui) ownPage(back func()) fyne.CanvasObject {
 			doIt := func() {
 				ctx, stop := context.WithTimeout(context.Background(), 2*time.Minute)
 				defer stop()
-				if err := u.c.KeepOwn(ctx, own, to.id, to.name, name); err != nil {
+				if err := u.c.KeepOwn(ctx, own, to.id, to.name, name, way, what); err != nil {
 					failed(err)
 					return
 				}
@@ -144,7 +147,11 @@ func (u *ui) ownPage(back func()) fyne.CanvasObject {
 			}
 			inWindow(func() {
 				ready()
-				dialog.ShowConfirm(T("Bring them together?"), fmt.Sprintf(T("“%s” on the server has files already: %s. They will come to this computer too, and nothing is replaced."), name, strings.Join(there, ", ")), func(ok bool) {
+				says := T("“%s” on the server has files already: %s. They will come to this computer too, and nothing is replaced.")
+				if way == desktop.Up {
+					says = T("“%s” on the server has files already: %s. The backup goes on there. Nothing is deleted, and a file that is different here becomes its new version.")
+				}
+				dialog.ShowConfirm(T("Bring them together?"), fmt.Sprintf(says, name, strings.Join(there, ", ")), func(ok bool) {
 					if ok {
 						start.Disable()
 						go doIt()
@@ -180,9 +187,10 @@ func (u *ui) ownPage(back func()) fyne.CanvasObject {
 		})
 	}
 	ask()
-	page = lone(560, T("Back up this computer"), T("The folders stay where they are. What changes in them goes to your server, and what changes there comes here."),
+	page = lone(560, T("Back up this computer"), T("The folders stay where they are. What is in them goes to your server."),
 		card(cPage, cLine, 6, list), where,
 		card(cPage, cLine, 14, sides(14, disc("server", cAccent, cAccentSoft, 40), column(3, text(fmt.Sprintf(T("On %s"), host(s.Server)), cText, 14, true), to), blank())),
+		wayCard(&way, filesAgain), card(cPage, cLine, 14, files),
 		wrong.box, container.NewHBox(button(T("Cancel"), "", "quiet", back), layout.NewSpacer(), start))
 	return page
 }

@@ -16,11 +16,17 @@ O aplicativo não percorre seus álbuns toda vez: ele pergunta ao celular o que 
 
 Uma foto que você edita no celular é enviada de novo. A que foi enviada antes continua no seu servidor também.
 
+**Quais fotos vão**: todas, as que você tirar de hoje em diante ou as de uma data que você escolher. As mais antigas ficam só no celular. Uma foto que você mesmo envia vai sempre, por mais antiga que seja.
+
+**Pastas no servidor**: tudo vai para uma pasta principal, como *Photos*. Dentro dela, você pode ter uma pasta para cada álbum ou nenhuma, e pastas por ano, por mês ou por dia. Você também escolhe o que vem primeiro: *Photos/Camera/2026* ou *Photos/2026/Camera*. A página mostra como vai ficar. Um álbum ainda pode ter uma pasta própria em outro lugar.
+
+Se você mudar isso depois, o aplicativo pergunta se as fotos que já estão no servidor também devem ser movidas e mostra um exemplo: onde uma delas está e para onde vai. Nada é excluído nem enviado de novo, e o que está nos seus álbuns e favoritas continua lá. Se você disser não, ainda pode fazer isso depois na mesma página.
+
 **Álbuns de fotos** também informam quanto de cada álbum tem backup. **Verificar tudo novamente** procura cada foto no seu servidor e envia o que falta, inclusive o que você excluiu lá.
 
 ## Outras pastas {#other-folders}
 
-**Adicionar uma pasta**, na página de Backup, aceita qualquer pasta do celular, como a de imagens do WhatsApp. Cada pasta tem o seu próprio cartão e, atrás dele, suas próprias opções: para onde vai (**Meus arquivos** ou o [cofre](/use/vault)), quando é enviada, se também usa dados móveis e quantas cópias antigas manter.
+**Adicionar uma pasta**, na página de Backup, aceita qualquer pasta do celular, como a de imagens do WhatsApp. Cada pasta tem o seu próprio cartão e, atrás dele, suas próprias opções: para onde vai (**Meus arquivos** ou o [cofre](/use/vault)), quando é enviada, se também usa dados móveis e quantas cópias antigas manter. Com uma data em **A partir de qual data**, os arquivos modificados pela última vez antes dela ficam apenas no celular.
 
 Um álbum ou uma pasta também pode ir para uma pasta que alguém no seu servidor compartilha com você: toque no destino e escolha **Compartilhados comigo**. Se ela não for mais compartilhada com você, essa parte espera e avisa.
 

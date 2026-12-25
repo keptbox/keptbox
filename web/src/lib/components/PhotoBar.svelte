@@ -4,14 +4,25 @@
 	import { Download, FolderInput, ImagePlus, Share2, Trash2 } from '@lucide/svelte';
 	import type { Node } from '#lib/api.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
-	import { downloadNodes, photoDialogs, shareItems, trashNodes } from '#lib/photoActions.svelte.ts';
+	import { deleteNodes, downloadNodes, photoDialogs, shareItems, trashNodes } from '#lib/photoActions.svelte.ts';
 	import { isAudio } from '#lib/player.svelte.ts';
 	import Menu from './Menu.svelte';
 
 	let { chosen, after, album = true }: { chosen: Node[]; after?: () => void; album?: boolean } = $props();
 	const button = 'flex h-10 items-center gap-2 rounded-md px-3 hover:bg-hover max-sm:px-2.5';
 	let sharing = $state<DOMRect | null>(null); // the Share button's place, its menu open under it (K7202)
+
+	// Delete and Shift+Delete, as in a folder.
+	function onkeydown(e: KeyboardEvent) {
+		if (e.key !== 'Delete' || e.defaultPrevented || !chosen.length || e.ctrlKey || e.altKey || e.metaKey) return;
+		if ((e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open], [role="dialog"], [role="menu"]')) return;
+		e.preventDefault();
+		if (e.shiftKey) deleteNodes(chosen, after);
+		else trashNodes(chosen, after);
+	}
 </script>
+
+<svelte:window {onkeydown} />
 
 <button type="button" aria-label={t('Download')} class={button} onclick={() => downloadNodes(chosen)}><Download size={16} class="text-muted" /> <span class="max-sm:hidden">{t('Download')}</span></button>
 <button type="button" aria-label={t('Share')} aria-haspopup="menu" class={button} onclick={(e) => (sharing = e.currentTarget.getBoundingClientRect())}><Share2 size={16} class="text-muted" /> <span class="max-sm:hidden">{t('Share')}</span></button>

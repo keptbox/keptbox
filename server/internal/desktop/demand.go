@@ -489,6 +489,7 @@ func (e *Engine) mkdir(ctx context.Context, parent, p string, rem map[string]Nod
 	if n, ok := rem[p]; ok && n.IsDir() {
 		return n, nil // a file going beside this made it meanwhile
 	}
+	e.wrote = true
 	err = e.transfer(p, func() error { n, err = e.R.Mkdir(ctx, parent, path.Base(p)); return err })
 	return
 }

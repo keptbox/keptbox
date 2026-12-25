@@ -27,7 +27,6 @@ import 'phone_albums.dart';
 import 'phone_copies.dart';
 import 'patience.dart';
 import 'phone.dart';
-import 'phone_media.dart' show PhotoStatus;
 import 'photo_news.dart';
 import 'pool.dart';
 import 'shared_place.dart';
@@ -669,8 +668,10 @@ class BackupMonitor extends ChangeNotifier {
     return photosChanged(await _key(from, rootId, chosen), chosen);
   }
 
-  static Future<String> _key(Phone phone, String rootId, Set<String>? chosen) async =>
-      lookKey(rootId, chosen, await phone.albumDestinations(), videos: (await loadRules()).videos);
+  static Future<String> _key(Phone phone, String rootId, Set<String>? chosen) async {
+    final rules = await loadRules();
+    return lookKey(rootId, chosen, await phone.albumDestinations(), videos: rules.videos, from: rules.from);
+  }
 
   /// Does a run and writes down how it goes, for the app and for the notification.
   /// [since]: when the background task that wants it began. Stopped by the person after that, it does not begin.
@@ -889,12 +890,17 @@ class BackupMonitor extends ChangeNotifier {
             // Edited since it went, a photo goes again.
             final all = await phone.sent(), sent = news.changed == null ? all : all.intersection(news.ids);
             if (sent.isNotEmpty) {
-              final still = notEdited(sent, (await PhotoStatus.read()).links.values, await phone.sizes(sent.toList()));
+              final still = notEdited(sent, await lengthsSent(), await phone.sizes(sent.toList()));
               if (still.length < sent.length) await phone.markSent(all.difference(sent.difference(still)));
             }
-            Future<BackupResult> go() async => runCameraBackup(api, phone, rootId, onQueue: (ids) async {
-              if (holds()) await cameraQueue.write(ids.toSet());
-            }, rules: await loadRules(), data: data, width: width, onProgress: progress, onSent: cameraSent, onThere: cameraThere, onFailed: failed, stop: stop, skip: skip, albumsToo: (found, places) => syncPhoneAlbums(api, rootId, [for (final f in found) if (SharedPlace.of(f.$3) == null) f], places), changed: news.changed);
+            Future<BackupResult> go() async {
+              final rules = await loadRules();
+              // Edited since it went, an old one goes again too, for as long as it has not.
+              final edited = rules.from == null ? const <String>{} : await editedSince(news.changed == null ? null : news.ids, phone.sizes);
+              return runCameraBackup(api, phone, rootId, onQueue: (ids) async {
+                if (holds()) await cameraQueue.write(ids.toSet());
+              }, rules: rules, edited: edited, data: data, width: width, onProgress: progress, onSent: cameraSent, onThere: cameraThere, onFailed: failed, stop: stop, skip: skip, albumsToo: (found, places) => syncPhoneAlbums(api, rootId, [for (final f in found) if (SharedPlace.of(f.$3) == null) f], places), changed: news.changed);
+            }
             result = await go();
             if (result.whole) {
               news = await photoNews(key, chosen, whole: true, week: false);
@@ -1104,8 +1110,8 @@ Future<String?> sendByHand(Api api, String rootId, List<({String asset, String a
     for (;;) {
       var seen = 0;
       final res = await runCameraBackup(api, OnlyThese(on, {...left}, {for (final p in photos) p.album}), rootId,
-          // Asked for by the person: on mobile data too, videos as well.
-          rules: const MediaRules(photosOnData: true, videosOnData: true),
+          // Asked for by the person: on mobile data too, videos as well, however old.
+          rules: MediaRules(photosOnData: true, videosOnData: true, layout: (await loadRules()).layout),
           width: width,
           stop: () => item.cancelled || lost || !lock.mine,
           sum: sum,

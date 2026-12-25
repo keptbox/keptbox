@@ -472,6 +472,15 @@ void main() {
       Future<BackupResult> drop(Dropper d, [WatchedFolder? into]) => runDroppedFolders(api(), phone, 'root', d, [into ?? folder], Directory('${dir.path}/drops'));
       setUp(() => phone = _Phone(dir, {'signal.backup': 'yesterday', 'old/a.txt': 'first'}));
 
+      test('from a date on: an older file is not dropped', () async {
+        final v = await opened(), d = await phoneOnList(v);
+        await v.lock();
+        phone._times['old/a.txt'] = DateTime(2026, 12, 25).millisecondsSinceEpoch;
+        final late = await drop(d, folder.copyWith(from: () => DateTime(2026, 12, 25)));
+        expect((late.sent, late.failed, late.stopped), (1, 0, null));
+        expect(phone.remembered.keys, ['vault|uri|old/a.txt']);
+      });
+
       test('it goes without the vault, opens to the same bytes, and from then on is an ordinary item', () async {
         final v = await opened();
         final d = await phoneOnList(v);
@@ -1132,6 +1141,14 @@ void main() {
 
     group('folders backed up into the vault', () {
       final folder = WatchedFolder('uri', 'Signal', toVault: true, wifiOnly: false);
+
+      test('from a date on: an older file stays out of it', () async {
+        final v = await opened(), phone = _Phone(dir, {'old.txt': 'first', 'new.txt': 'other'});
+        phone._times['new.txt'] = DateTime(2026, 12, 25).millisecondsSinceEpoch;
+        expect(await runVaultFolders(v, phone, [folder.copyWith(from: () => DateTime(2026, 12, 25))]), 1);
+        expect((await v.list()).where((f) => !f.isFolder).map((f) => f.path), ['Backups/Signal/new.txt']);
+        expect(await runVaultFolders(v, phone, [folder]), 1, reason: 'without the date it goes');
+      });
 
       test('are sealed into Backups, once, and a changed file replaces its copy', () async {
         final v = await opened();

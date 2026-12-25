@@ -178,13 +178,27 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 			ready()
 		})
 	})
+	var what desktop.Choice // which files go
+	way := desktop.Both
+	files, filesAgain := u.filesRow(&what, &way)
+	filesRow := card(cPage, cLine, 14, files)
 	var out []desktop.Out
 	outLine := text(comeHere(nil), cMuted, 13, false)
 	hasFolders := false // in the server's folder that was chosen
 	var outRow fyne.CanvasObject
 	var demand *toggle
-	showOut := func() { // on demand all of it is shown, and nothing downloaded
-		if hasFolders && !demand.On {
+	var demandRow, ways fyne.CanvasObject
+	showOut := func() { // on demand all of it is shown, and nothing downloaded; a backup brings nothing
+		if filesRow.Hidden = demand.On; !demand.On {
+			filesRow.Refresh()
+		}
+		if ways.Show(); demand.On {
+			ways.Hide()
+		}
+		if demandRow.Show(); way == desktop.Up || runtime.GOOS != "linux" {
+			demandRow.Hide()
+		}
+		if hasFolders && !demand.On && way != desktop.Up {
 			outRow.Show()
 		} else {
 			outRow.Hide()
@@ -211,14 +225,22 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 	}))
 	outRow.Hide() // a folder made now has none in it
 	demand = newToggle(false, func(bool) { showOut() })
-	demandRow := sides(12, blank(), column(3, text(T("Files on demand"), cText, 14, true),
+	demandRow = sides(12, blank(), column(3, text(T("Files on demand"), cText, 14, true),
 		words(T("Files are shown here and download when you open them.")+" "+T("While files are on demand, only your account can access this folder."), cMuted, 13)), demand)
 	if runtime.GOOS != "linux" {
 		demandRow.Hide()
 	}
 	start = button(T("Start syncing"), "", "main", nil)
+	ways = wayCard(&way, func() {
+		start.SetText(T("Start syncing"))
+		if way == desktop.Up {
+			start.SetText(T("Back up"))
+		}
+		filesAgain()
+		showOut()
+	})
 	start.OnTapped = func() {
-		on, to := demand.On, at
+		on, to, way := demand.On, at, way
 		start.Disable()
 		wrong.Say("")
 		go func() {
@@ -234,7 +256,7 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 					}
 					id, path = n.ID, to.name+" / "+n.Name
 				}
-				return u.c.ChooseWithout(local, id, path, on, out)
+				return u.c.Keep(desktop.Pair{Local: local, RemoteID: id, RemotePath: path, OnDemand: on, Way: way}, out, what)
 			}()
 			fyne.Do(func() {
 				start.Enable()
@@ -301,9 +323,9 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 	if another || !u.ownLeft() {
 		own.Hide()
 	}
-	page = lone(560, title, T("What is in either folder goes to the other, and stays the same from then on."),
+	page = lone(560, title, T("Choose a folder on this computer, and where it goes on your server."),
 		column(8, side("laptop", T("On this computer"), localLine, pickLocal), where,
-			side("server", fmt.Sprintf(T("On %s"), host(s.Server)), remoteLine, pickRemote), outRow),
+			side("server", fmt.Sprintf(T("On %s"), host(s.Server)), remoteLine, pickRemote), ways, outRow, filesRow),
 		demandRow, wrong.box, container.NewHBox(left, layout.NewSpacer(), own, start))
 	return page
 }
@@ -967,11 +989,15 @@ func (u *ui) pairCard(s desktop.Settings, p desktop.Pair) fyne.CanvasObject {
 			i.Icon = ic(icon, cMuted)
 			return i
 		}
+		stop := T("Stop syncing this folder…")
+		if p.Way == desktop.Up {
+			stop = T("Stop backing up this folder…")
+		}
 		m := fyne.NewMenu("", item(T("Open here"), "folder-open", func() { u.openFolder(p.Local) }), item(T("Open on the web"), "globe", web))
 		if p.OnDemand {
 			m.Items = append(m.Items, item(T("Manage files…"), "cloud-download", func() { u.manageFiles(p.Local) }))
 		}
-		m.Items = append(m.Items, fyne.NewMenuItemSeparator(), item(T("Stop syncing this folder…"), "x", func() { u.forget(p) }))
+		m.Items = append(m.Items, fyne.NewMenuItemSeparator(), item(stop, "x", func() { u.forget(p) }))
 		return m
 	})
 	open := button(T("Open"), "folder-open", "plain", func() { u.openFolder(p.Local) })
@@ -982,12 +1008,21 @@ func (u *ui) pairCard(s desktop.Settings, p desktop.Pair) fyne.CanvasObject {
 		sides(7, parts.state, parts.facts, blank())), across(6, open, more)),
 		column(5, where("laptop", p.Local), where("server", host(s.Server)+"  ·  "+p.RemotePath)))
 	if !p.OnDemand {
-		var pick *btn
-		pick = button(T("Choose folders…"), "", "plain", func() { u.changeFolders(p, pick) })
+		icon, says := waySay(p.Way)
 		in.Add(widget.NewSeparator())
-		in.Add(sides(12, icon_("folder", cMuted, 20), column(2, text(T("Folders to sync"), cText, 14, true), text(leftOutSays(s.LeftOut[p.RemoteID]), cMuted, 13, false)), pick))
+		in.Add(sides(12, icon_(icon, cMuted, 20), column(2, text(T("How it works"), cText, 14, true), text(says, cMuted, 13, false)),
+			button(T("Change…"), "", "plain", func() { u.changeWay(p) })))
+		if p.Way != desktop.Up { // from a backup nothing comes here, whichever folders are there
+			var pick *btn
+			pick = button(T("Choose folders…"), "", "plain", func() { u.changeFolders(p, pick) })
+			in.Add(widget.NewSeparator())
+			in.Add(sides(12, icon_("folder", cMuted, 20), column(2, text(T("Folders to sync"), cText, 14, true), text(leftOutSays(s.LeftOut[p.RemoteID]), cMuted, 13, false)), pick))
+		}
+		in.Add(widget.NewSeparator())
+		in.Add(sides(12, icon_("list-filter", cMuted, 20), column(2, text(filesTitle(p.Way), cText, 14, true), text(filesSay(s.Files[p.RemoteID]), cMuted, 13, false)),
+			button(T("Choose files…"), "", "plain", func() { u.changeFiles(p) })))
 	}
-	if runtime.GOOS != "linux" {
+	if runtime.GOOS != "linux" || p.Way == desktop.Up {
 		return card(cCard, cLine, 18, in)
 	}
 	demand := newToggle(p.OnDemand, nil)
@@ -1047,7 +1082,11 @@ func (u *ui) changeFolders(p desktop.Pair, pick *btn) {
 }
 
 func (u *ui) forget(p desktop.Pair) {
-	dialog.ShowConfirm(T("Stop syncing this folder?"), fmt.Sprintf(T("%s and %s stay as they are; nothing is deleted. They are no longer kept the same."),
+	ask, says := T("Stop syncing this folder?"), T("%s and %s stay as they are; nothing is deleted. They are no longer kept the same.")
+	if p.Way == desktop.Up {
+		ask, says = T("Stop backing up this folder?"), T("%s and %s stay as they are; nothing is deleted. New files are no longer sent.")
+	}
+	dialog.ShowConfirm(ask, fmt.Sprintf(says,
 		filepath.Base(p.Local), p.RemotePath), func(ok bool) {
 		if ok {
 			u.run(func() error {
@@ -1418,7 +1457,11 @@ func describe(st desktop.Status, s desktop.Settings, files int, size int64) inWo
 		return good(T("All kept"), fmt.Sprintf(T("%d files, %s: the same here and on your server."), files, howBig(size)))
 	}
 	if len(s.Folders) > 0 && !st.Last.IsZero() { // "Up to date" looked as if nothing had begun
-		return inWords{T("Sync is on. There are no files yet"), fmt.Sprintf(T("Put files into %s and they go to your server. What is added there comes here."), s.Folders[0].Local), "folder", cAccent, cAccentSoft, 2}
+		says := T("Put files into %s and they go to your server. What is added there comes here.")
+		if s.Folders[0].Way == desktop.Up {
+			says = T("Put files into %s and they go to your server.")
+		}
+		return inWords{T("Sync is on. There are no files yet"), fmt.Sprintf(says, s.Folders[0].Local), "folder", cAccent, cAccentSoft, 2}
 	}
 	return good(T("Up to date"), T("Both folders are the same."))
 }

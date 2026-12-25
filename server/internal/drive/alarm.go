@@ -127,7 +127,7 @@ func (d *Drive) UndoAlarm(ctx context.Context, userID string, to int64, apply bo
 		return 1
 	})
 	if apply {
-		return d.carryOut(ctx, userID, plan), nil
+		return d.carryOut(ctx, userID, plan)
 	}
 	return plan, nil
 }

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,8 +9,10 @@ import 'package:keptbox/album_state.dart';
 import 'package:keptbox/api.dart';
 import 'package:keptbox/backup_monitor.dart';
 import 'package:keptbox/camera_backup.dart';
+import 'package:keptbox/phone_copies.dart';
 import 'package:keptbox/screens/backup.dart';
 import 'package:keptbox/ui/theme.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 // How far each album of the phone is backed up, and every photo looked at again when asked (ADR 0081).
 
@@ -20,14 +23,35 @@ void main() {
     expect(notEdited({'a'}, r, {'a': 0}), {'a'}, reason: 'the phone does not say');
   });
 
+  test('of two photos that are one file on the server, the first one edited goes again too', () async {
+    SharedPreferences.setMockInitialValues({});
+    final dir = Directory.systemTemp.createTempSync('state');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    PhoneCopies.instance = PhoneCopies()..place = () async => dir;
+    addTearDown(() => PhoneCopies.instance = PhoneCopies());
+    await PhoneCopies.instance.writeReceipts({'n': (asset: 'a', size: 10)});
+    await PhoneCopies.instance.writeReceipts({'n': (asset: 'b', size: 10)});
+    expect(await editedSince(null, (_) async => {'a': 12, 'b': 10}), {'a'});
+    expect(notEdited({'a', 'b'}, await lengthsSent(), {'a': 12, 'b': 10}), {'b'});
+  });
 
-  Album album(String id, List<(String, bool)> items) => Album(id, id, () async => throw StateError('slow: names and files are not needed'), count: items.length, ids: () async => [for (final (i, v) in items) (id: i, isVideo: v)]);
+
+  Album album(String id, List<(String, bool)> items) => Album(id, id, () async => throw StateError('slow: names and files are not needed'), count: items.length, ids: () async => [for (final (i, v) in items) (id: i, isVideo: v, taken: null)]);
   const all = MediaRules(photosOnData: false), photosOnly = MediaRules(photosOnData: false, videos: false);
 
   test('counts what is to go and what went: no videos where those stay, nothing of the locked folder', () async {
     final a = album('a', [('1', false), ('2', false), ('3', true), ('4', false)]);
     expect(await albumState(a, sent: {'1', '9'}, locked: {'4'}, rules: all), (all: 3, there: 1));
     expect(await albumState(a, sent: {'1', '3'}, locked: {}, rules: photosOnly), (all: 3, there: 1));
+  });
+
+  test('from a date on: one older is not missing, and one that went before the date was set is counted as there', () async {
+    int year(int y) => DateTime(y).millisecondsSinceEpoch;
+    final a = Album('a', 'a', () async => throw StateError('slow'), count: 4, ids: () async => [
+      (id: 'old', isVideo: false, taken: year(2020)), (id: 'went', isVideo: false, taken: year(2021)), (id: 'new', isVideo: false, taken: year(2027)), (id: 'none', isVideo: false, taken: null),
+    ]);
+    expect(await albumState(a, sent: {'went', 'new'}, locked: {}, rules: MediaRules(from: DateTime(2026))), (all: 3, there: 2));
+    expect(await albumState(a, sent: {'went', 'new'}, locked: {}, rules: const MediaRules()), (all: 4, there: 2));
   });
 
   group('looking at all again', () {

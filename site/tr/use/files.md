@@ -26,9 +26,13 @@ Bir dosya ya da klasörle yapabileceğiniz her şey için üzerine sağ tıklay�
 | Esc | Seçimi temizleme |
 | Ctrl C, Ctrl X, Ctrl V | Kopyalama, kesme ve sonra açtığınız klasöre yapıştırma |
 | Ctrl Z | Bunlardan sonuncusunu geri alma |
+| Delete | Çöp kutusuna taşıma |
+| Shift Delete | Sorduktan sonra kalıcı olarak silme |
 | Ctrl K | Arama |
 
 Mac'te Ctrl yerine ⌘ kullanın.
+
+Bir kopyalama veya başka bir diske taşıma işlemi biraz zaman alabilir. Bir çubuk işlemin ne kadar ilerlediğini gösterir ve işlemi oradan durdurabilirsiniz: henüz tamamlanmayanlar olduğu yerde kalır. Sayfayı veya uygulamayı kapatsanız da işlem sürer.
 
 ## Dosyaları görüntüleme {#looking-at-them}
 

@@ -23,18 +23,22 @@ class _Phone implements FreeUpPhone {
 
   @override
   Future<({String sha256, int size})?> read(PhoneFile f) async {
+    onRead?.call(f.key);
     final now = content[f.key];
     return now == null ? null : (sha256: now.$1, size: now.$2);
   }
+
+  void Function(String key)? onRead;
 
   @override
   Future<Map<String, int>> stamps(List<PhoneFile> files) async {
     looks++;
     if (looks == 2) beforeLastLook?.call();
-    return {for (final f in files) if (content[f.key] case final c? when looks > 1 || !unsaid.contains(f.key)) f.key: c.$2};
+    return {for (final f in files) if (content[f.key] case final c? when !neverSaid && (looks > 1 || !unsaid.contains(f.key))) f.key: c.$2};
   }
 
   int looks = 0;
+  bool neverSaid = false; // as with the files of a folder
   final unsaid = <String>{}; // the phone does not know at first how long these are
   void Function()? beforeLastLook;
 
@@ -63,6 +67,29 @@ void main() {
     final r = await f.delete(all);
     expect(phone.deleted, ['b']);
     expect((r.deleted, r.kept), (1, 1));
+  });
+
+  // Each of these edits comes after the server said it holds the file: what the phone says of its length is no help.
+  for (final (what, now) in [('to the same length', ('edited', 10)), ('to another length', ('edited', 12)), ('and cannot be read now', null)]) {
+    test('one edited $what after the server was asked stays, while the others go', () async {
+      final phone = _Phone({for (final k in ['a', 'b', 'c']) k: (hash(k), 10)})..unsaid.addAll(['a', 'b', 'c'])..neverSaid = true;
+      final f = FreeUp(Api('https://k', token: 't', client: MockClient((r) async {
+        now == null ? phone.content.remove('b') : phone.content['b'] = now;
+        return http.Response(jsonEncode({'items': [for (final i in jsonDecode(r.body)['items'] as List) {...i as Map, 'id': 'n'}]}), 200);
+      })), phone);
+      final r = await f.delete([for (final k in ['a', 'b', 'c']) PhoneFile(key: k, name: k, size: 10)]);
+      expect(phone.deleted, ['a', 'c']);
+      expect((r.deleted, r.kept, r.bytes), (2, 1, 20));
+    });
+  }
+
+  // One that is edited while those before it go is no less edited.
+  test('each is read again just before it goes', () async {
+    final phone = _Phone({for (final k in ['a', 'b', 'c']) k: (hash(k), 10)})..unsaid.addAll(['a', 'b', 'c'])..neverSaid = true;
+    phone.beforeDelete = () => phone.content['c'] = ('edited', 10);
+    final f = FreeUp(Api('https://k', token: 't', client: MockClient((r) async => http.Response(jsonEncode({'items': [for (final i in jsonDecode(r.body)['items'] as List) {...i as Map, 'id': 'n'}]}), 200))), phone);
+    await f.delete(await phone.files());
+    expect(phone.deleted, ['a', 'b']);
   });
 
   late Map<String, (int, String)> server; // what the server holds: hash -> length, id

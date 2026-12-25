@@ -43,6 +43,7 @@ import 'session.dart';
 import 'tailnet.dart';
 import 'text_drafts.dart';
 import 'share_in.dart';
+import 'works.dart';
 import 'ui/theme.dart';
 import 'phone_copies.dart';
 import 'ui/widgets.dart' show askSure, DragClosesMenus, PopupWatch, messenger, navigator, phonePicture, thumbCache;
@@ -465,6 +466,7 @@ class _StartState extends State<Start> with WidgetsBindingObserver {
       if (a != null) await prefs.setString(lastServerKey, a.base);
       await LockedMoves.instance.end();
       await LockedBackup.instance.end();
+      ServerWorks.instance.clear();
       await Offline.instance.clear(); // what was kept is that person's
       try {
         await a?.logout();

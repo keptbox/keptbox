@@ -430,3 +430,62 @@ func TestRowsOfAFolderGoneFromTheDiskGoInTheBackground(t *testing.T) {
 		t.Fatalf("%d rows", n)
 	}
 }
+
+// With nobody else there, the background work does not rest for as long as it works: what was deleted for good
+// is gone in half the time. Someone asking for something gets their turn as before.
+func TestTheBackgroundWorkHurriesWhileNobodyIsThere(t *testing.T) {
+	e := setup(t)
+	run := func() time.Duration {
+		began := time.Now()
+		if err := e.d.InTurns(e.ctx, 12, func(int) error { time.Sleep(50 * time.Millisecond); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		return time.Since(began) - 12*50*time.Millisecond // what it rested
+	}
+	over := e.d.Asking()
+	busy := run()
+	over()
+	if busy < 400*time.Millisecond {
+		t.Fatalf("rested %v with someone there", busy)
+	}
+	time.Sleep(400 * time.Millisecond) // whoever asked for something often asks for more right after
+	if alone := run(); alone > 250*time.Millisecond {
+		t.Fatalf("rested %v with nobody there", alone)
+	}
+}
+
+// Rows go many at a time, and still each only after what is in it, however deep, and never with what was
+// trashed by itself before.
+func TestManyRowsGoTogether(t *testing.T) {
+	e := setup(t)
+	top := e.mkdir(e.root, "Top")
+	at := top
+	for i := range 6 {
+		for j := range 7 {
+			box := e.mkdir(at, fmt.Sprintf("Box %d", j))
+			e.upload(box, "in.txt", fmt.Sprint(i, j), "")
+			e.upload(at, fmt.Sprintf("%d.txt", j), fmt.Sprint(i, j, "x"), "")
+		}
+		at = e.mkdir(at, "Deeper")
+	}
+	own := e.upload(at, "own.txt", "own", "")
+	e.trash(own)
+	e.upload(e.root, "stays.txt", "stays", "")
+	e.trash(top)
+	if err := e.d.Purge(e.ctx, e.user.ID, top.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.settle()
+	if n := e.rows(`SELECT count(*) FROM nodes`); n != 3 { // the root, what stays and what was trashed by itself
+		t.Fatalf("%d rows", n)
+	}
+	if n := e.rows(`SELECT count(*) FROM deletions`); n != 0 {
+		t.Fatalf("%d still to delete", n)
+	}
+	if _, err := os.Stat(e.inTrash(top.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("its files: %v", err)
+	}
+	if _, err := os.Stat(e.inTrash(own.ID)); err != nil {
+		t.Fatalf("trashed by itself: %v", err)
+	}
+}

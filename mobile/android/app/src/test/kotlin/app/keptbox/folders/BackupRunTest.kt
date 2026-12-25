@@ -24,6 +24,16 @@ class BackupRunTest {
     }
 
     @Test
+    fun aClockSetBackEndsNoRunThatLives() {
+        assertEquals(6_000L, BackupRun.untouched(100_000, 106_000, 50))
+        // The lock's time is two hours ahead now: it counts from when that was seen.
+        assertEquals(0L, BackupRun.untouched(7_300_000, 100_000, 1_000))
+        assertEquals(12_000L, BackupRun.untouched(7_300_000, 112_000, 13_000))
+        assertEquals(30_000L, BackupRun.untouched(7_300_000, 130_000, 31_000)) // the run died: it is dead then
+        assertEquals(0L, BackupRun.untouched(7_400_000, 131_000, 32_000)) // touched meanwhile
+    }
+
+    @Test
     fun whenAProcessStartedIsReadPastAnyName() {
         val fields = (3..52).joinToString(" ") { if (it == 22) "424242" else "0" }
         assertEquals("424242", BackupRun.started("1000 (app) x (y z) $fields"))

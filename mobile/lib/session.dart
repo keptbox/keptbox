@@ -44,6 +44,13 @@ Future<Me?> rememberedMe() async {
   }
 }
 
+/// Whether the server says of this sign-in that it is another account's than the one remembered. It never should: a sign-in belongs to
+/// one account, and its name cannot be changed.
+Future<bool> answersForAnother(Me found) async {
+  final known = await rememberedMe();
+  return known != null && (known.rootId != found.rootId || known.username != found.username);
+}
+
 /// How the app opens with what was saved.
 class Opening {
   Opening({this.api, this.me, this.connection, this.problem});
@@ -68,6 +75,15 @@ Future<Opening> openSession(Session session, {void Function(bool)? onSession, vo
   try {
     // Out of reach it says no more than why: not worth the minutes a dead line can take.
     final found = way.unreachable ? await saved.me().timeout(const Duration(seconds: 2)) : await saved.me();
+    if (await answersForAnother(found)) {
+      // Not whose phone this is. What is here (what was sent, what is still to go) stays that person's, and nothing of it goes to
+      // the other: who it is to be from here on is said at the sign-in, which clears it for someone else ([useAccount]).
+      if (saved.atHome && way.proofKey == null) return await _away(saved, way, null);
+      await session.clear();
+      onSession?.call(false);
+      await forgetMe();
+      return Opening();
+    }
     await rememberMe(found);
     await way.learnProofKey();
     return Opening(api: saved, me: found, connection: way);

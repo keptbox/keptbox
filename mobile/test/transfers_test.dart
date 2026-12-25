@@ -907,7 +907,7 @@ void main() {
 
     test('one that fails is not left there', () async {
       final api = Api('https://k', token: 't', client: MockClient((_) async => http.Response('{"error":{"code":"internal","message":"no"}}', 500)));
-      await expectLater(api.moveMany([Node('n', 'n', false, 1, null, 1, 0)], 'x'), throwsA(isA<ApiError>()));
+      await expectLater(api.startWork([Node('n', 'n', false, 1, null, 1, 0)], 'x'), throwsA(isA<ApiError>()));
       expect(Chores.instance.going, isEmpty);
     });
 

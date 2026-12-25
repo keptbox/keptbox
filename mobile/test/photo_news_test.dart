@@ -155,6 +155,26 @@ void main() {
     expect((await background()).sent, 0);
   });
 
+  test('from a date on: an old photo that never went stays, also when edited; one that went goes again once edited, also after a try that failed', () async {
+    MediaItem old(String id, String body) => MediaItem(id, '$id.jpg', () async => File('${dir.path}/$id')..writeAsStringSync(body), version: body, taken: DateTime(2024, 5).millisecondsSinceEpoch);
+    phone.add('album', old('went', 'photo went'));
+    phone.lengths = {'went': 'photo went'.length};
+    expect((await background()).sent, 1);
+    await saveRules((await loadRules()).copyWith(from: () => DateTime(2026)));
+    phone.add('album', old('never', 'photo never'));
+    phone.lengths['never'] = 'photo never'.length;
+    sent.clear();
+    expect((await background()).sent, 0);
+    phone.shelves['album'] = [old('went', 'photo went, brighter'), old('never', 'photo never, brighter')];
+    phone.lengths = {'went': 'photo went, brighter'.length, 'never': 'photo never, brighter'.length};
+    phone.changes.addAll([('album', 'went'), ('album', 'never')]);
+    refused = {'went.jpg'};
+    expect((await background()).failed, 1);
+    refused = {};
+    expect([(await background()).sent, sent], [1, ['went.jpg']]);
+    expect((await background()).sent, 0);
+  });
+
   test('opening the app with nothing new does nothing, shows nothing and asks the server nothing', () async {
     phone.add('camera', photo('a'));
     final m = BackupMonitor(), api = server();

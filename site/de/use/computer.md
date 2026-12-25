@@ -4,7 +4,7 @@ description: "Halte die Ordner auf deinem Windows-, macOS- oder Linux-Computer m
 
 # Auf deinem Computer
 
-Das Desktop-Programm hält die Ordner auf deinem Computer mit denen auf deinem Server in beide Richtungen gleich. Es ist für Windows und Linux, auf PCs mit Intel- oder AMD-Prozessor,
+Das Desktop-Programm hält Ordner auf deinem Computer genauso wie auf deinem Server oder sichert sie nur. Es ist für Windows und Linux, auf PCs mit Intel- oder AMD-Prozessor,
 und für Macs. Es gibt auch die Web-App und deine Dateien als [Netzlaufwerk](/use/webdav).
 
 <Shot name="computer" alt="Das Desktop-Programm, während es Dateien gleich hält" />
@@ -23,7 +23,7 @@ Für macOS 13 und neuer, auf Macs mit einem Apple- oder Intel-Prozessor.
 
 1. Lade [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg) herunter, öffne sie und ziehe **KeptBox** in **Programme**.
 2. Öffne KeptBox aus Programme. macOS kennt es noch nicht und sagt, dass es nicht geöffnet wurde. Klicke auf **Fertig**, nicht auf *In den Papierkorb legen*.
-3. Öffne **Systemeinstellungen → Datenschutz & Sicherheit**, scrolle zu *„KeptBox“ wurde blockiert* und klicke auf **Trotzdem öffnen**. Das ist nur einmal nötig.
+3. Öffne **Systemeinstellungen → Datenschutz & Sicherheit**, scrolle zu *„KeptBox“ wurde blockiert* und klicke auf **Trotzdem öffnen**. macOS kann bei jeder neuen Version, die du herunterlädst, erneut danach fragen.
 
 ## Installieren unter Linux {#install-it}
 
@@ -37,6 +37,36 @@ Für macOS 13 und neuer, auf Macs mit einem Apple- oder Intel-Prozessor.
 
 **Die AppImage** ist eine einzelne Datei, die ohne Installation läuft. Leg sie an einen Ort, an dem sie bleiben kann, etwa in einen Ordner *Applications* in deinem Home-Ordner. Klick mit der rechten Maustaste darauf, öffne die Eigenschaften und erlaube, dass sie als Programm ausgeführt wird (oder `chmod +x KeptBox-x86_64.AppImage`), und doppelklicke sie dann. Sie trägt sich selbst ins Menü ein. Steht dort, dass FUSE fehlt? Installiere `fuse3` oder starte sie mit `--appimage-extract-and-run`.
 
+### Neue Versionen mit den Updates deines Systems {#repository}
+
+Füge das Paket-Repository von KeptBox einmal hinzu, dann kommen neue Versionen des Computerprogramms zusammen mit den anderen Updates deines Systems. Es ist signiert, sodass dein System Pakete ablehnt, die nicht von uns sind.
+Es spielt keine Rolle, ob KeptBox bereits installiert ist.
+
+**Debian, Ubuntu, Mint**
+
+```sh
+sudo wget -O /etc/apt/keyrings/keptbox.asc https://keptbox.github.io/keptbox/apt/keptbox.asc
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/keptbox.asc] https://keptbox.github.io/keptbox/apt stable main" | sudo tee /etc/apt/sources.list.d/keptbox.list
+sudo apt update
+sudo apt install keptbox-desktop
+```
+
+**Fedora, RHEL**
+
+```sh
+sudo curl -o /etc/yum.repos.d/keptbox.repo https://keptbox.github.io/keptbox/rpm/keptbox.repo
+sudo dnf install keptbox-desktop
+```
+
+**openSUSE**
+
+```sh
+sudo zypper addrepo https://keptbox.github.io/keptbox/rpm/keptbox.repo
+sudo zypper install keptbox-desktop
+```
+
+`dnf` und `zypper` fragen einmal, ob dem Schlüssel der Pakete von KeptBox vertraut werden soll.
+
 ## Starten {#start}
 
 1. Öffne KeptBox und melde dich mit der Adresse deines Servers und deinem Konto an.
@@ -46,14 +76,39 @@ Für macOS 13 und neuer, auf Macs mit einem Apple- oder Intel-Prozessor.
 
 **Mehr als eine Festplatte auf dem Server?** Wähle unter **Festplatte auf dem Server**, wohin der Ordner kommt. Solange eine Festplatte nicht verbunden ist, wartet ihr Ordner, und auf keiner Seite wird etwas gelöscht.
 
-Was du am Computer änderst, ist etwa zwei Sekunden später auf dem Server – und umgekehrt. Unter **Folders** kannst du Unterordner auslassen: Sie bleiben auf dem Server und brauchen hier keinen Platz.
+Was du auf dem Computer änderst, ist etwa zwei Sekunden später auf dem Server – und umgekehrt.
+
+### In beide Richtungen oder nur als Sicherung {#backup-only}
+
+Du wählst das für jeden Ordner beim Hinzufügen aus und kannst es später unter **Folders** ändern:
+
+| Was passiert | Keep both the same | Back up only |
+| --- | --- | --- |
+| Eine Datei ist auf dem Computer neu oder geändert | Sie geht an den Server | Sie geht an den Server, und die alte bleibt in ihren [Versionen](/use/undo#old-versions) |
+| Eine Datei wird auf dem Computer gelöscht | Sie kommt in den Papierkorb auf dem Server | Sie bleibt auf dem Server |
+| Eine Datei ist auf dem Server neu oder geändert | Sie kommt auf den Computer | Sie kommt nicht |
+| Eine Datei wird auf dem Server gelöscht | Sie wird auch auf dem Computer entfernt | Sie bleibt auf dem Computer und wird erst wieder gesendet, wenn du sie änderst |
+
+Wenn du das änderst, wird nichts gelöscht. Wenn du zu **Keep both the same** zurückwechselst, kommt alles, was nur auf dem Server ist, auch auf den Computer.
+
+### Nur bestimmte Ordner oder Dateien {#only-some}
+
+Unter **Folders** kannst du Unterordner auslassen: Sie bleiben auf dem Server und brauchen hier keinen Platz.
+
+Unter **Files to sync** (oder **Files to back up**) wählst du für jeden Ordner aus, welche Dateien mitgehen:
+
+- **Only what I choose**: nur Fotos, Videos, Musik oder Dokumente, oder Dateien nach ihrer Dateiendung, zum Beispiel `mp3, flac`.
+- **All but what I choose**: alles außer diesen, zum Beispiel `iso, zip`.
+- **Hidden files**: Schalte es aus, und Dateien wie `.env` oder `.git` bleiben, wo sie sind.
+
+Dadurch wird nie eine Datei gelöscht. Eine Datei, die nicht mehr synchronisiert wird, bleibt auf dem Computer und auf dem Server, und Änderungen an ihr gehen nicht mehr von einem zum anderen.
 
 **Files on demand** (Linux) zeigt jede Datei an und lädt sie herunter, wenn du sie öffnest. Es braucht `fuse3`. Schalte es ein, wenn du einen Ordner hinzufügst, oder später unter **Folders**.
 
 ## Schreibtisch, Dokumente und Bilder {#own-folders}
 
 **Diesen Computer sichern**, auf der ersten Seite und unter **Ordner**, hält diese drei sofort auf deinem Server. Sie bleiben, wo sie sind. Auf dem Server liegen sie
-in einem Ordner, der nach dem Computer benannt ist. Ordner, die OneDrive verwaltet, bleiben außen vor, ebenso die Mediatheken von Fotos, Musik und TV auf einem Mac.
+in einem Ordner, der nach dem Computer benannt ist. Sie werden nur gesichert. Was du auf dem Computer löschst, bleibt also auf dem Server. Wähle **Keep both the same**, wenn du es anders möchtest. Ordner, die OneDrive verwaltet, bleiben außen vor, ebenso die Mediatheken von Fotos, Musik und TV auf einem Mac.
 
 ## Im Akkubetrieb {#on-battery}
 
@@ -85,7 +140,8 @@ vergeben ist, bekommt eine Nummer.
 Einmal am Tag sucht KeptBox auf GitHub nach einer neuen Version und zeigt sie in seinem Fenster an. Du kannst das in den Einstellungen ausschalten oder dort auf **Jetzt nachsehen** klicken. Nichts wird von selbst installiert:
 
 - Die AppImage wird ersetzt, wenn du auf **Install** klickst, nachdem ihre Signatur geprüft wurde. Klicke danach auf **Start again**. AppImageUpdate und ähnliche Programme können sie ebenfalls aktualisieren und dabei nur die geänderten Teile herunterladen.
-- Unter Windows, auf einem Mac und bei einem Paket öffnet **Download** die Seite der Version. Installiere die neue wie die erste.
+- Ein Paket für Linux kommt mit den Updates deines Systems, wenn du [das Repository](#repository) hinzugefügt hast.
+- Unter Windows, auf einem Mac und bei einem Paket ohne das Repository öffnet **Download** die Seite der Version. Installiere die neue wie die erste.
 
 ## Entfernen {#remove-it}
 

@@ -38,3 +38,15 @@ Migration 0040 adds columns and indexes to the files' table: 4 seconds at the fi
 indexes.
 
 Not chosen: a cache of ready lists, which would have to be right after every change; and pages by number, where a big list could not be scrolled through.
+
+## Later: small questions of a big table (2026-12-25)
+
+A review of what grows with the library found answers that read every file of the server to say something about a few: the size of a small folder (64 ms with 200,000 files, now
+0.5), what a person has on a disk, whether an item is in a shared folder. SQLite had begun with all the files and looked for each among the few. Each now begins with the few
+(`CROSS JOIN`, as the lists do). Which old versions share a stored content has an index of its own (migration 0058), since everything that writes waits while it is asked.
+
+A search with filters asked for pages of 2,000, each time sorting all the files, and gave up after 50,000: with a filter nothing passed, 25 passes. It is one question now: the
+folders that show, the kind, the endings and the size are all part of it, and there is no point at which it gives up.
+
+`TestNothingCommonReadsEveryFile` listens to the very statements these ask and has SQLite say how it would go about each, with its tables counted and not; a search is compared with
+going through everything by hand. Some still read every file, on purpose: totals of an account, and work done once a night.

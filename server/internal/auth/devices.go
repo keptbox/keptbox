@@ -60,12 +60,16 @@ func (s *Service) SignOutDevice(ctx context.Context, userID, id string) error {
 
 // SignOutOthers ends all of the user's sessions but this one.
 func (s *Service) SignOutOthers(ctx context.Context, userID, keepToken string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`, userID, hashToken(keepToken))
-	return err
-}
-
-// RemoveAppPasswords turns off all of the user's app passwords.
-func (s *Service) RemoveAppPasswords(ctx context.Context, userID string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM app_passwords WHERE user_id = ?`, userID)
-	return err
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := holdAccount(ctx, tx, userID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`, userID, hashToken(keepToken)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

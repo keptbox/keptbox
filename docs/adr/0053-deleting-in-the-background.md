@@ -22,7 +22,7 @@ Measured with 150,000 files, 50,000 of them in one trashed folder, a fifth of th
 finds, opens, previews or brings them back, the apps hear of it, their names are free, and their size no longer counts towards the quota.
 The check is where every path goes through (`node` and `ancestors`), not in each request.
 
-**Then the rows and the files go, in turns.** One worker deletes the rows, what is deepest in first, in transactions of at most about 80 ms. It rests after each for as long as it took, so others get their turn. The files follow, one at a time, with rests.
+**Then the rows and the files go, in turns.** One worker deletes the rows, what is deepest in first, in transactions of at most about 80 ms. It rests after each for as long as it took while somebody asks for something, so others get their turn, and hardly at all when nobody does (ADR 0103). The files follow, one at a time, with rests.
 What was asked for is in the table `deletions` until it is done, and a restart goes on with it. Items that were moved to the trash by themselves before their folder was are still items of their own.
 Files on an attached disk that is away wait for the disk.
 
@@ -39,7 +39,7 @@ Edits leave such words too: they are cleared with the next delete, or once a day
 
 - "Deleted" comes before the disk has the room back. The free space the system reports rises as the files go.
 - For a few seconds after a delete the words are still in the index's pages, and the files still on the disk, reachable by nobody through KeptBox. Before, that was over when the request was answered.
-- The deleting itself rests half of the time. It was still faster than before (measured in the sixty-third plan of the maintainers' work log).
+- While others use the server, the deleting rests half of the time.
 - If deleting an account is interrupted, the account is left disabled, with its files; its trash may be gone. Asking again finishes it.
 
 Not chosen: keeping `secure-delete` and only splitting the work, since one large text alone holds the line for seconds; and doing without clearing the index, since a file deleted for good must not stay readable.

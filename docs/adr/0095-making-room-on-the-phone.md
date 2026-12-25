@@ -28,6 +28,11 @@ goes to the phone's trash, after that is said. What it does not surely hold is n
 ## Consequences
 
 - A photo that reached the server another way is not in the list until it is looked for: a button under the list does that.
-- What was compared while choosing counts for 30 minutes, and only while the phone says the file is as long as it was; the phone is asked once more right
-  before the delete.
+- What was compared while choosing counts for 30 minutes, and only while the phone says the file is as long as it was and nothing was written to it; the phone
+  is asked once more right before the delete. A photo that was turned, or whose place was taken out, can be just as long as before: one the phone says was
+  written to is read again, and goes only if the same is in it. The server is asked once more too, by what it wrote down: if it does not answer, or the file has gone from there, nothing goes here.
+- The files of a folder, and those in Downloads, have no length Android could say without opening them. Each is read a second time right before it goes, and
+  goes before the next is read: one that was edited meanwhile stays.
+- The same picture twice on the phone is one file on the server. Both are listed, both are compared, and both go.
+- What was compared for one page or one account counts for no other, also when the answer comes later.
 - Ten gigabytes of films still have to be read once on both sides. A bar shows how far that is, and the page can be used meanwhile.

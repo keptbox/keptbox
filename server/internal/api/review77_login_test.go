@@ -141,7 +141,8 @@ func TestAPlantedSessionCookieDoesNotWin(t *testing.T) {
 	if r := get("kept_session=" + theirs + "; kept_session=" + own); r.StatusCode != 401 {
 		t.Fatalf("two sessions of two people: %d %s", r.StatusCode, r.body)
 	}
-	for _, junk := range []string{"junk", strings.Repeat("a", len(own))} {
+	many := strings.TrimSuffix(strings.Repeat(strings.Repeat("a", len(own))+"; kept_session=", 60), "; kept_session=")
+	for _, junk := range []string{"junk", strings.Repeat("a", len(own)), many} {
 		r := admin.expect(get("kept_session="+junk+"; kept_session="+own), 200)
 		if !strings.Contains(string(r.body), `"alice"`) {
 			t.Fatalf("not alice: %s", r.body)

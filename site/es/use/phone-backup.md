@@ -19,6 +19,16 @@ no inicia nada. Una vez a la semana, mientras el teléfono carga, revisa todas l
 
 Una foto que editas en el teléfono se vuelve a enviar. La que se envió antes también se queda en tu servidor.
 
+**Qué fotos se envían**: todas, las que haces desde hoy o las de una fecha que elijas. Las más antiguas se quedan solo en el teléfono. Una foto que envías tú mismo se envía siempre, tenga el tiempo que tenga.
+
+**Carpetas en el servidor**: todo va en una carpeta principal, como *Photos*. Dentro puedes tener una carpeta para cada álbum o ninguna, y
+carpetas por año, por mes o por día. También eliges qué va primero: *Photos/Camera/2026* o *Photos/2026/Camera*. La página muestra cómo
+quedará. Un álbum puede seguir teniendo su propia carpeta en otro lugar.
+
+Si lo cambias más tarde, la aplicación pregunta si las fotos que ya están en tu servidor también deben moverse y te muestra una de ellas: dónde
+está y adónde irá. No se borra ni se vuelve a enviar nada, y lo que está en tus álbumes y favoritos se queda ahí. Si dices que no, puedes hacerlo
+más tarde en la misma página.
+
 **Álbumes de fotos** también indican cuánto de cada álbum está respaldado. **Comprobar todo de nuevo** allí busca cada foto en tu servidor y envía lo que falta, también lo que borraste allí.
 
 ## Otras carpetas {#other-folders}
@@ -26,6 +36,7 @@ Una foto que editas en el teléfono se vuelve a enviar. La que se envió antes t
 **Añadir una carpeta**, en la página Copia de seguridad, sirve para elegir cualquier carpeta del teléfono, como la de las imágenes de WhatsApp. Cada carpeta tiene su
 propia tarjeta y, detrás, sus propias opciones: adónde va (**Mis archivos** o la [caja fuerte](/use/vault)), cuándo, si también con datos móviles
 y cuántas copias anteriores se conservan.
+Con una fecha en **Desde qué fecha**, los archivos modificados por última vez antes de ese día se quedan solo en el teléfono.
 
 Un álbum o una carpeta también pueden ir a una carpeta que alguien de tu servidor comparte contigo: toca adónde va y elige **Compartido conmigo**. Si ya no se comparte contigo, esa parte espera y lo indica.
 

@@ -12,7 +12,9 @@
 	import { session } from '#lib/session.svelte.ts';
 	import { incoming } from '#lib/vault/incoming.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
-	import { lockNodes, moveBack, sayNotBack, sayRefused } from '#lib/photoActions.svelte.ts';
+	import { deleteNodes, lockNodes, moveBack, sayNotBack, sayNotCopied, sayRefused, whatMoved } from '#lib/photoActions.svelte.ts';
+	import { outOfSight, staying } from '#lib/leaving.svelte.ts';
+	import { works } from '#lib/works.svelte.ts';
 	import { filesFromDrop, uploads } from '#lib/uploads.svelte.ts';
 	import { onFilesChanged } from '#lib/events.ts';
 	import { isAudio, player } from '#lib/player.svelte.ts';
@@ -76,7 +78,7 @@
 	});
 	const shown = $derived(
 		sortNodes(
-			listed.filter((e) => !typeFilter || typeFilter === 'shared-first' || (typeFilter === 'folders' ? e.kind === 'dir' : e.kind === 'file' && categoryOf(e) === typeFilter)),
+			staying(listed).filter((e) => !typeFilter || typeFilter === 'shared-first' || (typeFilter === 'folders' ? e.kind === 'dir' : e.kind === 'file' && categoryOf(e) === typeFilter)),
 			fileView.sortKey,
 			fileView.sortDescending,
 			undefined,
@@ -386,48 +388,59 @@
 	async function moveToTrash(items: Node[]) {
 		if (!items.length) return;
 		let gone: Node[] = [];
+		const show = outOfSight(items);
 		try {
 			const r = await api.trashMany(items); // in one request (K1770)
 			gone = items.filter((n) => r.trashed.has(n.id));
+			entries = entries.filter((n) => !r.trashed.has(n.id));
 			sayRefused(r.refused);
 		} catch (e) {
 			toasts.error(e);
 		}
 		const done = gone.length;
 		if (done) clip.undo = async () => sayNotBack((await api.restoreMany(gone)).refused); // in one request (K1774)
-		if (done) toasts.success(done === 1 ? t('Moved “{name}” to the trash', { name: gone[0].name }) : t('Moved {n} items to the trash', { n: done }));
-		load();
+		if (done) said(done === 1 ? t('Moved “{name}” to the trash', { name: gone[0].name }) : t('Moved {n} items to the trash', { n: done }));
+		load().finally(show);
+	}
+
+	// Done, and how to take it back: the button in the message, or Ctrl+Z as long as nothing else was done.
+	function said(message: string) {
+		const undo = clip.undo;
+		toasts.undoable(message, t('Undo'), () => undo && takeBack(undo));
+	}
+	async function takeBack(undo: () => Promise<unknown>) {
+		if (clip.undo === undo) clip.undo = null;
+		try {
+			await undo();
+			toasts.success(t('Undone.'));
+		} catch (err) {
+			toasts.error(err);
+		}
+		selected = new Set();
+		return load();
 	}
 
 	async function moveInto(items: Node[], folder: string) {
 		items = items.filter((n) => !n.shared_by);
-		const moved: { node: Node; from: string }[] = [];
+		let moved: { node: Node; from: string }[] = [];
 		await run(async () => {
-			const r = await api.moveMany(items, folder); // in one request (K1774)
-			const now = new Map(r.nodes.map((n) => [n.id, n]));
-			for (const n of items) if (now.has(n.id) && n.parent_id) moved.push({ node: now.get(n.id)!, from: n.parent_id });
+			const r = await works.run('move', items, folder);
+			moved = whatMoved(items, r.nodes);
 			sayRefused(r.refused);
 			return true;
 		});
 		if (moved.length) clip.undo = () => moveBack(moved);
-		if (moved.length) toasts.success(t('Moved {n} items', { n: moved.length }));
+		if (moved.length) said(moved.length === 1 ? t('Moved “{name}”', { name: moved[0].node.name }) : t('Moved {n} items', { n: moved.length }));
 		selected = new Set();
 		load();
 	}
 
 	async function copyInto(items: Node[], folder: string) {
-		const made: Node[] = [];
-		// Three at once (K1774): each is a real copy on the server, so not all in one go, nor one after another.
-		const queue = [...items];
-		const lane = async () => {
-			for (let n = queue.shift(); n; n = queue.shift()) {
-				const copy = await run(() => api.copy(n, folder));
-				if (copy) made.push(copy);
-			}
-		};
-		await Promise.all([lane(), lane(), lane()]);
-		if (made.length) clip.undo = async () => { for (const n of made) await api.trash(n); }; // to the trash: nothing is lost by undoing
-		if (made.length) toasts.success(t('Copied {n} items', { n: made.length }));
+		const r = await run(() => works.run('copy', items, folder));
+		if (r) sayNotCopied(r.refused);
+		const made = r?.nodes ?? [];
+		if (made.length) clip.undo = async () => sayRefused((await api.trashMany(made)).refused); // to the trash: nothing is lost by undoing
+		if (made.length) said(made.length === 1 ? t('Copied “{name}”', { name: made[0].name }) : t('Copied {n} items', { n: made.length }));
 		selected = new Set();
 		load();
 	}
@@ -618,15 +631,7 @@
 		if (key === 'z') {
 			const undo = clip.undo;
 			if (!undo) return toasts.show(t('Nothing to undo.'));
-			clip.undo = null;
-			try {
-				await undo();
-				toasts.success(t('Undone.'));
-			} catch (err) {
-				toasts.error(err);
-			}
-			selected = new Set();
-			return load();
+			return takeBack(undo);
 		}
 		// From a folder shared with me a copy may go out (K1133); nothing is moved out of it, nor pasted in.
 		if (sharedRoot && key !== 'c') return toasts.warning(t('Copying and moving are not possible in a folder shared with you.'));
@@ -652,7 +657,9 @@
 	function onkey(e: KeyboardEvent, sel: Node[]) {
 		if (e.key === 'Delete') {
 			e.preventDefault();
-			moveToTrash(sel);
+			// Out of a folder shared with me things go to its owner's trash, and only they delete there.
+			if (e.shiftKey && !sharedRoot && !sel.some((n) => n.shared_by)) deleteNodes(sel, load);
+			else moveToTrash(sel);
 		} else if (e.key === 'F2' && sel.length === 1) {
 			e.preventDefault();
 			rename(sel[0]);

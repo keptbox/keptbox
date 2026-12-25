@@ -53,10 +53,10 @@ func (d *Drive) sharedScopeRole(ctx context.Context, q querier, userID, nodeID s
 		JOIN nodes r ON r.id = s.node_id
 		JOIN users o ON o.id = r.owner_id
 		WHERE s.user_id = ? AND r.trashed_at IS NULL AND o.disabled_at IS NULL
-		AND NOT EXISTS (SELECT 1 FROM up above JOIN nodes t ON t.id = above.id WHERE above.depth > up.depth AND t.trashed_at IS NOT NULL)
-		AND NOT EXISTS (SELECT 1 FROM up gone JOIN nodes g ON g.id = gone.id WHERE gone.depth < up.depth AND g.trashed_at IS NOT NULL
-			AND (g.trashed_at < s.created_at OR EXISTS (SELECT 1 FROM up way JOIN nodes w ON w.id = way.id
-				WHERE way.depth > gone.depth AND way.depth < up.depth AND w.moved_at > g.trashed_at)))
+		AND NOT EXISTS (SELECT 1 FROM up above CROSS JOIN nodes t WHERE t.id = above.id AND above.depth > up.depth AND t.trashed_at IS NOT NULL)
+		AND NOT EXISTS (SELECT 1 FROM up gone CROSS JOIN nodes g WHERE g.id = gone.id AND gone.depth < up.depth AND g.trashed_at IS NOT NULL
+			AND (g.trashed_at < s.created_at OR EXISTS (SELECT 1 FROM up way CROSS JOIN nodes w
+				WHERE w.id = way.id AND way.depth > gone.depth AND way.depth < up.depth AND w.moved_at > g.trashed_at)))
 		ORDER BY up.depth DESC`, nodeID, userID)
 	if err != nil {
 		return "", "", Rights{}, false, err
@@ -286,8 +286,8 @@ type MyShare struct {
 
 // SharedByMe lists ownerID's folders that have members, live ones only, by name.
 func (d *Drive) SharedByMe(ctx context.Context, ownerID string) ([]MyShare, error) {
-	ids, err := queryStrings(ctx, d.db, `SELECT s.node_id FROM shared_folders s JOIN nodes n ON n.id = s.node_id
-		WHERE n.owner_id = ? AND `+notDiskShare("n")+` GROUP BY s.node_id, n.name_key ORDER BY n.name_key`, ownerID)
+	ids, err := queryStrings(ctx, d.db, `SELECT s.node_id FROM shared_folders s CROSS JOIN nodes n
+		WHERE n.id = s.node_id AND n.owner_id = ? AND `+notDiskShare("n")+` GROUP BY s.node_id, n.name_key ORDER BY n.name_key`, ownerID)
 	if err != nil {
 		return nil, err
 	}

@@ -362,7 +362,7 @@ func (d *Drive) summary(ctx context.Context, userID string) (Report, error) {
 			SELECT id FROM nodes WHERE owner_id = ? AND trashed_at > 0
 			UNION
 			SELECT c.id FROM nodes c JOIN gone ON c.parent_id = gone.id WHERE c.trashed_at IS NULL OR c.trashed_at <> 0
-		) SELECT COALESCE(SUM(n.size), 0) FROM nodes n JOIN gone ON n.id = gone.id WHERE 1 = 1`+skip,
+		) SELECT COALESCE(SUM(n.size), 0) FROM gone CROSS JOIN nodes n WHERE n.id = gone.id`+skip,
 		append([]any{userID}, skipArgs...)...).Scan(&r.TrashBytes)
 	if err != nil {
 		return Report{}, err
@@ -392,7 +392,7 @@ func (d *Drive) DiskSummary(ctx context.Context, userID, topID string) (r Report
 			SELECT n.id, CASE WHEN t.gone = 1 OR n.trashed_at IS NOT NULL THEN 1 ELSE 0 END FROM nodes n JOIN t ON n.parent_id = t.id WHERE n.trashed_at IS NULL OR n.trashed_at <> 0
 		) SELECT COALESCE(n.mime, ''), CASE WHEN n.name LIKE '%.%' THEN lower(substr(n.name, length(rtrim(n.name, replace(n.name, '.', ''))) + 1)) ELSE '' END,
 			t.gone, count(*), COALESCE(sum(n.size), 0)
-		FROM nodes n JOIN t ON n.id = t.id WHERE n.kind = 'file' GROUP BY 1, 2, 3`, topID)
+		FROM t CROSS JOIN nodes n WHERE n.id = t.id AND n.kind = 'file' GROUP BY 1, 2, 3`, topID)
 	if err != nil {
 		return Report{}, 0, 0, err
 	}

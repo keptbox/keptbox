@@ -104,7 +104,7 @@ class ByHand {
   Future<Set<int>> lengths() async => {
         for (final j in [...?_files.known?.values, ...?(await LongMap(_filesName).read())?.values]) (j as Map)['size'] as int,
         for (final j in [...?(await LongMap(_soonName).read())?.values])
-          if (DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch((j as Map)['when'])) < const Duration(hours: 1)) j['size'] as int,
+          if (DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch((j as Map)['when'])).abs() < const Duration(hours: 1)) j['size'] as int,
       };
 
   /// [work] ends with this file on its way, or without; from now until then it counts among [lengths].
@@ -128,7 +128,7 @@ class ByHand {
   /// What another app shared can be read only until the app ends. Shared again, the same file goes on from there.
   Future<String?> sharedAt(String key) async {
     final was = (await _shared.all())[key];
-    return was is Map && DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(was['when'])) < _kept ? was['at'] : null;
+    return was is Map && DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(was['when'])).abs() < _kept ? was['at'] : null;
   }
 
   Future<void> noteShared(String key, String? at) => _shared.change((all) {

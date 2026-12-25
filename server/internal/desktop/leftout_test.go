@@ -543,7 +543,7 @@ func TestWhereTheFoldersLeftOutAreNow(t *testing.T) {
 // Everything at random: changes on both sides, folders left out and taken back at any moment, passes cut
 // off. Nothing made is ever lost, and a folder left out loses nothing on the server.
 func TestLeavingOutAtRandomLosesNothing(t *testing.T) {
-	for seed := int64(1); seed <= 6; seed++ {
+	for _, seed := range seeds(6) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			w := newWorld(t)
 			rnd := rand.New(rand.NewSource(seed))
@@ -574,7 +574,11 @@ func TestLeavingOutAtRandomLosesNothing(t *testing.T) {
 							os.Remove(p)
 						}
 					case 3:
-						os.Rename(p, filepath.Join(w.local, top[rnd.Intn(len(top))], fmt.Sprint("m", round)))
+						to := filepath.Join(w.local, top[rnd.Intn(len(top))], fmt.Sprint("m", round))
+						b, err := os.ReadFile(to)
+						if os.Rename(p, to) == nil && err == nil && p != to {
+							dropped[string(b)] = true // moved over another one
+						}
 					case 4: // on the server
 						parent := w.synced
 						for _, d := range strings.Split(dir, "/") {

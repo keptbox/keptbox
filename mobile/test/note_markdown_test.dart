@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -62,14 +63,21 @@ void main() {
   });
 
   test('text made to be slow is read quickly', () {
-    for (final s in ['[' * 60000, '[[' * 40000, '*a ' * 40000, '==' * 50000, '> ' * 50000, '${'|' * 90000}\n${'|-' * 45000}', '`' * 90001, '![[a|' * 20000, '> > > > > > > > x\n' * 8000, '#' * 90000, 'https://' * 20000, '[a](' * 30000]) {
-      final watch = Stopwatch()..start();
-      readMarkdown(s);
-      expect(watch.elapsedMilliseconds, lessThan(4000), reason: s.substring(0, 12));
+    // The best of three: other tests run at the same time, and take the computer from this one for seconds.
+    void quick(void Function() read, String what) {
+      var best = 1 << 30;
+      for (var n = 0; n < 3 && best >= 4000; n++) {
+        final watch = Stopwatch()..start();
+        read();
+        best = min(best, watch.elapsedMilliseconds);
+      }
+      expect(best, lessThan(4000), reason: what);
     }
-    final watch = Stopwatch()..start();
-    coloredCode('/*' * 9000, 'js');
-    expect(watch.elapsedMilliseconds, lessThan(4000));
+
+    for (final s in ['[' * 60000, '[[' * 40000, '*a ' * 40000, '==' * 50000, '> ' * 50000, '${'|' * 90000}\n${'|-' * 45000}', '`' * 90001, '![[a|' * 20000, '> > > > > > > > x\n' * 8000, '#' * 90000, 'https://' * 20000, '[a](' * 30000]) {
+      quick(() => readMarkdown(s), s.substring(0, 12));
+    }
+    quick(() => coloredCode('/*' * 9000, 'js'), 'code');
   });
 
   testWidgets('a note shows its callouts, tables, code and the files it names; nothing is fetched from elsewhere', (tester) async {

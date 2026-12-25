@@ -2,6 +2,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'camera_backup.dart';
+import 'phone_copies.dart';
+import 'phone_media.dart' show PhotoStatus;
 
 /// How much of a phone album is backed up: [there] of [all] that are to go.
 typedef AlbumState = ({int all, int there});
@@ -10,8 +12,9 @@ typedef AlbumState = ({int all, int there});
 /// ([rules]), and what is in the locked folder ([locked]) is no business of the backup.
 Future<AlbumState> albumState(Album album, {required Set<String> sent, required Set<String> locked, required MediaRules rules}) async {
   final items = [
-    for (final (:id, :isVideo) in await album.ids?.call() ?? [for (final m in await album.media()) (id: m.id, isVideo: m.isVideo)])
-      if ((!isVideo || rules.videos) && !locked.contains(id)) id,
+    for (final (:id, :isVideo, :taken) in await album.ids?.call() ?? [for (final m in await album.media()) (id: m.id, isVideo: m.isVideo, taken: m.taken)])
+      // One older than the date is not missing; one that went before the date was set is there.
+      if ((rules.wants(isVideo, taken) || ((!isVideo || rules.videos) && sent.contains(id))) && !locked.contains(id)) id,
   ];
   return (all: items.length, there: items.where(sent.contains).length);
 }
@@ -30,6 +33,18 @@ Set<String> notEdited(Set<String> sent, Iterable<({String asset, int size})> rec
     for (final id in sent)
       if ((now[id] ?? 0) <= 0 || went[id] == null || went[id]!.any((s) => s < 0 || s == now[id])) id,
   };
+}
+
+/// How long each photo was, every time one went. What a page goes by has the last of each server file only, and two photos
+/// of the phone can be one file there: the first of them, edited, never went again.
+Future<List<PhotoReceipt>> lengthsSent() async => [...(await PhotoStatus.read()).links.values, ...await PhoneCopies.instance.went()];
+
+/// Of the photos that went before, those that are another picture now: of none of the lengths that went. [among]: only these are
+/// asked about; null: all. Told by what was written down when they went, so that it holds until the new one has gone too.
+Future<Set<String>> editedSince(Set<String>? among, Future<Map<String, int>> Function(List<String>) sizes) async {
+  final receipts = await lengthsSent();
+  final went = {for (final r in receipts) if (among == null || among.contains(r.asset)) r.asset};
+  return went.isEmpty ? const {} : went.difference(notEdited(went, receipts, await sizes(went.toList())));
 }
 
 /// The person asked for every photo to be looked at again: the next run begins with [stillThere].

@@ -69,9 +69,10 @@ func TestThePagesDraw(t *testing.T) {
 		shot("2b-choose-a-disk")
 		// Signed in with two pairs (K1806).
 		two := filepath.Join(dir, "two.json")
-		os.WriteFile(two, []byte(`{"server":"https://box.example","token":"t","username":"ada","folders":[`+
+		os.WriteFile(two, []byte(`{"server":"https://box.example","token":"t","username":"ada","files":{"n2":{"mode":"only","kinds":["music"],"exts":["flac"],"no_hidden":true}},"folders":[`+
 			`{"local":"/home/ada/KeptBox","remote_id":"n1","remote_path":"My files / ada-laptop","on_demand":true},`+
-			`{"local":"/home/ada/Documents/Thesis","remote_id":"n2","remote_path":"My files / Thesis"}],"left_out":{"n2":[{"id":"a","path":"Old/Drafts"},{"id":"b","path":"Films"}]}}`), 0o600)
+			`{"local":"/home/ada/Documents/Thesis","remote_id":"n2","remote_path":"My files / Thesis"},`+
+			`{"local":"/home/ada/Pictures","remote_id":"n3","remote_path":"My files / ada-laptop backup / Pictures","way":"up"}],"left_out":{"n2":[{"id":"a","path":"Old/Drafts"},{"id":"b","path":"Films"}]}}`), 0o600)
 		c2, err := desktop.Open(two)
 		if err != nil {
 			t.Fatal(err)
@@ -158,6 +159,18 @@ func TestThePagesDraw(t *testing.T) {
 		shot("7b-folders")
 		u.w.SetContent(u.choosePage(true))
 		shot("6-add-a-folder")
+		u.w.SetContent(ground(cPage, "", 0))
+		u.chooseFiles(filesTitle(desktop.Both), desktop.Choice{}, nil)
+		shot("8a-all-files")
+		u.w.Canvas().Overlays().Top().Hide()
+		u.w.SetContent(ground(cPage, "", 0))
+		u.chooseFiles(filesTitle(desktop.Both), desktop.Choice{Mode: desktop.Only, Kinds: []string{desktop.Music}, Exts: []string{"flac", "zip"}, NoHidden: true}, nil)
+		shot("8b-some-files")
+		u.w.Canvas().Overlays().Top().Hide()
+		u.w.SetContent(ground(cPage, "", 0))
+		u.changeWay(desktop.Pair{RemoteID: "n3", Way: desktop.Up})
+		shot("8c-which-way")
+		u.w.Canvas().Overlays().Top().Hide()
 		in := map[string][]named{"": {{"d", "Documents"}, {"f", "Films"}, {"m", "Music"}, {"p", "Photos"}}, "p": {{"p5", "2025"}, {"p6", "2026"}}, "p6": {{"h", "The long holiday in the mountains, all of its days one by one"}}, "h": {}}
 		tr := newTree(map[string]string{"f": "Films", "p5": "Photos/2025"})
 		content, begin, again := foldersToChoose(tr, func(b *branch, got func([]named)) { got(in[b.id]) }, newTrouble("").box)

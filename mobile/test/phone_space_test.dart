@@ -35,7 +35,8 @@ class _Copies extends PhoneCopies {
   @override
   Future<Map<String, PhotoReceipt>> receipts(Map<String, PhotoReceipt> recent, {bool keepTrashed = false}) async => {...found};
   @override
-  Future<Map<String, String>> assets() async => const {};
+  Future<Map<String, String>> assets() async => all;
+  Map<String, String> all = const {};
   @override
   Future<Set<String>> gone() async => const {};
 }
@@ -47,6 +48,20 @@ class _Slow extends _Library {
     final had = await super.page(video, album, last, limit);
     await go.future;
     return had;
+  }
+}
+
+/// Android counts from the top: one that comes in front pushes the last of a page onto the next.
+class _Moving extends PhoneLibrary {
+  _Moving(this.items);
+  final List<PhonePhoto> items;
+  @override
+  Future<bool> access({bool ask = false}) async => true;
+  @override
+  Future<List<PhonePhoto>> page(bool video, String? album, PhonePhoto? last, int limit) async {
+    if (video) return const [];
+    final at = last == null ? 0 : items.indexWhere((p) => p.asset == last.asset) - 2;
+    return items.skip(at).take(limit).toList();
   }
 }
 
@@ -94,6 +109,7 @@ void main() {
       })
       ..release = (() async {})
       ..present = ((assets) async => {for (final p in phone.items) if (assets.contains(p.asset)) p.asset: p.size})
+      ..touched = ((assets) async => {for (final a in assets) a: 'then'})
       ..remove = ((assets, toTrash) async {
         forGood.add(!toTrash);
         removed.add([...assets]..sort());
@@ -139,7 +155,7 @@ void main() {
     await tester.pumpAndSettle();
     expect([removed, forGood], [[['film']], [true]]);
     expect(reads, ['film'], reason: 'once was enough');
-    expect(known, everyElement(isNull), reason: 'the server read its own again');
+    expect(known, [null, true], reason: 'the server read its own again, and said at the delete that it is still there');
     expect(order(tester), ['big']);
     expect(phone.looks, looks);
     expect(find.textContaining('Deleted from this phone: 1 · 5.0 MB freed. The server keeps them.'), findsOneWidget);
@@ -187,6 +203,25 @@ void main() {
     expect(find.text('$n selected'), findsOneWidget);
   });
 
+  testWidgets('opened over a page that shows the same numbers, it does not disturb that one while it is built', (tester) async {
+    final space = PhoneSpace.instance;
+    await tester.pumpWidget(MaterialApp(
+      theme: themeOf(KB.dark, Brightness.dark),
+      home: Builder(
+        builder: (c) => Column(children: [
+          ListenableBuilder(listenable: space, builder: (_, _) => Text('${space.safeCount} can go, looking ${space.looking}')),
+          TextButton(onPressed: () => Navigator.push(c, MaterialPageRoute<void>(builder: (_) => FreeUpScreen(api: api))), child: const Text('open')),
+        ]),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    await tester.pumpAndSettle();
+    expect(find.byType(FreeUpScreen), findsOneWidget);
+    expect(space.looking, isFalse);
+  });
+
   testWidgets('the same page opened again has the list at once', (tester) async {
     await open(tester);
     await tester.pumpWidget(const SizedBox());
@@ -218,12 +253,38 @@ void main() {
     await tester.pump(const Duration(seconds: 9));
   });
 
+  testWidgets('the same picture twice on the phone, once on the server: both go', (tester) async {
+    phone.items = [_item('film', 5 << 20, video: true), PhonePhoto('twin', 'twin.mp4', 5 << 20, 86400000, 'video/mp4', 'camera', 1, true)];
+    PhoneCopies.instance = _Copies()
+      ..found = {'n-film': (asset: 'film', size: 5 << 20)}
+      ..all = {'film': 'n-film', 'twin': 'n-film'};
+    final read = PhoneDelete.instance.read;
+    PhoneDelete.instance.read = (asset) => read(asset == 'twin' ? 'film' : asset);
+    await open(tester);
+    await tester.tap(find.byTooltip('Select all'));
+    await tester.pumpAndSettle();
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+    expect(removed, [['film', 'twin']]);
+    expect(phone.items, isEmpty);
+    await tester.pump(const Duration(seconds: 9));
+  });
+
+  test('a photo that comes while the phone is looked through moves the rest on, and is there once all the same', () async {
+    PhoneLibrary.instance = _Moving([for (var i = 0; i < 600; i++) _item('p$i', 100 + i)]);
+    final space = PhoneSpace();
+    await space.look();
+    expect(space.all.map((i) => i.key).toSet(), hasLength(space.all.length));
+    expect(space.all, hasLength(600));
+  });
+
   testWidgets('one changed on the phone after it was compared stays; the server reads its own copy each time', (tester) async {
     PhoneDelete.instance = _Edited()
       ..sdk = PhoneDelete.instance.sdk
       ..read = PhoneDelete.instance.read
       ..release = PhoneDelete.instance.release
       ..present = PhoneDelete.instance.present
+      ..touched = PhoneDelete.instance.touched
       ..remove = PhoneDelete.instance.remove;
     await open(tester);
     await tester.longPress(at('film'));
@@ -351,7 +412,7 @@ void main() {
 
   test('whether the phone has them too is known before the bin is pressed, and is looked at once more', () async {
     var asked = 0;
-    Node node(String id) => Node.fromJson({'id': id, 'name': '$id.jpg', 'kind': 'file', 'size': 1, 'mime': 'image/jpeg', 'rev': 1, 'mtime': 0});
+    Node node(String id) => Node.fromJson({'id': id, 'name': '$id.jpg', 'kind': 'file', 'size': phone.items.where((p) => p.asset == id).firstOrNull?.size ?? 1, 'mime': 'image/jpeg', 'rev': 1, 'mtime': 0});
     final here = {'big', 'film'};
     PhoneDelete.instance
       ..originals = ((nodes) async {

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,7 +40,15 @@ type Pair struct {
 	Local      string `json:"local"`       // the folder on this computer
 	RemoteID   string `json:"remote_id"`   // the folder on the server
 	RemotePath string `json:"remote_path"` // its name, to show
+	// Way is Up or Both. Empty is from before there was a choice, or from an older version that wrote the settings again.
+	Way string `json:"way,omitempty"`
 }
+
+// The ways a kept folder goes.
+const (
+	Both = "both" // in sync: what changes or is deleted on one side does so on the other
+	Up   = "up"   // only backed up (backup.go)
+)
 
 // Settings are what the program keeps between starts, in the person's own settings folder.
 type Settings struct {
@@ -51,8 +60,10 @@ type Settings struct {
 	Folders   []Pair `json:"folders,omitempty"` // each kept the same as its folder on the server (K1806)
 	// LeftOut are folders of the server's not kept on this computer, by the kept folder they are in.
 	LeftOut map[string][]Out `json:"left_out,omitempty"`
-	Device  string           `json:"device,omitempty"`
-	Paused  bool             `json:"paused,omitempty"`
+	// Files say which files of a kept folder are synced, for those where it is not all of them (ADR 0105).
+	Files  map[string]Choice `json:"files,omitempty"`
+	Device string            `json:"device,omitempty"`
+	Paused bool              `json:"paused,omitempty"`
 	// PausedUntil is when a pause for a while ends (ms); 0: when the person says so.
 	PausedUntil int64 `json:"paused_until,omitempty"`
 	// UpLimit and DownLimit hold what is sent and brought, in kB a second; 0: no limit.
@@ -302,6 +313,7 @@ func (c *Client) Settings() Settings {
 	s := c.s
 	s.Folders = append([]Pair{}, c.s.Folders...)
 	s.LeftOut = maps.Clone(c.s.LeftOut) // the lists are replaced whole, never changed
+	s.Files = maps.Clone(c.s.Files)
 	return s
 }
 
@@ -384,6 +396,12 @@ func (c *Client) ChooseMode(local, remoteID, remotePath string, on bool) error {
 
 // ChooseWithout is ChooseMode with folders left out from the start: nothing of them ever comes here.
 func (c *Client) ChooseWithout(local, remoteID, remotePath string, on bool, out []Out) error {
+	return c.Keep(Pair{Local: local, RemoteID: remoteID, RemotePath: remotePath, OnDemand: on}, out, Choice{})
+}
+
+// Keep keeps a pair the same, without the folders left out, and only what is chosen of its files: nothing else ever goes or comes.
+func (c *Client) Keep(pair Pair, out []Out, what Choice) error {
+	local, remoteID, on := pair.Local, pair.RemoteID, pair.OnDemand
 	if fi, err := os.Stat(local); err != nil || !fi.IsDir() {
 		return ErrNoFolder
 	}
@@ -435,11 +453,18 @@ func (c *Client) ChooseWithout(local, remoteID, remotePath string, on bool, out 
 		}
 	}
 	c.mu.Lock()
-	c.s.Folders = append(c.s.Folders, Pair{Local: local, RemoteID: remoteID, RemotePath: remotePath, OnDemand: on})
+	pair.Local = local
+	if pair.Way != Up || on {
+		pair.Way = Both
+	} else {
+		out = nil // nothing comes from there anyway
+	}
+	c.s.Folders = append(c.s.Folders, pair)
 	if on {
-		out = nil
+		out, what = nil, Choice{}
 	}
 	c.setOut(remoteID, out)
+	c.setFiles(remoteID, what)
 	c.s.Paused, c.s.PausedUntil = false, 0
 	delete(c.engines, remoteID) // a state of this folder kept from before is read again
 	err = c.save()
@@ -469,6 +494,7 @@ func (c *Client) Forget(remoteID string) error {
 	}
 	c.s.Folders = kept
 	c.setOut(remoteID, nil)
+	c.setFiles(remoteID, Choice{})
 	delete(c.engines, remoteID)
 	os.Remove(c.statePath(remoteID))
 	os.Remove(c.statePath(remoteID) + ".uploads")
@@ -791,6 +817,13 @@ func (c *Client) hearServer(ctx context.Context) {
 	}
 }
 
+// anyDown says whether what changes on the server matters here: some folder is not only backed up.
+func (c *Client) anyDown() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.ContainsFunc(c.s.Folders, func(p Pair) bool { return p.Way != Up })
+}
+
 // Run makes passes until ctx ends: when asked, when something changes in the folder (a moment after),
 // when the server says something changed there (a moment after), and every Interval otherwise.
 func (c *Client) Run(ctx context.Context) {
@@ -861,7 +894,7 @@ func (c *Client) Run(ctx context.Context) {
 			}
 			settle = time.After(2 * time.Second) // saving takes a few writes: one pass after the last
 		case <-c.heard:
-			if settle == nil {
+			if settle == nil && c.anyDown() {
 				settle = time.After(time.Second) // several changes there come together: one pass for them
 			}
 		case <-settle:

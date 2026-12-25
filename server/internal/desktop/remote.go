@@ -225,21 +225,54 @@ func (r *Remote) Get(ctx context.Context, id string) (Node, error) {
 }
 
 // Children lists a folder, in parts so that a folder of tens of thousands does not come in one answer.
+//
+// What is missing in it would look deleted, so it is whole or an error. A folder can change between two parts: each begins with the last
+// one of the part before, and when that has moved, the listing starts again.
 func (r *Remote) Children(ctx context.Context, id string) ([]Node, error) {
+	for try := 0; ; try++ {
+		all, whole, err := r.listOnce(ctx, id)
+		if err != nil || whole {
+			return all, err
+		}
+		if try == 2 {
+			return nil, errors.New("the server did not give a whole list of a folder. The next pass looks again")
+		}
+	}
+}
+
+func (r *Remote) listOnce(ctx context.Context, id string) (all []Node, whole bool, err error) {
 	const part = 5000
-	var all []Node
+	seen := map[string]bool{}
 	for {
 		var page struct {
 			Items []Node `json:"items"`
 			Total *int   `json:"total"`
 		}
-		path := fmt.Sprintf("/api/v1/nodes/%s/children?offset=%d&limit=%d", url.PathEscape(id), len(all), part)
+		path := fmt.Sprintf("/api/v1/nodes/%s/children?offset=%d&limit=%d", url.PathEscape(id), max(len(all)-1, 0), part)
 		if err := r.json(ctx, http.MethodGet, path, nil, &page, nil); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		all = append(all, page.Items...)
-		if len(page.Items) < part || (page.Total != nil && len(all) >= *page.Total) {
-			return all, nil
+		got := page.Items
+		if len(all) > 0 {
+			if len(got) == 0 || got[0].ID != all[len(all)-1].ID {
+				return nil, false, nil
+			}
+			got = got[1:]
+		}
+		for _, n := range got {
+			if n.ID == "" || seen[n.ID] {
+				return nil, false, nil
+			}
+			seen[n.ID] = true
+		}
+		all = append(all, got...)
+		switch {
+		case page.Total != nil && len(all) >= *page.Total:
+			return all, true, nil
+		case len(page.Items) < part:
+			return all, page.Total == nil, nil
+		case len(got) == 0:
+			return nil, false, nil
 		}
 	}
 }
@@ -282,16 +315,16 @@ func (r *Remote) upload(ctx context.Context, parent, name string, content io.Rea
 	if was != nil {
 		onConflict = "replace_if_match"
 	}
-	meta := fmt.Sprintf("filename %s,parent_id %s,on_conflict %s,mtime %s", b64(name), b64(parent), b64(onConflict), b64(strconv.FormatInt(mtime.UnixMilli(), 10)))
+	meta := fmt.Sprintf("filename %s,parent_id %s,on_conflict %s", b64(name), b64(parent), b64(onConflict))
 	ctx, moved, done := moving(ctx)
 	defer done()
 	headers := map[string]string{
-		"Tus-Resumable": "1.0.0", "Upload-Length": strconv.FormatInt(size, 10), "Upload-Metadata": meta}
+		"Tus-Resumable": "1.0.0", "Upload-Length": strconv.FormatInt(size, 10)}
 	if was == nil { // this very file may be there by the time it ends: sent before, and cut off
-		headers["Upload-Metadata"] += ",once " + b64("1")
+		meta += ",once " + b64("1")
 	} else {
 		headers["If-Match"] = fmt.Sprintf(`"%d"`, was.Rev)
-		headers["Upload-Metadata"] += ",replaces " + b64(was.NodeID)
+		meta += ",replaces " + b64(was.NodeID)
 	}
 	seeker, canSeek := content.(io.Seeker)
 	var offset int64
@@ -313,7 +346,12 @@ func (r *Remote) upload(ctx context.Context, parent, name string, content io.Rea
 	var res *http.Response
 	var err error
 	if loc == "" {
+		headers["Upload-Metadata"] = meta + ",mtime " + b64(strconv.FormatInt(mtime.UnixMilli(), 10))
 		res, err = r.do(ctx, http.MethodPost, "/api/v1/uploads", nil, headers)
+		if IsStatus(err, http.StatusBadRequest) { // before 1970, or ahead of the server's clock: better there without its date than not at all
+			headers["Upload-Metadata"] = meta
+			res, err = r.do(ctx, http.MethodPost, "/api/v1/uploads", nil, headers)
+		}
 		if err != nil {
 			return "", err
 		}

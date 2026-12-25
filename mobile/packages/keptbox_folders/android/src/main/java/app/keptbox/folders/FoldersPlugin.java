@@ -247,6 +247,9 @@ public class FoldersPlugin implements FlutterPlugin, MethodChannel.MethodCallHan
                 off(result, () -> findPhotos(names, sizes));
                 break;
             }
+            case "pictureClock":
+                off(result, () -> pictureClock(call.argument("path")));
+                break;
             case "photoPath":
                 off(result, () -> photoPath(call.argument("id")));
                 break;
@@ -330,6 +333,20 @@ public class FoldersPlugin implements FlutterPlugin, MethodChannel.MethodCallHan
             }
         }
         return out;
+    }
+
+    // In the server's order (photofacts.go), so that a photo's folder is of the month it is shown in there.
+    private static String pictureClock(String path) {
+        try {
+            android.media.ExifInterface exif = new android.media.ExifInterface(path);
+            for (String tag : new String[]{android.media.ExifInterface.TAG_DATETIME_ORIGINAL, android.media.ExifInterface.TAG_DATETIME_DIGITIZED, android.media.ExifInterface.TAG_DATETIME}) {
+                String said = exif.getAttribute(tag);
+                if (said != null && said.matches("(19|2[01])\\d\\d:(0[1-9]|1[0-2]):\\d\\d .*")) return said;
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            // Not a picture that has such a thing, or one that is broken.
+        }
+        return null;
     }
 
     /**

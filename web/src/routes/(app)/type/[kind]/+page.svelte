@@ -6,6 +6,7 @@
 	import { page } from '$app/state';
 	import { Check, ChevronLeft, ChevronRight, Download, FolderOpen, Minus, Plus, Settings2, Trash2, X, ImagePlus } from '@lucide/svelte';
 	import { onDestroy, tick, untrack } from 'svelte';
+	import { staying } from '#lib/leaving.svelte.ts';
 	import { api, type Node } from '#lib/api.ts';
 	import { onFilesChanged } from '#lib/events.ts';
 	import { isAudio, player } from '#lib/player.svelte.ts';
@@ -364,7 +365,7 @@
 		{/if}
 		{#if media}
 			<div use:ctrlWheel>
-				<PhotoTimeline items={photos} flat={grid} reveal={pointed} bind:selected tile={PHOTO_SIZES[fileView.photoSize]} dateOf={(n) => n.taken_at || n.mtime} onopen={(n) => (viewerId = n.id)} onmenu={showMenu} />
+				<PhotoTimeline items={staying(photos)} flat={grid} reveal={pointed} bind:selected tile={PHOTO_SIZES[fileView.photoSize]} dateOf={(n) => n.taken_at || n.mtime} onopen={(n) => (viewerId = n.id)} onmenu={showMenu} />
 			</div>
 		{:else}
 			<FileList entries={shown} reveal={pointed} bind:selected view={fileView.mode} columns={fileView.columns} names={!media || fileView.mediaNames} dateOf={(n) => (media && n.taken_at) || n.mtime} onopen={(n) => (isAudio(n) ? player.play(shown, n.id) : (viewerId = n.id))} onmenu={showMenu} onend={more ? loadMore : undefined} />

@@ -136,16 +136,10 @@ func (s *server) appToken(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, auth.ErrDisabled)
 		return
 	}
-	// The session that asked must still be there: else whoever took one keeps a code ready and is back in
-	// after "sign out everywhere", a new password or an administrator's reset (L2).
-	if _, err := s.Auth.Authenticate(r.Context(), grant.session); errors.Is(err, auth.ErrSessionNotFound) {
-		s.fail(w, r, errAppCode)
-		return
-	} else if err != nil {
-		s.fail(w, r, err)
-		return
-	}
 	// Not the app's own yet: a browser's session vouched for it, and a stolen one could have (review
 	// F1). The account password, typed once in the app, makes it so (POST /auth/app-confirm).
-	s.startSessionAs(w, r, u, http.StatusOK, false)
+	//
+	// The session that asked must still be there: else whoever took one keeps a code ready and is back in
+	// after "sign out everywhere", a new password or an administrator's reset (L2).
+	s.startSessionAs(w, r, u, auth.VouchedBy(grant.session), http.StatusOK, false)
 }

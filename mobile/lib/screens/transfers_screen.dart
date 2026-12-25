@@ -18,8 +18,9 @@ import '../ui/widgets.dart';
 import '../waits.dart';
 import 'home.dart' show waitIcon;
 import 'backup.dart';
-import 'shell.dart' show App;
+import 'shell.dart' show App, stopWork, workIcon, workName;
 import '../on_screen_timer.dart';
+import '../works.dart';
 
 /// Everything on its way, up and down, vault and backup included: how far, how fast, and a way to stop
 /// it. Opened from the notification, from the bar over the screens, from the Backup page while a backup
@@ -48,7 +49,7 @@ class TransfersScreen extends StatefulWidget {
   static String summary() {
     final going = Transfers.instance.active;
     final up = going.where((x) => x.up).length + Transfers.instance.queued + (_backup == null ? 0 : 1), down = going.where((x) => !x.up).length + Offline.instance.coming.length;
-    final failed = Transfers.instance.items.where((x) => x.failed).length, other = Chores.instance.going.length + (PhoneMatch.instance.going ? 1 : 0);
+    final failed = Transfers.instance.items.where((x) => x.failed).length, other = Chores.instance.going.length + ServerWorks.instance.going.length + (PhoneMatch.instance.going ? 1 : 0);
     final wait = up + down + failed + other == 0 ? BackupMonitor.instance.wait : null;
     if (wait != null && (wait.why != Why.time || wait.left > 0)) return waitText(wait);
     return [
@@ -82,7 +83,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
     // On the side where something is going on.
     final going = Transfers.instance.items, none = TransfersScreen._backup == null && going.isEmpty && Offline.instance.coming.isEmpty;
     unawaited(_lookAtCleaning());
-    _start = none && (Chores.instance.going.isNotEmpty || PhoneMatch.instance.going) ? 2 : TransfersScreen._backup == null && (going.isNotEmpty || Offline.instance.coming.isNotEmpty) && going.every((x) => !x.up) ? 1 : 0;
+    _start = none && (Chores.instance.going.isNotEmpty || ServerWorks.instance.going.isNotEmpty || PhoneMatch.instance.going) ? 2 : TransfersScreen._backup == null && (going.isNotEmpty || Offline.instance.coming.isNotEmpty) && going.every((x) => !x.up) ? 1 : 0;
   }
 
   // Extra copies are cleaned up on the server, also with the app closed: it is asked, as nothing here knows.
@@ -99,6 +100,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
     } on Exception {
       // Not reached: nothing is known of it.
     }
+    unawaited(ServerWorks.instance.look(api)); // also what was begun on the web or another phone
     final gone = await api.deleting().then<({int files, int done})?>((x) => x, onError: (_) => null);
     if (!mounted) return;
     _erasing = gone;
@@ -120,10 +122,10 @@ class _TransfersScreenState extends State<TransfersScreen> {
         animationDuration: const Duration(milliseconds: 180),
         initialIndex: _start,
         child: ListenableBuilder(
-          listenable: Listenable.merge([Transfers.instance, BackupMonitor.instance, Offline.instance, Chores.instance, PhoneMatch.instance]),
+          listenable: Listenable.merge([Transfers.instance, BackupMonitor.instance, Offline.instance, Chores.instance, ServerWorks.instance, PhoneMatch.instance]),
           builder: (context, _) {
             final all = Transfers.instance.items, backup = TransfersScreen._backup, kept = Offline.instance.coming;
-            final count = Transfers.instance.active.length + kept.length + (backup == null ? 0 : 1) + Chores.instance.going.length + (PhoneMatch.instance.going ? 1 : 0) + (_cleaning == null ? 0 : 1) + (_erasing == null ? 0 : 1);
+            final count = Transfers.instance.active.length + kept.length + (backup == null ? 0 : 1) + Chores.instance.going.length + ServerWorks.instance.going.length + (PhoneMatch.instance.going ? 1 : 0) + (_cleaning == null ? 0 : 1) + (_erasing == null ? 0 : 1);
             final canStop = all.any((x) => x.canPause && x.running), canGoOn = all.any((x) => x.paused);
             return Scaffold(
               appBar: AppBar(
@@ -172,6 +174,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
   Widget _others() {
     final match = PhoneMatch.instance, clean = _cleaning, erasing = _erasing;
     final rows = [
+      for (final w in ServerWorks.instance.going) _ServerWorkRow(key: ValueKey(w.id), work: w),
       for (final c in Chores.instance.going)
         _WorkRow(key: ObjectKey(c), icon: _choreIcon(c.kind), name: _choreName(c.kind), done: c.done, total: c.total, stop: c.stop),
       if (match.going) _WorkRow(icon: LucideIcons.gitCompare, name: t('Comparing the photos of this phone with your server'), done: match.done, total: match.total),
@@ -513,6 +516,27 @@ IconData _choreIcon(ChoreKind kind) => switch (kind) {
       ChoreKind.copy => LucideIcons.copy,
       ChoreKind.clean => LucideIcons.smartphone,
     };
+
+/// What the server moves or copies: how much of it, how long it still takes, and a way to stop it.
+class _ServerWorkRow extends StatelessWidget {
+  const _ServerWorkRow({super.key, required this.work});
+  final ServerWork work;
+
+  @override
+  Widget build(BuildContext context) {
+    final left = work.left(DateTime.now());
+    return _Line(
+      picture: Container(decoration: BoxDecoration(color: context.kb.raised, borderRadius: BorderRadius.circular(10)), child: Icon(workIcon(work), size: 22, color: context.kb.ink)),
+      name: workName(work),
+      state: [
+        if (work.bytes > 0) '${formatSize(work.doneBytes)} / ${formatSize(work.bytes)}' else if (work.arrange) work.files > 0 ? '${formatCount(work.doneFiles)} / ${formatCount(work.files)}' : t('Looking at the photos…') else work.items == 1 ? t('1 item') : t('{n} items', {'n': formatCount(work.items)}),
+        if (left != null) leftText(left),
+      ].join(' · '),
+      fraction: work.fraction,
+      menu: _Actions([(t('Stop'), LucideIcons.x, () => unawaited(stopWork(context, work)))]),
+    );
+  }
+}
 
 /// Something done to many files at once, with how many of them.
 class _WorkRow extends StatelessWidget {

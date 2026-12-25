@@ -269,7 +269,7 @@ func (d *Drive) attachedBytes(ctx context.Context, userID string) (int64, error)
 		WHERE r.owner_id = ? AND r.parent_id IS NULL AND n.name IN (%s)
 		UNION ALL
 		SELECT n.id FROM nodes n JOIN t ON n.parent_id = t.id
-	) SELECT COALESCE(SUM(n.size), 0) FROM nodes n JOIN t ON n.id = t.id WHERE n.kind = 'file'`, strings.Join(marks, ", ")), args...).Scan(&total)
+	) SELECT COALESCE(SUM(n.size), 0) FROM t CROSS JOIN nodes n WHERE n.id = t.id AND n.kind = 'file'`, strings.Join(marks, ", ")), args...).Scan(&total)
 	return total, err
 }
 

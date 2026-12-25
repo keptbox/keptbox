@@ -286,7 +286,7 @@ func (c *Client) KeptIn(remoteID string) (files int, bytes int64, online int) {
 	if lk := e.seen.Load(); lk != nil {
 		for _, b := range lk.base {
 			switch {
-			case b.Dir:
+			case b.Dir || b.Gone:
 			case b.Online:
 				online++
 			default:

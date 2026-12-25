@@ -8,6 +8,7 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.ContentResolver;
 import android.database.Cursor;
+import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
@@ -43,7 +44,7 @@ public final class BackupTriggers {
     static final String SEND_TASK = "keptbox-send";
     static final String ACTION_ALARM = "app.keptbox.folders.BACKUP_TIME";
     private static final String PREFS = "keptbox_triggers", NEW = "new photos";
-    private static final String WATCH = "keptbox-watch", CHARGER = "keptbox-charger", WIFI = "keptbox-wifi", COOL = "keptbox-cool", SEND = "keptbox-send", CHECK = "keptbox-check";
+    private static final String WATCH = "keptbox-watch", CHARGER = "keptbox-charger", WIFI = "keptbox-wifi", LEFT = "keptbox-wifi-left", COOL = "keptbox-cool", SEND = "keptbox-send", CHECK = "keptbox-check";
     /** The channel of what is going on now. The app's notifications use the same one. */
     static final String PROGRESS_CHANNEL = "backup-progress";
     /**
@@ -94,6 +95,7 @@ public final class BackupTriggers {
         m.cancelUniqueWork(WATCH);
         m.cancelUniqueWork(CHARGER);
         m.cancelUniqueWork(WIFI);
+        m.cancelUniqueWork(LEFT);
         m.cancelUniqueWork(COOL);
         m.cancelUniqueWork(CHECK);
         m.cancelUniqueWork(BackupRun.CONTINUE);
@@ -111,8 +113,7 @@ public final class BackupTriggers {
         if (p.getBoolean("watch", false)) watchPhotos(c);
         else m.cancelUniqueWork(WATCH);
         waitFor(c, CHARGER, 0, ExistingWorkPolicy.KEEP);
-        if (p.getBoolean("wifi", false)) waitFor(c, WIFI, 0, ExistingWorkPolicy.KEEP);
-        else m.cancelUniqueWork(WIFI);
+        listen(c, ExistingWorkPolicy.KEEP);
         if (p.getBoolean("waitsCool", false)) waitFor(c, COOL, COOL_MINUTES, ExistingWorkPolicy.KEEP);
         else m.cancelUniqueWork(COOL);
         // No Flutter in this, so it costs next to nothing: it looks at a few numbers and mostly stops there.
@@ -121,6 +122,16 @@ public final class BackupTriggers {
         if (p.getBoolean("instant", false) && serviceNeeded(c)) BackupWatchService.start(c);
         else c.stopService(new Intent(c, BackupWatchService.class));
         if (restart) note(c, "triggers set again");
+    }
+
+    /** For Wi-Fi, or for leaving the one there is ({@link SendRules#listens}). */
+    static void listen(Context c, ExistingWorkPolicy policy) {
+        SharedPreferences p = prefs(c);
+        SendRules.Listen what = SendRules.listens(p.getBoolean("wifi", false), p.getBoolean("away", false), !c.getSystemService(ConnectivityManager.class).isActiveNetworkMetered());
+        if (what == SendRules.Listen.WIFI) waitFor(c, WIFI, 0, policy);
+        else WorkManager.getInstance(c).cancelUniqueWork(WIFI);
+        if (what == SendRules.Listen.LEAVING_WIFI) waitFor(c, LEFT, 0, policy);
+        else WorkManager.getInstance(c).cancelUniqueWork(LEFT);
     }
 
     /** Android holds this until the phone's photos change, a few seconds later. It works once at a time. */
@@ -139,6 +150,7 @@ public final class BackupTriggers {
         Constraints.Builder when = new Constraints.Builder();
         if (name.equals(CHARGER)) when.setRequiresCharging(true);
         else if (name.equals(WIFI)) when.setRequiredNetworkType(NetworkType.UNMETERED);
+        else if (name.equals(LEFT)) when.setRequiredNetworkType(NetworkType.METERED);
         OneTimeWorkRequest.Builder work = new OneTimeWorkRequest.Builder(WaitWorker.class)
                 .setConstraints(when.build())
                 .setInputData(new Data.Builder().putString("name", name).build());
@@ -165,6 +177,10 @@ public final class BackupTriggers {
         p.edit().putBoolean("serviceNeeded", need).apply();
         note(c, need ? "instant service needed: " + (!free ? "battery limits apply" : "a charger is waited for") : "instant service not needed: free of battery limits, nothing waits for a charger");
         return need;
+    }
+
+    static boolean isLeft(String name) {
+        return LEFT.equals(name);
     }
 
     static boolean isCool(String name) {
@@ -282,6 +298,8 @@ public final class BackupTriggers {
     static void sendIfWaiting(Context c, String source) {
         String why = workWaiting(c);
         SharedPreferences p = prefs(c);
+        // Another network: what the last one made wait longer and longer starts from the beginning.
+        if (source.equals("wifi") && p.getBoolean("away", false)) p.edit().remove("cutOff").apply();
         long now = System.currentTimeMillis();
         if (why == null && p.getBoolean("watch", false) && plugged(c) && PhotoNews.weekOver(c)) {
             why = "all photos, once a week";

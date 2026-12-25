@@ -650,6 +650,21 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getKeys(), {'other'});
     });
+
+    // Another's shared folder would get this one's photos.
+    test('and nothing of where the albums and folders went, or of how the last run stood', () async {
+      await RealPhone().saveAlbumDestinations({'c': 'shared:x:Family'});
+      final prefs = await SharedPreferences.getInstance();
+      for (final key in ['folder-places', 'backup-stopped-at', 'backup-going-asked', 'backup-folders-asked', 'backup-button-asked', 'backup-charging-only']) {
+        await prefs.setString(key, '1');
+      }
+      await prefs.setInt('backup-data-limit', 5);
+      GoingUp.instance.asked(['a1']);
+      await forgetPhone();
+      expect(prefs.getKeys(), {'other', 'backup-data-limit'}, reason: 'how much mobile data may be used is of the phone, not of the account');
+      expect(await RealPhone().albumDestinations(), isEmpty);
+      expect(GoingUp.instance.waits('a1'), false);
+    });
   });
 
   test('a run says how it goes, file by file', () async {

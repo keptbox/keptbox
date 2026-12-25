@@ -8,6 +8,9 @@ import { SvelteSet } from 'svelte/reactivity';
 import { api, type Node, type Refused } from '#lib/api.ts';
 import { t } from '#lib/i18n/index.svelte.ts';
 import { session } from '#lib/session.svelte.ts';
+import { outOfSight } from '#lib/leaving.svelte.ts';
+import { works } from '#lib/works.svelte.ts';
+import { formatSize } from '#lib/components/FileList.svelte';
 import { isAudio } from '#lib/player.svelte.ts';
 import { toasts } from '#lib/toast.svelte.ts';
 import { confirm } from '#lib/components/Dialog.svelte';
@@ -48,6 +51,13 @@ export function sayRefused(refused: Refused[]) {
 	toasts.error(refused.length === 1 ? t('1 not moved: {why}', { why }) : t('{n} not moved: {why}', { n: refused.length, why }));
 }
 
+/** The same for those that were not copied. */
+export function sayNotCopied(refused: Refused[]) {
+	if (!refused.length) return;
+	const why = refused[0].message;
+	toasts.error(refused.length === 1 ? t('1 not copied: {why}', { why }) : t('{n} not copied: {why}', { n: refused.length, why }));
+}
+
 /** The same for those that did not come back from the trash (K1774). */
 export function sayNotBack(refused: Refused[]) {
 	if (!refused.length) return;
@@ -59,12 +69,19 @@ export function sayNotBack(refused: Refused[]) {
 export async function moveBack(moved: { node: Node; from: string }[]) {
 	const byFolder = new Map<string, Node[]>();
 	for (const m of moved) byFolder.set(m.from, [...(byFolder.get(m.from) ?? []), m.node]);
-	for (const [from, list] of byFolder) sayRefused((await api.moveMany(list, from)).refused);
+	for (const [from, list] of byFolder) sayRefused((await works.run('move', list, from)).refused);
+}
+
+/** Which of these went, each as it is now with the folder it was in: on another disk it has a new ID. */
+export function whatMoved(list: Node[], now: Node[]): { node: Node; from: string }[] {
+	const as = new Map(now.map((n) => [n.was ?? n.id, n]));
+	return list.filter((n) => n.parent_id && as.has(n.id)).map((n) => ({ node: as.get(n.id)!, from: n.parent_id! }));
 }
 
 // To the trash at once, no question: Undo brings them back (K1737). In one request (K1770).
-export async function trashNodes(list: Node[], after?: () => void) {
+export async function trashNodes(list: Node[], after?: () => unknown) {
 	let gone: Node[] = [];
+	const back = outOfSight(list);
 	try {
 		const r = await api.trashMany(list);
 		gone = list.filter((n) => r.trashed.has(n.id));
@@ -72,7 +89,7 @@ export async function trashNodes(list: Node[], after?: () => void) {
 	} catch (e) {
 		toasts.error(e);
 	}
-	after?.();
+	Promise.resolve(after?.()).finally(back);
 	if (!gone.length) return;
 	const said = gone.length === 1 ? t('Moved “{name}” to the trash', { name: gone[0].name }) : t('Moved {n} items to the trash', { n: gone.length });
 	toasts.undoable(said, t('Undo'), async () => {
@@ -85,6 +102,47 @@ export async function trashNodes(list: Node[], after?: () => void) {
 		}
 		after?.();
 	});
+}
+
+/** Says what of a deleting for good did not happen, and why. */
+export function sayNotDeleted(refused: Refused[]) {
+	if (!refused.length) return;
+	const why = refused[0].message;
+	toasts.error(refused.length === 1 ? t('1 not deleted: {why}', { why }) : t('{n} not deleted: {why}', { n: refused.length, why }));
+}
+
+/** How much room deleting for good made. What the storage figures say, not a sum of sizes: identical files are kept once. */
+export async function sayFreed(before: number) {
+	await session.refresh();
+	const freed = before - (session.me?.used_bytes ?? before);
+	toasts.success(freed > 0 ? t('{size} freed', { size: formatSize(freed) }) : t('Done'));
+}
+
+/** Asks before deleting for good; it cannot be undone. */
+export const askForGood = (list: Node[]) =>
+	confirm({
+		title: list.length === 1 ? t('Delete forever?') : t('Delete {n} items forever?', { n: list.length }),
+		body: list.length === 1 ? t('“{name}” will be deleted permanently. This cannot be undone.', { name: list[0].name }) : t('These items will be deleted permanently. This cannot be undone.'),
+		confirm: t('Delete forever'),
+		danger: true
+	});
+
+// Shift+Delete, as on a computer: for good, not to the trash, once asked. Answers how many went.
+export async function deleteNodes(list: Node[], after?: () => unknown): Promise<number> {
+	if (!list.length || !(await askForGood(list))) return 0;
+	const before = session.me?.used_bytes ?? 0;
+	const back = outOfSight(list);
+	let gone = 0;
+	try {
+		const r = await api.deleteMany(list);
+		gone = r.done.size;
+		sayNotDeleted(r.refused);
+	} catch (e) {
+		toasts.error(e);
+	}
+	Promise.resolve(after?.()).finally(back);
+	if (gone) sayFreed(before).catch(() => {}); // it went, whatever the figures say
+	return gone;
 }
 
 // Into the locked folder (ADR 0064). Asked first, as there is no Undo: taking out again needs the password.
@@ -117,12 +175,11 @@ export async function favoriteNodes(list: Node[], on: boolean, after?: () => voi
 
 // Into the folder chosen; Undo puts each back where it was.
 export async function moveNodes(list: Node[], folder: string, after?: () => void) {
-	const moved: { node: Node; from: string }[] = [];
+	let moved: { node: Node; from: string }[] = [];
 	const those = list.filter((n) => n.parent_id && n.parent_id !== folder);
 	try {
-		const r = await api.moveMany(those, folder); // in one request (K1774)
-		const now = new Map(r.nodes.map((n) => [n.id, n]));
-		for (const n of those) if (now.has(n.id)) moved.push({ node: now.get(n.id)!, from: n.parent_id! });
+		const r = await works.run('move', those, folder);
+		moved = whatMoved(those, r.nodes);
 		sayRefused(r.refused);
 	} catch (e) {
 		toasts.error(e);

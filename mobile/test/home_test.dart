@@ -747,6 +747,25 @@ void main() {
       expect((s.cleared, o.me?.username, o.connection?.unreachable), (false, 'robin', true));
     });
 
+    test('a server that answers for another account ends it: nothing of this one goes there, and nothing is thrown away', () async {
+      for (final known in [Me('alice', 'root'), Me('robin', 'root of before')]) {
+        SharedPreferences.setMockInitialValues({'account': 'https://k.example.org|alice', 'camera-on': true});
+        await rememberMe(known);
+        final s = _Holding(Api('https://k.example.org', token: 't', client: ok));
+        final o = await openSession(s);
+        expect((o.api, o.me, o.problem, s.cleared), (null, null, null, true));
+        expect(await rememberedMe(), isNull);
+        final prefs = await SharedPreferences.getInstance();
+        expect((prefs.getString('account'), prefs.getBool('camera-on')), ('https://k.example.org|alice', true), reason: 'there again when she signs in');
+      }
+      // From an address that proved nothing it is no answer: the sign-in would go to whoever is there.
+      SharedPreferences.setMockInitialValues({});
+      await rememberMe(Me('alice', 'root'));
+      final s = _Holding(Api('http://192.168.1.5:8044', token: 't', client: ok));
+      final o = await openSession(s);
+      expect((s.cleared, o.me?.username, o.connection?.unreachable), (false, 'alice', true));
+    });
+
     // Only the server itself ends a sign-in, with its own 401 (the owner, 2026-12-12): a slow network, a
     // Wi-Fi's sign-in page or something else at the address that says 401 leave it as it was.
     for (final (what, client) in [

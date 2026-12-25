@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import PlayerBar from '#lib/components/PlayerBar.svelte';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Sidebar from '#lib/components/Sidebar.svelte';
@@ -13,6 +13,8 @@
 	import UploadTray from '#lib/components/UploadTray.svelte';
 	import Dialog from '#lib/components/Dialog.svelte';
 	import Shortcuts from '#lib/components/Shortcuts.svelte';
+	import WorkTray from '#lib/components/WorkTray.svelte';
+	import { watchWorks } from '#lib/works.svelte.ts';
 	import PhotoActionsHost from '#lib/components/PhotoActionsHost.svelte';
 	import Logo from '#lib/components/Logo.svelte';
 	import { api, ApiError, setUnauthorizedHandler } from '#lib/api.ts';
@@ -81,6 +83,7 @@
 	// Keep the storage meter current as files come and go, from any device.
 	const signedIn = $derived(!!session.me);
 	$effect(() => (signedIn ? onFilesChanged(() => session.refresh()) : undefined));
+	$effect(() => (signedIn ? untrack(watchWorks) : undefined));
 </script>
 
 <svelte:window ontouchstart={touchStart} ontouchend={touchEnd} />
@@ -140,7 +143,10 @@
 			<PlayerBar />
 		</div>
 	</div>
-	<UploadTray />
+	<div class="pointer-events-none fixed end-4 bottom-4 z-40 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-3">
+		<WorkTray />
+		<UploadTray />
+	</div>
 	<Dialog />
 	<PhotoActionsHost />
 	<Shortcuts />

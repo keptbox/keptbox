@@ -63,6 +63,7 @@ void main() {
       })
       ..release = (() async {})
       ..present = ((assets) async => {for (final a in assets) a: 10})
+      ..touched = ((assets) async => {for (final a in assets) a: 'then'})
       ..remove = ((assets, toTrash) async {
         removed.add((assets, toTrash));
         return assets.length;
@@ -129,6 +130,40 @@ void main() {
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
     }
+  });
+
+  // Turned, or its place taken out: the file can be just as long as before.
+  testWidgets('one edited meanwhile to the very same length stays too', (tester) async {
+    PhoneDelete.instance.remove = (assets, toTrash) async {
+      removed.add((assets, toTrash));
+      return assets.length;
+    };
+    await page(tester, [photo('here1'), photo('here2')]);
+    await tester.tap(find.text('delete'));
+    await tester.pumpAndSettle();
+    var looks = 0;
+    PhoneDelete.instance.touched = (assets) async => {for (final a in assets) a: a == 'asset-here2' && looks > 0 ? 'later' : 'then'}..forEach((_, _) => looks++);
+    final read = PhoneDelete.instance.read, reads = <String>[];
+    PhoneDelete.instance.read = (asset) async {
+      reads.add(asset);
+      return asset == 'asset-here2' && reads.where((a) => a == asset).length > 1 ? (sha256: sum('edited'), size: 10) : await read(asset);
+    };
+    await tester.tap(find.byKey(const ValueKey('delete-both')));
+    await tester.pumpAndSettle();
+    expect(removed.single.$1, ['asset-here1']);
+    expect(reads, ['asset-here1', 'asset-here2', 'asset-here2'], reason: 'only the one that was touched is read again');
+    expect(find.text('Changed on this phone just now, so it stays: 1'), findsOneWidget);
+  });
+
+  testWidgets('one that was only touched, as a favorite is, goes', (tester) async {
+    var looks = 0;
+    PhoneDelete.instance.touched = (assets) async => {for (final a in assets) a: '${looks++}'};
+    await page(tester, [photo('here1')]);
+    await tester.tap(find.text('delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('delete-both')));
+    await tester.pumpAndSettle();
+    expect(removed.single.$1, ['asset-here1']);
   });
 
   testWidgets('a phone that cannot say how long its files are has them read again', (tester) async {
@@ -694,6 +729,53 @@ void main() {
     });
   });
 
+  test('what is read ahead for one account is never word for the next, and the next asks its own server', () async {
+    final late = Completer<http.Response>();
+    final first = Api('https://k', token: 'a', client: MockClient((r) => late.future)), asked = <String>[];
+    final second = Api('https://k', token: 'b', client: MockClient((r) async {
+      final items = (jsonDecode(r.body) as Map)['items'] as List;
+      asked.addAll([for (final i in items) i['id'] as String]);
+      return http.Response(jsonEncode({'items': [for (final i in items) {'id': i['id'], 'state': 'gone'}]}), 200);
+    }));
+    final phone = PhoneDelete.instance;
+    phone.ahead(first, () => const [MapEntry('n1', 'asset-n1')]);
+    await pumpEventQueue();
+    phone.forgetAhead(); // signed out while the server was still reading
+    phone.ahead(second, () => const [MapEntry('n2', 'asset-n2')]);
+    await pumpEventQueue();
+    expect(asked, ['n2'], reason: 'the one signed in now is not kept waiting for the other, nor asked about at its server');
+    late.complete(http.Response(jsonEncode({'items': [{'id': 'n1', 'state': 'same'}]}), 200));
+    await pumpEventQueue();
+    expect(await phone.compare(second, {'n1': 'asset-n1'}, known: false), {'n1': PhoneSame.gone});
+  });
+
+  // It was read and compared while the person still chose: that was up to half an hour ago, and this is for good.
+  test('what was read ahead is still asked about at the delete, by what the server wrote down', () async {
+    final phone = PhoneDelete.instance;
+    Future<void> ahead() async {
+      phone.ahead(api, () => const [MapEntry('n1', 'asset-n1')]);
+      await pumpEventQueue();
+    }
+
+    await ahead();
+    expect(await phone.compare(api, {'n1': 'asset-n1'}, known: false), {'n1': PhoneSame.same});
+    expect(known, [false, true], reason: 'read from its disk once, then only looked up');
+    says['n1'] = 'gone';
+    expect(await phone.compare(api, {'n1': 'asset-n1'}, known: false), {'n1': PhoneSame.gone});
+    says.clear();
+    away = true;
+    expect(await phone.compare(api, {'n1': 'asset-n1'}, known: false), {'n1': PhoneSame.away});
+  });
+
+  test('with nothing chosen for a moment, what is chosen next is still read ahead', () async {
+    final phone = PhoneDelete.instance;
+    phone.ahead(api, () => const []);
+    await pumpEventQueue();
+    phone.ahead(api, () => const [MapEntry('n1', 'asset-n1')]);
+    await pumpEventQueue();
+    expect(known, hasLength(1));
+  });
+
   test('copy lookup batches only receipt-backed phone tiles and reports each batch', () async {
     final requested = <String>[], progress = <(int, int)>[];
     final api = Api('https://k', client: MockClient((r) async {
@@ -713,6 +795,58 @@ void main() {
     expect(sorted.held, isEmpty);
     expect(sorted.server, hasLength(28));
     expect(sorted.phone, hasLength(28));
+  });
+
+  // The same picture twice on the phone is one file on the server, and one receipt: the second took the first one's place.
+  testWidgets('two photos of the phone that are one file on the server both go, each looked at', (tester) async {
+    final phones = {'t-1': 'asset-here1', 't-2': 'asset-here1b'};
+    onPhone = {'asset-here1b': ('here1', 10)};
+    final server = Api('https://k', token: 't', client: MockClient((r) async => r.method == 'GET'
+        ? http.Response(jsonEncode(photo('here1').toJson()), 200)
+        : http.Response(jsonEncode({'items': [for (final i in (jsonDecode(r.body) as Map)['items'] as List) {'id': i['id'], 'state': i['sha256'] == sum('here1') ? 'same' : 'other'}]}), 200)));
+    for (final group in [1, 24]) { // together, and in two of the groups that are asked about one after another
+      final sorted = await sortPhotoSelection(server, [photo('t-1'), for (var i = 1; i < group; i++) photo('t-1'), photo('t-2')],
+          phoneOf: (n) => (asset: phones[n.id]!, backup: 'here1', size: 10), assetOf: (_) => null, matches: (_, _, _) => true, progress: (_, _) {}, stop: () => false);
+      expect(sorted.phone.values, unorderedEquals(phones.values));
+      expect(sorted.server.keys, ['here1']);
+      for (final edited in [false, true]) {
+        removed = [];
+        onPhone['asset-here1b'] = (edited ? 'edited' : 'here1', 10);
+        await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () => deletePhotos(c, server, sorted.server.values.toList(), sorted.phone, twins: sorted.twins), child: const Text('delete'))))));
+        await tester.tap(find.text('delete'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('From this phone'));
+        await tester.pumpAndSettle();
+        if (edited) {
+          expect(find.text('KeptBox has no identical copy of this one'), findsOneWidget);
+          await tester.tap(find.byKey(const ValueKey('rest-stay')));
+          await tester.pumpAndSettle();
+        }
+        expect(removed.single.$1, unorderedEquals(edited ? ['asset-here1'] : phones.values));
+        await tester.pump(const Duration(seconds: 9));
+      }
+    }
+  });
+
+  test('one that came to the phone after it was looked for is found, and one that is another picture now is not taken', () async {
+    var onIt = {'n2': 'a2'}, sizes = {'a2': 10}, now = DateTime(2026);
+    var looks = <String>[];
+    final delete = PhoneDelete()
+      ..clock = (() => now)
+      ..originals = ((nodes) async {
+        looks.addAll([for (final n in nodes) n.id]);
+        return {for (final n in nodes) if (n.isOf(sizes[onIt[n.id]] ?? -1)) n.id: onIt[n.id]!};
+      })
+      ..present = ((assets) async => {for (final a in assets) a: ?sizes[a]});
+    delete.expect([photo('n1'), photo('n2')]);
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    looks = [];
+    expect(await delete.originalsNow([photo('n1'), photo('n2')]), {'n2': 'a2'});
+    expect(looks, isEmpty, reason: 'just looked for: it is there at once');
+    now = now.add(const Duration(seconds: 30));
+    onIt = {'n1': 'a1', 'n2': 'a2'};
+    sizes = {'a1': 10, 'a2': 99};
+    expect(await delete.originalsNow([photo('n1'), photo('n2')]), {'n1': 'a1'});
   });
 
   // rev-photos2 1: a receipt outlived its server copy. The badge still said backed up; "From both" deleted the

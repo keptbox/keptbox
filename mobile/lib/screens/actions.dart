@@ -3,8 +3,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../api.dart';
-import '../chores.dart';
-import '../pool.dart' show eachAtOnce;
 import '../transfers.dart';
 import '../offline.dart';
 import '../i18n.dart';
@@ -64,25 +62,14 @@ bool canVault(Iterable<Node> nodes) => nodes.every((n) => !n.isDir && !n.name.en
 Future<void> moveNodes(BuildContext context, App app, List<Node> nodes, Future<void> Function() done) async {
   final to = await pickFolder(context, app, title: t('Move to…'), action: t('Move here'), skip: nodes.map((n) => n.id).toSet());
   if (to == null || !context.mounted) return;
-  ManyResult? r;
-  final ok = await guard(context, () async => r = await app.api.moveMany(nodes, to)); // in one request (K1774)
-  if (ok && context.mounted) saidMoved(context, app.api, [for (final n in nodes) if (r!.done.contains(n.id)) n], now: r!.nodes, refused: r!.refused);
+  await carry(context, app.api, nodes, to);
   await done();
 }
 
 Future<void> copyNodes(BuildContext context, App app, List<Node> nodes, Future<void> Function() done) async {
   final to = await pickFolder(context, app, title: t('Copy to…'), action: t('Copy here'), skip: nodes.map((n) => n.id).toSet());
   if (to == null || !context.mounted) return;
-  // The server copies, and a big file takes it a while with nothing else to show: a quiet line at the
-  // bottom says it is at work, until the line that it is done takes its place.
-  say(context, nodes.length == 1 ? t('Copying {name}…', {'name': nodes.single.name}) : t('Copying {n} items…', {'n': nodes.length}), long: true);
-  // Three at once (K1774): each is a real copy on the server, so not all in one go, nor one after another.
-  var copied = 0;
-  final ok = await guard(context, () => Chores.instance.run(ChoreKind.copy, nodes.length, (tell) => eachAtOnce(nodes, 3, (Node n) async {
-        await app.api.copy(n, to);
-        tell(++copied);
-      })));
-  if (ok && context.mounted) say(context, t('Copied {n} items', {'n': nodes.length}), kind: Notice.success);
+  await carry(context, app.api, nodes, to, copy: true);
   await done();
 }
 

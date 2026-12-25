@@ -26,6 +26,16 @@ jobs:
         with:
           node-version: 26
       - run: cd site && pnpm install --frozen-lockfile && pnpm build
+      # Signed by the owner, and made with the release (ADR 0102). Without it the pages do not go out: every system that updates from it would report a fault.
+      - name: The package repository of the newest release that has one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq 'map(select((.draft or .prerelease | not) and any(.assets[]; .name == "keptbox-repository.tar.gz"))) | .[0].tag_name // empty')
+          [ -n "$tag" ] || { echo "::error::no release has a keptbox-repository.tar.gz"; exit 1; }
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p keptbox-repository.tar.gz -O - | tar -xz -C site/.vitepress/dist apt rpm
+          echo "from $tag:"; ls site/.vitepress/dist/apt/pool site/.vitepress/dist/rpm
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: site/.vitepress/dist

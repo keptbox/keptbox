@@ -131,8 +131,9 @@ func (s *server) restoreMany(w http.ResponseWriter, r *http.Request) {
 // them, with the right to change there, and into a folder of the same share.
 func (s *server) moveMany(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Items    []drive.TrashItem `json:"items"`
-		ParentID string            `json:"parent_id"`
+		Items      []drive.TrashItem `json:"items"`
+		ParentID   string            `json:"parent_id"`
+		Background bool              `json:"background"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -141,11 +142,17 @@ func (s *server) moveMany(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "send parent_id and at most 10000 items")
 		return
 	}
-	ctx, user := context.WithoutCancel(r.Context()), userFrom(r.Context())
+	s.work(w, r, "move", in.ParentID, len(in.Items), in.Background, func(r *http.Request) ([]drive.Node, []refusal, error) {
+		return s.moveThese(r, in.Items, in.ParentID)
+	})
+}
+
+func (s *server) moveThese(r *http.Request, items []drive.TrashItem, parentID string) ([]drive.Node, []refusal, error) {
+	ctx, user := r.Context(), userFrom(r.Context())
 	var mine []drive.TrashItem
 	refused := []drive.TrashRefusal{}
 	revs := map[string]int64{}
-	for _, it := range in.Items {
+	for _, it := range items {
 		revs[it.ID] = it.Rev
 		if vault, err := s.Drive.IsVaultFolder(ctx, user.ID, it.ID); err == nil && vault {
 			refused = append(refused, drive.TrashRefusal{ID: it.ID, Err: drive.ErrVaultFolder})
@@ -153,10 +160,9 @@ func (s *server) moveMany(w http.ResponseWriter, r *http.Request) {
 		}
 		mine = append(mine, it)
 	}
-	moved, left, err := s.Drive.MoveMany(ctx, user.ID, mine, in.ParentID)
+	moved, left, err := s.Drive.MoveMany(ctx, user.ID, mine, parentID)
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return moved, s.said(r, append(refused, left...)), err
 	}
 	still, err := s.viaOwners(r, left, canChange, errMayNotMove, func(ctx context.Context, owner, root string, ids []string) ([]drive.TrashRefusal, error) {
 		no := func(why error) ([]drive.TrashRefusal, error) {
@@ -166,25 +172,21 @@ func (s *server) moveMany(w http.ResponseWriter, r *http.Request) {
 			}
 			return out, nil
 		}
-		if _, err := s.Drive.GetWithin(ctx, owner, root, in.ParentID); err != nil {
+		if _, err := s.Drive.GetWithin(ctx, owner, root, parentID); err != nil {
 			return no(drive.ErrNotFound) // not into another share or out of it
 		}
-		if !s.mayPutIn(ctx, &memberScope{person: user.ID}, in.ParentID) {
+		if !s.mayPutIn(ctx, &memberScope{person: user.ID}, parentID) {
 			return no(errMayNotAdd)
 		}
 		items := make([]drive.TrashItem, len(ids))
 		for i, id := range ids {
 			items[i] = drive.TrashItem{ID: id, Rev: revs[id]}
 		}
-		went, not, err := s.Drive.MoveMany(context.WithoutCancel(ctx), owner, items, in.ParentID)
+		went, not, err := s.Drive.MoveMany(ctx, owner, items, parentID)
 		moved = append(moved, went...)
 		return not, err
 	})
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"moved": moved, "refused": s.said(r, append(refused, still...))})
+	return moved, s.said(r, append(refused, still...)), err
 }
 
 // favoriteMany marks these, or unmarks them.

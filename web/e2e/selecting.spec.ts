@@ -109,7 +109,7 @@ test('dragging a file onto a folder moves it', async () => {
 	await drag({ x: c.left + 90, y: c.y }, { x: inbox.left + 90, y: inbox.y });
 	await expect(row('Inbox')).toHaveClass(/kb-drop/);
 	await drop();
-	await expect(page.getByText('Moved 1 items')).toBeVisible();
+	await expect(page.getByText('Moved “c.txt”')).toBeVisible();
 	await expect(row('c.txt')).toHaveCount(0);
 	await row('Inbox').click();
 	await expect(row('c.txt')).toBeVisible();

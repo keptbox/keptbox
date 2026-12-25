@@ -64,8 +64,9 @@ func homeFolders(home string) []OwnFolder {
 }
 
 // KeepOwn keeps these folders on the server, each in one of its own name in the folder name at parent. path says where that is,
-// for the person. What is on the server already comes here too: it is the same computer, set up again.
-func (c *Client) KeepOwn(ctx context.Context, own []OwnFolder, parent, path, name string) error {
+// for the person, way whether they go both ways, and what which of their files. Both ways, what is on the server already comes here too: it is the same
+// computer, set up again.
+func (c *Client) KeepOwn(ctx context.Context, own []OwnFolder, parent, path, name, way string, what Choice) error {
 	r := c.Remote()
 	if r == nil {
 		return errors.New("not signed in")
@@ -79,7 +80,7 @@ func (c *Client) KeepOwn(ctx context.Context, own []OwnFolder, parent, path, nam
 		if err != nil {
 			return err
 		}
-		if err := c.Choose(f.Local, n.ID, path+" / "+top.Name+" / "+n.Name); err != nil {
+		if err := c.Keep(Pair{Local: f.Local, RemoteID: n.ID, RemotePath: path + " / " + top.Name + " / " + n.Name, Way: way}, nil, what); err != nil {
 			return err
 		}
 	}

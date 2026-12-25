@@ -83,6 +83,8 @@ type Upload struct {
 	// once is an upload that makes no second file when the very same one is there under its name already
 	// (SetUploadOnce).
 	once bool
+	// album is the album of a phone its photo is of
+	album string
 
 	fromSession bool // it has a row in upload_sessions, which must still be good when it is put in place
 }
@@ -94,12 +96,18 @@ type uploadState struct {
 	mu      sync.Mutex
 	busy    map[string]*uploadHolder
 	hashers map[string]*runningHash
+	turn    int64 // goes up with each use of a hash
 }
 
 type runningHash struct {
 	h      hash.Hash
 	offset int64
+	used   int64 // uploadState.turn when it was last asked for
 }
+
+// mostHashes is how many uploads are hashed as they come: each keeps some 11 KB, and one that is given up waits a week.
+// Beyond, the one longest unused is let go, and that file is read once more when it is complete.
+const mostHashes = 256
 
 func newUploadState() uploadState {
 	return uploadState{busy: map[string]*uploadHolder{}, hashers: map[string]*runningHash{}}
@@ -186,10 +194,26 @@ func (s *uploadState) hasher(id string, offset int64) *runningHash {
 			delete(s.hashers, id)
 			return nil // state lost; hash the whole file at the end
 		}
+		if len(s.hashers) >= mostHashes {
+			s.letGo()
+		}
 		rh = &runningHash{h: blake3.New()}
 		s.hashers[id] = rh
 	}
+	s.turn++
+	rh.used = s.turn
 	return rh
+}
+
+// letGo forgets the hash longest unused of an upload nobody is sending now. s.mu is held.
+func (s *uploadState) letGo() {
+	oldest := ""
+	for id, rh := range s.hashers {
+		if s.busy[id] == nil && (oldest == "" || rh.used < s.hashers[oldest].used) {
+			oldest = id
+		}
+	}
+	delete(s.hashers, oldest)
 }
 
 func (s *uploadState) take(id string) *runningHash {
@@ -345,6 +369,15 @@ func (d *Drive) SetUploadOnce(ctx context.Context, u Upload) (Upload, error) {
 	return u, nil
 }
 
+// SetUploadAlbum says which album of a phone a photo is of, where the folder it goes to does not (ADR 0107).
+func (d *Drive) SetUploadAlbum(ctx context.Context, u Upload, album string) (Upload, error) {
+	if _, err := d.db.ExecContext(ctx, `UPDATE upload_sessions SET album = ? WHERE id = ? AND user_id = ?`, album, u.ID, u.UserID); err != nil {
+		return Upload{}, err
+	}
+	u.album = album
+	return u, nil
+}
+
 // GetUpload returns an upload. Received is taken from the file on disk, which
 // is the truth even if the server stopped in the middle of a write.
 func (d *Drive) GetUpload(ctx context.Context, userID, id string) (Upload, error) {
@@ -352,8 +385,8 @@ func (d *Drive) GetUpload(ctx context.Context, userID, id string) (Upload, error
 	var link, starter sql.NullString
 	var date sql.NullInt64
 	err := d.db.QueryRowContext(ctx,
-		`SELECT id, user_id, parent_id, name, size, on_conflict, expires_at, link_id, mtime, started_by, COALESCE(replaces,''), COALESCE(replaces_rev,0), locked, once FROM upload_sessions WHERE id = ? AND user_id = ? AND `+sessionLive,
-		id, userID, d.now().UnixMilli()).Scan(&u.ID, &u.UserID, &u.ParentID, &u.Name, &u.Size, &u.OnConflict, &u.ExpiresAt, &link, &date, &starter, &u.replaces, &u.replacesRev, &u.locked, &u.once)
+		`SELECT id, user_id, parent_id, name, size, on_conflict, expires_at, link_id, mtime, started_by, COALESCE(replaces,''), COALESCE(replaces_rev,0), locked, once, album FROM upload_sessions WHERE id = ? AND user_id = ? AND `+sessionLive,
+		id, userID, d.now().UnixMilli()).Scan(&u.ID, &u.UserID, &u.ParentID, &u.Name, &u.Size, &u.OnConflict, &u.ExpiresAt, &link, &date, &starter, &u.replaces, &u.replacesRev, &u.locked, &u.once, &u.album)
 	u.LinkID, u.StartedBy = link.String, starter.String
 	u.Mtime = date.Int64
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && u.ExpiresAt <= d.now().UnixMilli()) {
@@ -666,6 +699,9 @@ func (d *Drive) commitFile(ctx context.Context, u Upload, tmp, sum, mimeType str
 			`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, size, content_hash, mime, rev, mtime, created_at, added_by)
 			 VALUES (?, ?, ?, ?, ?, 'file', ?, ?, ?, 1, ?, ?, ?)`,
 			out.ID, u.UserID, parentID, name, names.Key(name), u.Size, sum, mimeType, date, now, addedBy); err != nil {
+			return nil, err
+		}
+		if err := d.ofAlbum(ctx, tx, out.ID, u.album); err != nil {
 			return nil, err
 		}
 		if err := d.logChange(ctx, tx, out, "create"); err != nil {

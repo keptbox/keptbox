@@ -48,7 +48,7 @@ func (d *Drive) SuggestedFolders(ctx context.Context, userID, category string) (
 		AND n.id NOT IN (SELECT folder_id FROM type_exclusions x WHERE x.user_id = ? AND x.category IN (?, ?))`+notVault("n.")+`
 )
 SELECT n.id, n.parent_id, n.kind, n.name, n.mime, CASE WHEN p.taken_at IS NOT NULL THEN 1 ELSE 0 END
-	FROM nodes n JOIN t ON t.id = n.id LEFT JOIN photo_facts p ON p.node_id = n.id AND p.rev = n.rev`,
+	FROM t CROSS JOIN nodes n LEFT JOIN photo_facts p ON p.node_id = n.id AND p.rev = n.rev WHERE n.id = t.id`,
 		userID, userID, kinds[0], kinds[1])
 	if err != nil {
 		return nil, err

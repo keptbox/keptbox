@@ -351,16 +351,20 @@ export class Uploads {
 			if (res.status !== 404) throw new HttpError(res.status, t('Upload failed ({status})', { status: res.status }));
 			this.forget(job);
 		}
-		const res = await fetch(this.endpoint, {
-			method: 'POST',
-			headers: {
-				'Tus-Resumable': '1.0.0',
-				'Upload-Length': String(job.file.size),
-				...(job.revision ? { 'If-Match': `"${job.revision.rev}"` } : {}),
-				'Upload-Metadata': `filename ${b64(job.name)},parent_id ${b64(job.parentId)},on_conflict ${b64(job.onConflict)}`
-					+ (job.revision ? `,replaces ${b64(job.revision.id)}` : `,mtime ${b64(String(job.mtime ?? job.file.lastModified))}`)
-			}
-		});
+		const create = (date: string) =>
+			fetch(this.endpoint, {
+				method: 'POST',
+				headers: {
+					'Tus-Resumable': '1.0.0',
+					'Upload-Length': String(job.file.size),
+					...(job.revision ? { 'If-Match': `"${job.revision.rev}"` } : {}),
+					'Upload-Metadata': `filename ${b64(job.name)},parent_id ${b64(job.parentId)},on_conflict ${b64(job.onConflict)}`
+						+ (job.revision ? `,replaces ${b64(job.revision.id)}` : date)
+				}
+			});
+		let res = await create(`,mtime ${b64(String(job.mtime ?? job.file.lastModified))}`);
+		// A date before 1970, or ahead of the server's clock: better there without it than not at all.
+		if (res.status === 400 && !job.revision) res = await create('');
 		if (res.status !== 201) throw new HttpError(res.status, await errorMessage(res));
 		job.url = res.headers.get('Location')!;
 		job.node = res.headers.get('Kept-Node-Id') ?? undefined; // an empty file is done already

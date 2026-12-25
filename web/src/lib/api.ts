@@ -117,6 +117,8 @@ export type ThumbSize = 256 | 768 | 2048;
 
 export type Node = {
 	id: string;
+	/** What it was before it was moved to another disk, in that move's answer. */
+	was?: string;
 	parent_id: string | null;
 	name: string;
 	kind: 'file' | 'dir';
@@ -202,6 +204,28 @@ export type FileFilter = { type?: string; sort?: 'date' | 'oldest' | 'size' | 's
 
 /** One that did not go to the trash, and why (the message already in the person's language). */
 export type Refused = { id: string; code: string; message: string };
+
+/** A move, a copy or photos put in order (ADR 0107) that the server goes on with by itself (ADR 0104). */
+export type Work = {
+	id: string;
+	kind: 'move' | 'copy' | 'arrange';
+	state: 'running' | 'done' | 'stopped' | 'failed';
+	items: number;
+	parent_id: string;
+	folder: string;
+	went: number;
+	refused: number;
+	started_at: number;
+	code?: string;
+	message?: string;
+	files: number;
+	done_files: number;
+	bytes: number;
+	done_bytes: number;
+	name?: string;
+};
+/** work alone: it goes on. With what went and what did not: it is over. */
+export type WorkAnswer = { work?: Work; moved?: Node[]; copied?: Node[]; refused?: Refused[] };
 
 /** What many at once did: the IDs that went, those that did not, and the nodes as they are now where the
  * server says (K1774). */
@@ -504,8 +528,6 @@ export const api = {
 	editPhoto: (n: Node, turns: number, crop: { x: number; y: number; w: number; h: number } | null) =>
 		request<Node>('POST', `/nodes/${n.id}/edit`, { body: { turns, ...(crop && { crop }) }, headers: rev(n) }),
 	rename: (n: Node, name: string) => request<Node>('PATCH', `/nodes/${n.id}`, { body: { name }, headers: rev(n) }),
-	move: (n: Node, parentId: string) => request<Node>('PATCH', `/nodes/${n.id}`, { body: { parent_id: parentId }, headers: rev(n) }),
-	copy: (n: Node, parentId: string) => request<Node>('POST', `/nodes/${n.id}/copy`, { body: { parent_id: parentId } }),
 	trash: (n: Node) => request<void>('DELETE', `/nodes/${n.id}`, { headers: rev(n) }),
 	// Many to the trash, a thousand in each request (K1770): one each, thousands took minutes. What did not
 	// go comes back with why, in the person's language; one that may not go stops nothing else.
@@ -534,7 +556,19 @@ export const api = {
 	// The same for bringing back, deleting for good, moving, marking and taking out of an album (K1774).
 	restoreMany: (list: Node[]) => inParts(list, '/trash/restore', 'restored', (part) => ({ ids: part.map((n) => n.id) })),
 	purgeMany: (list: Node[]) => inParts(list, '/trash/purge', 'purged', (part) => ({ ids: part.map((n) => n.id) })),
-	moveMany: (list: Node[], parentId: string) => inParts(list, '/nodes/move', 'moved', (part) => ({ parent_id: parentId, items: part.map((n) => ({ id: n.id, rev: n.rev })) })),
+	startWork: (kind: 'move' | 'copy', list: Node[], parentId: string) =>
+		request<WorkAnswer>('POST', kind === 'move' ? '/nodes/move' : '/nodes/copy', {
+			body: { parent_id: parentId, background: true, ...(kind === 'move' ? { items: list.map((n) => ({ id: n.id, rev: n.rev })) } : { ids: list.map((n) => n.id) }) }
+		}),
+	works: async () => (await request<{ items: Work[] }>('GET', '/me/work')).items,
+	workOver: (id: string) => request<WorkAnswer>('GET', `/me/work/${id}`),
+	stopWork: (id: string) => request<void>('DELETE', `/me/work/${id}`),
+	/** Past the trash: into it and out of it for good at once, so that what stops half way is still in the trash. */
+	deleteMany: async (list: Node[]): Promise<ManyResult> => {
+		const r = await api.trashMany(list);
+		const p = await api.purgeMany(list.filter((n) => r.trashed.has(n.id)));
+		return { ...p, refused: [...r.refused, ...p.refused] };
+	},
 	favoriteMany: (list: Node[], on: boolean) => inParts(list, '/me/favorites', 'done', (part) => ({ on, ids: part.map((n) => n.id) })),
 	removeManyFromAlbum: (album: string, list: Node[]) => inParts(list, `/albums/${album}/items/remove`, null, (part) => ({ ids: part.map((n) => n.id) })),
 

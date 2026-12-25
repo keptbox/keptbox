@@ -1636,7 +1636,12 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver, Sing
         }
       });
 
+  // Once, however often the page is drawn while the film is on its way: begun a second time, the first would be nobody's
+  // and be heard on after the page has gone, with no button anywhere to stop it (the owner, 2026-12-25).
+  bool _begins = false;
   Future<void> _start() async {
+    if (_begins) return;
+    _begins = true;
     final v = await widget.open();
     if (!mounted) return v.dispose();
     video = v;

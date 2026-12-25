@@ -3,20 +3,22 @@
 # a 64-bit system), the Android app and the desktop program for Linux (tools/desktop-packages.sh) and Windows (tools/desktop-windows.sh), the one for macOS made on a Mac before (tools/desktop-macos.sh), all with the release's number, and keptbox.json, signed with the owner's key, which every KeptBox reads once a
 # day to hear of it. Everything lands in dist/VERSION, to upload as the release's files.
 #
-#   tools/publish.sh VERSION KEY_FILE [--important] [--no-app] [--no-desktop] [--mac KeptBox.dmg]
+#   tools/publish.sh VERSION KEY_FILE [--important] [--no-app] [--no-desktop] [--mac KeptBox.dmg] [--repository KEY_FOLDER]
 #
 # VERSION is a release number such as 0.9.0 (the tag is vVERSION). KEY_FILE is the private key from
 # kept update keygen: it is only read by kept update sign, never copied. --important marks a security
 # fix (administrators see it in red). The app must be signed with its own key (tools/app-key.sh): with the debug
 # key this stops, because phones that installed such a release could never be updated. Close the emulator first, as for tools/release.sh.
+# --repository: KEY_FOLDER is the packages' own key (tools/package-repo.sh key); their repository for apt, dnf and zypper goes with the release.
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 V=${1:?VERSION}; KEY=${2:?KEY_FILE}; shift 2
-IMPORTANT=(); APP=1; DESKTOP=1; MAC=
+IMPORTANT=(); APP=1; DESKTOP=1; MAC=; REPO=
 while [ $# -gt 0 ]; do
   a=$1; shift
   case $a in
     --mac) MAC=$(realpath -- "${1:?--mac: which file}"); shift ;;
+    --repository) REPO=$(realpath -- "${1:?--repository: which key folder}"); shift ;;
     --important) IMPORTANT=(--important) ;;
     --no-app) APP=0 ;;
     --no-desktop) DESKTOP=0 ;;
@@ -25,6 +27,7 @@ while [ $# -gt 0 ]; do
 done
 [[ $V =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "$V is not a release number like 1.2.3" >&2; exit 2; }
 [ -f "$KEY" ] || { echo "no key at $KEY" >&2; exit 2; }
+[ -z "$REPO" ] || { [ -d "$REPO" ] && [ $DESKTOP = 1 ]; } || { echo "--repository wants a key folder, and the packages for Linux" >&2; exit 2; }
 # The disk image cannot be looked into here: what made it wrote its version and checksum beside it.
 [ -z "$MAC" ] || [ "$(cat "$MAC.txt" 2>/dev/null)" = "$V $(sha256sum < "$MAC" | cut -d' ' -f1)" ] || { echo "$MAC is not of $V as $MAC.txt says it: both come from tools/desktop-macos.sh $V" >&2; exit 2; }
 [ $APP = 0 ] || [ -f "$ROOT/mobile/android/key.properties" ] || { echo "the app has no signing key of its own yet: run tools/app-key.sh once (or --no-app)" >&2; exit 2; }
@@ -78,6 +81,10 @@ if [ $DESKTOP = 1 ]; then
   cp "$D/keptbox-desktop" "$WORK"/dolphin-packages/bin/*.so "$L/" # what is in them, not packed: looked through below
   bin/kept update sign --key "$KEY" --binary "$OUT/KeptBox-x86_64.AppImage" --version "$V" --platform desktop-linux-amd64 \
     --url "$BASE/KeptBox-x86_64.AppImage" --manifest "$OUT/keptbox.json"
+  if [ -n "$REPO" ]; then
+    rm -rf "$WORK/publish-repository"; tools/package-repo.sh make "$OUT" "$WORK/publish-repository"
+    tools/package-repo.sh sign "$WORK/publish-repository" "$REPO" "$OUT/keptbox-repository.tar.gz"
+  fi
   W="$WORK/publish-windows"; rm -rf "$W"
   { tools/desktop-windows.sh "$V" "$W" && tools/desktop-windows_test.sh "$W"; } > "$WORK/publish-windows.log" 2>&1 || { tail -20 "$WORK/publish-windows.log"; exit 1; }
   cp "$W/KeptBox-Setup.exe" "$OUT/"; cp "$W/KeptBox.exe" "$L/"
@@ -104,6 +111,8 @@ To publish it (the tag must be v$V, so that the links in keptbox.json work):
   gh release create v$V $OUT/* --title "KeptBox $V" --notes-file docs/releases/$V.md
 The Docker image, for both processors: on GitHub, Actions → "Publish the Docker image" → Run workflow, with $V.
 $([ -n "$MAC" ] || echo "WITHOUT the program for macOS: the site and the notes link to KeptBox.dmg. On GitHub, Actions → \"The desktop program for macOS\" → Run workflow, with $V; then again with --mac.")
+$([ -n "$REPO" ] || echo "WITHOUT the package repository (--repository): apt, dnf and zypper go on offering the version of the last release that had one.")
+The documentation, once the release is out: Actions → "Publish the documentation" → Run workflow. It takes the package repository from the release.
 $([ $DESKTOP = 1 ] && echo "For Arch's user repository, once the release is out: $WORK/publish-desktop/PKGBUILD")
 $([ $APP = 1 ] && echo "Keep $WORK/mapping-$V.txt: crash reports from this app need it.")
 NEXT

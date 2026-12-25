@@ -17,9 +17,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/keptbox/keptbox/server/internal/auth"
+	"github.com/keptbox/keptbox/server/internal/db"
 	"github.com/keptbox/keptbox/server/internal/db/dbtest"
 	"github.com/keptbox/keptbox/server/internal/drive"
 )
@@ -350,7 +352,7 @@ func TestDeletingAnAccountCanBeFinished(t *testing.T) {
 	e := setup(t)
 	bob := addUser(t, e, "bob")
 	svc := auth.New(e.db)
-	token, _, err := svc.CreateSession(e.ctx, bob.ID, auth.SessionMeta{})
+	token, _, err := svc.CreateSession(e.ctx, bob.ID, auth.Proof{}, auth.SessionMeta{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,4 +406,81 @@ func TestDeletingAnAccountCanBeFinished(t *testing.T) {
 		t.Fatalf("%d rows left", n)
 	}
 	_ = box
+}
+
+// Stopped anywhere on the way, the account is there, disabled, and so is every file of it: what is in its trash and in
+// its locked folder too, for which a row had been all that says where they are. Before, those went from the disk while
+// the database still had them, and what was to be deleted stood there for ever (2026-12-25). Asked again, all of it goes.
+func TestAnAccountHalfDeletedLosesNoFile(t *testing.T) {
+	if dbtest.OnPostgres() {
+		t.Skip("told of SQLite's statements only")
+	}
+	stopped := 0
+	for at := 1; ; at++ {
+		e := setup(t)
+		bob := addUser(t, e, "bob")
+		root, err := e.d.Root(e.ctx, bob.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		box, err := e.d.Mkdir(e.ctx, bob.ID, root.ID, "Box", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.uploadAs(bob, box, "stays.txt", "stays")
+		in, alone, locked := e.uploadAs(bob, box, "in.txt", "in the trash with its folder"), e.uploadAs(bob, root, "alone.txt", "in the trash"), e.uploadAs(bob, root, "a.jpg", "locked")
+		if _, refused, err := e.d.LockMany(e.ctx, bob.ID, []string{locked.ID}); err != nil || len(refused) != 0 {
+			t.Fatal(refused, err)
+		}
+		for _, id := range []string{alone.ID, box.ID} {
+			n, err := e.d.Get(e.ctx, bob.ID, id)
+			if err != nil || e.d.Trash(e.ctx, bob.ID, id, n.Rev) != nil {
+				t.Fatal(id, err)
+			}
+		}
+		files := map[string]string{e.inTrash(alone.ID): "in the trash", filepath.Join(e.inTrash(box.ID), "in.txt"): "in the trash with its folder", e.lockedAt(locked.ID): "locked"}
+
+		// The server stops at the at-th statement of the deleting.
+		ctx, stop := context.WithCancel(e.ctx)
+		var said atomic.Int64
+		quiet := db.Hear(func(string) {
+			if said.Add(1) == int64(at) {
+				stop()
+			}
+		})
+		err = e.d.DeleteAccount(ctx, bob.ID, "bob")
+		quiet()
+		stop()
+		there := e.rows(`SELECT count(*) FROM users WHERE id = ?`, bob.ID) == 1
+		e.settle() // as the next start does
+		if there {
+			stopped++
+			for p, want := range files {
+				if b, rerr := os.ReadFile(p); rerr != nil || string(b) != want {
+					t.Fatalf("stopped at statement %d (%v), the account is there and %s is not: %v", at, err, p, rerr)
+				}
+			}
+			if p, perr := e.d.Deleting(e.ctx, bob.ID); perr != nil || p.Items != 0 {
+				t.Fatalf("stopped at statement %d: %+v is said to be going on, %v", at, p, perr)
+			}
+			if err := e.d.DeleteAccount(e.ctx, bob.ID, "bob"); err != nil {
+				t.Fatalf("stopped at statement %d, asked again: %v", at, err)
+			}
+			e.settle()
+		}
+		for p := range files {
+			if e.exists(p) {
+				t.Fatalf("stopped at statement %d: %s is left behind", at, p)
+			}
+		}
+		if n := e.rows(`SELECT count(*) FROM deletions`) + e.rows(`SELECT count(*) FROM nodes WHERE owner_id = ?`, bob.ID); n != 0 {
+			t.Fatalf("stopped at statement %d: %d rows are left behind", at, n)
+		}
+		if in.ID == "" || err == nil { // it came to its end: every place to stop at was tried
+			break
+		}
+	}
+	if stopped < 10 {
+		t.Fatalf("only stopped %d times", stopped)
+	}
 }

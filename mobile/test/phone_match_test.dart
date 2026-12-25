@@ -47,6 +47,16 @@ class _Library extends PhoneLibrary {
   }
 }
 
+class _Again extends _Library {
+  _Again(super.dir);
+  int pages = 0;
+  @override
+  Future<List<PhonePhoto>> page(bool video, String? album, PhonePhoto? last, int limit) async {
+    if (++pages > 20) throw StateError('for ever');
+    return [for (final p in items) if (p.video == video) p];
+  }
+}
+
 /// Signed out in the moment the first match is being written.
 class _Leaving extends PhoneCopies {
   _Leaving(this.leave);
@@ -125,6 +135,29 @@ void main() {
     expect(phone.read, ['1', '2'], reason: 'what is of a length the server has nothing of is not read');
     expect((match.found, match.other, match.going), (1, 1, false));
     expect(match.joined.value, 1);
+  });
+
+  test('a phone that gives the same photos again and again is not asked for ever, and none is looked at twice', () async {
+    PhoneLibrary.instance = phone = _Again(dir);
+    phone
+      ..add('1', 'beach')
+      ..add('2', 'house');
+    server = {'n1': 'beach', 'n2': 'house'};
+    await match.run(api());
+    expect(phone.read, ['1', '2']);
+    expect(match.found, 2);
+    expect((phone as _Again).pages, lessThan(6));
+  });
+
+  test('a clock set back does not keep it from looking again', () async {
+    var now = DateTime(2026, 5, 2);
+    match.clock = () => now;
+    phone.add('1', 'beach');
+    await match.run(api());
+    now = DateTime(2026, 5, 1);
+    server = {'n1': 'beach'};
+    await match.run(api());
+    expect(await joined(), {'1': 'n1'});
   });
 
   test('what was read once is not read again, unless it changed; what came to the server since is found', () async {

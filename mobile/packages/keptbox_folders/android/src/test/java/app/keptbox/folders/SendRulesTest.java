@@ -30,6 +30,17 @@ public class SendRulesTest {
         assertFalse(SendRules.showsWhenItBegins(false, 30, false)); // it is shown already
     }
 
+    /** Photos taken outside, the server out of reach: at home they go as Wi-Fi comes on, not up to an hour later (2026-12-25). */
+    @Test
+    public void afterOneThatCouldNotReachTheServerTheNextWifiIsListenedFor() {
+        assertEquals(SendRules.Listen.WIFI, SendRules.listens(false, true, false));
+        assertEquals("on one where it does not answer, that has to be left first", SendRules.Listen.LEAVING_WIFI, SendRules.listens(false, true, true));
+        assertEquals("nothing waits: the phone is not woken", SendRules.Listen.NOTHING, SendRules.listens(false, false, false));
+        assertEquals(SendRules.Listen.NOTHING, SendRules.listens(false, false, true));
+        assertEquals("what waits for Wi-Fi by its settings", SendRules.Listen.WIFI, SendRules.listens(true, false, false));
+        assertEquals(SendRules.Listen.WIFI, SendRules.listens(true, true, true));
+    }
+
     @Test
     public void whatStartsByItselfSparesTheBattery() {
         assertEquals("waits: battery low", SendRules.rests(false, 15, false, false));

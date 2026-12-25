@@ -22,6 +22,7 @@ segunda. O que você ouve é contado só no celular e não é enviado para lugar
 - Segure uma música para selecioná-la junto com outras e toque em **Adicionar ao álbum**. No navegador, marque a caixa ao lado da música.
 - As músicas tocam na ordem que você definir: arraste uma pela alça para outro lugar.
 - **Compartilhar** deixa outras pessoas do servidor ouvirem e adicionarem as próprias músicas, se você permitir.
+- Segure um álbum na lista para renomeá-lo, adicionar músicas, compartilhá-lo ou excluí-lo. No navegador, o botão direito o renomeia ou exclui. Um álbum indicado apenas nos seus arquivos pode ser transformado em um álbum próprio do mesmo jeito.
 
 Um álbum apenas aponta para as suas músicas. Tirar uma música dele, ou excluir o álbum, não exclui nenhum arquivo.
 

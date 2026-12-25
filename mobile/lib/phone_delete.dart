@@ -68,17 +68,22 @@ class PhoneDelete {
     return out..addAll(fresh);
   };
 
-  // Looked for before the delete was asked for: server file → phone file, null where there is none.
-  final _expected = <String, String?>{};
+  /// Tests put their own here.
+  DateTime Function() clock = DateTime.now;
+
+  // Looked for before the delete was asked for: server file → phone file, null where there was none then.
+  final _expected = <String, ({String? asset, DateTime at})>{};
   final _toExpect = <String, Node>{};
   Timer? _soon;
   Future<void>? _expecting;
-  DateTime _expectedAt = DateTime(0);
+
+  // One that was not on the phone may come any moment, from the camera or out of a chat.
+  bool _fresh(({String? asset, DateTime at}) e) => clock().difference(e.at).abs() < (e.asset == null ? const Duration(seconds: 20) : const Duration(minutes: 5));
 
   /// These may be deleted next: whether the phone has them too is found out now, so that the question from where comes
   /// the moment the bin is pressed (the owner, 2026-12-24: it kept one waiting, then opened).
   void expect(Iterable<Node> nodes) {
-    if (DateTime.now().difference(_expectedAt) > const Duration(minutes: 5)) _expected.clear();
+    _expected.removeWhere((_, e) => !_fresh(e));
     _toExpect.addEntries([for (final n in nodes) if (!_expected.containsKey(n.id)) MapEntry(n.id, n)]);
     if (_toExpect.isEmpty) return;
     _soon?.cancel();
@@ -88,34 +93,45 @@ class PhoneDelete {
   Future<void> _lookAhead() async {
     try {
       while (_toExpect.isNotEmpty) {
-        final now = {..._toExpect};
+        final now = {..._toExpect}, at = clock();
         _toExpect.clear();
         final found = await originals([...now.values]);
-        _expected.addAll({for (final id in now.keys) id: found[id]});
-        _expectedAt = DateTime.now();
+        _expected.addAll({for (final id in now.keys) id: (asset: found[id], at: at)});
       }
     } on Exception {
       // It is asked again when it is needed.
     }
   }
 
-  /// [originals], with what [expect] found already. Those are looked at once more: a photo may have left the phone.
+  /// [originals], with what [expect] found already. Those are looked at once more: a photo may have left the phone, or
+  /// be another picture now.
   Future<Map<String, String>> originalsNow(List<Node> nodes) async {
     _soon?.cancel();
     if (_expecting case final e?) await e;
-    if (DateTime.now().difference(_expectedAt) > const Duration(minutes: 5)) _expected.clear();
-    final rest = [for (final n in nodes) if (!_expected.containsKey(n.id)) n], had = {for (final n in nodes) n.id: ?_expected[n.id]};
+    _expected.removeWhere((_, e) => !_fresh(e));
+    final had = {for (final n in nodes) n.id: ?_expected[n.id]?.asset};
     final here = had.isEmpty ? null : await present(had.values.toSet().toList());
-    return {for (final e in had.entries) if (here == null || here.containsKey(e.value)) e.key: e.value, if (rest.isNotEmpty) ...await originals(rest)};
+    final out = <String, String>{}, rest = <Node>[];
+    for (final n in nodes) {
+      final asset = had[n.id];
+      if (asset == null) {
+        if (!_expected.containsKey(n.id)) rest.add(n);
+      } else if (here == null || n.isOf(here[asset] ?? -1)) {
+        out[n.id] = asset;
+      } else if (here.containsKey(asset)) {
+        rest.add(n);
+      }
+    }
+    return {...out, if (rest.isNotEmpty) ...await originals(rest)};
   }
 
-  /// Photos came or went: what was found is of no use any more.
   /// Nothing is chosen any more: what was not begun is not looked for.
   void expectNone() {
     _soon?.cancel();
     _toExpect.clear();
   }
 
+  /// Photos came or went: what was found is of no use any more.
   void forgetExpected() {
     _soon?.cancel();
     _toExpect.clear();
@@ -126,6 +142,16 @@ class PhoneDelete {
   Future<Map<String, int>?> Function(List<String> assets) present = (assets) async {
     try {
       return await PhoneLibrary.instance.present(assets);
+    } on Exception {
+      return null;
+    }
+  };
+
+  /// When the phone last wrote anything to each of these, as it says it itself: the same words, the same file. Turned,
+  /// or its place taken out, a photo can be just as long as before. Null if the phone does not say.
+  Future<Map<String, String>?> Function(List<String> assets) touched = (assets) async {
+    try {
+      return await PhoneLibrary.instance.touched(assets);
     } on Exception {
       return null;
     }
@@ -144,14 +170,14 @@ class PhoneDelete {
   /// Once a look is over: Android may have made copies to read from.
   Future<void> Function() release = forgetPhoneFiles;
 
-  // What the last look read in each phone file, and how long the phone said it was before that.
-  final _looked = <String, ({String sha256, int? length})>{};
+  // What the last look read in each phone file, and what the phone said of it before that.
+  final _looked = <String, ({String sha256, int? length, String? touched})>{};
 
   /// A delete begins: nothing an earlier one looked at says anything of it.
   void begin() => _looked.clear();
 
-  // Read and compared while the person still chose, and how long the phone said each was before that.
-  final _ahead = <String, ({String node, String sha256, int size, int length, DateTime at})>{};
+  // Read and compared while the person still chose, and what the phone said of each before that.
+  final _ahead = <String, ({String node, String sha256, int size, int length, String? touched, DateTime at})>{};
   Iterable<MapEntry<String, String>> Function()? _wanted;
   Future<void>? _going;
 
@@ -160,35 +186,46 @@ class PhoneDelete {
   /// asked again after each, so what is not chosen any more is not read.
   void ahead(Api api, Iterable<MapEntry<String, String>> Function() wanted) {
     _wanted = wanted;
-    _going ??= () async {
+    if (_going != null) return;
+    final turn = _turn;
+    bool on() => turn == _turn && _wanted != null;
+    Future<void> look() async {
       try {
         final tried = <String>{};
-        while (_wanted != null) {
+        while (on()) {
           final next = _wanted!().where((e) => !_ahead.containsKey(e.value) && !tried.contains(e.value)).firstOrNull;
           if (next == null) break;
           tried.add(next.value);
-          final length = (await present([next.value]))?[next.value] ?? 0, now = await read(next.value);
-          if (now == null || length <= 0 || now.size != length || _wanted == null) continue;
+          final length = (await present([next.value]))?[next.value] ?? 0, before = (await touched([next.value]))?[next.value];
+          final now = await read(next.value);
+          if (now == null || length <= 0 || now.size != length || !on()) continue;
           final said = await _long(() => api.compareFiles([(id: next.key, sha256: now.sha256, size: now.size)]));
-          if (said.single == 'same' && _wanted != null) _ahead[next.value] = (node: next.key, sha256: now.sha256, size: now.size, length: length, at: DateTime.now());
+          if (said.single == 'same' && on()) _ahead[next.value] = (node: next.key, sha256: now.sha256, size: now.size, length: length, touched: before, at: clock());
         }
       } on Exception {
         // The delete itself asks, and says what is wrong.
-      } finally {
-        _going = null;
       }
-    }();
+    }
+
+    // Not from within: with nothing to read it is over before it is written down here.
+    final going = _going = look();
+    unawaited(going.whenComplete(() => _going == going ? _going = null : null));
   }
+
+  // One that was begun for another page or another account writes nothing here, and none waits for it.
+  int _turn = 0;
 
   /// What was compared for one page's choice serves no other.
   void forgetAhead() {
+    _turn++;
+    _going = null;
     _wanted = null;
     _ahead.clear();
   }
 
-  /// What [ahead] found, while it is fresh and the phone's file as long as it was.
-  bool _known(String node, String asset, int? length) => switch (_ahead[asset]) {
-        final a? => a.node == node && a.length == length && DateTime.now().difference(a.at) < const Duration(minutes: 30),
+  /// What [ahead] found, while it is fresh and the phone's file as it was.
+  bool _known(String node, String asset, int? length, String? touched) => switch (_ahead[asset]) {
+        final a? => a.node == node && a.length == length && a.touched == touched && clock().difference(a.at).abs() < const Duration(minutes: 30),
         _ => false,
       };
 
@@ -197,12 +234,15 @@ class PhoneDelete {
   Future<Set<String>> changedSince(Iterable<String> assets) async {
     final looked = [for (final a in assets) if (_looked.containsKey(a)) a];
     if (looked.isEmpty) return {};
-    final now = await present(looked), out = <String>{};
+    final now = await present(looked), times = await touched(looked), out = <String>{};
     await eachAtOnce(looked, FreeUp.readers, (a) async {
-      final was = _looked[a]!;
-      if (now != null && (was.length ?? 0) > 0) { // 0: Android has not written it down yet
-        if (now[a] case final n? when n != was.length) out.add(a);
-      } else if ((await read(a))?.sha256 != was.sha256) {
+      final was = _looked[a]!, known = now != null && (was.length ?? 0) > 0; // 0: Android has not written it down yet
+      if (known && !now.containsKey(a)) return; // gone from the phone
+      if (known && now[a] != was.length) {
+        out.add(a);
+      } else if (known && was.touched != null && times?[a] == was.touched) {
+        return;
+      } else if ((await read(a))?.sha256 != was.sha256) { // touched, as a favorite is too: what is in it says it
         out.add(a);
       }
     });
@@ -211,17 +251,16 @@ class PhoneDelete {
 
   /// What KeptBox has for each of these phone files (server file → phone file), compared with what is in them now
   /// (ADR 0085). [known]: the server's word for what it wrote down will do, where the phone's trash keeps the file too;
-  /// without it the server reads its own copy again. One that is not on the phone any more is left out.
-  Future<Map<String, PhoneSame>> compare(Api api, Map<String, String> originals, {required bool known, void Function(int done)? onProgress, bool Function()? stop}) async {
+  /// without it the server reads its own copy again. One that is not on the phone any more is left out. [twins]: of the
+  /// keys that are no server file themselves, which one it is: two photos of the phone can be one file there.
+  Future<Map<String, PhoneSame>> compare(Api api, Map<String, String> originals, {required bool known, Map<String, String> twins = const {}, void Function(int done)? onProgress, bool Function()? stop}) async {
     final out = <String, PhoneSame>{};
     var batch = <({String id, String sha256, int size})>[], bytes = 0, done = 0, away = false;
-    Future<void> flush() async {
-      if (batch.isEmpty) return;
-      final asking = batch;
-      batch = [];
-      bytes = 0;
+    final ready = <({String id, String sha256, int size})>[]; // read ahead, by both sides
+    Future<void> ask(List<({String id, String sha256, int size})> asking, bool known) async {
+      if (asking.isEmpty) return;
       try {
-        final said = await _ask(api, asking, known);
+        final said = await _ask(api, [for (final c in asking) (id: twins[c.id] ?? c.id, sha256: c.sha256, size: c.size)], known);
         for (final (i, c) in asking.indexed) {
           out[c.id] = switch (said[i]) {
             'same' => PhoneSame.same,
@@ -235,15 +274,24 @@ class PhoneDelete {
       }
     }
 
+    Future<void> flush() async {
+      final asking = batch;
+      batch = [];
+      bytes = 0;
+      await ask(asking, known);
+    }
+
     bool over() => away || (stop?.call() ?? false);
     begin();
     _wanted = null; // from here on this reads them
     if (_going case final g?) await g; // the one it is at is one less here
-    final lengths = originals.isEmpty ? null : await present(originals.values.toSet().toList());
+    final all = originals.values.toSet().toList();
+    final lengths = all.isEmpty ? null : await present(all), times = all.isEmpty ? null : await touched(all);
     await eachAtOnce(originals.entries.toList(), FreeUp.readers, (e) async {
-      if (_known(e.key, e.value, lengths?[e.value])) {
-        _looked[e.value] = (sha256: _ahead[e.value]!.sha256, length: lengths?[e.value]);
-        out[e.key] = PhoneSame.same;
+      if (_known(twins[e.key] ?? e.key, e.value, lengths?[e.value], times?[e.value])) {
+        final a = _ahead[e.value]!;
+        _looked[e.value] = (sha256: a.sha256, length: lengths?[e.value], touched: times?[e.value]);
+        ready.add((id: e.key, sha256: a.sha256, size: a.size));
         onProgress?.call(++done);
         return;
       }
@@ -251,7 +299,7 @@ class PhoneDelete {
       if (now == null || now.size <= 0) {
         out[e.key] = PhoneSame.unread;
       } else {
-        _looked[e.value] = (sha256: now.sha256, length: lengths?[e.value]);
+        _looked[e.value] = (sha256: now.sha256, length: lengths?[e.value], touched: times?[e.value]);
         batch.add((id: e.key, sha256: now.sha256, size: now.size));
         bytes += now.size;
       }
@@ -259,6 +307,10 @@ class PhoneDelete {
       if (batch.length >= FreeUp.batchFiles || bytes >= FreeUp.batchBytes) await flush();
     }, stop: over);
     if (!over()) await flush();
+    // It may have gone from there since, or the server: a look at what it wrote down costs nothing.
+    for (var i = 0; i < ready.length && !over(); i += FreeUp.batchFiles) {
+      await ask(ready.sublist(i, min(i + FreeUp.batchFiles, ready.length)), true);
+    }
     try {
       await release();
     } on Exception {
@@ -434,7 +486,7 @@ typedef HowFar = ({Map<String, String> phone, bool toTrash});
 const HowFar _onlyKeptBox = (phone: {}, toTrash: true);
 
 /// [PhoneDelete.compare], saying how far it is when that takes a while. Null: the person stopped it.
-Future<Map<String, PhoneSame>?> checkedOnServer(BuildContext context, Api api, Map<String, String> originals, {required bool known}) async {
+Future<Map<String, PhoneSame>?> checkedOnServer(BuildContext context, Api api, Map<String, String> originals, {required bool known, Map<String, String> twins = const {}}) async {
   final done = ValueNotifier(0), answer = Completer<Map<String, PhoneSame>?>();
   final nav = Navigator.of(context, rootNavigator: true);
   Route<void>? shown;
@@ -460,7 +512,7 @@ Future<Map<String, PhoneSame>?> checkedOnServer(BuildContext context, Api api, M
       if (!answer.isCompleted) answer.complete();
     }));
   });
-  unawaited(PhoneDelete.instance.compare(api, originals, known: known, onProgress: (n) => done.value = n, stop: () => answer.isCompleted).then((s) {
+  unawaited(PhoneDelete.instance.compare(api, originals, known: known, twins: twins, onProgress: (n) => done.value = n, stop: () => answer.isCompleted).then((s) {
     if (!answer.isCompleted) answer.complete(s);
   }, onError: (_) {
     if (!answer.isCompleted) answer.complete({for (final id in originals.keys) id: PhoneSame.away}); // never left waiting
@@ -474,8 +526,8 @@ Future<Map<String, PhoneSame>?> checkedOnServer(BuildContext context, Api api, M
 /// Which phone files of a delete may go, once they are compared with what KeptBox has. What it surely has goes; of the
 /// rest the person is told why, and decides. Null: nothing is to be deleted at all. [alone]: phone files shown as backed
 /// up whose copy was found to be gone or changed already.
-Future<Set<String>?> mayGo(BuildContext context, Api api, Map<String, String> originals, {required bool toTrash, Map<String, PhoneSame> alone = const {}, int others = 0}) async {
-  final states = originals.isEmpty ? const <String, PhoneSame>{} : await checkedOnServer(context, api, originals, known: toTrash);
+Future<Set<String>?> mayGo(BuildContext context, Api api, Map<String, String> originals, {required bool toTrash, Map<String, PhoneSame> alone = const {}, Map<String, String> twins = const {}, int others = 0}) async {
+  final states = originals.isEmpty ? const <String, PhoneSame>{} : await checkedOnServer(context, api, originals, known: toTrash, twins: twins);
   if (states == null || !context.mounted) return null;
   if (states.values.contains(PhoneSame.away)) {
     say(context, t('KeptBox did not answer. Nothing was deleted.'), kind: Notice.warning);
@@ -579,19 +631,22 @@ Future<TrashResult> trashAll(Api api, List<Node> nodes) => api.trashMany(nodes);
 
 /// What a delete from the merged Photos page acts on. [held]: phone originals whose KeptBox copy, which their badge
 /// promised, is gone or another file now: never deleted under a choice made in the belief that a copy is kept, only
-/// after that is said. [gone]: the server ids no longer available.
-typedef DeleteSort = ({Map<String, Node> server, Map<String, String> phone, Map<String, ({String asset, PhoneSame why})> held, Set<String> gone});
+/// after that is said. [gone]: the server ids no longer available. [twins]: a photo of the phone that is the same file
+/// on the server as another one chosen is in [phone] by its own tile, and here by that tile, with the server's file.
+typedef DeleteSort = ({Map<String, Node> server, Map<String, String> phone, Map<String, ({String asset, PhoneSame why})> held, Set<String> gone, Map<String, String> twins});
 
 /// [phoneOf]: for a phone tile, its asset and the server id its receipt names (null: no receipt); null for a server
 /// tile. [assetOf]: a server tile's phone original, when they are one photo. [matches]: the server node is the
-/// receipt's copy of a phone item of that size.
+/// receipt's copy of a phone item of that size. [into]: what was sorted before, to go on with.
 Future<DeleteSort> sortForDelete(Api api, List<Node> nodes, {
   required ({String asset, String? backup, int size})? Function(Node) phoneOf,
   required String? Function(Node) assetOf,
   required bool Function(String id, Node other, int size) matches,
   bool Function()? stop,
+  DeleteSort? into,
 }) async {
-  final server = <String, Node>{}, phone = <String, String>{}, held = <String, ({String asset, PhoneSame why})>{}, gone = <String>{};
+  final sorted = into ?? (server: {}, phone: {}, held: {}, gone: {}, twins: {});
+  final (:server, :phone, :held, :gone, :twins) = sorted;
   await eachAtOnce(nodes, 6, (n) async {
     final local = phoneOf(n);
     if (local == null) {
@@ -608,7 +663,12 @@ Future<DeleteSort> sortForDelete(Api api, List<Node> nodes, {
       final other = await api.node(id); // it can be outside the pages loaded
       if (other.id == id && matches(id, other, local.size)) {
         server[id] = other;
-        phone[id] = local.asset;
+        if ((phone[id] ?? local.asset) == local.asset) {
+          phone[id] = local.asset;
+        } else {
+          phone[n.id] = local.asset;
+          twins[n.id] = id;
+        }
       } else {
         held[n.id] = (asset: local.asset, why: PhoneSame.other);
       }
@@ -618,7 +678,7 @@ Future<DeleteSort> sortForDelete(Api api, List<Node> nodes, {
       gone.add(id);
     }
   }, stop: stop);
-  return (server: server, phone: phone, held: held, gone: gone);
+  return sorted;
 }
 
 /// Resolve only phone tiles that name a server copy. The node API reads one
@@ -634,18 +694,14 @@ Future<DeleteSort> sortPhotoSelection(Api api, List<Node> nodes, {
   for (final n in nodes) {
     (phoneOf(n)?.backup == null ? direct : paired).add(n);
   }
-  Future<DeleteSort> sort(List<Node> group) => sortForDelete(api, group,
-    phoneOf: phoneOf, assetOf: assetOf, matches: matches, stop: stop);
+  Future<DeleteSort> sort(List<Node> group, [DeleteSort? into]) => sortForDelete(api, group,
+    phoneOf: phoneOf, assetOf: assetOf, matches: matches, stop: stop, into: into);
   final sorted = await sort(direct);
   const batch = 24;
   if (paired.isNotEmpty) progress(0, paired.length);
   for (var i = 0; i < paired.length && !stop(); i += batch) {
     final end = min(i + batch, paired.length);
-    final part = await sort(paired.sublist(i, end));
-    sorted.server.addAll(part.server);
-    sorted.phone.addAll(part.phone);
-    sorted.held.addAll(part.held);
-    sorted.gone.addAll(part.gone);
+    await sort(paired.sublist(i, end), sorted);
     progress(end, paired.length);
   }
   return sorted;
@@ -673,10 +729,10 @@ Future<PhotoDelete?> choosePhotoDelete(BuildContext context, {required bool phon
       ]));
     });
 
-/// Keys are server IDs for pairs, local tile IDs for phone-only selections.
-/// Never remove a paired original after a refused or failed server trash. [held] as in [DeleteSort].
+/// Keys are server IDs for pairs, local tile IDs for phone-only selections and for [twins].
+/// Never remove a paired original after a refused or failed server trash. [held] and [twins] as in [DeleteSort].
 Future<bool> deletePhotos(BuildContext context, Api api, List<Node> server, Map<String, String> phone,
-    {Map<String, ({String asset, PhoneSame why})> held = const {}, void Function(Set<String>)? onTrashed}) async {
+    {Map<String, ({String asset, PhoneSame why})> held = const {}, Map<String, String> twins = const {}, void Function(Set<String>)? onTrashed}) async {
   if (phone.isEmpty && server.isEmpty && held.isEmpty) return false;
   PhoneDelete.instance.begin();
   final toTrash = phone.isEmpty && held.isEmpty || await PhoneDelete.instance.hasTrash();
@@ -686,17 +742,18 @@ Future<bool> deletePhotos(BuildContext context, Api api, List<Node> server, Map<
   // Android asks by itself about what is on the phone alone.
   final choice = server.isEmpty ? PhotoDelete.phone : await choosePhotoDelete(context, phone: files.isNotEmpty, server: true, toTrash: toTrash);
   if (choice == null || !context.mounted) return false;
-  final paired = {for (final n in server) n.id: ?phone[n.id]};
+  final paired = {for (final n in server) n.id: ?phone[n.id], for (final id in twins.keys) id: ?phone[id]};
   final allowed = <String>{for (final id in phone.keys) if (!paired.containsKey(id)) id};
   if (choice != PhotoDelete.keptBox && (paired.isNotEmpty || alone.isNotEmpty)) {
-    final go = await mayGo(context, api, paired, toTrash: toTrash, alone: alone, others: choice == PhotoDelete.both ? server.length : allowed.length);
+    final go = await mayGo(context, api, paired, toTrash: toTrash, alone: alone, twins: twins, others: choice == PhotoDelete.both ? server.length : allowed.length);
     if (go == null || !context.mounted) return false;
     allowed.addAll(go);
   }
   TrashResult? result;
   if (choice != PhotoDelete.phone) {
     result = await trashAll(api, server);
-    allowed.removeAll(server.where((n) => !result!.trashed.contains(n.id)).map((n) => n.id));
+    final stayed = {for (final n in server) if (!result.trashed.contains(n.id)) n.id};
+    allowed.removeWhere((id) => stayed.contains(twins[id] ?? id));
   }
   final removed = choice != PhotoDelete.keptBox && context.mounted
       ? await afterDelete(context, (phone: files, toTrash: toTrash), allowed, alone: result == null)

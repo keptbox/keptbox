@@ -315,6 +315,17 @@ void main() {
     PhotoState ago(Duration d, {int left = 0, int failed = 0, String? stopped, bool open = false}) => PhotoState(at: now.subtract(d), left: left, failed: failed, stopped: stopped, open: open);
     const soon = Duration(minutes: 20);
 
+    // The phone's clock was set right, two days back: the next backup waited for it to come by again.
+    test('a clock set back does not make it wait for days', () {
+      const back = Duration(days: -2);
+      expect(const BackupTiming(hours: 24).due(now, now.add(const Duration(days: 2))), true);
+      expect(const BackupTiming(hours: 24).due(now, now.add(const Duration(minutes: 1))), false, reason: 'the phone put its clock right by a little: it ran just now');
+      expect(wanted(state: ago(back, failed: 1)), true);
+      expect(wanted(state: ago(back, left: 3, stopped: 'paused')), true);
+      expect(wanted(state: ago(const Duration(seconds: -5), left: 3, stopped: 'paused')), false, reason: 'Stop was pressed just now');
+      expect(wanted(state: ago(back)), false, reason: 'nothing to go all the same');
+    });
+
     test('off is off, whatever else', () => expect(wanted(cameraOn: false, newPhoto: true), false));
     test('never looked: it looks', () => expect(wanted(), true));
     test('a new photo goes', () => expect(wanted(newPhoto: true, state: ago(soon)), true));

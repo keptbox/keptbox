@@ -19,6 +19,21 @@ final class SendRules {
         return saver && !byHand ? "waits: battery saver" : null;
     }
 
+    /** What Android is asked to say of the network. */
+    enum Listen { NOTHING, WIFI, LEAVING_WIFI }
+
+    /**
+     * What to listen for. Something may wait for Wi-Fi by its own settings. And after a run that could not reach the server
+     * ([away]) coming home shows as Wi-Fi coming on: a try at that moment, not at the next one of those that come less and
+     * less often, up to an hour later (the owner, 2026-12-25). On a Wi-Fi already, where the server does not answer either,
+     * that one has to be left first: asked for Wi-Fi now, Android would say yes at once, again and again.
+     */
+    static Listen listens(boolean waitsWifi, boolean away, boolean onWifi) {
+        if (waitsWifi) return Listen.WIFI;
+        if (!away) return Listen.NOTHING;
+        return onWifi ? Listen.LEAVING_WIFI : Listen.WIFI;
+    }
+
     /** Whether it goes as urgent work. The regular check has nobody waiting for it. */
     static boolean urgent(boolean check, boolean away) {
         return !check && !away;

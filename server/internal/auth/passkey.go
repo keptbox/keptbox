@@ -105,8 +105,8 @@ func (s *Service) credentials(ctx context.Context, userID string) ([]webauthn.Cr
 	return out, rows.Err()
 }
 
-// AddPasskey stores a newly registered credential.
-func (s *Service) AddPasskey(ctx context.Context, userID, name string, c *webauthn.Credential) (Passkey, error) {
+// AddPasskey stores a newly registered credential, while the session that asks is there.
+func (s *Service) AddPasskey(ctx context.Context, userID, session, name string, c *webauthn.Credential) (Passkey, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = "Passkey"
@@ -119,9 +119,12 @@ func (s *Service) AddPasskey(ctx context.Context, userID, name string, c *webaut
 		return Passkey{}, err
 	}
 	p := Passkey{ID: ids.New(), Name: name, CreatedAt: s.now().UnixMilli()}
-	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO passkeys (id, user_id, credential_id, credential, name, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		p.ID, userID, c.ID, string(raw), name, p.CreatedAt)
+	err = s.whileIn(ctx, userID, session, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO passkeys (id, user_id, credential_id, credential, name, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			p.ID, userID, c.ID, string(raw), name, p.CreatedAt)
+		return err
+	})
 	return p, err
 }
 

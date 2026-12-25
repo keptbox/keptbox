@@ -56,6 +56,10 @@ func (s *server) publicWith(h http.HandlerFunc, receipts bool) http.Handler {
 				return
 			}
 		}
+		if err := s.linkGone(r, l); err != nil {
+			s.fail(w, r, err)
+			return
+		}
 		s.Drive.Used()
 		h(w, r.WithContext(context.WithValue(drive.Through(r.Context(), "link"), linkKey{}, l)))
 	})
@@ -148,6 +152,17 @@ func (s *server) linkItems(r *http.Request, l share.Link) ([]drive.Node, error) 
 	return out, nil
 }
 
+// linkGone is ErrNotFound of the link while nothing of what it shows is there: in the trash, or deleted for good. Whoever has the link is
+// told what anybody is of a link that never was, whatever they ask for.
+func (s *server) linkGone(r *http.Request, l share.Link) error {
+	for _, id := range linkRoots(l) {
+		if _, _, err := s.linkGet(r, l, id); !errors.Is(err, drive.ErrNotFound) {
+			return err
+		}
+	}
+	return share.ErrNotFound
+}
+
 // linkTop is what a link opens on: its one node, or for several the folder that holds them. Gone (all of
 // it in the trash) is ErrNotFound of the link.
 func (s *server) linkTop(r *http.Request, l share.Link) (drive.Node, int, error) {
@@ -224,6 +239,12 @@ func (s *server) publicUnlock(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, share.ErrNotFound)
 		return
 	}
+	if !l.HasPassword {
+		if err := s.linkGone(r, l); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
 	var in struct {
 		Password string `json:"password"`
 	}
@@ -237,6 +258,10 @@ func (s *server) publicUnlock(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.Share.CheckPassword(l, in.Password) {
 		s.fail(w, r, share.ErrBadPassword)
+		return
+	}
+	if err := s.linkGone(r, l); err != nil { // a wrong password is a wrong password first, as on a live link
+		s.fail(w, r, err)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{

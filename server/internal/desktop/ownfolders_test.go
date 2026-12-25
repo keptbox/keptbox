@@ -58,7 +58,7 @@ func TestOwnFoldersAreKeptUnderTheComputersName(t *testing.T) {
 	if there, err := c.OwnThere(w.ctx, own, w.root.ID, "box backup"); err != nil || len(there) != 0 {
 		t.Fatalf("%v %v", there, err)
 	}
-	if err := c.KeepOwn(w.ctx, own, w.root.ID, "My files", "box backup"); err != nil {
+	if err := c.KeepOwn(w.ctx, own, w.root.ID, "My files", "box backup", desktop.Both, desktop.Choice{NoHidden: true}); err != nil {
 		t.Fatal(err)
 	}
 	if there, err := c.OwnThere(w.ctx, own, w.root.ID, "box backup"); err != nil || len(there) != 0 {
@@ -67,6 +67,9 @@ func TestOwnFoldersAreKeptUnderTheComputersName(t *testing.T) {
 	var paths []string
 	for _, p := range c.Settings().Folders {
 		paths = append(paths, p.RemotePath)
+		if !c.Settings().Files[p.RemoteID].NoHidden {
+			t.Fatal("what was chosen of the files is not kept")
+		}
 		e, err := desktop.NewEngine(desktop.Folder{Local: p.Local, RemoteID: p.RemoteID, State: filepath.Join(t.TempDir(), "s.json"), Device: "box"}, w.r)
 		if err != nil {
 			t.Fatal(err)

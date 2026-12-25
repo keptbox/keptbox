@@ -43,10 +43,16 @@ type FS struct {
 	Full error
 }
 
-// room notes err when it is about room, for an answer that says so: the webdav package has none.
+// room notes err when it is about room, or a disk or database that takes nothing now, for an answer that says so: the
+// webdav package has none, and answers 405, which programs take for "never".
 func (f *FS) room(err error) error {
+	if err == nil {
+		return nil
+	}
 	if errors.Is(err, drive.ErrQuotaExceeded) || errors.Is(err, drive.ErrDiskFull) || errors.Is(err, drive.ErrDiskLimit) {
 		f.Full = err
+	} else if known := drive.StorageError(err); errors.Is(known, drive.ErrDiskFull) || errors.Is(known, drive.ErrStorageReadOnly) || errors.Is(known, drive.ErrStorageOffline) {
+		f.Full = known
 	}
 	return err
 }
@@ -114,7 +120,7 @@ func (f *FS) Mkdir(ctx context.Context, name string, _ os.FileMode) error {
 		return err
 	}
 	_, err = f.D.Mkdir(ctx, f.UserID, p.ID, base, false)
-	return osErr(err)
+	return osErr(f.room(err))
 }
 
 // RemoveAll moves the item to the trash: a client's delete can be undone.
@@ -126,7 +132,7 @@ func (f *FS) RemoveAll(ctx context.Context, name string) error {
 	if n.ParentID == nil {
 		return os.ErrPermission
 	}
-	return osErr(f.D.Trash(ctx, f.UserID, n.ID, n.Rev))
+	return osErr(f.room(f.D.Trash(ctx, f.UserID, n.ID, n.Rev)))
 }
 
 func (f *FS) Rename(ctx context.Context, oldName, newName string) error {
@@ -139,7 +145,7 @@ func (f *FS) Rename(ctx context.Context, oldName, newName string) error {
 		return err
 	}
 	_, err = f.D.Update(ctx, f.UserID, n.ID, n.Rev, drive.Change{Name: &base, ParentID: &p.ID})
-	return osErr(err)
+	return osErr(f.room(err))
 }
 
 func (f *FS) Stat(ctx context.Context, name string) (os.FileInfo, error) {

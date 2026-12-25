@@ -345,6 +345,67 @@ func TestAJunctionIsNotFollowed(t *testing.T) {
 	}
 }
 
+// A junction in the place of the kept folder leads to another one: nothing goes through it, and nothing counts as deleted.
+func TestAJunctionInTheFoldersPlace(t *testing.T) {
+	w := begin(t)
+	w.write("a.txt", "a")
+	w.write("in/b.txt", "b")
+	w.clean()
+	elsewhere := t.TempDir()
+	if err := os.WriteFile(filepath.Join(elsewhere, "private.txt"), []byte("not in the folder"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(w.local, w.local+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", w.local, elsewhere).CombinedOutput(); err != nil && os.Symlink(elsewhere, w.local) != nil {
+		t.Skipf("no junctions here: %s", out)
+	}
+	w.e.AllowManyGone = true
+	for range 2 {
+		if _, err := w.e.Sync(w.Context()); err == nil {
+			t.Fatal("a pass over a junction")
+		}
+	}
+	w.there("a.txt", "a")
+	w.there("in/b.txt", "b")
+	if all, err := os.ReadDir(elsewhere); err != nil || len(all) != 1 {
+		t.Fatalf("where it leads: %v %v", all, err)
+	}
+}
+
+// Windows does not tell large letters from small ones, and nor does the server: the same folder in other letters is not sent again.
+func TestAFolderInOtherLetters(t *testing.T) {
+	w := begin(t)
+	w.write("elsewhere/Trip/Sea.jpg", "the sea")
+	w.clean()
+	trip := w.node("elsewhere")
+	name := "Photos"
+	if _, err := w.r.Move(w.Context(), trip.ID, w.folder, name, trip.Rev); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(w.abs("elsewhere")); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	if w.e, err = desktop.NewEngine(desktop.Folder{Local: w.local, RemoteID: w.folder, State: filepath.Join(t.TempDir(), "state.json"), Device: "pc"}, w.r); err != nil {
+		t.Fatal(err)
+	}
+	w.write("photos/trip/sea.jpg", "the sea")
+	for range 4 {
+		w.clean()
+	}
+	w.there("Photos/Trip/Sea.jpg", "the sea")
+	w.here("Photos/Trip/Sea.jpg", "the sea")
+	kids, err := w.r.Children(w.Context(), w.node("Photos/Trip").ID)
+	if err != nil || len(kids) != 1 {
+		t.Fatalf("%v %v", kids, err)
+	}
+	if all, err := os.ReadDir(w.abs("Photos/Trip")); err != nil || len(all) != 1 || all[0].Name() != "Sea.jpg" {
+		t.Fatalf("here: %v %v", all, err)
+	}
+}
+
 func TestADriveThatIsNotThereDeletesNothing(t *testing.T) {
 	w := begin(t)
 	w.write("a.txt", "a")

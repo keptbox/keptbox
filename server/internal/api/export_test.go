@@ -20,3 +20,5 @@ func OnDuplicateGroup(t *testing.T, fn func(context.Context, int)) { set(t, &onD
 func OnDuplicatePlan(t *testing.T, fn func(context.Context))       { set(t, &onDuplicatePlan, fn) }
 func OnSingleClean(t *testing.T, fn func())                        { set(t, &onSingleClean, fn) }
 func LockedClock(t *testing.T, now func() time.Time)               { set(t, &lockedNow, now) }
+func OnWork(t *testing.T, fn func(context.Context))                { set(t, &onWork, fn) }
+func Moment(t *testing.T, d time.Duration)                         { set(t, &moment, d) }

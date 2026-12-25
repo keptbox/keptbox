@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +15,13 @@ import (
 
 // SetBeforePlace runs f as a file brought here is about to take its place, for tests.
 func (e *Engine) SetBeforePlace(f func(rel string)) { e.beforePlace = f }
+
+// HideHere makes the system hide what is called so, for one test.
+func HideHere(t *testing.T, names ...string) {
+	was := hiddenHere
+	hiddenHere = func(d fs.DirEntry) bool { return slices.Contains(names, d.Name()) }
+	t.Cleanup(func() { hiddenHere = was })
+}
 
 // MemoryKeyring is a keyring in memory, or none at all when Broken: the tests never touch the system's.
 type MemoryKeyring struct {
@@ -137,3 +146,16 @@ func AsOnAMac(on bool) func() {
 	libraries = on
 	return func() { libraries = was }
 }
+
+// FileID is a file's identity on its disk.
+var FileID = fileID
+
+// UpListsEvery is how often a backup with nothing to send looks at the server.
+func UpListsEvery(d time.Duration) (back func()) {
+	was := upListsEvery
+	upListsEvery = d
+	return func() { upListsEvery = was }
+}
+
+// LeadsAway says whether what has a mode is a link to another place.
+var LeadsAway = leadsAway

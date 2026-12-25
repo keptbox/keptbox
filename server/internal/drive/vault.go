@@ -173,7 +173,7 @@ func (d *Drive) DeleteVault(ctx context.Context, userID string) error {
 		return err
 	}
 	// Sealed files wherever they are (one could have been moved out of the folder by hand).
-	loose, err := queryStrings(ctx, d.db, `SELECT v.node_id FROM vault_items v JOIN nodes n ON n.id = v.node_id WHERE n.owner_id = ?`, userID)
+	loose, err := queryStrings(ctx, d.db, `SELECT v.node_id FROM vault_items v CROSS JOIN nodes n WHERE n.id = v.node_id AND n.owner_id = ?`, userID)
 	if err != nil {
 		return err
 	}
@@ -185,8 +185,8 @@ func (d *Drive) DeleteVault(ctx context.Context, userID string) error {
 				SELECT id FROM nodes WHERE parent_id = ?
 				UNION ALL
 				SELECT c.id FROM nodes c JOIN sub ON c.parent_id = sub.id
-			) SELECT EXISTS (SELECT 1 FROM nodes n JOIN sub ON sub.id = n.id
-				WHERE n.kind = 'file' AND n.id NOT IN (SELECT node_id FROM vault_items))`, folder).Scan(&others); err != nil {
+			) SELECT EXISTS (SELECT 1 FROM sub CROSS JOIN nodes n
+				WHERE n.id = sub.id AND n.kind = 'file' AND n.id NOT IN (SELECT node_id FROM vault_items))`, folder).Scan(&others); err != nil {
 			return err
 		}
 		if !others {

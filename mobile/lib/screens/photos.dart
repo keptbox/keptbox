@@ -1018,7 +1018,7 @@ class _PhotosScreenState extends State<PhotosScreen> with SingleTickerProviderSt
       if (!mounted) return;
       if (sorted.gone.isNotEmpty) setState(() => _unavailableCopies.addAll(sorted.gone));
       changed = await deletePhotos(context, api, sorted.server.values.toList(), sorted.phone,
-        held: sorted.held, onTrashed: _unavailableCopies.addAll);
+        held: sorted.held, twins: sorted.twins, onTrashed: _unavailableCopies.addAll);
     });
     if (changed && mounted) await _after();
     return changed;

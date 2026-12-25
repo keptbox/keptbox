@@ -26,9 +26,12 @@ import '../week.dart';
 import 'night_backup.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../photo_layout.dart';
 import 'actions.dart' show pickFolderAt;
+import 'photo_layout.dart';
 import 'files.dart' show FilesScreen;
 import 'home.dart';
+import 'sections.dart' show formatDate;
 import 'shell.dart';
 import 'transfers_screen.dart';
 import 'vault.dart' show openVault;
@@ -41,6 +44,7 @@ class _Last {
   static MediaRules rules = const MediaRules();
   static MobileData data = MobileData();
   static List<WatchedFolder> folders = [];
+  static PhotoLayout layout = const PhotoLayout();
   static BackupTiming? timing;
   static bool canDrop = false, exact = true, instant = true, charging = false, asAlbums = true, emptyAlbums = false;
   static int sdk = 99, width = 3;
@@ -75,7 +79,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
   List<Album> albums = [];
   Set<String>? chosen;
   List<WatchedFolder> folders = [];
-
+  PhotoLayout layout = _Last.layout;
   // The pages opened from here (photos, a folder) show this state: they are drawn again with it.
   final _pages = ValueNotifier(0);
 
@@ -192,6 +196,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
     } else if (albums.isNotEmpty && mounted) {
       setState(() => albums = _Last.albums = []); // turned off: last time's albums are not this time's
     }
+    await _readLayout();
   }
 
   Future<void> _loadAlbums() async {
@@ -329,13 +334,14 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
   }
 
   Future<void> _choose(Set<String> ids) async {
-    final before = chosen ?? const <String>{}, places = await phone.albumDestinations();
+    final before = chosen ?? const <String>{}, places = await phone.albumDestinations(), layout = await loadLayout();
     setState(() => chosen = ids);
     await phone.choose(ids);
-    // A newly chosen album goes into My files under its own name, not into one shared folder.
-    for (final a in albums.where((a) => ids.contains(a.id) && !before.contains(a.id) && !places.containsKey(a.id))) {
-      await phone.setAlbumDestination(a.id, a.name);
-    }
+    if (layout.main != null) return; // it says where a new one goes
+    // Nothing was sent from this phone yet: all of them into one folder.
+    if (before.isEmpty && places.isEmpty) return saveLayout(firstLayout());
+    // From before there was a main folder: a newly chosen album goes into My files under its own name, as the others did.
+    await phone.saveAlbumDestinations({for (final a in albums) if (ids.contains(a.id) && !before.contains(a.id)) a.id: a.name, ...places});
   }
 
   /// Where a folder or album goes: a folder of My files picked by browsing, or, for the vault, a
@@ -388,21 +394,12 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
     ].join(' · ');
   }
 
-  /// A choice among a few, as a small pill: several fit on one line.
-  Widget _pill(BuildContext c, String label, bool on, VoidCallback tap) => Tap(
-        onTap: tap,
-        inkOnTop: true,
-        borderRadius: BorderRadius.circular(20),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-          decoration: BoxDecoration(
-            color: on ? c.kb.accent : c.kb.raised,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: on ? c.kb.accent : c.kb.line),
-          ),
-          child: Text(label, style: c.type.labelLarge?.copyWith(color: on ? c.kb.onAccent : c.kb.text)),
-        ),
+  /// One of a few choices, on a line of its own: all of them are seen at once, and each is as wide as the sheet (the owner,
+  /// 2026-12-25: they were small, on a line that slid sideways).
+  Widget _choice(BuildContext c, String title, bool on, VoidCallback tap, {String? subtitle}) => Semantics(
+        inMutuallyExclusiveGroup: true,
+        checked: on,
+        child: Row2(icon: on ? LucideIcons.circleCheckBig : LucideIcons.circle, color: on ? c.kb.ink : c.kb.faint, title: title, subtitle: subtitle, chevron: false, onTap: tap),
       );
 
   // Every so often, or on chosen days at a time. [selected] is false when something else is chosen
@@ -413,23 +410,16 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
     const usual = [60, 12 * 60, 24 * 60];
     final own = every && !usual.contains(timing.minutes);
     return [
-      // One line that slides sideways, the chosen one brought into sight: wrapped, they took two lines of
-      // the sheet (K1605).
-      PillLine(
-        chosen: [if (first != null) !selected, for (final m in usual) every && timing.minutes == m, own, onDays].indexOf(true),
-        children: [
-          ?first,
-          for (final m in usual) _pill(c, _everyText(m), every && timing.minutes == m, () => save(BackupTiming(hours: m ~/ 60, days: timing.days, minute: timing.minute))),
-          _pill(c, own ? _everyText(timing.minutes) : t('Other interval'), own, () async {
-            final m = await _askMinutes(c, own ? timing.minutes : 30);
-            if (m != null) save(BackupTiming(hours: max(1, m ~/ 60), every: m % 60 == 0 ? null : m, days: timing.days, minute: timing.minute));
-          }),
-          _pill(c, t('On chosen days'), onDays, () => save(days())),
-        ],
-      ),
+      ?first,
+      for (final m in usual) _choice(c, _everyText(m), every && timing.minutes == m, () => save(BackupTiming(hours: m ~/ 60, days: timing.days, minute: timing.minute))),
+      _choice(c, own ? _everyText(timing.minutes) : t('Other interval'), own, () async {
+        final m = await _askMinutes(c, own ? timing.minutes : 30);
+        if (m != null) save(BackupTiming(hours: max(1, m ~/ 60), every: m % 60 == 0 ? null : m, days: timing.days, minute: timing.minute));
+      }),
+      _choice(c, t('On chosen days'), onDays, () => save(days())),
       if (onDays)
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 2, 20, 4),
+          padding: const EdgeInsetsDirectional.fromSTEB(49, 0, 14, 4), // under the words of its choice
           child: Row(children: [
             for (final d in const [1, 2, 3, 4, 5, 6, 7])
               Expanded(
@@ -443,7 +433,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                   borderRadius: BorderRadius.circular(8),
                   child: Container(
                     margin: const EdgeInsets.symmetric(horizontal: 2),
-                    height: 36,
+                    height: 40,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(color: timing.days.contains(d) ? c.kb.accent : c.kb.raised, borderRadius: BorderRadius.circular(8)),
                     child: Text(names[d % 7], style: c.type.labelMedium?.copyWith(color: timing.days.contains(d) ? c.kb.onAccent : c.kb.muted)),
@@ -454,7 +444,6 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
         ),
       if (onDays)
         Row2(
-          icon: LucideIcons.clock,
           title: t('Time'),
           trailing: Text(_clock(timing.minute), style: c.type.titleMedium),
           onTap: () async {
@@ -499,6 +488,72 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
     return got;
   }
 
+  // Where they lie on the server: the main folder and what is in it, for all albums (ADR 0107).
+  Future<void> _folders() async {
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => PhotoLayoutPage(app: widget.app, phone: phone, albums: albums, chosen: chosen, onSaved: () {
+        if (monitor.running) _run(); // what goes on now would still go to the old ones
+      }),
+    ));
+    await _readLayout();
+  }
+
+  Future<void> _readLayout() async {
+    final now = (await readLaid(phone, albums)).layout;
+    if (mounted) setState(() => layout = _Last.layout = now);
+  }
+
+  // Which folders one photo goes through: "Photos › Album › Year › Month".
+  static String _layoutText(PhotoLayout l) => [
+        l.main?.isEmpty ?? true ? t('My files') : placeText(l.main!).split(' › ').skip(1).join(' › '),
+        for (final part in l.both && l.dateFirst ? const ['dates', 'album'] : const ['album', 'dates'])
+          if (part == 'album' && l.albums)
+            t('Album')
+          else if (part == 'dates')
+            ...switch (l.dates) {
+              DateFolders.none => const <String>[],
+              DateFolders.year => [t('Year')],
+              DateFolders.month => [t('Year'), t('Month')],
+              DateFolders.day => [t('Year'), t('Month'), t('Day')],
+              DateFolders.dayInYear => [t('Year'), t('Day')],
+            },
+      ].join(' › ');
+
+  void _fromWhen() => _fromPanel(t('Which photos go'), rules.from, (next) async {
+        await _setRules(rules.copyWith(from: () => next));
+        if (chosen?.isNotEmpty ?? false) _run(); // the older ones now go, or no longer do
+      });
+
+  // From which day on they go: all of them, those from today on, or from a day picked.
+  void _fromPanel(String title, DateTime? start, Future<void> Function(DateTime?) keep) {
+    final now = DateTime.now(), today = DateTime(now.year, now.month, now.day);
+    final from = ValueNotifier(start);
+    Future<void> save(DateTime? next) async {
+      if (next == from.value) return;
+      from.value = next;
+      await keep(next);
+    }
+
+    showPanel(context, (c) => ValueListenableBuilder(
+          valueListenable: from,
+          builder: (c, at, _) {
+            final picked = at != null && at != today;
+            return SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Padding(padding: const EdgeInsets.fromLTRB(22, 2, 22, 6), child: Text(title, style: c.type.titleMedium)),
+                _choice(c, t('All of them'), at == null, () => save(null)),
+                _choice(c, t('From today on'), at == today, () => save(today)),
+                _choice(c, t('From a date'), picked, subtitle: picked ? formatDate(c, at.millisecondsSinceEpoch) : null, () async {
+                  final day = await showDatePicker(context: c, initialDate: at ?? today, firstDate: DateTime(1990), lastDate: at != null && at.isAfter(today) ? at : today);
+                  if (day != null) await save(DateTime(day.year, day.month, day.day));
+                }),
+                Padding(padding: const EdgeInsets.fromLTRB(22, 6, 22, 12), child: Text(t('Older ones stay on the phone only. Nothing is deleted.'), style: c.type.bodySmall)),
+              ]),
+            );
+          },
+        ));
+  }
+
   // When the photos go: as they come, or at set times like a folder.
   void _cameraWhen() => _whenPanel(t('When photos go'), cameraTiming, soon: true, (next) async {
         setState(() => cameraTiming = next);
@@ -521,7 +576,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
             return SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Padding(padding: const EdgeInsets.fromLTRB(22, 2, 22, 6), child: Text(title, style: c.type.titleMedium)),
-                ..._timingRows(c, timing ?? const BackupTiming(), timing != null, save, first: soon ? _pill(c, t('Soon after you take them'), timing == null, () => save(null)) : null),
+                ..._timingRows(c, timing ?? const BackupTiming(), timing != null, save, first: soon ? _choice(c, t('Soon after you take them'), timing == null, () => save(null)) : null),
                 const SizedBox(height: 10),
               ]),
             );
@@ -553,12 +608,21 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
         if (monitor.enabled) ...[
           GroupHead(t('What')),
           RowGroup([
+            // Before the albums: choosing those has them go.
+            Row2(
+              key: const ValueKey('photos-from'),
+              icon: LucideIcons.calendarDays,
+              title: t('From which date'),
+              subtitle: rules.from == null ? t('All of them') : t('Taken on {date} or later', {'date': formatDate(c, rules.from!.millisecondsSinceEpoch)}),
+              onTap: _fromWhen,
+            ),
             if (albums.isNotEmpty) Row2(icon: LucideIcons.images, title: t('Photo albums'), subtitle: _chosenText(), onTap: _albums),
             Row2(
               icon: LucideIcons.film,
               title: t('Include videos'),
-              trailing: Switch(value: rules.videos, onChanged: (v) => _setRules(MediaRules(photosOnData: rules.photosOnData, videos: v, videosOnData: rules.videosOnData))),
+              trailing: Switch(value: rules.videos, onChanged: (v) => _setRules(rules.copyWith(videos: v))),
             ),
+            Row2(key: const ValueKey('photos-sorted'), icon: LucideIcons.folderTree, title: t('Folders on the server'), subtitle: _layoutText(layout), onTap: _folders),
             if (albums.isNotEmpty)
               Row2(
                 icon: LucideIcons.bookImage,
@@ -589,7 +653,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
           ]),
           GroupHead(t('When')),
           RowGroup([
-            Row2(icon: LucideIcons.clock, title: cameraTiming == null ? t('Soon after you take them') : _timingText(cameraTiming!), onTap: _cameraWhen),
+            Row2(key: const ValueKey('photos-when'), icon: LucideIcons.clock, title: cameraTiming == null ? t('Soon after you take them') : _timingText(cameraTiming!), onTap: _cameraWhen),
             Row2(
               icon: LucideIcons.batteryCharging,
               title: t('Only while charging'),
@@ -614,7 +678,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                 key: const ValueKey('photos-on-data'),
                 value: rules.photosOnData,
                 // Off is off for the videos too: their switch goes away with it.
-                onChanged: (v) => _setRules(MediaRules(photosOnData: v, videos: rules.videos, videosOnData: v && rules.videosOnData)),
+                onChanged: (v) => _setRules(rules.copyWith(photosOnData: v, videosOnData: v && rules.videosOnData)),
               ),
             ),
             // Also there when only the videos go over mobile data, as could be chosen before: never unseen.
@@ -625,7 +689,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                 trailing: Switch(
                   key: const ValueKey('videos-on-data'),
                   value: rules.videosOnData,
-                  onChanged: (v) => _setRules(MediaRules(photosOnData: rules.photosOnData, videos: rules.videos, videosOnData: v)),
+                  onChanged: (v) => _setRules(rules.copyWith(videosOnData: v)),
                 ),
               ),
           ]),
@@ -662,6 +726,16 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
           if (!f.paused) ...[
             GroupHead(t('What')),
             RowGroup([
+              Row2(
+                key: const ValueKey('folder-from'),
+                icon: LucideIcons.calendarDays,
+                title: t('From which date'),
+                subtitle: f.from == null ? t('All of them') : t('Changed on {date} or later', {'date': formatDate(c, f.from!.millisecondsSinceEpoch)}),
+                onTap: () => _fromPanel(t('From which date'), f.from, (next) async {
+                  final now = folders.where((x) => x.uri == uri).firstOrNull;
+                  if (now != null) await save(now.copyWith(from: () => next));
+                }),
+              ),
               Row2(icon: LucideIcons.fileX, title: t('Excluded'), subtitle: skipped.isEmpty ? t('Nothing') : skipped.join(', '), onTap: () => _leftOut(f, save)),
             ]),
             GroupHead(t('Where to')),
@@ -989,16 +1063,34 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
         albums: albums,
         chosen: chosen ?? albums.map((a) => a.id).toSet(),
         onChange: _choose,
-        places: phone.albumDestinations,
-        onPlace: (a) async {
-          final to = await _placeFor(false, '');
-          if (to == null) return;
-          await phone.setAlbumDestination(a.id, to);
-          if (mounted) say(context, t('What is not backed up yet goes there.'), kind: Notice.info);
+        places: () async {
+          final (:layout, :own) = await readLaid(phone, albums);
+          return {for (final a in albums) a.id: [layout.of(a.name, own[a.id]).folder, ...layout.of(a.name, own[a.id]).below(const [])].where((x) => x.isNotEmpty).join('/')};
         },
+        onPlace: _placeOf,
       ),
     ));
     if (monitor.enabled && !before.containsAll(chosen ?? const {})) monitor.run(widget.app.api, widget.app.me.rootId, photosNow: true, phone: phone);
+  }
+
+  // One album: with the others, or in a folder of its own.
+  Future<void> _placeOf(Album a) async {
+    final now = await readLaid(phone, albums);
+    if (!mounted) return;
+    final own = now.own[a.id], main = now.layout.main!;
+    final to = await showPanel<bool>(context, (c) => SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(padding: const EdgeInsets.fromLTRB(22, 2, 22, 6), child: Text(a.name, style: c.type.titleMedium)),
+            _choice(c, t('In the main folder'), own == null, subtitle: placeText(main), () => Navigator.pop(c, false)),
+            _choice(c, t('In a folder of its own'), own != null, subtitle: own == null ? null : placeText(own), () => Navigator.pop(c, true)),
+            const SizedBox(height: 10),
+          ]),
+        ));
+    if (to == null || !mounted || (!to && own == null)) return;
+    final picked = to ? await _placeFor(false, '') : null;
+    if ((to && picked == null) || picked == own && to || !mounted) return;
+    await useLayout(context, widget.app, phone, albums, now, (layout: now.layout, own: {for (final e in now.own.entries) if (e.key != a.id) e.key: e.value, a.id: ?picked}));
+    if (monitor.running) _run();
   }
 
   Future<AlbumState> _albumState(Album a) async => albumState(a, sent: await phone.sent(), locked: (await LockedAssets.all()).keys.toSet(), rules: await loadRules());
@@ -1372,52 +1464,6 @@ class SourceCard extends StatelessWidget {
 
 /// A picture says which photo it was faster than a name does. The list shows what arrived, so
 /// only what did not gets a mark.
-/// Choices as pills on one line that slides sideways, the [chosen] one brought into sight when it shows.
-class PillLine extends StatefulWidget {
-  const PillLine({super.key, required this.children, this.chosen = -1});
-  final List<Widget> children;
-  final int chosen;
-  @override
-  State<PillLine> createState() => _PillLineState();
-}
-
-class _PillLineState extends State<PillLine> {
-  late List<GlobalKey> keys = [for (final _ in widget.children) GlobalKey()];
-  final scroll = ScrollController();
-
-  @override
-  void initState() {
-    super.initState();
-    // Only this line moves; Scrollable.ensureVisible would slide the sheet as well.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final at = widget.chosen;
-      final box = at >= 0 && at < keys.length ? keys[at].currentContext?.findRenderObject() as RenderBox? : null;
-      final line = context.findRenderObject() as RenderBox?;
-      if (!mounted || box == null || line == null || !scroll.hasClients) return;
-      final seen = box.localToGlobal(Offset.zero, ancestor: line).dx, x = seen + scroll.offset;
-      if (seen >= 0 && seen + box.size.width <= line.size.width) return; // in sight already: left as it is
-      scroll.jumpTo((x + box.size.width / 2 - line.size.width / 2).clamp(0, scroll.position.maxScrollExtent));
-    });
-  }
-
-  @override
-  void dispose() {
-    scroll.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (keys.length != widget.children.length) keys = [for (final _ in widget.children) GlobalKey()];
-    return SingleChildScrollView(
-      controller: scroll,
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.fromLTRB(22, 4, 22, 8),
-      child: Row(spacing: 8, children: [for (final (i, w) in widget.children.indexed) KeyedSubtree(key: keys[i], child: w)]),
-    );
-  }
-}
-
 class SentRow extends StatefulWidget {
   const SentRow({super.key, required this.file, required this.onOpen, required this.onFolder, this.api, this.count = 1});
   final SentFile file;

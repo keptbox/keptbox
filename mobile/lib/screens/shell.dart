@@ -51,6 +51,7 @@ import 'account.dart';
 import 'player.dart';
 import 'share_targets.dart' show warmShareTargets;
 import '../on_screen_timer.dart';
+import '../works.dart';
 
 /// Room left for the floating navigation at the bottom of every list, before the shell has measured it.
 const navSpace = 72.0;
@@ -93,6 +94,12 @@ void say(BuildContext context, Object message, {Notice kind = Notice.info, Strin
   to.hideCurrentSnackBar();
   final shown = to.showSnackBar(noticeBar(message, kind, action: action, onAction: onAction, long: long, margin: overButton ? const EdgeInsets.fromLTRB(16, 0, 16, 10) : null));
   _notice.value = shown;
+  _stands = null;
+  if (long && (kind == Notice.error || kind == Notice.warning)) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_notice.value == shown) _stands = WidgetsBinding.instance.currentSystemFrameTimeStamp;
+    });
+  }
   unawaited(shown.closed.whenComplete(() {
     if (_notice.value == shown) _notice.value = null;
   }));
@@ -100,6 +107,19 @@ void say(BuildContext context, Object message, {Notice kind = Notice.info, Strin
 
 /// The message on screen. The bar of transfers lies over every page, and over the message as well: it makes room.
 final _notice = ValueNotifier<Object?>(null);
+
+/// Since when a message about what did not work is there, waiting to be read.
+Duration? _stands;
+
+/// Once it could be read, it makes room for what begins now: the bar was not seen under the last one's message.
+void _makeRoom() {
+  final since = _stands, shown = _notice.value;
+  if (since == null || shown == null || WidgetsBinding.instance.currentSystemFrameTimeStamp - since < const Duration(seconds: 8)) return;
+  _stands = null;
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (_notice.value == shown) messenger.currentState?.hideCurrentSnackBar();
+  });
+}
 
 /// Says it went to the trash, with a way back. Lists hear of both. [refused] did not go: how many, and the
 /// first one's why, in the same notice, which is then long enough to be read (K1770).
@@ -174,10 +194,80 @@ String notMoved(List<Refused> refused) =>
 String notBack(List<Refused> refused) =>
     refused.length == 1 ? t('1 not brought back: {why}', {'why': refused.first.message}) : t('{n} not brought back: {why}', {'n': refused.length, 'why': refused.first.message});
 
+/// Moves or copies [nodes] into the folder [to] and says how that ended, with the way back (ADR 0104). A long one is
+/// seen meanwhile in the bar over the pages and among the jobs, and its end is said wherever one is by then.
+Future<void> carry(BuildContext context, Api api, List<Node> nodes, String to, {bool copy = false}) async {
+  final at = navigator.currentContext ?? context;
+  messenger.currentState?.hideCurrentSnackBar(); // what was said of the last one
+  ({ManyResult many, WorkEnd end})? r;
+  if (!await guard(at, () async => r = await ServerWorks.instance.run(api, nodes, to, copy: copy)) || !at.mounted) return;
+  final many = r!.many, went = many.done.length;
+  Transfers.instance.arrived.value++;
+  if (r!.end != WorkEnd.done) {
+    return say(
+      at,
+      r!.end == WorkEnd.cut
+          ? t('Not finished: the server was started again. What had not gone yet is where it was.')
+          : t(copy ? 'Stopped: {n} of {total} copied.' : 'Stopped: {n} of {total} moved. The rest is where it was.', {'n': went, 'total': nodes.length}),
+      kind: r!.end == WorkEnd.cut ? Notice.warning : Notice.info,
+      long: r!.end == WorkEnd.cut, // the one nobody asked for stays until it is read
+    );
+  }
+  if (!copy) return saidMoved(at, api, [for (final n in nodes) if (many.done.contains(n.id)) n], now: many.nodes, refused: many.refused);
+  final not = many.refused.isEmpty ? null : notCopied(many.refused);
+  final made = many.nodes.isEmpty && not == null ? nodes.length : many.nodes.length; // an older server says nothing of them
+  final said = made == 1 ? t('Copied 1 item') : t('Copied {n} items', {'n': made});
+  say(
+    at,
+    not == null ? said : made == 0 ? not : '$said\n$not',
+    kind: not == null ? Notice.success : Notice.error,
+    long: not != null,
+    action: many.nodes.isEmpty ? null : t('Undo'),
+    // To the trash: nothing is lost by undoing.
+    onAction: () async {
+      if (await guard(at, () => api.trashMany(many.nodes))) Transfers.instance.arrived.value++;
+    },
+  );
+}
+
+/// Says how one ended that was begun on another device, or here before the app was closed and opened again.
+void _saidOver(ServerWork w) {
+  final at = navigator.currentContext;
+  if (at == null || !at.mounted) return;
+  if (w.state == 'failed') return say(at, t(w.message), kind: Notice.error, long: true);
+  if (w.state != 'done' || w.went == 0) return;
+  Transfers.instance.arrived.value++;
+  final one = w.went == 1;
+  if (w.arrange) return say(at, arrangedText(w.went), kind: Notice.success);
+  say(at, w.copy ? (one ? t('Copied 1 item') : t('Copied {n} items', {'n': w.went})) : (one ? t('1 item moved') : t('Moved {n} items', {'n': w.went})), kind: Notice.success);
+}
+
+/// Stops one. What went stays where it went, and how many that were is said at its end.
+Future<void> stopWork(BuildContext context, ServerWork w) async {
+  final app = App.current, at = navigator.currentContext ?? context;
+  if (app != null) await guard(at, () => ServerWorks.instance.stop(app.api, w));
+}
+
+/// What one of them does, in a few words.
+String workName(ServerWork w) {
+  final folder = w.parentId == App.current?.me.rootId ? t('My files') : w.folder;
+  if (w.arrange) return t('Putting photos in order in “{folder}”', {'folder': folder});
+  return w.copy ? t('Copying to “{folder}”', {'folder': folder}) : t('Moving to “{folder}”', {'folder': folder});
+}
+
+IconData workIcon(ServerWork w) => w.arrange ? LucideIcons.folderTree : w.copy ? LucideIcons.copy : LucideIcons.folderInput;
+
+/// What was put in order.
+String arrangedText(int n) => n == 1 ? t('1 photo is in its new folder') : t('{n} photos are in their new folders', {'n': formatCount(n)});
+
+/// Among many, those that were not copied, and why.
+String notCopied(List<Refused> refused) =>
+    refused.length == 1 ? t('1 not copied: {why}', {'why': refused.first.message}) : t('{n} not copied: {why}', {'n': refused.length, 'why': refused.first.message});
+
 /// Says it moved, with a way back to where each was. If a name is taken there by now, it says so. [nodes]
 /// are those that moved, as they were; [now] as the server has them since, when it said; [refused] did not.
 void saidMoved(BuildContext context, Api api, List<Node> nodes, {List<Node> now = const [], List<Refused> refused = const []}) {
-  final current = {for (final n in now) n.id: n};
+  final current = {for (final n in now) n.was ?? n.id: n};
   final back = <String, List<String>>{}; // the folder each was in → those
   for (final n in nodes) {
     if (n.parentId != null) back.putIfAbsent(n.parentId!, () => []).add(n.id);
@@ -201,7 +291,7 @@ void saidMoved(BuildContext context, Api api, List<Node> nodes, {List<Node> now 
               for (final e in back.entries) {
                 // Each at its revision since the move: the server's answer, or asked again.
                 final those = [for (final id in e.value) current[id] ?? await api.node(id)];
-                await api.moveMany(those, e.key);
+                await ServerWorks.instance.run(api, those, e.key);
               }
             })) {
               Transfers.instance.arrived.value++;
@@ -666,6 +756,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       unawaited(_restoreText());
       if (mounted) unawaited(leftByCamera(context, widget.app));
     });
+    ServerWorks.instance.over = _saidOver;
   }
 
   Future<void> _restoreText() async {
@@ -748,6 +839,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   Future<void> _keepUp() async {
     LockedMoves.said = sayLocked;
     final me = widget.app.me;
+    unawaited(ServerWorks.instance.look(widget.app.api)); // one that went on while the app was closed
     unawaited(LockedMoves.instance.goOn(widget.app.api, me.rootId, me.username));
     unawaited(LockedBackup.instance.goOn(widget.app.api, me.rootId, me.username));
     // Back up now pressed, all or a folder's own, and the app left before its run began: it begins now, with
@@ -1038,19 +1130,23 @@ class TransferBar extends StatelessWidget {
   /// What was swiped away: hidden, not stopped. A new transfer brings the bar back (K613).
   static final _hidden = <Object>{};
   static final _swiped = ValueNotifier(0);
+  static var _known = <Object>{};
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([Transfers.instance, Music.instance, Offline.instance, PopupWatch.covered, _swiped, _notice]),
+        listenable: Listenable.merge([Transfers.instance, Music.instance, Offline.instance, ServerWorks.instance, PopupWatch.covered, _swiped, _notice]),
         builder: (context, _) {
-          final items = Transfers.instance.active.toList(), kept = Offline.instance.coming;
+          final items = Transfers.instance.active.toList(), kept = Offline.instance.coming, works = ServerWorks.instance.going;
+          final ids = <Object>{...items.map(identityHashCode), ...kept.map((k) => k.id), ...works.map((w) => w.id)};
+          if (!_known.containsAll(ids)) _makeRoom();
+          _known = ids;
           // Under a sheet or a dialog, not over its buttons.
-          if ((items.isEmpty && kept.isEmpty) || Transfers.instance.listShown || PopupWatch.covered.value > 0 || _notice.value != null) return const SizedBox();
-          final ids = <Object>{...items.map(identityHashCode), ...kept.map((k) => k.id)};
+          if (ids.isEmpty || Transfers.instance.listShown || PopupWatch.covered.value > 0 || _notice.value != null) return const SizedBox();
           if (_hidden.containsAll(ids)) return const SizedBox();
           _hidden.retainAll(ids); // what has ended is forgotten
-          final first = items.firstOrNull, others = items.length + kept.length - 1;
-          final fraction = first?.fraction ?? Offline.instance.progress[kept.first.id] ?? 0, percent = (fraction * 100).round();
+          final first = items.firstOrNull, keeps = kept.firstOrNull, others = items.length + kept.length + works.length - 1;
+          final work = first == null && keeps == null ? works.first : null; // what the server does, when nothing is on its way
+          final fraction = first?.fraction ?? (keeps == null ? work?.fraction : Offline.instance.progress[keeps.id]) ?? 0, percent = (fraction * 100).round();
           final lift = MediaQuery.paddingOf(context).bottom + navSpace + 12 + (Music.instance.shown == null ? 0 : 62);
           return Positioned(
             left: 12,
@@ -1071,16 +1167,19 @@ class TransferBar extends StatelessWidget {
                   child: Padding(
                   padding: const EdgeInsets.fromLTRB(12, 7, 4, 7),
                   child: Row(children: [
-                    Ring(value: fraction, size: 30, width: 3.5, child: Icon(first?.up ?? false ? LucideIcons.arrowUp : LucideIcons.arrowDown, size: 13, color: context.kb.text)),
+                    Ring(value: fraction, size: 30, width: 3.5, child: Icon(work != null ? workIcon(work) : first?.up ?? false ? LucideIcons.arrowUp : LucideIcons.arrowDown, size: 13, color: context.kb.text)),
                     const SizedBox(width: 12),
-                    Expanded(child: FileName(first == null ? kept.first.name : (first.vault ? t('Vault file') : first.name), style: context.type.bodyMedium)),
+                    Expanded(child: work != null ? Text(workName(work), maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodyMedium) : FileName(first == null ? keeps!.name : (first.vault ? t('Vault file') : first.name), style: context.type.bodyMedium)),
                     const SizedBox(width: 8),
                     Text(others > 0 ? '$percent% +$others' : '$percent%', style: context.type.labelMedium),
                     // This bar lies above the pages, where no tooltip can open: it would only break the bar.
                     Semantics(
-                      label: t('Cancel'),
+                      label: work != null ? t('Stop') : t('Cancel'),
                       button: true,
-                      child: IconButton(icon: const Icon(LucideIcons.x, size: 18), onPressed: () => first == null ? Offline.instance.drop(kept.first.id) : Transfers.instance.cancel(first)),
+                      child: IconButton(
+                        icon: const Icon(LucideIcons.x, size: 18),
+                        onPressed: () => work != null ? stopWork(context, work) : first == null ? Offline.instance.drop(keeps!.id) : Transfers.instance.cancel(first),
+                      ),
                     ),
                   ]),
                   ),

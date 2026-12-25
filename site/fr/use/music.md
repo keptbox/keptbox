@@ -21,6 +21,7 @@ La première page de l'application rassemble aussi vos favoris, les derniers ajo
 - Maintenez une chanson pour la sélectionner avec d'autres, puis **Ajouter à un album**. Dans le navigateur, cochez la case à côté d'une chanson.
 - Les chansons sont lues dans l'ordre que vous leur donnez : faites-en glisser une par sa poignée vers un autre endroit.
 - **Partager** permet à d'autres personnes sur votre serveur d'écouter, et d'ajouter leurs propres chansons si vous l'autorisez.
+- Maintenez un album dans la liste pour le renommer, ajouter des chansons, le partager ou le supprimer. Dans le navigateur, le clic droit permet de le renommer ou de le supprimer. Un album qui n'est nommé que par vos fichiers peut être transformé en album personnel de la même façon.
 
 Un album ne fait que pointer vers vos chansons. En retirer une, ou supprimer l'album, ne supprime aucun fichier.
 

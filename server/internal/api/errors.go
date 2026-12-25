@@ -84,6 +84,7 @@ var errorMap = []struct {
 	{drive.ErrNotInVaultFolder, http.StatusUnprocessableEntity, "not_in_vault_folder"},
 	{drive.ErrVaultFolder, http.StatusForbidden, "vault_folder"},
 	{errNotAllowed, http.StatusForbidden, "not_allowed"},
+	{errTooMuchWork, http.StatusTooManyRequests, "rate_limited"},
 	{errMayNotDelete, http.StatusForbidden, "not_allowed"},
 	{errMayNotAdd, http.StatusForbidden, "not_allowed"},
 	{errMayNotReplace, http.StatusForbidden, "not_allowed"},
@@ -132,6 +133,7 @@ var errorMap = []struct {
 	{share.ErrInvalid, http.StatusBadRequest, "invalid_link"},
 	{share.ErrNotAllowed, http.StatusForbidden, "not_allowed"},
 	{names.ErrInvalid, http.StatusBadRequest, "invalid_name"},
+	{drive.ErrArrangeDate, http.StatusBadRequest, "bad_request"},
 	{auth.ErrInvalidInput, http.StatusBadRequest, "invalid_input"},
 	{auth.ErrBadCredentials, http.StatusUnauthorized, "bad_credentials"},
 	{auth.ErrTOTPRequired, http.StatusUnauthorized, "totp_required"},
@@ -166,6 +168,9 @@ func (s *server) errorCode(r *http.Request, err error) (code, message string) {
 	}
 	s.Log.Error("request failed", "method", r.Method, "path", logPath(r), "err", err)
 	if known := drive.StorageError(err); known != nil {
+		if errors.Is(known, drive.ErrDiskFull) {
+			s.Drive.ReleaseBallast() // as fail does
+		}
 		return s.errorCode(r, known)
 	}
 	return "internal", "something went wrong on the server"

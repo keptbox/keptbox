@@ -22,6 +22,7 @@ Montag neu. Was du abspielst, wird nur auf dem Telefon gezählt und nirgendwohin
 - Halte ein Lied gedrückt, um es und weitere auszuwählen, dann **Zum Album hinzufügen**. Im Browser setzt du das Häkchen neben einem Lied.
 - Die Lieder laufen in der Reihenfolge, die du festlegst: Ziehe eines an seinem Griff an eine andere Stelle.
 - **Teilen** lässt andere auf deinem Server mithören und eigene Lieder hinzufügen, wenn du es erlaubst.
+- Halte ein Album in der Liste gedrückt, um es umzubenennen, Lieder hinzuzufügen, es zu teilen oder zu löschen. Im Browser kannst du es mit der rechten Maustaste umbenennen oder löschen. Ein Album, das nur in deinen Dateien steht, lässt sich auf dieselbe Weise zu einem eigenen Album machen.
 
 Ein Album verweist nur auf deine Lieder. Nimmst du eines heraus oder löschst das Album, wird keine Datei gelöscht.
 

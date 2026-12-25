@@ -86,7 +86,7 @@ void main() {
     final back = await api.restoreMany(nodes);
     expect(back.done, hasLength(1500));
     expect(back.nodes.first.rev, 9);
-    final moved = await api.moveMany(nodes.take(3).toList(), 'dest');
+    final moved = (await api.startWork(nodes.take(3).toList(), 'dest')).many;
     expect(moved.done, {'f1', 'f2'});
     expect(moved.nodes.map((n) => n.rev), [8, 8], reason: 'their revisions since, for Undo');
     expect(moved.refused.single.code, 'conflict');
@@ -113,7 +113,7 @@ void main() {
     }));
     final nodes = [file('a'), file('b')];
     expect((await api.restoreMany(nodes)).done, {'a', 'b'});
-    expect((await api.moveMany(nodes, 'dest')).done, {'a', 'b'});
+    expect((await api.startWork(nodes, 'dest')).many.done, {'a', 'b'});
     expect((await api.favoriteMany(nodes, true)).done, {'a', 'b'});
     await api.removeManyFromAlbum('a1', nodes);
     expect(asked, containsAll(['POST /api/v1/trash/a/restore', 'PATCH /api/v1/nodes/b', 'PUT /api/v1/nodes/a/favorite', 'DELETE /api/v1/albums/a1/items/b']));

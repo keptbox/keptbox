@@ -4,7 +4,7 @@ description: "Windows、macOS、Linux パソコンのフォルダーを KeptBox 
 
 # パソコンで使う
 
-デスクトッププログラムは、パソコン上のフォルダーとサーバー上のフォルダーを双方向で同じ状態に保ちます。Intel または AMD プロセッサーの Windows と Linux の PC、および Mac 向けです。Web アプリもあるほか、ファイルを[ネットワークドライブ](/use/webdav)としても利用できます。
+デスクトップ用プログラムは、パソコンのフォルダーをサーバーと同じ状態に保つか、バックアップだけを行います。Intel または AMD プロセッサーの Windows と Linux の PC、および Mac 向けです。Web アプリもあるほか、ファイルを[ネットワークドライブ](/use/webdav)としても利用できます。
 
 <Shot name="computer" alt="ファイルを同じ状態に保っているデスクトッププログラム" />
 
@@ -22,7 +22,7 @@ macOS 13 以降、Apple プロセッサーまたは Intel プロセッサーの 
 
 1. [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg) をダウンロードして開き、**KeptBox** を **Applications** にドラッグします。
 2. アプリケーションから KeptBox を開きます。macOS はまだこれを認識せず、開けなかったと表示します。*ゴミ箱に移動* ではなく **完了** をクリックします。
-3. **システム設定 → プライバシーとセキュリティ** を開き、*「KeptBox」はブロックされました* までスクロールして **このまま開く** をクリックします。必要なのは一度だけです。
+3. **システム設定 → プライバシーとセキュリティ** を開き、*「KeptBox」はブロックされました* までスクロールして **このまま開く** をクリックします。macOSは、新しいバージョンをダウンロードするたびにこの確認をもう一度求めることがあります。
 
 ## Linux にインストール {#install-it}
 
@@ -36,6 +36,36 @@ macOS 13 以降、Apple プロセッサーまたは Intel プロセッサーの 
 
 <strong>AppImage</strong> は、インストールせずに実行できる単一のファイルです。長期間置いておける場所、たとえばホームフォルダー内の <em>Applications</em> フォルダーに置いてください。右クリックしてプロパティを開き、プログラムとして実行できるようにします（または `chmod +x KeptBox-x86_64.AppImage`）。あとはダブルクリックするだけです。メニューにも自動で追加されます。FUSE が不足していると表示されますか？`fuse3` をインストールするか、`--appimage-extract-and-run` を付けて起動してください。
 
+### システムの更新と一緒に届く新しいバージョン {#repository}
+
+KeptBox のパッケージリポジトリを一度追加すれば、コンピューター用プログラムの新しいバージョンはシステムの他の更新と一緒に届きます。署名されているため、私たちのものではないパッケージはシステムが拒否します。
+KeptBox がすでにインストールされているかどうかは関係ありません。
+
+**Debian, Ubuntu, Mint**
+
+```sh
+sudo wget -O /etc/apt/keyrings/keptbox.asc https://keptbox.github.io/keptbox/apt/keptbox.asc
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/keptbox.asc] https://keptbox.github.io/keptbox/apt stable main" | sudo tee /etc/apt/sources.list.d/keptbox.list
+sudo apt update
+sudo apt install keptbox-desktop
+```
+
+**Fedora, RHEL**
+
+```sh
+sudo curl -o /etc/yum.repos.d/keptbox.repo https://keptbox.github.io/keptbox/rpm/keptbox.repo
+sudo dnf install keptbox-desktop
+```
+
+**openSUSE**
+
+```sh
+sudo zypper addrepo https://keptbox.github.io/keptbox/rpm/keptbox.repo
+sudo zypper install keptbox-desktop
+```
+
+`dnf` と `zypper` は、KeptBox のパッケージの鍵を信頼するかどうかを一度だけ尋ねます。
+
 ## 開始 {#start}
 
 1. KeptBox を開き、サーバーのアドレスと自分のアカウントでサインインします。
@@ -44,13 +74,38 @@ macOS 13 以降、Apple プロセッサーまたは Intel プロセッサーの 
 
 **サーバーのディスクが複数ありますか？** フォルダの保存先は **サーバー上のディスク** から選びます。ディスクが接続されていない間、そのフォルダは待機し、どちら側のファイルも削除されません。
 
-パソコンで変更した内容は約 2 秒後にサーバーに反映され、その逆も同様です。<strong>Folders</strong> ではサブフォルダーを除外できます。除外したサブフォルダーはサーバーに残り、ここでは容量を使いません。
+パソコンで変更した内容は約2秒後にサーバーに反映され、その逆も同じです。
+
+### 双方向にするか、バックアップだけにするか {#backup-only}
+
+フォルダーを追加するときにそれぞれ選択し、あとから <strong>Folders</strong> で変更できます。
+
+| 起きること | Keep both the same | Back up only |
+| --- | --- | --- |
+| パソコンでファイルが新規作成または変更されたとき | サーバーに送られます | サーバーに送られ、古いものは[バージョン](/use/undo#old-versions)に残ります |
+| パソコンでファイルが削除されたとき | サーバーのゴミ箱に入ります | サーバーに残ります |
+| サーバーでファイルが新規作成または変更されたとき | パソコンに届きます | 届きません |
+| サーバーでファイルが削除されたとき | パソコンからも削除されます | パソコンに残り、変更したときだけもう一度送られます |
+
+設定を変えても何も削除されません。<strong>Keep both the same</strong> に戻すと、サーバーにだけあるものもパソコンに届きます。
+
+### 一部のフォルダーやファイルだけ {#only-some}
+
+<strong>Folders</strong> ではサブフォルダーを除外できます。除外したサブフォルダーはサーバーに残り、ここでは容量を使いません。
+
+<strong>Files to sync</strong>（または <strong>Files to back up</strong>）で、フォルダーごとに送るファイルを選べます。
+
+- <strong>Only what I choose</strong>: 写真、動画、音楽、ドキュメントだけ、または `mp3, flac` のような拡張子で指定したファイル。
+- <strong>All but what I choose</strong>: `iso, zip` など、指定したもの以外のすべて。
+- <strong>Hidden files</strong>: オフにすると、`.env` や `.git` のようなファイルはそのまま残ります。
+
+これによりファイルが削除されることはありません。同期されなくなったファイルはパソコンとサーバーの両方に残り、変更内容が一方からもう一方へ反映されなくなります。
 
 <strong>Files on demand</strong>（Linux）はすべてのファイルを表示し、開いたファイルだけをダウンロードします。`fuse3` が必要です。フォルダーを追加するときに有効にするか、後から <strong>フォルダ</strong> で有効にできます。
 
 ## デスクトップ、ドキュメント、ピクチャ {#own-folders}
 
-最初のページと **フォルダ** の下にある **このパソコンをバックアップ** を使うと、この 3 つをまとめてサーバーに保存できます。元のフォルダーはそのまま残ります。サーバー上では、パソコンの名前が付いたフォルダーに入ります。OneDrive が管理しているフォルダーと、Mac の写真・ミュージック・TV のライブラリは除外されます。
+最初のページと **フォルダ** の下にある **このパソコンをバックアップ** を使うと、この 3 つをまとめてサーバーに保存できます。元のフォルダーはそのまま残ります。サーバー上では、パソコンの名前が付いたフォルダーに入ります。バックアップだけが行われるため、パソコンで削除したものもサーバーに残ります。そうしたくない場合は <strong>Keep both the same</strong> を選んでください。OneDrive が管理しているフォルダーと、Mac の写真・ミュージック・TV のライブラリは除外されます。
 
 ## バッテリー駆動時 {#on-battery}
 
@@ -78,7 +133,8 @@ KeptBox のどのフォルダーにも入っていないファイルは、今の
 KeptBox は 1 日 1 回 GitHub で新しいバージョンを確認し、ウィンドウに表示します。設定でこの機能をオフにするか、**Look now** をクリックできます。何も自動ではインストールされません：
 
 - AppImage は、署名が確認された後に <strong>Install</strong> をクリックすると置き換えられます。その後、<strong>Start again</strong> をクリックします。AppImageUpdate などのプログラムでも更新でき、変更された部分だけをダウンロードします。
-- Windows の場合、Mac の場合、またパッケージの場合も、<strong>ダウンロード</strong> をクリックするとリリースのページが開きます。最初と同じように新しいものをインストールしてください。
+- [リポジトリ](#repository)を追加している場合、Linux 用パッケージはシステムの更新と一緒に届きます。
+- Windows の場合、Mac の場合、またリポジトリのないパッケージの場合も、<strong>ダウンロード</strong> をクリックするとリリースのページが開きます。最初と同じように新しいものをインストールしてください。
 
 ## 削除 {#remove-it}
 

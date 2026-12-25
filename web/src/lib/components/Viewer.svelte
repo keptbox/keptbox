@@ -10,6 +10,7 @@
 	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { slide } from 'svelte/transition';
+	import { deleteNodes } from '#lib/photoActions.svelte.ts';
 	import { api, ApiError, hasThumbnail, isPhonePhoto, ownerSource, previewKind, type ArchiveListing, type FileSource, type Node, type TextPreview } from '#lib/api.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { hasDialog, prompt } from './Dialog.svelte';
@@ -395,7 +396,8 @@
 		}
 		const target = e.target as HTMLElement;
 		if (['VIDEO', 'AUDIO', 'IFRAME', 'INPUT', 'TEXTAREA'].includes(target.tagName) || target.isContentEditable) return;
-		if (e.key === 'ArrowLeft') (e.preventDefault(), step(-1));
+		if (e.key === 'Delete' && mine && !e.repeat && !document.querySelector('[role="menu"]')) (e.preventDefault(), e.shiftKey ? deleteForGood() : moveToTrash());
+		else if (e.key === 'ArrowLeft') (e.preventDefault(), step(-1));
 		else if (e.key === 'ArrowRight') (e.preventDefault(), step(1));
 		else if (photoInfo && e.key.toLowerCase() === 'i' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat) {
 			e.preventDefault();
@@ -498,6 +500,13 @@
 		} catch (e) {
 			toasts.error(e);
 		}
+	}
+
+	async function deleteForGood() {
+		const next = files[index + 1] ?? files[index - 1];
+		if (!(await deleteNodes([node]))) return;
+		if (next) onnavigate(next.id);
+		else onclose();
 	}
 
 	async function moveToTrash() {

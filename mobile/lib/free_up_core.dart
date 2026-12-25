@@ -48,15 +48,15 @@ class FreeUp {
   // The server may have to read each from its disk the first time.
   static const batchFiles = 60, batchBytes = 1 << 30, readers = 4;
 
-  Future<List<PhoneFile>> _ask(List<(PhoneFile, String)> batch) async {
+  Future<List<(PhoneFile, String)>> _ask(List<(PhoneFile, String)> batch) async {
     final found = await api.verifyContents([for (final (f, sum) in batch) (sha256: sum, size: f.size)]);
     final held = {for (final c in found) (c.sha256, c.size)};
-    return [for (final (f, sum) in batch) if (held.contains((sum, f.size))) f];
+    return [for (final (f, sum) in batch) if (held.contains((sum, f.size))) (f, sum)];
   }
 
   /// If the server cannot be asked this throws, and nothing has gone.
   Future<Freed> delete(List<PhoneFile> chosen, {void Function(int done, int total)? onProgress}) async {
-    final still = <PhoneFile>[];
+    final still = <(PhoneFile, String)>[];
     var batch = <(PhoneFile, String)>[], bytes = 0, done = 0;
     Future<void> flush() async {
       if (batch.isEmpty) return;
@@ -78,11 +78,18 @@ class FreeUp {
     }
     await flush();
     // Reading them all takes minutes: one edited since it was read stays.
-    final now = still.isEmpty ? before : await phone.stamps(still);
-    still.removeWhere((f) => switch ((before[f.key], now[f.key])) { (final was?, final is_?) => was != is_, _ => false });
-    if (still.isEmpty) return Freed(const {}, 0, chosen.length);
-    final gone = await phone.delete(still);
-    final really = [for (final f in still) if (gone.contains(f.key)) f];
+    final now = still.isEmpty ? before : await phone.stamps([for (final (f, _) in still) f]);
+    final same = <PhoneFile>[], gone = <String>{};
+    for (final (f, sum) in still) {
+      if ((before[f.key], now[f.key]) case (final was?, final is_?)) {
+        if (was == is_) same.add(f);
+      } else if ((await phone.read(f))?.sha256 == sum) {
+        // The phone does not say, and it is for good: read once more, and gone before the next is looked at.
+        gone.addAll(await phone.delete([f]));
+      }
+    }
+    if (same.isNotEmpty) gone.addAll(await phone.delete(same));
+    final really = [for (final (f, _) in still) if (gone.contains(f.key)) f];
     return Freed({for (final f in really) f.key}, really.fold<int>(0, (n, f) => n + f.size), chosen.length - really.length);
   }
 }

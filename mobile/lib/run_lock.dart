@@ -27,6 +27,8 @@ class RunLock {
     }
   }
 
+  static (DateTime, Stopwatch)? _ahead; // a time after now, and since when it is known
+
   static String? _read(File file) {
     try {
       return file.readAsStringSync().trim();
@@ -41,7 +43,12 @@ class RunLock {
     if (who == null) return false;
     if (who.isNotEmpty && !who.startsWith('$process ')) return false;
     try {
-      return DateTime.now().difference(file.lastModifiedSync()).abs() < stale;
+      final at = file.lastModifiedSync(), age = DateTime.now().difference(at);
+      if (age > -beat) return age < stale;
+      // The clock was set back since: the time says nothing then. It lives until it has stood still for as long.
+      if (_ahead case (final seen, final since) when seen == at) return since.elapsed < stale;
+      _ahead = (at, Stopwatch()..start());
+      return true;
     } on FileSystemException {
       return false;
     }

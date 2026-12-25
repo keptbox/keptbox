@@ -101,7 +101,11 @@ func (e *Engine) findOut(loc map[string]*local, rem map[string]Node) {
 		}
 		e.left[p] = true
 		if _, here := loc[p]; here {
-			e.skipped[p] = true // the file manager's mark
+			if e.onlyAside(p) {
+				e.aside[p] = true
+			} else {
+				e.skipped[p] = true // the file manager's mark
+			}
 		}
 	}
 }
@@ -205,7 +209,7 @@ func (e *Engine) leave(ctx context.Context, rem map[string]Node) error {
 			continue // a link or a file in its place: the next pass looks
 		}
 		err := syscall.Rmdir(e.abs(p))
-		if err == nil || errors.Is(err, fs.ErrNotExist) {
+		if err == nil || errors.Is(err, fs.ErrNotExist) || e.onlyAside(p) {
 			delete(e.base, p)
 			if e.leaving[p] {
 				e.noteOf(LeftHere, p, "", true)

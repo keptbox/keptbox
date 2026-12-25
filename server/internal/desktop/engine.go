@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/keptbox/keptbox/server/internal/names"
 	"github.com/zeebo/blake3"
@@ -65,11 +66,13 @@ type Entry struct {
 	Size      int64        `json:"size,omitempty"`
 	Mtime     int64        `json:"mtime,omitempty"` // nanoseconds, the local file's
 	Ino       uint64       `json:"ino,omitempty"`   // the local file's identity, to follow a rename (K1805)
+	Gone      bool         `json:"gone,omitempty"`  // Only in a folder that is backed up: sent once, and deleted there since.
 }
 
 // Folder is one folder kept in sync: where it is here, which folder on the server.
 type Folder struct {
 	OnDemand bool
+	UpOnly   bool   // only backed up: nothing comes from the server, and nothing is deleted there (backup.go)
 	Local    string // an absolute path on this computer
 	RemoteID string // the server folder's ID
 	State    string // the file the base is kept in, outside the folder
@@ -139,6 +142,13 @@ type Engine struct {
 	out, wasOut   map[string]bool // Folders left out, by node; as the state kept them.
 	leaving, left map[string]bool // Where they are in this pass, by path: still here in part, or gone.
 
+	what                  Choice          // Which files are synced; chosen: the base holds none of the others.
+	chosen                bool            //
+	aside                 map[string]bool // Left aside here for what it is, not for its name: nothing at its place is touched.
+	mixedHere, mixedThere map[string]bool // Folders with something left aside in them, on either side as last listed.
+	lone                  map[string]bool // Folders here with nothing else in them, not on the server.
+	pruned                map[string]Node // The server's that are not here, taken out of this pass.
+
 	places places // big uploads cut off, to go on with
 
 	F     Folder
@@ -158,12 +168,20 @@ type Engine struct {
 	Began       func(p string, up bool, size int64) (at func(done int64, moved int), end func())
 	saveEvery   time.Duration // what is done kept this often during a pass: a long first one stopped goes on
 	base        map[string]Entry
-	cursor      int64           // where in the server's change journal the last pass began (K1806)
-	atHead      string          // the node of the journal's entry there: another one, and the server went back
-	remoteCache map[string]Node // the server's side as the last pass listed it
-	sinceListed int             // passes since the server's side was last listed in full
-	spot        spot            // where on the server the folder is
-	listedAt    time.Time       // when the server's side was last listed in full, and how long it took
+	oneWay      bool   // the base is of a folder that was only backed up: nothing in it says that a file is to be deleted
+	cursor      int64  // where in the server's change journal the last pass began (K1806)
+	atHead      string // the node of the journal's entry there: another one, and the server went back
+	tail        int64  // the same of the last entry known, with those of what this program sent since
+	tailAt      string
+	wrote       bool              // something was sent since then
+	listed      map[string]string // the nodes there in this pass, and where (anothers)
+	twin        bool              // a folder here is the same as another one's there (twinOf)
+	back        bool              // the server went back, and no pass has come to follow that yet
+	remoteCache map[string]Node   // the server's side as the last pass listed it
+	sinceListed int               // passes since the server's side was last listed in full
+	behind      bool              // something changed there since (only backed up: then it is not listed at once)
+	spot        spot              // where on the server the folder is
+	listedAt    time.Time         // when the server's side was last listed in full, and how long it took
 	listTook    time.Duration
 	report      *Report
 	space       func(string) (int64, int64, error)
@@ -188,10 +206,15 @@ func NewEngine(f Folder, r *Remote) (*Engine, error) {
 	b, err := os.ReadFile(f.State)
 	if err == nil {
 		var st state
-		if err := json.Unmarshal(b, &st); err == nil && st.Base != nil {
+		if err := json.Unmarshal(b, &st); err == nil && (st.Base != nil || st.OneWay) {
 			e.review = st.Review
 			e.origins = st.Origins
 			e.base, e.cursor, e.atHead = st.Base, st.Cursor, st.Head
+			e.tail, e.tailAt, e.back = st.Tail, st.TailAt, st.Back
+			if e.oneWay = st.OneWay; e.oneWay {
+				e.base = map[string]Entry{}
+				maps.Copy(e.base, st.Sent)
+			}
 			for p, entry := range st.Online {
 				entry.Online = true
 				e.base[p] = entry
@@ -202,7 +225,7 @@ func NewEngine(f Folder, r *Remote) (*Engine, error) {
 			if st.Pins != nil {
 				e.pins = st.Pins
 			}
-		} else if err := json.Unmarshal(b, &e.base); err != nil { // as the first alpha kept it
+		} else if e.base, err = firstState(b); err != nil {
 			return nil, fmt.Errorf("the sync's state %s is damaged: %w", f.State, err)
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -218,6 +241,24 @@ func NewEngine(f Folder, r *Remote) (*Engine, error) {
 	return e, nil
 }
 
+// firstState reads a state as the first alpha kept it: the base alone. What a version after this one keeps may look like it, with nothing
+// known of any file in it.
+func firstState(b []byte) (map[string]Entry, error) {
+	var base map[string]Entry
+	if err := json.Unmarshal(b, &base); err != nil {
+		return nil, err
+	}
+	if base == nil {
+		return nil, errors.New("there is nothing in it")
+	}
+	for p, b := range base {
+		if b.NodeID == "" {
+			return nil, fmt.Errorf("%q is no file", p)
+		}
+	}
+	return base, nil
+}
+
 // state is what the state file holds.
 type state struct {
 	Origins map[string]copyOrigin `json:"safety_copies,omitempty"`
@@ -229,7 +270,14 @@ type state struct {
 	Out    []string         `json:"left_out,omitempty"` // folders left out, by node, as the last pass knew them
 	Cursor int64            `json:"cursor"`
 	Head   string           `json:"head,omitempty"` // the node the entry at Cursor was about
+	Tail   int64            `json:"tail,omitempty"` // the last entry known, which a pass may have written itself
+	TailAt string           `json:"tail_at,omitempty"`
+	Back   bool             `json:"back,omitempty"`
 	Base   map[string]Entry `json:"base"`
+	// Of a folder that is only backed up, in place of Base: an older version knows no such folder and would
+	// delete what is missing on one side. Without a Base it does not start on it.
+	OneWay bool             `json:"one_way,omitempty"`
+	Sent   map[string]Entry `json:"sent,omitempty"`
 }
 
 // FullListingEvery bounds how many passes go on the journal alone: changes others make in a folder shared
@@ -239,42 +287,81 @@ const FullListingEvery = 10
 // journal reads the server's change journal from where the last pass began to its end: where it ends, and
 // whether anything was written in it since.
 //
-// The entry the last pass ended at is read again: when it is not there, or is about something else, the
-// server is not as it was then but as it was before (a backup restored). back says so.
+// The entry the last pass ended at is read again, and the last one that was there when that pass was through: what it sent is after the
+// first and up to the second. When one is not there, or is about something else, the server is not as it was then but as it was before
+// (a backup restored). back says so, until followedBack.
 func (e *Engine) journal(ctx context.Context) (head int64, at string, changed, back bool, err error) {
 	cursor, at, first := e.cursor, e.atHead, e.atHead != ""
 	if first {
 		cursor--
 	}
+	tail := e.tailAt == "" || e.tail <= e.cursor
 	for {
-		var entries []Change
-		var next int64
-		var more bool
-		err := e.unlocked(func() error {
-			var err error
-			entries, next, more, err = e.R.Changes(ctx, cursor)
-			return err
-		})
+		entries, next, more, err := e.changes(ctx, cursor)
 		if err != nil {
 			return 0, "", false, false, err
 		}
 		if first {
 			if len(entries) == 0 || entries[0].Seq != e.cursor || entries[0].NodeID != e.atHead {
-				back = true
-				changed = true
+				e.back, changed = true, true
 				// Where it ends now: from the start, as nothing else is known of it.
 				e.cursor, e.atHead, cursor, at, first = 0, "", 0, "", false
 				continue
 			}
 			entries, first = entries[1:], false
 		}
+		tail = tail || slices.ContainsFunc(entries, func(c Change) bool { return c.Seq == e.tail && c.NodeID == e.tailAt })
 		if len(entries) > 0 {
 			changed, at = true, entries[len(entries)-1].NodeID
 		}
 		cursor = next
 		if !more {
-			return cursor, at, changed, back, nil
+			if !tail {
+				e.back = true
+			}
+			e.tail, e.tailAt, e.wrote = cursor, at, false
+			return cursor, at, changed || e.back, e.back, nil
 		}
+	}
+}
+
+// changes is one part of the journal.
+func (e *Engine) changes(ctx context.Context, cursor int64) (entries []Change, next int64, more bool, err error) {
+	err = e.unlocked(func() error {
+		entries, next, more, err = e.R.Changes(ctx, cursor)
+		return err
+	})
+	if err == nil && more && (len(entries) == 0 || next <= cursor) {
+		err = errors.New("the server's list of changes does not go on. The next pass tries again")
+	}
+	return entries, next, more, err
+}
+
+// noteTail reads on to where the journal ends once something was sent. A server that does not have that entry later has lost what was sent;
+// from the entry before it alone, the files would look deleted there.
+func (e *Engine) noteTail(ctx context.Context) {
+	if !e.wrote {
+		return
+	}
+	if ctx.Err() != nil { // the pass was stopped, and nobody waits for this long
+		var cancel func()
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+	}
+	e.wrote = false
+	for cursor := e.tail; ; {
+		entries, next, more, err := e.changes(ctx, cursor)
+		if len(entries) > 0 {
+			e.tail, e.tailAt = entries[len(entries)-1].Seq, entries[len(entries)-1].NodeID
+		}
+		if err != nil {
+			e.wrote = true
+			return
+		}
+		if !more {
+			return
+		}
+		cursor = next
 	}
 }
 
@@ -404,7 +491,7 @@ func (e *Engine) snapshot(own *change) state {
 	}
 	st := state{
 		Origins: maps.Clone(e.origins), Review: e.review, Pins: maps.Clone(pins),
-		Out: slices.Sorted(maps.Keys(e.wasOut)), Cursor: e.cursor, Head: e.atHead, Base: make(map[string]Entry, len(view)), Online: map[string]Entry{},
+		Out: slices.Sorted(maps.Keys(e.wasOut)), Cursor: e.cursor, Head: e.atHead, Tail: e.tail, TailAt: e.tailAt, Back: e.back, Base: make(map[string]Entry, len(view)), Online: map[string]Entry{},
 	}
 	for p, b := range view {
 		if b.Online {
@@ -412,6 +499,9 @@ func (e *Engine) snapshot(own *change) state {
 		} else {
 			st.Base[p] = b
 		}
+	}
+	if e.oneWay {
+		st.OneWay, st.Sent, st.Base = true, st.Base, nil
 	}
 	return st
 }
@@ -555,10 +645,10 @@ type local struct {
 // not sent.
 func (e *Engine) scanLocal() (map[string]*local, error) {
 	out := map[string]*local{}
-	e.skipped = map[string]bool{}
+	e.skipped, e.aside, e.mixedHere = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	root := e.F.Local
-	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
-		return nil, fmt.Errorf("the folder %s is not there: %w", root, err)
+	if err := e.folderHere(); err != nil {
+		return nil, err
 	}
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) && p != root {
@@ -576,6 +666,12 @@ func (e *Engine) scanLocal() (map[string]*local, error) {
 			return nil
 		}
 		if ignored(d.Name()) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if e.asideHere(d, func() string { return asTheServerWrites(root, relOf(root, p), d) }) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -613,6 +709,7 @@ func (e *Engine) scanLocal() (map[string]*local, error) {
 		out[rel] = l
 		return nil
 	})
+	e.forgetAside()
 	return out, err
 }
 
@@ -637,7 +734,7 @@ func asTheServerWrites(root, rel string, d fs.DirEntry) string {
 // or is not there says nothing then.
 func (e *Engine) blind(p string) bool {
 	for ; p != "." && p != ""; p = path.Dir(p) {
-		if e.skipped[p] {
+		if e.skipped[p] || e.aside[p] {
 			return true
 		}
 	}
@@ -689,17 +786,30 @@ func (e *Engine) hashOf(rel string, l *local) (string, error) {
 	return l.hash, nil
 }
 
+// errTwice is of a folder that is in the listing at two places: moved while it was listed, or the server is wrong about it.
+var errTwice = errors.New("a folder was moved on the server while it was listed. The next pass looks again")
+
 // scanRemote lists the server's folder: path to node.
 func (e *Engine) scanRemote(ctx context.Context) (map[string]Node, error) {
 	out := map[string]Node{}
+	e.mixedThere = map[string]bool{}
+	seen := map[string]bool{}
 	var walk func(id, prefix string) error
 	walk = func(id, prefix string) error {
+		if seen[id] {
+			return errTwice
+		}
+		seen[id] = true
 		kids, err := e.children(ctx, id)
 		if err != nil {
 			return err
 		}
 		for _, n := range kids {
 			if ignored(n.Name) {
+				continue
+			}
+			if e.what.aside(n.Name, n.IsDir()) {
+				above(e.mixedThere, prefix)
 				continue
 			}
 			if clean, err := names.Clean(n.Name); err != nil || clean != n.Name {
@@ -732,12 +842,31 @@ func (e *Engine) abs(rel string) string {
 	return filepath.Join(e.F.Local, filepath.FromSlash(rel))
 }
 
+// folderHere looks whether the folder is there, and a folder. A link in its place leads to another one: nothing is listed through it, so
+// all would look deleted here.
+func (e *Engine) folderHere() error {
+	fi, err := os.Lstat(e.F.Local)
+	if err == nil && leadsAway(fi.Mode()) {
+		return fmt.Errorf("%s is a link to another place now. Put the folder back, or add the one that the link leads to.", e.F.Local)
+	}
+	if err != nil || !fi.IsDir() {
+		return fmt.Errorf("the folder %s is not there: %w", e.F.Local, cmp.Or(err, fs.ErrNotExist))
+	}
+	return nil
+}
+
+// leadsAway says whether what has this mode is a link to another place: a symbolic link, or a junction or a mounted disk on Windows. A
+// folder of OneDrive has a mark of its own there and is irregular too, but it is a folder.
+func leadsAway(m fs.FileMode) bool {
+	return !m.IsDir() && m&(fs.ModeSymlink|fs.ModeIrregular) != 0
+}
+
 // sameFolder looks whether the folder is the one the last passes kept: there, and with the engine's own
 // folder in it. A disk that is not mounted leaves an empty folder in its place, and a pass over that would
 // empty the server's.
 func (e *Engine) sameFolder() error {
-	if fi, err := os.Stat(e.F.Local); err != nil || !fi.IsDir() {
-		return fmt.Errorf("the folder %s is not there: %w", e.F.Local, cmp.Or(err, fs.ErrNotExist))
+	if err := e.folderHere(); err != nil {
+		return err
 	}
 	if len(e.base) == 0 {
 		return nil
@@ -772,10 +901,17 @@ func (e *Engine) Sync(ctx context.Context) (rep Report, err error) {
 	e.trackEdits()
 	defer func() { e.edits = nil }()
 	defer func() { e.publish(err == nil) }() // what is kept, for the file manager's marks (K1815)
-	e.report = &Report{}
+	e.report, e.listed, e.twin = &Report{}, nil, false
+	if e.F.UpOnly {
+		err = e.backUp(ctx)
+		return *e.report, err
+	}
 	approved, restore := e.AllowManyGone, e.restoreMany
 	e.AllowManyGone, e.restoreMany = false, false
 	if err := e.sameFolder(); err != nil {
+		return *e.report, err
+	}
+	if err := e.putAside(); err != nil {
 		return *e.report, err
 	}
 	if e.review != nil {
@@ -838,21 +974,36 @@ func (e *Engine) Sync(ctx context.Context) (rep Report, err error) {
 		e.sinceListed, e.listedAt, e.listTook = 0, began, time.Since(began)
 		e.report.Listed = true
 	}
+	if e.oneWay {
+		e.meetAgain(loc, rem)
+	}
 	// Renames first, on either side (K1805): a file keeps who it is, its versions and its shares, rather
 	// than be deleted and added. Both sides are listed again after them.
 	if back {
 		e.wentBack(loc, rem)
+		e.back = false
+	}
+	for e.asWrittenThere(loc, rem) {
+		if loc, err = e.scanLocal(); err != nil {
+			return *e.report, err
+		}
 	}
 	e.findOut(loc, rem)
-	if e.moves(ctx, loc, rem) {
+	// Once more after a move: what went into a folder that the server has under other letters is somewhere else there than here.
+	for range 3 {
+		if !e.moves(ctx, loc, rem) {
+			break
+		}
 		if loc, err = e.scanLocal(); err != nil {
 			return *e.report, err
 		}
 		if rem, err = e.scanRemote(ctx); err != nil {
 			return *e.report, err
 		}
+		e.listed, e.twin = nil, false
 		e.findOut(loc, rem)
 	}
+	e.prune(loc, rem)
 	if err := e.guard(loc, rem, approved); err != nil {
 		return *e.report, err
 	}
@@ -867,58 +1018,22 @@ func (e *Engine) Sync(ctx context.Context) (rep Report, err error) {
 	for p := range e.base {
 		all[p] = true
 	}
-	paths := make([]string, 0, len(all))
-	for p := range all {
-		paths = append(paths, p)
-	}
-	// Parents before what is in them; deletions deepest first come from the same order run backwards.
-	// A retry gets the first chance to use newly freed space.
-	first := e.retryFirst
-	e.retryFirst = ""
-	sort.Slice(paths, func(i, j int) bool {
-		if first != "" && under(first, paths[i]) != under(first, paths[j]) {
-			return under(first, paths[i])
-		}
-		return depthThenName(paths[i], paths[j])
-	})
+	paths, first := e.inOrder(all)
 
 	todo, work := e.toMove(paths, loc, rem)
-	if e.Work != nil {
-		e.Work(work)
-		defer e.Work(Work{})
-	}
-	moved := func(p string) { // a file of the work is done, or could not be
-		if size, ok := todo[p]; ok && e.Work != nil {
-			delete(todo, p)
-			work.FilesDone++
-			work.BytesDone += size
-			e.Work(work)
-		}
-	}
+	moved, noWork := e.tellWork(todo, work)
+	defer noWork()
 	var deletions []string
-	saved := time.Now()
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	step := func(done int) error {
-		if e.Progress != nil && done >= 0 {
-			e.Progress(done, len(paths))
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if time.Since(saved) >= e.saveEvery {
-			saved = time.Now()
-			return e.save()
-		}
-		return nil
-	}
+	step := e.steps(ctx, len(paths))
 	// one makes p the same on both sides.
 	one := func(p string) {
 		if e.changedSinceScan(p) {
 			return
 		}
 		if in(p, e.left) {
-			if _, here := loc[p]; here && e.left[p] {
+			if _, here := loc[p]; here && e.left[p] && !e.aside[p] {
 				e.problem(p, errOutTaken)
 			}
 			return
@@ -963,28 +1078,11 @@ func (e *Engine) Sync(ctx context.Context) (rep Report, err error) {
 		}
 		moved(p)
 	}
-	met := len(e.report.failures)
-	beside := e.hire()
-	for i, p := range paths {
-		if err = step(i); err != nil {
-			break
-		}
-		if p == first || !e.apart(p, loc, rem) { // a retry has it all to itself
-			one(p)
-		} else if !beside.give(ctx, func() { one(p) }) {
-			err = ctx.Err()
-			break
-		}
-	}
+	err = e.each(ctx, stop, paths, step, one, func(p string) bool {
+		return p != first && e.apart(p, loc, rem) // a retry has it all to itself
+	})
 	if err != nil {
-		stop() // what is on its way ends now
-	}
-	beside.done()
-	e.report.inOrder(met)
-	if err == nil {
-		err = ctx.Err()
-	}
-	if err != nil {
+		e.noteTail(ctx)
 		e.save() // what is done so far, kept: the next pass goes on from there
 		return *e.report, err
 	}
@@ -992,6 +1090,7 @@ func (e *Engine) Sync(ctx context.Context) (rep Report, err error) {
 	// or sent again into one deleted there, keeps that folder.
 	for i := len(deletions) - 1; i >= 0; i-- {
 		if err := step(-1); err != nil { // the deletions were counted as they were met
+			e.noteTail(ctx)
 			e.save()
 			return *e.report, err
 		}
@@ -1015,6 +1114,8 @@ func (e *Engine) Sync(ctx context.Context) (rep Report, err error) {
 			err = lerr
 		case !inL && inR && r.IsDir() && e.holdsOut(p):
 			err = e.bring(ctx, p, r, nil) // what is left out in it was never here to be deleted
+		case !inL && inR && r.IsDir() && e.mixedThere[p]:
+			delete(e.base, p) // gone from here with all that was synced; what is left aside in it keeps it there
 		case !inL && inR:
 			err = e.goneHere(ctx, p, r, b)
 		case inL && !inR:
@@ -1031,6 +1132,7 @@ func (e *Engine) Sync(ctx context.Context) (rep Report, err error) {
 		}
 	}
 	if err := e.leave(ctx, rem); err != nil {
+		e.noteTail(ctx)
 		e.save()
 		return *e.report, err
 	}
@@ -1040,12 +1142,93 @@ func (e *Engine) Sync(ctx context.Context) (rep Report, err error) {
 	e.cleanCopies(ctx)
 	e.noteInodes()
 	e.cursor, e.atHead = head, at
+	e.noteTail(ctx)
+	maps.Copy(rem, e.pruned)
 	e.remoteCache = rem // what this pass changed there is in the journal: the next pass lists again
+	if e.twin {
+		e.remoteCache = nil
+	}
 	r := e.report
 	if len(r.Problems) > 0 || len(e.edits) > 0 || e.spot.foreign && r.Uploaded+r.TrashedThere+r.Moved+r.Conflicts > 0 {
 		e.remoteCache = nil
 	}
 	return *e.report, e.save()
+}
+
+// inOrder are the paths of a pass: parents before what is in them; deletions deepest first come from the same
+// order run backwards. A retry gets the first chance to use newly freed space: first.
+func (e *Engine) inOrder(all map[string]bool) (paths []string, first string) {
+	paths = slices.Collect(maps.Keys(all))
+	first, e.retryFirst = e.retryFirst, ""
+	sort.Slice(paths, func(i, j int) bool {
+		if first != "" && under(first, paths[i]) != under(first, paths[j]) {
+			return under(first, paths[i])
+		}
+		return depthThenName(paths[i], paths[j])
+	})
+	return paths, first
+}
+
+// tellWork says what a pass is about to move, again as each file of it is done or could not be (moved), and
+// that there is none at its end.
+func (e *Engine) tellWork(todo map[string]int64, work Work) (moved func(p string), end func()) {
+	if e.Work == nil {
+		return func(string) {}, func() {}
+	}
+	e.Work(work)
+	return func(p string) {
+		if size, ok := todo[p]; ok {
+			delete(todo, p)
+			work.FilesDone++
+			work.BytesDone += size
+			e.Work(work)
+		}
+	}, func() { e.Work(Work{}) }
+}
+
+// steps is called before each path of a pass: it says how far the pass is, and keeps what is done now and then.
+func (e *Engine) steps(ctx context.Context, all int) func(done int) error {
+	saved := time.Now()
+	return func(done int) error {
+		if e.Progress != nil && done >= 0 {
+			e.Progress(done, all)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if time.Since(saved) >= e.saveEvery {
+			saved = time.Now()
+			e.noteTail(ctx)
+			return e.save()
+		}
+		return nil
+	}
+}
+
+// each runs one for every path, beside the pass where apart says it can go so, and waits for all of them.
+func (e *Engine) each(ctx context.Context, stop func(), paths []string, step func(int) error, one func(string), apart func(string) bool) (err error) {
+	met := len(e.report.failures)
+	beside := e.hire()
+	for i, p := range paths {
+		if err = step(i); err != nil {
+			break
+		}
+		if !apart(p) {
+			one(p)
+		} else if !beside.give(ctx, func() { one(p) }) {
+			err = ctx.Err()
+			break
+		}
+	}
+	if err != nil {
+		stop() // what is on its way ends now
+	}
+	beside.done()
+	e.report.inOrder(met)
+	if err == nil {
+		err = ctx.Err()
+	}
+	return err
 }
 
 // toMove is what a pass is about to send or bring, by path, as far as the listings tell: files changed on
@@ -1088,10 +1271,79 @@ func (e *Engine) toMove(paths []string, loc map[string]*local, rem map[string]No
 func (e *Engine) wentBack(loc map[string]*local, rem map[string]Node) {
 	for p, b := range e.base {
 		r, there := rem[p]
-		if _, here := loc[p]; here && !e.changedSinceScan(p) && (!there || r.ID != b.NodeID || r.Rev < b.Rev) {
+		// The number of a version can be as high again, or higher, from what was done there since. Its bytes tell.
+		other := there && !b.Dir && !b.Online && b.Hash != "" && r.Hash() != b.Hash
+		if _, here := loc[p]; here && !e.changedSinceScan(p) && (!there || r.ID != b.NodeID || r.Rev < b.Rev || other) {
 			delete(e.base, p)
 		}
 	}
+}
+
+// asWrittenThere gives what is new here the name it has on the server, when that differs only in the size of its letters and is not here
+// too: a folder, or a file with the same bytes. The server takes both names for one, and everything in the folder would be sent again
+// under another name. It goes from the top down, one step at a time, and reports whether it renamed anything.
+func (e *Engine) asWrittenThere(loc map[string]*local, rem map[string]Node) bool {
+	if e.F.OnDemand {
+		return false
+	}
+	var fresh []string
+	for p := range loc {
+		_, known := e.base[p]
+		if _, there := rem[p]; !known && !there && !e.blind(p) {
+			fresh = append(fresh, p)
+		}
+	}
+	if len(fresh) == 0 {
+		return false
+	}
+	theirs, others := map[string]string{}, map[string]string{} // others are those that stay as they are
+	for q, n := range rem {
+		_, known := e.base[q]
+		if _, here := loc[q]; e.out[n.ID] || known && !here {
+			continue
+		} else if here {
+			others[fold(q)] = q
+		} else {
+			theirs[fold(q)] = q
+		}
+	}
+	renamed := false
+	for _, p := range fresh {
+		q, ok := theirs[fold(p)]
+		if o, stays := others[fold(p)]; !ok && stays && loc[p].dir != rem[o].IsDir() {
+			q, ok = o, true
+		}
+		if !ok || path.Dir(q) != path.Dir(p) || e.changedTree(p) {
+			continue
+		}
+		if loc[p].dir != rem[q].IsDir() {
+			// A folder and a file: the server has room for one of the two, as with the very same name (conflict).
+			to, err := e.freeConflictName(p, rem)
+			if err != nil || renameNew(e.abs(p), e.abs(to)) != nil {
+				continue // the pass says that the name is taken
+			}
+			e.report.Conflicts++
+			e.note(Conflicted, p, to)
+			renamed = true
+			continue
+		}
+		if l := loc[p]; !l.dir {
+			if l.size != rem[q].Size {
+				continue
+			}
+			if hash, err := e.hashOf(p, l); err != nil || hash != rem[q].Hash() {
+				continue
+			}
+		}
+		if err := renameHere(e.abs(p), e.abs(q)); err != nil {
+			continue // the pass keeps both
+		}
+		delete(theirs, fold(p))
+		e.report.Moved++
+		e.noteOf(Renamed, p, q, loc[p].dir)
+		renamed = true
+	}
+	return renamed
 }
 
 // noteInodes keeps each known path's identity here, to know it again under another name: read for what
@@ -1188,6 +1440,7 @@ func (e *Engine) moves(ctx context.Context, loc map[string]*local, rem map[strin
 		}
 		var n Node
 		err = e.unlocked(func() error {
+			e.wrote = true
 			n, err = e.R.Move(ctx, r.ID, parent, path.Base(p), r.Rev)
 			return err
 		}, p, q)
@@ -1313,8 +1566,10 @@ func (e *Engine) parentID(ctx context.Context, p string, rem map[string]Node) (s
 	if err != nil {
 		return "", err
 	}
+	if !e.twinOf(n.ID, dir, rem) {
+		e.base[dir] = Entry{NodeID: n.ID, Rev: n.Rev, Dir: true}
+	}
 	rem[dir] = n
-	e.base[dir] = Entry{NodeID: n.ID, Rev: n.Rev, Dir: true}
 	return n.ID, nil
 }
 
@@ -1326,6 +1581,61 @@ func (e *Engine) entry(p string, n Node, hash string, l *local) Entry {
 		read = b.Read
 	}
 	return Entry{Virtual: b.Virtual && b.Ino == l.ino && n.ID == b.NodeID, NodeID: n.ID, Rev: n.Rev, Hash: hash, Read: read, Size: l.size, Mtime: l.mtime, Ctime: l.ctime}
+}
+
+// put sends p's bytes, as they were listed, to the folder parent under name: a new file, or a new version of was.
+// It gives what is there then; the server may have given a new file another name.
+func (e *Engine) put(ctx context.Context, p string, l *local, parent, name string, was *Entry) (n Node, hash string, err error) {
+	if hash, err = e.hashOf(p, l); err != nil {
+		return n, "", err
+	}
+	f, err := os.Open(e.abs(p))
+	if err != nil {
+		return n, hash, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return n, hash, err
+	}
+	if fi.Size() != l.size || fi.ModTime().UnixNano() != l.mtime {
+		return n, hash, errors.New("it changed while it was looked at; the next pass sends it")
+	}
+	var id string
+	tctx, ended := e.began(ctx, p, true, l.size)
+	defer ended()
+	want := place{Parent: parent, Hash: hash, Size: l.size, Mtime: fi.ModTime().UnixMilli()}
+	if was != nil {
+		want.Node, want.Rev = was.NodeID, was.Rev
+	}
+	e.wrote = true
+	err = e.transfer(p, func() error {
+		loc := ""
+		if had, ok := e.places.get(p); ok {
+			if loc = had.Location; !had.same(want) {
+				e.R.letGo(ctx, loc) // of what the file was before
+				e.places.put(p, nil)
+				loc = ""
+			}
+		}
+		id, err = e.R.upload(tctx, parent, name, f, l.size, fi.ModTime(), was, loc, func(loc string) {
+			if loc == "" {
+				e.places.put(p, nil)
+			} else if l.size >= placeFrom {
+				want.Location, want.At = loc, time.Now().UnixMilli()
+				e.places.put(p, &want)
+			}
+		})
+		if err == nil {
+			e.places.put(p, nil)
+		}
+		return err
+	})
+	if err != nil {
+		return n, hash, err
+	}
+	n, err = e.getNode(ctx, p, id)
+	return n, hash, err
 }
 
 // send puts what is here on the server: a folder made, a file uploaded (replacing when it was known there).
@@ -1342,55 +1652,15 @@ func (e *Engine) send(ctx context.Context, p string, l *local, rem map[string]No
 		if err != nil {
 			return err
 		}
-		e.base[p] = Entry{NodeID: n.ID, Rev: n.Rev, Dir: true}
+		if e.twinOf(n.ID, p, rem) {
+			os.Remove(e.abs(p)) // only an empty one goes
+		} else {
+			e.base[p] = Entry{NodeID: n.ID, Rev: n.Rev, Dir: true}
+		}
 		rem[p] = n
 		return nil
 	}
-	hash, err := e.hashOf(p, l)
-	if err != nil {
-		return err
-	}
-	f, err := os.Open(e.abs(p))
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	if fi.Size() != l.size || fi.ModTime().UnixNano() != l.mtime {
-		return errors.New("it changed while it was looked at; the next pass sends it")
-	}
-	var id string
-	tctx, ended := e.began(ctx, p, true, l.size)
-	defer ended()
-	want := place{Parent: parent, Hash: hash, Size: l.size, Mtime: fi.ModTime().UnixMilli()}
-	if was != nil {
-		want.Node, want.Rev = was.NodeID, was.Rev
-	}
-	err = e.transfer(p, func() error {
-		loc := ""
-		if had, ok := e.places.get(p); ok {
-			if loc = had.Location; !had.same(want) {
-				e.R.letGo(ctx, loc) // of what the file was before
-				e.places.put(p, nil)
-				loc = ""
-			}
-		}
-		id, err = e.R.upload(tctx, parent, path.Base(p), f, l.size, fi.ModTime(), was, loc, func(loc string) {
-			if loc == "" {
-				e.places.put(p, nil)
-			} else if l.size >= placeFrom {
-				want.Location, want.At = loc, time.Now().UnixMilli()
-				e.places.put(p, &want)
-			}
-		})
-		if err == nil {
-			e.places.put(p, nil)
-		}
-		return err
-	})
+	n, hash, err := e.put(ctx, p, l, parent, path.Base(p), was)
 	if was != nil && IsStatus(err, 412) && !isCode(err, "tus_version") {
 		e.remoteCache = nil
 		kids, listErr := e.children(ctx, parent, p)
@@ -1408,9 +1678,17 @@ func (e *Engine) send(ctx context.Context, p string, l *local, rem map[string]No
 	if err != nil {
 		return err
 	}
-	n, err := e.getNode(ctx, p, id)
-	if err != nil {
-		return err
+	if was == nil && e.anothers(n.ID, p, rem) {
+		name, err := e.freeThere(p, rem)
+		if err != nil {
+			return err
+		}
+		if n, hash, err = e.put(ctx, p, l, parent, name, nil); err != nil {
+			return err
+		}
+		if e.anothers(n.ID, p, rem) {
+			return errOtherThere
+		}
 	}
 	if was == nil && n.Name != path.Base(p) && n.ParentID != nil && *n.ParentID == parent && n.Hash() == hash {
 		return e.renamedThere(ctx, p, l, n, hash, rem)
@@ -1424,6 +1702,67 @@ func (e *Engine) send(ctx context.Context, p string, l *local, rem map[string]No
 	e.note(Sent, p, "")
 	return nil
 }
+
+// twinOf says whether the folder p, just made there, is one that another folder here is already the same as: "Photos" beside "photos".
+// The server has one of the two. What is in p goes into that one, and the next pass, which lists the server anew, brings it together here
+// too. Written down as a folder of its own, p would look deleted there then, with all that is in it.
+func (e *Engine) twinOf(id, p string, rem map[string]Node) bool {
+	if !e.anothers(id, p, rem) {
+		return false
+	}
+	e.twin = true
+	return true
+}
+
+// anothers says whether the node that came of sending p is of another file here. The server takes a file for one sent before when it has
+// the same bytes, and a name that differs only in the size of its letters. Where only one of the two is here they are the same one.
+func (e *Engine) anothers(id, p string, rem map[string]Node) bool {
+	if e.listed == nil {
+		e.listed = make(map[string]string, len(rem))
+		for q, n := range rem {
+			e.listed[n.ID] = q
+		}
+	}
+	q, was := e.listed[id]
+	if !was || q == p {
+		e.listed[id] = p
+		return false
+	}
+	one, err := os.Lstat(e.abs(q))
+	two, err2 := os.Lstat(e.abs(p))
+	return err == nil && err2 == nil && !os.SameFile(one, two)
+}
+
+// fold is how the server compares paths: without the size of the letters.
+func fold(p string) string {
+	for i := range len(p) {
+		if p[i] >= utf8.RuneSelf {
+			return names.Key(p)
+		}
+	}
+	return strings.ToLower(p)
+}
+
+// freeThere is p's name with a number that nothing has on either side, however its letters are written.
+func (e *Engine) freeThere(p string, rem map[string]Node) (string, error) {
+	taken := make(map[string]bool, len(rem)+len(e.base))
+	for q := range rem {
+		taken[fold(q)] = true
+	}
+	for q := range e.base {
+		taken[fold(q)] = true
+	}
+	for i := 2; i <= 50; i++ {
+		name := names.Numbered(path.Base(p), i, false)
+		at := path.Join(path.Dir(p), name)
+		if _, err := os.Lstat(e.abs(at)); !taken[fold(at)] && errors.Is(err, fs.ErrNotExist) {
+			return name, nil
+		}
+	}
+	return "", errOtherThere
+}
+
+var errOtherThere = errors.New("The server has something else of this name. Rename the file to sync it.")
 
 // renamedThere follows the server, which gave a file sent there another name: something holds its own, that the
 // listing did not show (made there meanwhile, or not known to the server yet, or the same but for its case).
@@ -1443,7 +1782,7 @@ func (e *Engine) renamedThere(ctx context.Context, p string, l *local, n Node, h
 	}
 	for i := 2; !free(at(n.Name)); i++ { // that name is another file's here
 		if i > 50 {
-			return errors.New("The server has something else of this name. Rename the file to sync it.")
+			return errOtherThere
 		}
 		name := names.Numbered(path.Base(p), i, false)
 		if !free(at(name)) {
@@ -1469,6 +1808,7 @@ func (e *Engine) renamedThere(ctx context.Context, p string, l *local, n Node, h
 	if err := renameNew(e.abs(p), e.abs(to)); err != nil {
 		return err
 	}
+	e.listed[n.ID] = to
 	fi, err := os.Lstat(e.abs(to))
 	if err != nil {
 		return err
@@ -1762,7 +2102,7 @@ func (e *Engine) conflict(ctx context.Context, p string, l *local, r Node, rem m
 // freeConflictName is p's conflict copy's path, numbered when the name is taken here or on the server: a
 // second conflict in the same minute must not take the first one's place.
 func (e *Engine) freeConflictName(p string, rem map[string]Node) (string, error) {
-	dir, name := path.Dir(p), conflictName(path.Base(p), e.F.Device, e.Now())
+	dir, name, now := path.Dir(p), path.Base(p), e.Now()
 	at := func(n string) string {
 		if dir == "." {
 			return n
@@ -1770,10 +2110,7 @@ func (e *Engine) freeConflictName(p string, rem map[string]Node) (string, error)
 		return path.Join(dir, n)
 	}
 	for i := 1; ; i++ {
-		candidate := name
-		if i > 1 {
-			candidate = names.Numbered(name, i, false)
-		}
+		candidate := conflictName(name, e.what.ending(name), e.F.Device, now, i)
 		_, there := rem[at(candidate)]
 		_, known := e.base[at(candidate)]
 		if _, err := names.Clean(candidate); err != nil {
@@ -1789,14 +2126,16 @@ func (e *Engine) freeConflictName(p string, rem map[string]Node) (string, error)
 	}
 }
 
-// conflictName is "name (conflict, device, 2026-12-01 14.05).ext".
-func conflictName(name, device string, at time.Time) string {
-	ext := path.Ext(name)
-	stem := strings.TrimSuffix(name, ext)
+// conflictName is "name (conflict, device, 2026-12-01 14.05).ext", and with " (2)" before the ending for the second.
+func conflictName(name, ext, device string, at time.Time, n int) string {
 	if device == "" {
 		device = "this computer"
 	}
-	return fmt.Sprintf("%s (conflict, %s, %s)%s", stem, device, at.Format("2006-01-02 15.04"), ext)
+	number := ""
+	if n > 1 {
+		number = fmt.Sprintf(" (%d)", n)
+	}
+	return names.Fit(strings.TrimSuffix(name, ext), fmt.Sprintf(" (conflict, %s, %s)%s%s", device, at.Format("2006-01-02 15.04"), number, ext))
 }
 
 // goneHere is a path deleted here: to the server's trash, unless it changed there since, which then comes
@@ -1804,6 +2143,7 @@ func conflictName(name, device string, at time.Time) string {
 func (e *Engine) goneHere(ctx context.Context, p string, r Node, b Entry) error {
 	same := r.ID == b.NodeID && r.Rev == b.Rev
 	if same && r.IsDir() == b.Dir {
+		e.wrote = true
 		if err := e.transfer(p, func() error { return e.R.trashEmpty(ctx, r.ID, b.Rev) }); err != nil {
 			if IsStatus(err, 404) {
 				delete(e.base, p) // gone there too, with its folder
@@ -1841,6 +2181,10 @@ func (e *Engine) goneThere(ctx context.Context, p string, l *local, b Entry, rem
 			return err
 		}
 		if slices.ContainsFunc(left, func(d fs.DirEntry) bool { return d.IsDir() || !systems(d.Name()) }) {
+			if e.onlyAside(p) {
+				delete(e.base, p)
+				return nil
+			}
 			return errors.New("this folder still has local files. It stays here")
 		}
 	}

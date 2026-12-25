@@ -6,6 +6,7 @@
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { staying } from '#lib/leaving.svelte.ts';
 	import { api, albumSource, type Album, type AlbumItem, type AlbumMember, type Node } from '#lib/api.ts';
 	import { allTaken } from '#lib/pages.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
@@ -222,7 +223,7 @@
 		</div>
 	{:else}
 		<div use:ctrlWheel>
-			<PhotoTimeline {items} {source} bind:selected tile={PHOTO_SIZES[fileView.photoSize]} dateOf={(n) => n.taken_at || n.mtime} onopen={(n) => (viewerId = n.id)} onmenu={tileMenu} />
+			<PhotoTimeline items={staying(items)} {source} bind:selected tile={PHOTO_SIZES[fileView.photoSize]} dateOf={(n) => n.taken_at || n.mtime} onopen={(n) => (viewerId = n.id)} onmenu={tileMenu} />
 		</div>
 	{/if}
 {/if}

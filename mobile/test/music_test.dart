@@ -8,9 +8,11 @@ import 'package:keptbox/api.dart';
 import 'package:keptbox/audio.dart';
 import 'package:keptbox/connection.dart';
 import 'package:keptbox/music_layout.dart';
+import 'package:keptbox/screens/albums.dart' show albumsGoing;
 import 'package:keptbox/screens/music.dart';
 import 'package:keptbox/screens/music_settings.dart';
 import 'package:keptbox/screens/shell.dart';
+import 'package:keptbox/screens/song_albums.dart' show SongAlbumScreen;
 import 'package:keptbox/screens/song_head.dart';
 import 'package:keptbox/screens/song_select.dart';
 import 'package:keptbox/screens/song_shelves.dart';
@@ -166,6 +168,9 @@ void main() {
           case ('PUT', '/order'):
             a['songs'] = [...jsonDecode(r.body)['items'] as List];
             return http.Response('', 204);
+          case ('PATCH', null):
+            a['name'] = jsonDecode(r.body)['name'];
+            return http.Response(jsonEncode({...a, 'count': its.length, 'owner': {'id': 'u1', 'username': 'robin'}, 'mine': true, 'can_add': true, 'kind': 'music'}..remove('songs')), 200);
           case ('DELETE', null):
             albums.remove(a);
             return http.Response('', 204);
@@ -657,6 +662,73 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getTopLeft(find.text('Zen')).dy, lessThanOrEqualTo(top(tester, 'Shore')));
       expect(find.text('2 songs'), findsOneWidget);
+    });
+
+    testWidgets('an album held where it stands: renamed, filled and deleted, with Undo', (tester) async {
+      addTearDown(() => albumsGoing.value = {});
+      albums = [{'id': 'al0', 'name': 'Zen', 'songs': <dynamic>['a']}];
+      await open(tester);
+      Future<void> choose(String what) async {
+        await tester.tap(find.text(what).last);
+        await tester.pumpAndSettle();
+      }
+
+      // On the first page and among the albums.
+      await tester.longPress(find.byKey(const ValueKey('shelf-al0')));
+      await tester.pumpAndSettle();
+      await choose('Rename album');
+      await tester.enterText(find.byType(TextField).last, 'Calm');
+      await choose('Rename');
+      expect(albums.single['name'], 'Calm');
+      await tester.tap(find.byKey(const ValueKey('music-part-1')));
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('Calm'));
+      await tester.pumpAndSettle();
+      await choose('Add songs');
+      expect(find.text('Summer Evening'), findsNothing, reason: 'in it already');
+      await choose('Long Road');
+      await choose('Add 1 song');
+      expect(albums.single['songs'], ['a', 'b']);
+      expect(find.text('2 songs'), findsWidgets);
+      await tester.longPress(find.text('Calm'));
+      await tester.pumpAndSettle();
+      await choose('Delete album');
+      expect(find.text('Calm'), findsNothing);
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(find.text('Calm'), findsOneWidget);
+      await tester.longPress(find.text('Calm'));
+      await tester.pumpAndSettle();
+      await choose('Delete album');
+      await rest(tester);
+      await tester.pump(const Duration(seconds: 7));
+      await tester.pumpAndSettle();
+      expect(albums, isEmpty);
+      expect(songs, hasLength(4), reason: 'the songs stay');
+    });
+
+    testWidgets('of an album the files name, one of one\'s own is made, to rename and to fill', (tester) async {
+      await open(tester);
+      await tester.tap(find.byKey(const ValueKey('music-part-1')));
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('Shore'));
+      await tester.pumpAndSettle();
+      expect(find.text('Rename album'), findsNothing);
+      await tester.tap(find.text('Make it an album of your own'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'By the sea');
+      await tester.tap(find.text('Create'));
+      await tester.pumpAndSettle();
+      expect((albums.single['name'], '${albums.single['songs']}'), ('By the sea', '[a, c]'), reason: 'in the order of the record');
+      expect(find.byType(SongAlbumScreen), findsOneWidget);
+      // The page of such an album has it too.
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Shore'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('songs-group-more')));
+      await tester.pumpAndSettle();
+      expect(find.text('Make it an album of your own'), findsOneWidget);
     });
 
     testWidgets('with no connection and nothing seen yet it says so calmly, and shows by itself later', (tester) async {

@@ -26,9 +26,13 @@ Haz clic derecho en un archivo o carpeta, o pulsa sus tres puntos, para ver todo
 | Esc | Quitar la selección |
 | Ctrl C, Ctrl X, Ctrl V | Copiar, cortar y pegar en la siguiente carpeta que abras |
 | Ctrl Z | Deshacer la última de estas acciones |
+| Supr | Mover a la papelera |
+| Mayús Supr | Eliminar para siempre, tras preguntar |
 | Ctrl K | Buscar |
 
 En un Mac, usa ⌘ en lugar de Ctrl.
+
+Una copia, o un movimiento a otro disco, puede tardar un poco. Una barra muestra cuánto lleva y puedes detenerlo ahí: lo que aún no ha terminado se queda donde estaba. Sigue adelante aunque cierres la página o la aplicación.
 
 ## Verlos {#looking-at-them}
 

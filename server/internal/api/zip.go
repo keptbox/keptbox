@@ -134,15 +134,18 @@ func (s *server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "confirm_mismatch", "type the username exactly to confirm")
 		return
 	}
-	s.imports.Stop(u.ID)         // nothing new comes in while it goes
+	s.imports.Stop(u.ID) // nothing new comes in while it goes
+	s.works.shut(u.ID)
 	s.dupClean.stopAndWait(u.ID) // no background cleanup races with deleting the account
 	// With many files it takes a while, and the admin may leave the page meanwhile.
 	if err := s.Drive.DeleteAccount(context.WithoutCancel(r.Context()), u.ID, u.Username); err != nil && !errors.Is(err, drive.ErrNotFound) {
+		s.works.open(u.ID) // whether they may still sign in is asked at the door
 		s.fail(w, r, err)
 		return
 	}
 	s.dupClean.drop(u.ID)
 	s.davLocks.drop(u.ID)
+	s.works.drop(u.ID)
 	s.Log.Warn("account deleted", "by", actor.Username, "user", u.Username)
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -124,7 +124,7 @@ func (d *Drive) diskUsed(ctx context.Context, topID, person string) (int64, erro
 	var used int64
 	err := d.db.QueryRowContext(ctx, `WITH RECURSIVE t(id) AS (
 		SELECT ? UNION ALL SELECT n.id FROM nodes n JOIN t ON n.parent_id = t.id WHERE n.trashed_at IS NULL OR n.trashed_at <> 0
-	) SELECT COALESCE(SUM(n.size), 0) FROM nodes n JOIN t ON n.id = t.id WHERE n.kind = 'file' AND n.added_by = ?`,
+	) SELECT COALESCE(SUM(n.size), 0) FROM t CROSS JOIN nodes n WHERE n.id = t.id AND n.kind = 'file' AND n.added_by = ?`,
 		topID, person).Scan(&used)
 	return used, err
 }

@@ -28,15 +28,15 @@ func TestADeviceThatOnlyAsksHasNothingWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	began := now
-	computer, _, err := s.CreateSession(ctx, u.ID, SessionMeta{UserAgent: "a computer"})
+	computer, _, err := s.CreateSession(ctx, u.ID, Proof{}, SessionMeta{UserAgent: "a computer"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	phone, _, err := s.CreateSession(ctx, u.ID, SessionMeta{UserAgent: "a phone"})
+	phone, _, err := s.CreateSession(ctx, u.ID, Proof{}, SessionMeta{UserAgent: "a phone"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, secret, err := s.CreateAppPassword(ctx, u.ID, "files")
+	_, secret, err := s.CreateAppPassword(ctx, u.ID, computer, "files")
 	if err != nil {
 		t.Fatal(err)
 	}

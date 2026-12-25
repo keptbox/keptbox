@@ -51,6 +51,16 @@ The owner was outside, sending a video of 3 GB, when the line went; it began at 
 **The app never turns Tailscale off.** It did, at home, when it had turned it on. "At home" was told by the home address answering, and a tunnel may lead into the
 home network: anywhere then looked like home, and the line went in the middle of whatever was going.
 
+## Later: home shows as Wi-Fi coming on (2026-12-25)
+
+A run that could not reach the server was tried again after 2, 4, 8 minutes, then up to an hour apart. Photos taken outside with the server out of reach could so wait up to an
+hour after one was home: a new Wi-Fi was listened for only where the settings asked for one, or while the watching service ran, which it does not for an app free of battery limits.
+Now Wi-Fi is listened for after every run that could not reach the server, and the tries begin again from two minutes then. On a Wi-Fi already, where the server does not
+answer either, leaving it is listened for first: Android would otherwise say "Wi-Fi is on" at once, again and again. The app does not have to know which Wi-Fi is home: it asks the
+server, quietly, and only what answers as the person's own server is sent to.
+
+Measured on the emulator (Android 16, release build, app in the background): 6 seconds from Wi-Fi to the photo on the server, and 5 after another Wi-Fi had been left.
+
 ## Not done
 
 - A file another app shared does not go on by itself after the app has ended: Android lets the app read it only until then.

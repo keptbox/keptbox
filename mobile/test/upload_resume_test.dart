@@ -47,6 +47,32 @@ void main() {
     expect(posts, 1);
   });
 
+  test('a date the server does not take keeps no file from it', () async {
+    for (final size in [0, 3]) {
+      final asked = <String>[];
+      final api = Api('https://k', token: 't', client: MockClient((r) async {
+        if (r.method == 'POST') {
+          asked.add(r.headers['Upload-Metadata']!);
+          if (asked.last.contains('mtime ')) return http.Response('{"error":{"code":"bad_request","message":"mtime must be a time"}}', 400);
+          return http.Response('', 201, headers: {'location': '/api/v1/uploads/u', if (size == 0) 'kept-node-id': 'n1'});
+        }
+        return http.Response('', 204, headers: {'upload-offset': '$size', 'kept-node-id': 'n1'});
+      }));
+      final file = File('${dir.path}/a$size.jpg')..writeAsBytesSync(List.filled(size, 1));
+      expect(await api.uploadData(FileData(file), 'photos', name: 'a.jpg', mtime: 0), 'n1');
+      expect(asked, hasLength(2));
+    }
+    // Refused for something else, it is said, and asked once more at most.
+    var posts = 0;
+    final api = Api('https://k', token: 't', client: MockClient((r) async {
+      posts++;
+      return http.Response('{"error":{"code":"invalid_name","message":"no"}}', 400);
+    }));
+    final file = File('${dir.path}/b.jpg')..writeAsBytesSync([1]);
+    await expectLater(api.uploadData(FileData(file), 'photos', name: 'b.jpg', mtime: 5), throwsA(isA<ApiError>().having((e) => e.code, 'code', 'invalid_name')));
+    expect(posts, 2);
+  });
+
   // The owner, 2026-12-22: outside, the line went in the middle of a video, and 3 GB began at 0 again. The question how far
   // it had got was not answered, and that was taken for "there is no such upload".
   group('a line that goes away', () {

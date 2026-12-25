@@ -11,12 +11,13 @@ import 'ui/widgets.dart';
 ///
 /// A release with something a person sees gets new [lines] and the next [number]. Small repairs do not.
 abstract final class WhatsNew {
-  static const number = 4;
+  static const number = 6;
   static const seenKey = 'whats-new-seen';
 
   static List<(IconData, String)> get lines => [
-        (LucideIcons.camera, t('A photo or video you take with + is saved on this phone too.')),
-        (LucideIcons.music, t('Every song says how long it is.')),
+        (LucideIcons.folderInput, t('Long moves and copies show how far they are, and say when they are done.')),
+        (LucideIcons.trash2, t('Deleting for good is about three times as fast.')),
+        (LucideIcons.calendar, t('You choose the folders your photos go into: by album, year, month or day. The older ones can move too.')),
       ];
 
   /// Whether there is something the person has not been shown. An app nobody is signed in to was just installed, or is as good as:

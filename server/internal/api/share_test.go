@@ -205,6 +205,54 @@ func TestLinkDiesWithTrashAndRevoke(t *testing.T) {
 	a.expect(a.do("GET", pub(strings.Repeat("A", 43), ""), ""), 404)
 }
 
+// Whose folder is in the trash, or deleted for good: whoever has the link gets, on every route, the answer of a link that never was.
+func TestLinkOfWhatIsGoneIsNoLink(t *testing.T) {
+	owner := newClient(t)
+	tr := makeTree(owner)
+	never := strings.Repeat("A", 43)
+	body := `{"allow_download":true,"allow_upload":true}`
+	ids := fmt.Sprintf(`{"items":["%s","%s"],%s`, tr.inside, tr.deep, `"allow_download":true}`)
+	locked := owner.link(tr.shared, `{"allow_download":true,"allow_upload":true,"password":"open sesame"}`)
+	in := owner.anon()
+	in.expect(in.do("POST", pub(locked.Token, "/unlock"), `{"password":"open sesame"}`), 204)
+	var many linkResp
+	owner.expect(owner.do("POST", "/api/v1/links", ids), 201).json(&many)
+	links := map[string]struct {
+		c *client
+		l linkResp
+	}{"plain": {owner.anon(), owner.link(tr.shared, body)}, "with a password, open": {in, locked}, "several": {owner.anon(), many}}
+	alike := func(when string) {
+		t.Helper()
+		for name, x := range links {
+			for _, q := range []struct{ method, path, body string }{
+				{"GET", "", ""}, {"GET", "/nodes/" + tr.shared + "/children", ""}, {"GET", "/nodes/" + tr.inside + "/content", ""},
+				{"GET", "/nodes/" + tr.inside + "/thumbnail", ""}, {"GET", "/nodes/" + tr.inside + "/path", ""},
+				{"GET", "/nodes/" + tr.inside + "/text", ""}, {"GET", "/zip", ""},
+				{"POST", "/unlock", `{"password":"open sesame"}`}, {"POST", "/uploads", ""},
+			} {
+				got, want := x.c.do(q.method, pub(x.l.Token, q.path), q.body), x.c.do(q.method, pub(never, q.path), q.body)
+				if got.StatusCode != want.StatusCode || string(got.body) != string(want.body) {
+					t.Errorf("%s, %s: %s %s: %d %s, of one that never was %d %s", when, name, q.method, q.path, got.StatusCode, string(got.body), want.StatusCode, string(want.body))
+				}
+			}
+		}
+	}
+	var shared node
+	owner.expect(owner.do("GET", "/api/v1/nodes/"+tr.shared, ""), 200).json(&shared)
+	owner.expect(owner.do("DELETE", "/api/v1/nodes/"+tr.shared, "", "If-Match", fmt.Sprint(shared.Rev)), 204)
+	alike("in the trash")
+	owner.expect(owner.do("POST", "/api/v1/trash/"+tr.shared+"/restore", ""), 200)
+	for name, x := range links {
+		if got := x.c.do("GET", pub(x.l.Token, ""), ""); got.StatusCode != 200 {
+			t.Errorf("%s, back again: %d %s", name, got.StatusCode, string(got.body))
+		}
+	}
+	owner.expect(owner.do("GET", "/api/v1/nodes/"+tr.shared, ""), 200).json(&shared)
+	owner.expect(owner.do("DELETE", "/api/v1/nodes/"+tr.shared, "", "If-Match", fmt.Sprint(shared.Rev)), 204)
+	owner.expect(owner.do("DELETE", "/api/v1/trash/"+tr.shared, ""), 204)
+	alike("deleted for good")
+}
+
 func TestLinkExpires(t *testing.T) {
 	owner := newClient(t)
 	tr := makeTree(owner)

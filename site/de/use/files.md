@@ -26,9 +26,13 @@ Klicke mit der rechten Maustaste auf eine Datei oder einen Ordner – oder auf d
 | Esc | Auswahl aufheben |
 | Strg C, Strg X, Strg V | Kopieren, ausschneiden und im nächsten geöffneten Ordner einfügen |
 | Strg Z | Letzte dieser Aktionen rückgängig machen |
+| Entf | In den Papierkorb verschieben |
+| Umschalt Entf | Nach Rückfrage endgültig löschen |
 | Strg K | Suchen |
 
 Auf einem Mac verwendest du ⌘ statt Strg.
+
+Ein Kopiervorgang oder das Verschieben auf eine andere Festplatte kann eine Weile dauern. Ein Balken zeigt an, wie weit der Vorgang ist, und dort kannst du ihn auch stoppen: Was noch nicht erledigt ist, bleibt dort, wo es war. Er läuft weiter, wenn du die Seite oder die App schließt.
 
 ## Dateien ansehen {#looking-at-them}
 

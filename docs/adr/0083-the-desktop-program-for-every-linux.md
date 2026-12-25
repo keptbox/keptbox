@@ -39,7 +39,7 @@ and four more), the packages' does not. Such a program checks the file against t
 ## Not done
 
 - Only amd64. An arm64 build needs a machine or an emulator to be tried on.
-- No repository of our own for apt or dnf, so a package is updated by installing the next one. The packages are not signed; the AppImage's entry in the list is, and the
+- The packages themselves are not signed. The list of the repository they come from is (ADR 0102), so is the AppImage's entry in the list of updates, and the
   release has SHA256SUMS.
 - Not in Arch's user repository, on Flathub or in the Snap store yet. In Flatpak and Snap a program sees little of the home folder and cannot mount
   files on demand; that would need thought first.

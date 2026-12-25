@@ -12,12 +12,13 @@ import '../transfers.dart';
 import '../ui/drag_list.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'albums.dart' show albumsChanged, albumsGoing, showAlbumPeople, shareAlbum;
+import 'albums.dart' show addToAlbum, albumsChanged, albumsGoing, renameAlbum, shareAlbum, showAlbumPeople;
 import 'files.dart' show notHere;
 import 'music.dart';
 import 'shell.dart';
 import 'song_head.dart';
 import 'song_select.dart';
+import 'viewer.dart' show playSongs, queueSongs;
 
 /// An album of songs somebody made (ADR 0094), in the order they were put in or arranged to.
 class SongAlbumScreen extends StatefulWidget {
@@ -86,16 +87,7 @@ class _SongAlbumScreenState extends State<SongAlbumScreen> {
 
   List<Node> get _shown => [for (final s in songs ?? const <Node>[]) if (!_leaving.contains(s.id)) s];
 
-  Future<void> _add() async {
-    final chosen = await Navigator.push<List<Node>>(context, MaterialPageRoute(builder: (_) => SongPicker(app: widget.app, album: album, there: {for (final s in _shown) s.id})));
-    if (chosen == null || chosen.isEmpty || !mounted) return;
-    await guard(context, () async {
-      for (var i = 0; i < chosen.length; i += 1000) {
-        await api.addToAlbum(album.id, [for (final s in chosen.skip(i).take(1000)) s.id]);
-      }
-    });
-    albumsChanged.value++;
-  }
+  Future<void> _add() => addSongs(context, widget.app, album, {for (final s in _shown) s.id});
 
   // Out at once, with Undo within the notice's while, as from an album of photos.
   Future<void> _remove(List<Node> chosen) async {
@@ -113,35 +105,13 @@ class _SongAlbumScreenState extends State<SongAlbumScreen> {
     });
   }
 
-  Future<void> _rename() async {
-    final name = await askText(context, title: t('Rename album'), label: t('Name'), confirm: t('Rename'), value: album.name);
-    if (name == null || name.trim().isEmpty || name.trim() == album.name || !mounted) return;
-    if (await guard(context, () => api.renameAlbum(album.id, name.trim()))) albumsChanged.value++;
-  }
-
-  Future<void> _delete() async {
-    final id = album.id;
-    albumsGoing.value = {...albumsGoing.value, id};
+  void _delete() {
     Navigator.pop(context);
-    void back() => albumsGoing.value = {...albumsGoing.value}..remove(id);
-    deferred(context, t('Deleted “{name}”', {'name': album.name}), () async {
-      try {
-        await api.deleteAlbum(id);
-      } on Object {
-        back();
-        rethrow;
-      }
-      albumsChanged.value++;
-    }, restore: back);
+    deleteSongAlbum(context, api, album);
   }
 
   Future<void> _leave() async {
-    if (!await askSure(context, title: t('Leave “{name}”?', {'name': album.name}), body: t('The songs you put in leave it with you.'), confirm: t('Leave')) || !mounted) return;
-    final me = members.where((m) => m.username == widget.app.me.username).firstOrNull;
-    if (me != null && await guard(context, () => api.leaveAlbum(album.id, me.id))) {
-      albumsChanged.value++;
-      if (mounted) Navigator.pop(context);
-    }
+    if (await leaveSongAlbum(context, widget.app, album) && mounted) Navigator.pop(context);
   }
 
   Future<void> _arrange() async {
@@ -172,7 +142,7 @@ class _SongAlbumScreenState extends State<SongAlbumScreen> {
           popUpAnimationStyle: quickMenu,
           tooltip: t('More actions'),
           icon: const Icon(LucideIcons.ellipsisVertical, size: 21),
-          onSelected: (what) => switch (what) { 'people' => showAlbumPeople(context, api, album, members), 'order' => _arrange(), 'rename' => _rename(), 'delete' => _delete(), _ => _leave() },
+          onSelected: (what) => switch (what) { 'people' => showAlbumPeople(context, api, album, members), 'order' => _arrange(), 'rename' => renameAlbum(context, api, album), 'delete' => _delete(), _ => _leave() },
           itemBuilder: (c) => [
             if (!album.mine || members.isNotEmpty) menuLine(c, 'people', LucideIcons.users, t('Who is in this album')),
             if (album.mine && shown.length > 1) menuLine(c, 'order', LucideIcons.arrowUpDown, t('Change the order')),
@@ -215,6 +185,128 @@ class _SongAlbumScreenState extends State<SongAlbumScreen> {
       ]),
     );
   }
+}
+
+/// Songs chosen on a page of their own go into [album]; those [there] already are not offered.
+Future<void> addSongs(BuildContext context, App app, ServerAlbum album, Set<String> there) async {
+  final chosen = await Navigator.push<List<Node>>(context, MaterialPageRoute(builder: (_) => SongPicker(app: app, album: album, there: there)));
+  if (chosen == null || chosen.isEmpty || !context.mounted) return;
+  await guard(context, () async {
+    for (var i = 0; i < chosen.length; i += 1000) {
+      await app.api.addToAlbum(album.id, [for (final s in chosen.skip(i).take(1000)) s.id]);
+    }
+  });
+  albumsChanged.value++;
+}
+
+/// Away at once, with Undo within the notice's while. The songs stay.
+void deleteSongAlbum(BuildContext context, Api api, ServerAlbum album) {
+  final id = album.id;
+  albumsGoing.value = {...albumsGoing.value, id};
+  void back() => albumsGoing.value = {...albumsGoing.value}..remove(id);
+  deferred(context, t('Deleted “{name}”', {'name': album.name}), () async {
+    try {
+      await api.deleteAlbum(id);
+    } on Object {
+      back();
+      rethrow;
+    }
+    albumsChanged.value++;
+  }, restore: back);
+}
+
+/// Out of an album of somebody else's. Whether that happened.
+Future<bool> leaveSongAlbum(BuildContext context, App app, ServerAlbum album) async {
+  if (!await askSure(context, title: t('Leave “{name}”?', {'name': album.name}), body: t('The songs you put in leave it with you.'), confirm: t('Leave')) || !context.mounted) return false;
+  var left = false;
+  await guard(context, () async {
+    final (_, members) = await app.api.album(album.id);
+    final me = members.where((m) => m.username == app.me.username).firstOrNull;
+    if (me == null) return;
+    await app.api.leaveAlbum(album.id, me.id);
+    left = true;
+  });
+  if (left) albumsChanged.value++;
+  return left;
+}
+
+/// What can be done with an album of one's own right where it stands, held for a moment.
+Future<void> songAlbumMenu(BuildContext context, App app, ServerAlbum album) async {
+  final api = app.api;
+  Future<List<Node>?> songs() async {
+    List<Node>? all;
+    await guard(context, () async => all = await api.albumItems(album.id));
+    return context.mounted ? all : null;
+  }
+
+  await _albumSheet(context, OwnAlbumCover(api: api, album: album, size: 48, radius: 10), album.name, songCount(album.count), [
+    if (album.count > 0)
+      (LucideIcons.play, t('Play'), false, () async {
+        final all = await songs();
+        if (all != null && all.isNotEmpty && context.mounted) await playSongs(context, api, all, null);
+      }),
+    if (album.canAdd)
+      (LucideIcons.plus, t('Add songs'), false, () async {
+        final all = await songs();
+        if (all != null && context.mounted) await addSongs(context, app, album, {for (final s in all) s.id});
+      }),
+    if (album.mine) (LucideIcons.pencil, t('Rename album'), false, () => renameAlbum(context, api, album)),
+    if (album.mine)
+      (LucideIcons.share2, t('Share'), false, () async {
+        List<AlbumMember>? members;
+        await guard(context, () async => members = (await api.album(album.id)).$2);
+        if (members != null && context.mounted) await shareAlbum(context, api, album, members!);
+      }),
+    if (album.mine) (LucideIcons.trash2, t('Delete album'), true, () async => deleteSongAlbum(context, api, album)) else (LucideIcons.logOut, t('Leave album'), true, () => leaveSongAlbum(context, app, album)),
+  ]);
+}
+
+/// The same for an album the files themselves name: that is written in each of them, so one of one's own is made of it to
+/// change.
+Future<void> songGroupMenu(BuildContext context, App app, SongGroup group) => _albumSheet(context, SongCover(api: app.api, node: group.cover, size: 48, name: group.name, radius: 10), group.name, songCount(group.songs.length), [
+      (LucideIcons.play, t('Play'), false, () => playSongs(context, app.api, group.songs, null)),
+      (LucideIcons.listStart, t('Play next'), false, () async => queueSongs(context, app.api, group.songs, next: true)),
+      (LucideIcons.listPlus, t('Add to album'), false, () => addToAlbum(context, app, group.songs)),
+      (LucideIcons.discAlbum, t('Make it an album of your own'), false, () => ownAlbumOf(context, app, group)),
+    ], note: t('This album comes from what is written in the files. One of your own can be renamed, and songs put in and taken out.'));
+
+/// An album of one's own with the songs of [group], by a name one can change first.
+Future<void> ownAlbumOf(BuildContext context, App app, SongGroup group) async {
+  final mine = [for (final s in group.songs) if (s.album == null) s.id];
+  final name = await askText(context, title: t('New album'), label: t('Name'), confirm: t('Create'), value: group.name);
+  if (name == null || name.trim().isEmpty || !context.mounted) return;
+  ServerAlbum? made;
+  final done = await guard(context, () async {
+    made = await app.api.createAlbum(name.trim(), items: mine.take(1000).toList(), music: true);
+    for (var i = 1000; i < mine.length; i += 1000) {
+      await app.api.addToAlbum(made!.id, mine.skip(i).take(1000).toList());
+    }
+  });
+  if (made != null) albumsChanged.value++;
+  if (done && context.mounted) await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => SongAlbumScreen(app: app, album: made!)));
+}
+
+Future<void> _albumSheet(BuildContext context, Widget cover, String name, String line, List<(IconData, String, bool, Future<void> Function())> items, {String? note}) async {
+  final act = await showPanel<Future<void> Function()>(context, (c) => SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 2, 22, 10),
+            child: Row(children: [
+              cover,
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: c.type.titleMedium),
+                  Text(line, style: c.type.bodySmall),
+                ]),
+              ),
+            ]),
+          ),
+          for (final (icon, label, danger, act) in items) SheetItem(icon: icon, label: label, danger: danger, onTap: () => Navigator.pop(c, act)),
+          if (note != null) Padding(padding: const EdgeInsets.fromLTRB(22, 8, 22, 12), child: Text(note, style: c.type.bodySmall)),
+        ]),
+      ));
+  if (act != null && context.mounted) await act();
 }
 
 /// The picture of an album of songs: up to four of its records, or one.

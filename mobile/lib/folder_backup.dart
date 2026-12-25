@@ -18,11 +18,11 @@ import 'share_in.dart' show noteError;
 import 'waits.dart' show stopWord;
 
 const backupsFolder = 'Backups';
-const _placesKey = 'folder-places', _foldersKey = 'camera-folders', _seenKey = 'camera-folder-seen';
+const placesKey = 'folder-places', _foldersKey = 'camera-folders', _seenKey = 'camera-folder-seen';
 
 /// A folder on the phone that is kept on the server, such as where Signal writes its backups.
 class WatchedFolder {
-  WatchedFolder(this.uri, this.name, {this.timing = const BackupTiming(), this.wifiOnly = true, this.lastRun, this.toVault = false, this.dest, this.keepVersions = serverKeeps, this.paused = false, this.hidden = false, this.skip = const [], this.chargerOnly = false, this.unfinished = false, this.goesOn = false, this.overAt});
+  WatchedFolder(this.uri, this.name, {this.timing = const BackupTiming(), this.wifiOnly = true, this.lastRun, this.toVault = false, this.dest, this.keepVersions = serverKeeps, this.paused = false, this.hidden = false, this.skip = const [], this.chargerOnly = false, this.unfinished = false, this.goesOn = false, this.overAt, this.from});
   final String uri, name;
 
   /// Its last run stopped before it was through (Stop, no Wi-Fi, the server): "all backed up" would be a lie
@@ -62,7 +62,14 @@ class WatchedFolder {
   /// Endings of names that stay on the phone, without the dot, in small letters.
   final List<String> skip;
 
-  /// Whether this file of the folder goes.
+  /// What was last changed before this day stays on the phone, as with the photos ([MediaRules.from]). Null: everything goes.
+  final DateTime? from;
+
+  /// Whether this file goes. One that went before ([before]) and changed goes again whatever its date, and so does one the
+  /// phone has no date of.
+  bool goes(FolderEntry e, {required bool before}) => wants(e.path) && (from == null || before || e.mtime <= 0 || e.mtime >= from!.millisecondsSinceEpoch);
+
+  /// Whether a file of this name goes.
   bool wants(String path) {
     final parts = path.split('/');
     if (!hidden && parts.any((p) => p.startsWith('.'))) return false;
@@ -80,10 +87,10 @@ class WatchedFolder {
 
   /// Due, and allowed now: one that waits for a charger is not, without one.
   bool dueNow(DateTime now, {required bool charging, bool wifi = true}) => due(now, wifi: wifi) && (!chargerOnly || charging);
-  WatchedFolder copyWith({BackupTiming? timing, bool? wifiOnly, DateTime? lastRun, bool? toVault, String? dest, int? keepVersions, bool? paused, bool? hidden, List<String>? skip, bool? chargerOnly, bool? unfinished, bool? goesOn, DateTime? Function()? overAt}) =>
-      WatchedFolder(uri, name, toVault: toVault ?? this.toVault, timing: timing ?? this.timing, wifiOnly: wifiOnly ?? this.wifiOnly, lastRun: lastRun ?? this.lastRun, dest: dest ?? this.dest, keepVersions: keepVersions ?? this.keepVersions, paused: paused ?? this.paused, hidden: hidden ?? this.hidden, skip: skip ?? this.skip, chargerOnly: chargerOnly ?? this.chargerOnly, unfinished: unfinished ?? this.unfinished, goesOn: goesOn ?? this.goesOn, overAt: overAt == null ? this.overAt : overAt());
+  WatchedFolder copyWith({BackupTiming? timing, bool? wifiOnly, DateTime? lastRun, bool? toVault, String? dest, int? keepVersions, bool? paused, bool? hidden, List<String>? skip, bool? chargerOnly, bool? unfinished, bool? goesOn, DateTime? Function()? overAt, DateTime? Function()? from}) =>
+      WatchedFolder(uri, name, toVault: toVault ?? this.toVault, timing: timing ?? this.timing, wifiOnly: wifiOnly ?? this.wifiOnly, lastRun: lastRun ?? this.lastRun, dest: dest ?? this.dest, keepVersions: keepVersions ?? this.keepVersions, paused: paused ?? this.paused, hidden: hidden ?? this.hidden, skip: skip ?? this.skip, chargerOnly: chargerOnly ?? this.chargerOnly, unfinished: unfinished ?? this.unfinished, goesOn: goesOn ?? this.goesOn, overAt: overAt == null ? this.overAt : overAt(), from: from == null ? this.from : from());
 
-  Map<String, dynamic> toJson() => {'uri': uri, 'name': name, 'timing': timing.toJson(), 'wifi': wifiOnly, 'vault': toVault, 'last': lastRun?.millisecondsSinceEpoch, if (dest != null) 'dest': dest, if (keepVersions != serverKeeps) 'versions': keepVersions, if (paused) 'paused': true, if (hidden) 'hidden': true, if (skip.isNotEmpty) 'skip': skip, if (chargerOnly) 'charger': true, if (unfinished) 'cut': true, if (goesOn) 'on': true, if (overAt != null) 'over': overAt!.millisecondsSinceEpoch};
+  Map<String, dynamic> toJson() => {'uri': uri, 'name': name, 'timing': timing.toJson(), 'wifi': wifiOnly, 'vault': toVault, 'last': lastRun?.millisecondsSinceEpoch, if (dest != null) 'dest': dest, if (keepVersions != serverKeeps) 'versions': keepVersions, if (paused) 'paused': true, if (hidden) 'hidden': true, if (skip.isNotEmpty) 'skip': skip, if (chargerOnly) 'charger': true, if (unfinished) 'cut': true, if (goesOn) 'on': true, if (overAt != null) 'over': overAt!.millisecondsSinceEpoch, if (from != null) 'from': from!.millisecondsSinceEpoch};
   factory WatchedFolder.fromJson(Map<String, dynamic> j) => WatchedFolder(
         j['uri'],
         j['name'],
@@ -100,6 +107,7 @@ class WatchedFolder {
         unfinished: j['cut'] ?? false,
         goesOn: j['on'] ?? false,
         overAt: j['over'] == null ? null : DateTime.fromMillisecondsSinceEpoch(j['over']),
+        from: j['from'] == null ? null : DateTime.fromMillisecondsSinceEpoch(j['from']),
       );
 }
 
@@ -139,9 +147,9 @@ Future<int> runVaultFolders(Vault vault, FolderPhone phone, List<WatchedFolder> 
       return sent;
     }
     for (final e in listed) {
-      if (!f.wants(e.path)) continue;
-      if (stop?.call() ?? false) return sent;
       final key = 'vault|${f.uri}|${e.path}';
+      if (!f.goes(e, before: seen.containsKey(key))) continue;
+      if (stop?.call() ?? false) return sent;
       if (seen[key] == _stamp(e)) continue;
       final parts = e.path.split('/'), name = parts.removeLast();
       final where = [...f.place.split('/'), ...parts].where((p) => p.isNotEmpty).join('/');
@@ -162,6 +170,40 @@ Future<int> runVaultFolders(Vault vault, FolderPhone phone, List<WatchedFolder> 
   }
   return sent;
 }
+
+// Written after a file's path, among those sent, when it went with a number in its name.
+const _numbered = '\n#';
+
+/// Two files whose names are one on the server: "note." goes with a dot that only looks the same, and "note．" may be there
+/// too. The one took the other's place. The one whose own name it is keeps it, and the other gets a number, for good
+/// ([before]: it had one already). Path: the name there, for those with a number only.
+Map<String, String> _apart(List<FolderEntry> listed, bool Function(String path) before) {
+  String full(String path) => path.split('/').map(serverName).join('/');
+  final there = <String, List<String>>{};
+  for (final e in listed) {
+    (there[full(e.path)] ??= []).add(e.path);
+  }
+  final out = <String, String>{};
+  for (final MapEntry(key: to, value: paths) in there.entries) {
+    if (paths.length == 1 && (paths.single == to || !before(paths.single))) continue;
+    paths.sort();
+    final keeps = paths.contains(to) ? to : paths.where((p) => !before(p)).firstOrNull;
+    var n = 2;
+    for (final path in paths) {
+      if (path == keeps) continue;
+      final cut = to.lastIndexOf('/') + 1, name = to.substring(cut), dot = name.lastIndexOf('.');
+      String numbered() => dot > 0 ? '${name.substring(0, dot)} ($n)${name.substring(dot)}' : '$name ($n)';
+      while (there.containsKey('${to.substring(0, cut)}${numbered()}')) {
+        n++;
+      }
+      out[path] = numbered();
+      n++;
+    }
+  }
+  return out;
+}
+
+Future<String> _sum(WatchedFolder f, FolderEntry e) => Folders.sha256(f.uri, e.id);
 
 String _stamp(FolderEntry e) => '${e.size}:${e.mtime}';
 
@@ -189,7 +231,8 @@ Future<BackupResult> runDroppedFolders(Api api, FolderPhone phone, String rootId
     }
     try {
       for (final e in await phone.list(f, stop: stop)) {
-        if (f.wants(e.path) && seen['vault|${f.uri}|${e.path}'] != _stamp(e)) todo.add((f, e));
+        final was = seen['vault|${f.uri}|${e.path}'];
+        if (f.goes(e, before: was != null) && was != _stamp(e)) todo.add((f, e));
       }
     } on ListingStopped {
       return res..stopped = 'paused';
@@ -294,9 +337,10 @@ Future<BackupResult> runDroppedFolders(Api api, FolderPhone phone, String rootId
 /// replaces the one there, whose old content stays in its version history. A folder that
 /// cannot be read any more (the permission was taken away, or the card is out) is skipped.
 /// When the folder it goes to was deleted on the server, everything goes again.
-/// A file that would go over the limit on mobile data ([data]) is left, and smaller ones still go.
+/// A file that would go over the limit on mobile data ([data]) is left, and smaller ones still go. [sum]: what is in one,
+/// for a file the server may have already.
 Future<BackupResult> runFolderBackup(Api api, FolderPhone phone, String rootId, List<WatchedFolder> folders,
-    {MobileData? data, int width = 1, void Function(BackupProgress)? onProgress, void Function(String name, int size, String? id, String node)? onSent, void Function(String name)? onFailed, bool Function()? stop, bool Function(String key)? skip}) async {
+    {MobileData? data, Future<String> Function(WatchedFolder f, FolderEntry e) sum = _sum, int width = 1, void Function(BackupProgress)? onProgress, void Function(String name, int size, String? id, String node)? onSent, void Function(String name)? onFailed, bool Function()? stop, bool Function(String key)? skip}) async {
   final res = BackupResult(), now = BackupProgress()..inFolders = true; // never "looking for new photos" here (K1702)
   onProgress?.call(now);
   final plain = folders.where((f) => !f.toVault && !f.paused).toList(); // those in the vault go when it is open
@@ -326,7 +370,7 @@ Future<BackupResult> runFolderBackup(Api api, FolderPhone phone, String rootId, 
   allowed.removeWhere((f) => res.endedIn.contains(f.uri));
   await phone.savePlaceIds(ids);
   if (dropped) await phone.saveSeen(seen);
-  final todo = <(WatchedFolder, FolderEntry)>[];
+  final todo = <(WatchedFolder, FolderEntry)>[], named = <String, String>{}; // key: the name it has there, if not its own
   // Said as it goes (K1701): which folder, how many files looked at, of about how many (those sent before:
   // nothing to go by for a folder never backed up), and how many are new. Thousands of files take minutes.
   now
@@ -347,8 +391,11 @@ Future<BackupResult> runFolderBackup(Api api, FolderPhone phone, String rootId, 
         now.checked = n;
         onProgress?.call(now);
       }, stop: stop);
+      final apart = _apart(listed, (path) => seen.containsKey('$prefix$path$_numbered'));
       for (final e in listed) {
-        if (f.wants(e.path) && seen['$prefix${e.path}'] != _stamp(e)) todo.add((f, e));
+        final name = apart[e.path], key = '$prefix${e.path}${name == null ? '' : _numbered}', was = seen[key];
+        if (name != null) named[key] = name;
+        if (f.goes(e, before: was != null) && was != _stamp(e)) todo.add((f, e));
       }
       now
         ..checked = listed.length
@@ -373,7 +420,7 @@ Future<BackupResult> runFolderBackup(Api api, FolderPhone phone, String rootId, 
 
   // Each folder and its listing once, also when several files ask at the same moment.
   final dirs = <String, Future<String>>{}; // path on the server: its id
-  final there = <String, Future<Map<String, int>>>{}; // folder id: what is in it
+  final there = <String, Future<Map<String, Node?>>>{}; // folder id: what is in it; null: sent just now
   Future<String> dir(String path) => dirs[path] ??= () async {
         final cut = path.lastIndexOf('/');
         if (cut < 0) {
@@ -409,6 +456,25 @@ Future<BackupResult> runFolderBackup(Api api, FolderPhone phone, String rootId, 
       ..bytesDone += size;
   }
 
+  // The same name and length on a server that is new to this phone, as after a reinstall. With the same date, which went up
+  // with it, it is this file; else what is in both says it. It was taken for sent, and the newer one never went.
+  Future<bool> same(WatchedFolder f, FolderEntry e, Node? n) async {
+    if (n == null || n.size != e.size) return false;
+    if (n.mtime == e.mtime) return true;
+    final String mine;
+    try {
+      mine = await sum(f, e);
+    } on Exception {
+      return false; // it goes, and what is there stays among its versions
+    }
+    try {
+      return const {'same', 'edited'}.contains((await api.compareFiles([(id: n.id, sha256: mine, size: e.size)], known: true)).single);
+    } on ApiError catch (err) {
+      if (err.status != 404 && err.status != 405) rethrow;
+    }
+    return (await api.verifyContents([(sha256: mine, size: e.size)], known: true)).isNotEmpty; // a server from before that question
+  }
+
   Future<void> one((WatchedFolder, FolderEntry) item) async {
     final (f, e) = item;
     final wifi = await phone.onWifi();
@@ -427,15 +493,15 @@ Future<BackupResult> runFolderBackup(Api api, FolderPhone phone, String rootId, 
 
     if (!wifi && (data?.full ?? false)) return tooMuch();
     // As the server will have them: a name it would refuse goes as one that looks the same (K1703).
-    final parts = [for (final p in e.path.split('/')) serverName(p)], name = parts.removeLast();
-    final key = '${f.uri}|${e.path}', uploadKey = '${f.uri}|${e.path}@${_stamp(e)}';
+    final parts = [for (final p in e.path.split('/')) serverName(p)], plain = parts.removeLast(), own = '${f.uri}|${e.path}';
+    final key = named.containsKey('$own$_numbered') ? '$own$_numbered' : own, name = named[key] ?? plain, uploadKey = '${f.uri}|${e.path}@${_stamp(e)}';
     now.where = f.name;
     tell(name);
     try {
       final target = await dir([...f.place.split('/'), ...parts].where((p) => p.isNotEmpty).join('/'));
-      final inside = await (there[target] ??= api.children(target).then((list) => {for (final n in list) if (!n.isDir) n.name: n.size}));
+      final inside = await (there[target] ??= api.children(target).then((list) => {for (final n in list) if (!n.isDir) n.name: n}));
       // After a reinstall the phone remembers nothing, and the server decides.
-      if (!(inside[name] == e.size && !seen.containsKey(key))) {
+      if (seen.containsKey(key) || !await same(f, e, inside[name])) {
         final kept = await phone.upload(uploadKey);
         // One that cannot fit is not opened either; the upload itself asks again, before each part.
         if (!wifi && kept == null && !(data?.fits(e.size) ?? true)) return tooMuch();
@@ -464,7 +530,7 @@ Future<BackupResult> runFolderBackup(Api api, FolderPhone phone, String rootId, 
             await noteError('folder backup: trim ${e.path}: ${err.status} ${err.code}'); // what arrived arrived; the next replace tries again
           }
         }
-        inside[name] = e.size;
+        inside[name] = null;
         finished += e.size;
         res.sent++;
         now.sent = res.sent;
@@ -559,10 +625,10 @@ class RealFolders implements FolderPhone {
   }
 
   @override
-  Future<Map<String, String>> placeIds() async => (jsonDecode((await _prefs).getString(_placesKey) ?? '{}') as Map).cast<String, String>();
+  Future<Map<String, String>> placeIds() async => (jsonDecode((await _prefs).getString(placesKey) ?? '{}') as Map).cast<String, String>();
 
   @override
-  Future<void> savePlaceIds(Map<String, String> ids) async => (await _prefs).setString(_placesKey, jsonEncode(ids));
+  Future<void> savePlaceIds(Map<String, String> ids) async => (await _prefs).setString(placesKey, jsonEncode(ids));
 
   @override
   Future<String?> upload(String key) => uploadsGoing.at(key);

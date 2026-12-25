@@ -91,6 +91,15 @@ class PhotoMarks {
     }
   }
 
+  Future<void> forget() async {
+    _sizes = null;
+    try {
+      await (await _file).delete();
+    } on Object {
+      // Never written.
+    }
+  }
+
   Future<void> keep(Map<String, int> sizes) async {
     if (mapEquals(sizes, _sizes)) return;
     _sizes = sizes;

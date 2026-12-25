@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -67,7 +68,7 @@ func (d *Drive) Deleting(ctx context.Context, userID string) (p DeletingProgress
 	}
 	waiting = d.awaited[userID]
 	d.progressMu.Unlock()
-	err = d.db.QueryRowContext(ctx, `SELECT count(*) FROM deletions WHERE owner_id = ? AND path <> ''`, userID).Scan(&p.Items)
+	err = d.db.QueryRowContext(ctx, `SELECT count(*) FROM deletions WHERE owner_id = ? AND path <> '' AND `+mayGo, userID).Scan(&p.Items)
 	if p.Items = max(0, p.Items-waiting); p.Items == 0 {
 		p.Files, p.Done = 0, 0
 	}
@@ -117,6 +118,7 @@ type deletion struct {
 type doomed struct {
 	id, owner string
 	dir       bool
+	depth     int // how far down in what was deleted
 }
 
 // FinishDeleting deletes all that is marked, rows first and then files, and answers once it is gone.
@@ -141,6 +143,15 @@ const accountPrefix = "account-"
 // it is, only put back or made an account's to remove (settleLeaving).
 const leavingPrefix = "leaving-"
 
+// leavingPath begins the path of what was in the trash or the locked folder of an account that is being deleted. Its
+// row is gone, its files wait for the end: if that never comes, the account is there and they are too.
+const leavingPath = "leaving/"
+
+// mayGo is what is deleted now: not what waits for the end of an account, and nothing a row still says is there. An
+// account's trash was written down here before its rows went, and a server that stopped in between lost the files of
+// what the database still had (2026-12-25).
+const mayGo = `path NOT LIKE '` + leavingPath + `%' AND NOT EXISTS (SELECT 1 FROM nodes n WHERE n.id = deletions.node_id AND (n.trashed_at IS NULL OR n.trashed_at <> 0))`
+
 // removeAccounts removes the files of accounts that were deleted.
 func (d *Drive) removeAccounts(ctx context.Context) error {
 	if err := d.settleLeaving(ctx); err != nil {
@@ -158,7 +169,7 @@ func (d *Drive) removeAccounts(ctx context.Context) error {
 			continue
 		}
 		j := deletion{id: e.Name(), path: filepath.Join(d.trashDir, e.Name())}
-		if err := d.removeFiles(ctx, &pacer{}, &j); err != nil {
+		if err := d.removeFiles(ctx, &pacer{rest: d.giveWay}, &j); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -218,7 +229,7 @@ func (d *Drive) deleteRound(ctx context.Context) (bool, error) {
 	// The files, only now that no row refers to them.
 	var finished []deletion
 	awaited := map[string]int{}
-	pace := &pacer{}
+	pace := &pacer{rest: d.giveWay}
 	for i := range jobs {
 		j := &jobs[i]
 		if j.path != "" {
@@ -259,7 +270,7 @@ func (d *Drive) deleteRound(ctx context.Context) (bool, error) {
 }
 
 func (d *Drive) deletions(ctx context.Context) ([]deletion, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT node_id, owner_id, path FROM deletions ORDER BY asked_at, node_id`)
+	rows, err := d.db.QueryContext(ctx, `SELECT node_id, owner_id, path FROM deletions WHERE `+mayGo+` ORDER BY asked_at, node_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +301,7 @@ func (d *Drive) insideDeleted(ctx context.Context, id string) (in []doomed, kept
 			SELECT c.id, sub.depth + 1, c.kind, CASE WHEN c.trashed_at IS NULL THEN 0 ELSE 1 END
 			FROM nodes c JOIN sub ON c.parent_id = sub.id WHERE sub.own = 0
 		)
-		SELECT id, kind, own FROM sub ORDER BY depth DESC`, id)
+		SELECT id, kind, own, depth FROM sub ORDER BY depth DESC, kind DESC, id`, id)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -299,7 +310,7 @@ func (d *Drive) insideDeleted(ctx context.Context, id string) (in []doomed, kept
 		var r doomed
 		var kind string
 		var own int
-		if err := rows.Scan(&r.id, &kind, &own); err != nil {
+		if err := rows.Scan(&r.id, &kind, &own, &r.depth); err != nil {
 			return nil, nil, err
 		}
 		if own == 1 {
@@ -343,27 +354,50 @@ func (d *Drive) keepTrashed(ctx context.Context, j deletion, kept []string) erro
 }
 
 // deleteRows deletes these, each after what is in it, and what the files' old versions held.
+//
+// Many with one statement: SQLite keeps what a statement has changed until it is over, to be able to take it
+// back, and one row alone changes a page in each of some thirty indexes. A row at a time wrote the same pages
+// again and again, and took twice as long.
 func (d *Drive) deleteRows(ctx context.Context, rows []doomed) error {
 	var sums, files []string
-	err := d.inTurns(ctx, len(rows), func(tx *turn, i int) error {
-		r := rows[i]
-		if r.dir {
+	many := 32
+	err := d.inTurnsOfMany(ctx, len(rows), func(tx *turn, from int) (int, error) {
+		part := alike(rows[from:min(len(rows), from+many)])
+		ids := make([]any, many)
+		for i := range ids {
+			ids[i] = part[min(i, len(part)-1)].id // the last one again and again, for the same statement each time
+		}
+		in := `(?` + strings.Repeat(`,?`, many-1) + `)`
+		began := time.Now()
+		if part[0].dir {
 			// Never with something still in it: the database would take that along.
-			_, err := tx.exec(ctx, `DELETE FROM nodes WHERE id = ? AND NOT EXISTS (SELECT 1 FROM nodes c WHERE c.parent_id = ?)`, r.id, r.id)
-			return err
+			if _, err := tx.exec(ctx, `DELETE FROM nodes WHERE id IN `+in+` AND NOT EXISTS (SELECT 1 FROM nodes c WHERE c.parent_id = nodes.id)`, ids...); err != nil {
+				return 0, err
+			}
+		} else {
+			versions, err := tx.prepared(ctx, `SELECT DISTINCT content_hash FROM node_versions WHERE node_id IN `+in)
+			if err != nil {
+				return 0, err
+			}
+			got, err := scanSums(versions.QueryContext(ctx, ids...))
+			if err != nil {
+				return 0, err
+			}
+			if _, err := tx.exec(ctx, `DELETE FROM nodes WHERE id IN `+in, ids...); err != nil {
+				return 0, err
+			}
+			sums = append(sums, got...)
+			for _, r := range part {
+				files = append(files, r.id)
+			}
 		}
-		versions, err := tx.prepared(ctx, `SELECT DISTINCT content_hash FROM node_versions WHERE node_id = ?`)
-		if err != nil {
-			return err
+		// Long texts take long to go from the search index: never so many that others wait for them.
+		if took := time.Since(began); took > turnLength {
+			many = max(1, many/2)
+		} else if took < turnLength/4 && len(part) == many {
+			many = min(512, many*2)
 		}
-		got, err := scanSums(versions.QueryContext(ctx, r.id))
-		if err != nil {
-			return err
-		}
-		sums = append(sums, got...)
-		files = append(files, r.id)
-		_, err = tx.exec(ctx, `DELETE FROM nodes WHERE id = ?`, r.id)
-		return err
+		return len(part), nil
 	}, func(from, to int) {
 		for _, r := range rows[from:to] {
 			if !r.dir {
@@ -377,6 +411,16 @@ func (d *Drive) deleteRows(ctx context.Context, rows []doomed) error {
 		d.OnDeleted(files)
 	}
 	return err
+}
+
+// alike is how many of the first rows can go together: files, or folders of which none is inside another.
+func alike(rows []doomed) []doomed {
+	for i, r := range rows {
+		if r.dir != rows[0].dir || r.dir && r.depth != rows[0].depth {
+			return rows[:i]
+		}
+	}
+	return rows
 }
 
 // turn is one transaction of the background work. Its statements are read once each: those that change nodes
@@ -409,6 +453,11 @@ func (t *turn) exec(ctx context.Context, query string, args ...any) (sql.Result,
 // long as it took: whoever signs in, lists or uploads meanwhile gets their turn. committed hears of each part
 // once it is committed. An error stops it: the part under way is undone, those before stay done.
 func (d *Drive) inTurns(ctx context.Context, count int, step func(tx *turn, i int) error, committed func(from, to int)) error {
+	return d.inTurnsOfMany(ctx, count, func(tx *turn, i int) (int, error) { return 1, step(tx, i) }, committed)
+}
+
+// inTurnsOfMany is inTurns for a step that does several at once: it is told the first of them and answers how many.
+func (d *Drive) inTurnsOfMany(ctx context.Context, count int, step func(tx *turn, from int) (int, error), committed func(from, to int)) error {
 	for next := 0; next < count; {
 		var began time.Time
 		from := next
@@ -416,10 +465,11 @@ func (d *Drive) inTurns(ctx context.Context, count int, step func(tx *turn, i in
 			began = time.Now()
 			t := &turn{tx, map[string]*sql.Stmt{}}
 			for next < count && (next == from || time.Since(began) < turnLength) {
-				if err := step(t, next); err != nil {
+				did, err := step(t, next)
+				if err != nil {
 					return nil, err
 				}
-				next++
+				next += did
 			}
 			return nil, nil
 		})
@@ -431,12 +481,46 @@ func (d *Drive) inTurns(ctx context.Context, count int, step func(tx *turn, i in
 			committed(from, next)
 		}
 		if next < count {
-			if err := rest(ctx, took); err != nil {
+			if err := d.giveWay(ctx, took); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// soonAgain is how long after an answer others still count as there: whoever asked for one thing often asks for
+// the next right after.
+const soonAgain = 300 * time.Millisecond
+
+// use is who is asking something of the server now.
+type use struct {
+	now  atomic.Int64
+	last atomic.Int64 // when the last of them was answered, in Unix milliseconds
+}
+
+// Asking says that someone is asking something of the server, until over is called: the background work gives
+// way to them.
+func (d *Drive) Asking() (over func()) {
+	d.use.now.Add(1)
+	return func() {
+		d.use.last.Store(time.Now().UnixMilli())
+		d.use.now.Add(-1)
+	}
+}
+
+// OthersThere says whether someone is asking something of the server, or did a moment ago.
+func (d *Drive) OthersThere() bool {
+	return d.use.now.Load() > 0 || time.Since(time.UnixMilli(d.use.last.Load())) < soonAgain
+}
+
+// giveWay rests after a turn of work: for as long as it took while others are there, and only for a moment
+// while nobody is, for whatever else writes to the database.
+func (d *Drive) giveWay(ctx context.Context, took time.Duration) error {
+	if !d.OthersThere() {
+		took = 0
+	}
+	return rest(ctx, took)
 }
 
 // rest waits for as long as the work before it took, within reason.
@@ -472,14 +556,17 @@ func (d *Drive) awayDisk(path string) bool {
 }
 
 // pacer gives the disk to others now and then while thousands of files are removed.
-type pacer struct{ since time.Time }
+type pacer struct {
+	since time.Time
+	rest  func(ctx context.Context, took time.Duration) error
+}
 
 func (p *pacer) breathe(ctx context.Context) error {
 	if p.since.IsZero() {
 		p.since = time.Now()
 	}
 	if took := time.Since(p.since); took > turnLength {
-		if err := rest(ctx, took/2); err != nil {
+		if err := p.rest(ctx, took/2); err != nil {
 			return err
 		}
 		p.since = time.Now()
@@ -613,7 +700,7 @@ func (d *Drive) ForgetWords(ctx context.Context) error {
 		} else if took < turnLength/4 {
 			pages = min(512, pages*2)
 		}
-		if err := rest(ctx, took); err != nil {
+		if err := d.giveWay(ctx, took); err != nil {
 			return err
 		}
 	}

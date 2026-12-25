@@ -186,12 +186,12 @@ func (s *server) dav(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPut:
 		body := &davBody{r: r.Body}
 		r.Body, fsys.Body, fsys.Size = body, body, r.ContentLength
-		w = &davResponse{ResponseWriter: w, fs: fsys}
+		w = &davResponse{ResponseWriter: w, fs: fsys, full: s.Drive.ReleaseBallast}
 	case "LOCK": // who holds it is kept with it
 		shorterLock(r)
 		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
-	case "COPY":
-		w = &davResponse{ResponseWriter: w, fs: fsys}
+	case "COPY", "MOVE", "MKCOL", http.MethodDelete:
+		w = &davResponse{ResponseWriter: w, fs: fsys, full: s.Drive.ReleaseBallast}
 		fallthrough
 	default:
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // a few lines of XML, or nothing
@@ -248,19 +248,25 @@ func (b *davBody) Close() error { return b.r.Close() }
 // Err is the reason the body did not arrive whole, or nil.
 func (b *davBody) Err() error { return b.err }
 
-// davResponse answers a PUT or a COPY that did not fit with the right status:
-// the webdav package can only say 405 or 500.
+// davResponse answers what did not fit, or met a disk that takes nothing, with the right status:
+// the webdav package can only say 403, 405 or 500, which a program takes for "never".
 type davResponse struct {
 	http.ResponseWriter
 	fs       *dav.FS
+	full     func() // the disk is full: the reserve is let go, as for the app
 	replaced bool
 }
 
 func (w *davResponse) WriteHeader(code int) {
 	if full := w.fs.Full; code >= 400 && full != nil && !w.replaced {
 		status := http.StatusInsufficientStorage
-		if errors.Is(full, drive.ErrQuotaExceeded) {
+		switch {
+		case errors.Is(full, drive.ErrQuotaExceeded):
 			status = http.StatusRequestEntityTooLarge
+		case errors.Is(full, drive.ErrDiskFull):
+			w.full()
+		case errors.Is(full, drive.ErrStorageReadOnly), errors.Is(full, drive.ErrStorageOffline):
+			status = http.StatusServiceUnavailable // it may work again in a moment
 		}
 		w.replaced = true
 		w.Header().Set("Connection", "close") // the rest of the body is not read
@@ -300,7 +306,7 @@ func (s *server) createAppPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := userFrom(r.Context())
-	a, secret, err := s.Auth.CreateAppPassword(r.Context(), u.ID, in.Name)
+	a, secret, err := s.Auth.CreateAppPassword(r.Context(), u.ID, tokenFrom(r), in.Name)
 	if err != nil {
 		s.fail(w, r, err)
 		return

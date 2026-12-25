@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/keptbox/keptbox/server/internal/drive"
+	"github.com/keptbox/keptbox/server/internal/names"
 )
 
 // Resumable uploads implement the tus 1.0.0 core protocol with the creation
@@ -112,6 +113,13 @@ func (s *server) createUpload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "locked is 1 or left out")
 		return
 	}
+	album := meta["album"]
+	if album != "" {
+		if album, err = names.Clean(album); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
 	once := meta["once"] == "1"
 	if meta["once"] != "" && !once {
 		writeError(w, http.StatusBadRequest, "bad_request", "once is 1 or left out")
@@ -154,6 +162,11 @@ func (s *server) createUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	if id := u.ID; err == nil && once {
 		if u, err = s.Drive.SetUploadOnce(r.Context(), u); err != nil {
+			s.Drive.CancelUpload(context.WithoutCancel(r.Context()), user.ID, id)
+		}
+	}
+	if id := u.ID; err == nil && meta["album"] != "" && !locked {
+		if u, err = s.Drive.SetUploadAlbum(r.Context(), u, album); err != nil {
 			s.Drive.CancelUpload(context.WithoutCancel(r.Context()), user.ID, id)
 		}
 	}

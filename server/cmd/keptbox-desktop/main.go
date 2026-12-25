@@ -344,7 +344,7 @@ func (u *ui) notify(st desktop.Status) {
 func pairsKey(s desktop.Settings) string {
 	var k []string
 	for _, p := range s.Folders {
-		k = append(k, p.RemoteID+"\x00"+p.Local, fmt.Sprint(p.OnDemand, s.LeftOut[p.RemoteID]))
+		k = append(k, p.RemoteID+"\x00"+p.Local, fmt.Sprint(p.OnDemand, p.Way, s.LeftOut[p.RemoteID], s.Files[p.RemoteID]))
 	}
 	return strings.Join(k, "\x01")
 }

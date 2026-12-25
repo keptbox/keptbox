@@ -195,7 +195,7 @@ func (s *server) finishPasskeyRegistration(w http.ResponseWriter, r *http.Reques
 		s.passkeyError(w, err)
 		return
 	}
-	p, err := s.Auth.AddPasskey(r.Context(), u.ID, r.URL.Query().Get("name"), cred)
+	p, err := s.Auth.AddPasskey(r.Context(), u.ID, tokenFrom(r), r.URL.Query().Get("name"), cred)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -291,5 +291,5 @@ func (s *server) finishPasskeyLogin(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.startSession(w, r, found.User, http.StatusOK)
+	s.startSession(w, r, found.User, auth.Proof{}, http.StatusOK) // passkeys outlive a new password
 }

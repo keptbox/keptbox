@@ -70,6 +70,25 @@ func TestNumbered(t *testing.T) {
 	}
 }
 
+func TestNumberedStaysAName(t *testing.T) {
+	long, ending := strings.Repeat("ü", 125), "a."+strings.Repeat("ş", 126)
+	for _, name := range []string{long + ".txt", long + "abcde", strings.Repeat("x", 255), "a." + strings.Repeat("e", 245), "ü." + strings.Repeat("e", 249), ending, "." + strings.Repeat("b", 254)} {
+		for _, isDir := range []bool{false, true} {
+			seen := map[string]bool{name: true}
+			for n := 2; n < 1200; n += 119 {
+				got := Numbered(name, n, isDir)
+				if clean, err := Clean(got); err != nil || clean != got || seen[got] {
+					t.Errorf("%q, %d: %q %v", name, n, got, err)
+				}
+				seen[got] = true
+			}
+		}
+	}
+	if got := Numbered(long+".txt", 2, false); !strings.HasPrefix(got, "üüü") || !strings.HasSuffix(got, "ü (2).txt") {
+		t.Errorf("%q", got)
+	}
+}
+
 // The app changes a name the server would refuse into one that looks the same (K1703: WhatsApp keeps
 // "DOC-20250916-WA0008."): every name it makes, in the table its own tests read, must be taken as it is.
 func TestTheAppsNamesAreTaken(t *testing.T) {

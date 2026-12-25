@@ -13,6 +13,7 @@ import 'chores.dart';
 import 'i18n.dart';
 import 'names.dart';
 import 'patience.dart';
+import 'works.dart';
 
 /// A file may not go on over the network there is now: it needs Wi-Fi ([why] 'wifi'), or it would go over the
 /// limit on mobile data ('data').
@@ -54,6 +55,23 @@ typedef TrashResult = ({Set<String> trashed, List<Refused> refused});
 /// What many at once did (K1774): the IDs that went, those that did not, and the nodes as they are now
 /// where the server says (none from a server that does them one at a time).
 typedef ManyResult = ({Set<String> done, List<Refused> refused, List<Node> nodes});
+
+/// What the server says of a move or a copy: how far it is, or once it is over what went and what did not (ADR 0104).
+/// [went]: how many, where each is not named ([many]), as of photos put in order.
+typedef WorkAnswer = ({ServerWork? work, ManyResult many, int went});
+
+/// How many photos would go where, and how much would stay or be copied (ADR 0107).
+class ArrangePlan {
+  ArrangePlan.fromJson(Map j)
+      : files = _sum(j, 'files'),
+        unknown = _sum(j, 'unknown'),
+        across = _sum(j, 'across'),
+        shared = [for (final f in j['folders'] ?? const []) if (f['shared'] == true && (f['files'] ?? 0) > 0) f].length,
+        examples = [for (final e in j['examples'] ?? const []) (from: '${e['from']}', to: '${e['to']}')];
+  final int files, unknown, across, shared;
+  final List<({String from, String to})> examples;
+  static int _sum(Map j, String of) => [for (final f in j['folders'] ?? const []) (f[of] ?? 0) as int].fold(0, (a, b) => a + b);
+}
 
 class ApiError implements Exception {
   ApiError(this.status, this.code, this.message);
@@ -154,6 +172,7 @@ class Node {
         ..sharedBy = j['shared_by']
         ..album = j['album']
         ..song = j['song'] is Map ? SongInfo.fromJson(Map<String, dynamic>.from(j['song'] as Map)) : null
+        ..was = j['was']
         ..ownershipUnknown = j['ownership_unknown'] == true;
   /// As the server says it, so that a list can be kept and read back.
   Map<String, dynamic> toJson() => {'id': id, 'name': name, 'kind': isDir ? 'dir' : 'file', 'size': size, 'mime': mime, 'rev': rev, 'mtime': mtime, 'parent_id': parentId, 'trashed_at': trashedAt, 'duration_ms': durationMs, 'taken_at': takenAt, if (favorite) 'favorite': true, if (thumbhash != null) 'thumbhash': thumbhash, 'edited_from': ?editedFrom, if (ofOthers) 'of_others': true, 'shared_by': ?sharedBy, 'album': ?album, if (ownershipUnknown) 'ownership_unknown': true, 'song': ?song?.toJson()};
@@ -184,6 +203,9 @@ class Node {
 
   /// The same with this size.
   Node sized(int bytes) => Node.fromJson({...toJson(), 'size': bytes});
+
+  /// The ID it had before it was moved to another disk, in that move's answer: there it is a new item.
+  String? was;
 
   /// Only on this side: whose folder this is, when someone shared it and I keep it in My files (K908).
   String? sharedBy;
@@ -1152,8 +1174,58 @@ class Api {
   Future<ManyResult> restoreMany(List<Node> nodes) => Chores.instance.run(ChoreKind.restore, nodes.length, (tell) => _inParts(nodes, '/trash/restore', 'restored', (part) => {'ids': [for (final n in part) n.id]}, restore, progress: tell));
 
   /// Many into one folder, each at the revision seen (K1774). Their new revisions are in [ManyResult.nodes].
-  Future<ManyResult> moveMany(List<Node> nodes, String parent) =>
-      Chores.instance.run(ChoreKind.move, nodes.length, (tell) => _inParts(nodes, '/nodes/move', 'moved', (part) => {'parent_id': parent, 'items': [for (final n in part) {'id': n.id, 'rev': n.rev}]}, (n) => move(n, parent), progress: tell));
+  /// Moves or copies up to ten thousand into one folder. What takes longer than a moment goes on by itself: ServerWorks
+  /// sees it to its end. A server from before answers when it is done, or does not know the way: then one by one.
+  Future<WorkAnswer> startWork(List<Node> nodes, String parent, {bool copy = false}) async {
+    try {
+      return _worked(
+          await _json('POST', copy ? '/nodes/copy' : '/nodes/move', body: {
+            'parent_id': parent,
+            'background': true,
+            if (copy) 'ids': [for (final n in nodes) n.id] else 'items': [for (final n in nodes) {'id': n.id, 'rev': n.rev}],
+          }),
+          copy: copy);
+    } on ApiError catch (e) {
+      if (e.status != 405 && (e.status != 404 || e.code != 'not_found')) rethrow;
+      final one = copy ? (Node n) => this.copy(n, parent) : (Node n) => move(n, parent);
+      final many = await Chores.instance.run(copy ? ChoreKind.copy : ChoreKind.move, nodes.length, (tell) => _oneByOne(nodes, one, tell, lanes: copy ? 3 : 6));
+      return (work: null, many: many, went: many.done.length);
+    }
+  }
+
+  static WorkAnswer _worked(Map j, {required bool copy}) {
+    final went = [for (final n in (j[copy ? 'copied' : 'moved'] as List?) ?? const []) Node.fromJson(Map<String, dynamic>.from(n))];
+    return (
+      work: j['work'] == null ? null : ServerWork.fromJson(Map<String, dynamic>.from(j['work'])),
+      many: (
+        done: {for (final n in went) n.was ?? n.id},
+        refused: [for (final r in (j['refused'] as List?) ?? const []) (id: '${r['id']}', code: '${r['code']}', message: t('${r['message']}'))],
+        nodes: went,
+      ),
+      went: j['went'] ?? went.length,
+    );
+  }
+
+  /// What putting the photos in order would do, or null: this server is from before it could.
+  Future<ArrangePlan?> planArrange(Map<String, dynamic> how) async {
+    try {
+      return ArrangePlan.fromJson(await _json('POST', '/photos/arrange', body: {...how, 'plan': true}));
+    } on ApiError catch (e) {
+      if (e.status == 404 || e.status == 405) return null;
+      rethrow;
+    }
+  }
+
+  Future<WorkAnswer> arrange(Map<String, dynamic> how) async => _worked(await _json('POST', '/photos/arrange', body: {...how, 'background': true}), copy: false);
+
+  /// What the server moves and copies for this person now, and what of it was over in the last minutes.
+  Future<List<ServerWork>> works() async => [for (final w in (await _json('GET', '/me/work'))['items']) ServerWork.fromJson(Map<String, dynamic>.from(w))];
+  Future<WorkAnswer> workOver(String id) async {
+    final j = await _json('GET', '/me/work/$id') as Map;
+    return _worked(j, copy: j['work']['kind'] == 'copy');
+  }
+
+  Future<void> stopWork(String id) => _json('DELETE', '/me/work/$id');
 
   /// Many marked as favorites, or unmarked (K1774).
   Future<ManyResult> favoriteMany(List<Node> nodes, bool on) => _inParts(nodes, '/me/favorites', 'done', (part) => {'on': on, 'ids': [for (final n in part) n.id]}, (n) => setFavorite(n.id, on));
@@ -1200,10 +1272,10 @@ class Api {
     return (done: done, refused: refused, nodes: back);
   }
 
-  Future<ManyResult> _oneByOne(List<Node> nodes, Future<void> Function(Node) one, void Function(int answered)? progress) async {
+  Future<ManyResult> _oneByOne(List<Node> nodes, Future<void> Function(Node) one, void Function(int answered)? progress, {int lanes = 6}) async {
     final done = <String>{}, refused = <Refused>[];
     var answered = 0;
-    await eachAtOnce(nodes, 6, (Node n) async {
+    await eachAtOnce(nodes, lanes, (Node n) async {
       try {
         await one(n);
         done.add(n.id);
@@ -1440,7 +1512,7 @@ class Api {
   Future<String> uploadLocked(File file, String folder, {required String name, int? mtime, String? resume, Future<void> Function(String location)? started, void Function(int sent, int total)? progress, bool Function()? cancelled}) async {
     final source = FileData(file);
     try {
-      return await _sendParts(source, folder, serverName(name), resume, 'rename', null, mtime, started, progress, cancelled, null, null, locked: true);
+      return await _sendParts(source, folder, serverName(name), resume, 'rename', null, mtime, null, started, progress, cancelled, null, null, locked: true);
     } finally {
       await source.close();
     }
@@ -1561,8 +1633,8 @@ class Api {
   /// unfinished. It is a path, so a token only ever goes to this server. If that upload
   /// is gone or was for a file of another size, this one starts over.
   Future<String> upload(File file, String parent,
-          {String? name, String? resume, String onConflict = 'rename', int? mtime, Future<void> Function(String location)? started, void Function(int sent, int total)? progress, bool Function()? cancelled, bool Function()? keep, Future<void> Function(int at, int total)? before}) =>
-      uploadData(FileData(file), parent, name: name ?? file.uri.pathSegments.last, resume: resume, onConflict: onConflict, mtime: mtime, started: started, progress: progress, cancelled: cancelled, keep: keep, before: before);
+          {String? name, String? resume, String onConflict = 'rename', int? mtime, String? album, Future<void> Function(String location)? started, void Function(int sent, int total)? progress, bool Function()? cancelled, bool Function()? keep, Future<void> Function(int at, int total)? before}) =>
+      uploadData(FileData(file), parent, name: name ?? file.uri.pathSegments.last, resume: resume, onConflict: onConflict, mtime: mtime, album: album, started: started, progress: progress, cancelled: cancelled, keep: keep, before: before);
 
   /// Gives up an upload that was kept to go on with, at a location [started] gave.
   Future<void> dropUpload(String location) => _http.delete(Uri.parse('$base$location'), headers: {...auth, 'Tus-Resumable': '1.0.0'}).catchError((_) => http.Response('', 0));
@@ -1571,16 +1643,16 @@ class Api {
   /// made on the server and before each part, with how far it is, and may end it by throwing: a phone that has left
   /// its Wi-Fi. What is there stays for [resume]; with no [started] nobody knows where that is, and it goes.
   Future<String> uploadData(UploadData source, String parent,
-      {required String name, String? resume, String onConflict = 'rename', Node? replacing, int? mtime, Future<void> Function(String location)? started, void Function(int sent, int total)? progress, bool Function()? cancelled, bool Function()? keep, Future<void> Function(int at, int total)? before}) async {
+      {required String name, String? resume, String onConflict = 'rename', Node? replacing, int? mtime, String? album, Future<void> Function(String location)? started, void Function(int sent, int total)? progress, bool Function()? cancelled, bool Function()? keep, Future<void> Function(int at, int total)? before}) async {
     try {
       // A name the server would refuse goes as one that looks the same (K1703: WhatsApp's "DOC-….").
-      return await _sendParts(source, parent, replacing?.name ?? serverName(name), resume, replacing == null ? onConflict : 'replace_if_match', replacing, mtime, started, progress, cancelled, keep, before);
+      return await _sendParts(source, parent, replacing?.name ?? serverName(name), resume, replacing == null ? onConflict : 'replace_if_match', replacing, mtime, album, started, progress, cancelled, keep, before);
     } finally {
       await source.close();
     }
   }
 
-  Future<String> _sendParts(UploadData source, String parent, String fileName, String? resume, String onConflict, Node? replacing, int? mtime, Future<void> Function(String location)? started, void Function(int sent, int total)? progress, bool Function()? cancelled, bool Function()? keep, Future<void> Function(int at, int total)? before, {bool locked = false}) async {
+  Future<String> _sendParts(UploadData source, String parent, String fileName, String? resume, String onConflict, Node? replacing, int? mtime, String? album, Future<void> Function(String location)? started, void Function(int sent, int total)? progress, bool Function()? cancelled, bool Function()? keep, Future<void> Function(int at, int total)? before, {bool locked = false}) async {
     final total = await source.length();
     // A part that does not move is given up and sent again, and Stop ends one on its way, not only the next.
     final outer = Patience.now;
@@ -1597,6 +1669,7 @@ class Api {
     }
     await before?.call(offset, total);
     if (url == null) {
+      var dated = mtime != null;
       Future<http.Response> create() async {
         try {
           return await patiently(() => _http.post(_uri('/uploads'), headers: {
@@ -1604,7 +1677,7 @@ class Api {
                 'Tus-Resumable': '1.0.0',
                 'Upload-Length': '$total',
                 if (replacing != null) 'If-Match': '"${replacing.rev}"',
-                'Upload-Metadata': 'filename ${_b64(fileName)},parent_id ${_b64(parent)},on_conflict ${_b64(onConflict)}${mtime == null ? '' : ',mtime ${_b64('$mtime')}'}${replacing == null ? '' : ',replaces ${_b64(replacing.id)}'}${onConflict == 'rename' && !locked ? ',once ${_b64('1')}' : ''}${locked ? ',locked ${_b64('1')}' : ''}',
+                'Upload-Metadata': 'filename ${_b64(fileName)},parent_id ${_b64(parent)},on_conflict ${_b64(onConflict)}${dated ? ',mtime ${_b64('$mtime')}' : ''}${album == null ? '' : ',album ${_b64(album)}'}${replacing == null ? '' : ',replaces ${_b64(replacing.id)}'}${onConflict == 'rename' && !locked ? ',once ${_b64('1')}' : ''}${locked ? ',locked ${_b64('1')}' : ''}',
               }));
         } on TlsException {
           throw ApiError(0, 'tls', t('Network error'));
@@ -1616,7 +1689,12 @@ class Api {
       }
 
       // An empty file is there with this one request: asked twice, it would be there twice.
-      final created = total == 0 ? await create() : await _insist(create);
+      var created = total == 0 ? await create() : await _insist(create);
+      if (created.statusCode == 400 && dated) {
+        // A date before 1970, or ahead of the server's clock: better there without it than not at all.
+        dated = false;
+        created = total == 0 ? await create() : await _insist(create);
+      }
       if (created.statusCode != 201) {
         Map<String, dynamic>? err;
         try {
@@ -1668,7 +1746,7 @@ class Api {
           // (K1705: two WhatsApp videos stopped the night before failed with 404 every run after).
           if (resumed && (res.statusCode == 404 || res.statusCode == 410)) {
             await _http.delete(url, headers: {...auth, 'Tus-Resumable': '1.0.0'}).catchError((_) => http.Response('', 0));
-            return await _sendParts(source, parent, fileName, null, onConflict, replacing, mtime, started, progress, cancelled, keep, before, locked: locked);
+            return await _sendParts(source, parent, fileName, null, onConflict, replacing, mtime, album, started, progress, cancelled, keep, before, locked: locked);
           }
           // The server still holds it for the connection before this one, which ended in the middle (the app was
           // closed, and its backup goes on in the background): it lets go in a moment.

@@ -1,20 +1,21 @@
 <script lang="ts">
 	// Music (ADR 0077): the songs, albums, artists and folders of all the music files, as the app's Music page has them.
 	import { page } from '$app/state';
-	import { ArrowLeft, Folder, MicVocal, Music, Play, Plus, Search, SearchX, Shuffle } from '@lucide/svelte';
+	import { ArrowLeft, Disc3, Folder, LogOut, MicVocal, Music, Pencil, Play, Plus, Search, SearchX, Shuffle, Trash2 } from '@lucide/svelte';
 	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { api, type Album, type Node } from '#lib/api.ts';
 	import { onFilesChanged } from '#lib/events.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { allTaken } from '#lib/pages.ts';
-	import { albumsGoing, photoMenu } from '#lib/photoActions.svelte.ts';
+	import { albumsGoing, deferred, photoMenu } from '#lib/photoActions.svelte.ts';
+	import { session } from '#lib/session.svelte.ts';
 	import { player } from '#lib/player.svelte.ts';
 	import { albumsOf, arranged, artistsOf, foldersOf, pick, plain, type SongGroup, type SongSort } from '#lib/songs.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { fileView } from '#lib/view.svelte.ts';
 	import AlbumCover from './AlbumCover.svelte';
-	import { prompt } from './Dialog.svelte';
+	import { confirm, prompt } from './Dialog.svelte';
 	import EmptyState from './EmptyState.svelte';
 	import Loading from './Loading.svelte';
 	import Menu, { type MenuItem } from './Menu.svelte';
@@ -65,16 +66,55 @@
 	const ownId = $derived(part === 'albums' ? page.url.searchParams.get('own') : null);
 	const ownAddress = (id: string) => `/type/audio?part=albums&own=${id}`;
 	const loadOwn = () => api.albums('music').then((l) => void (made = l), () => {});
-	async function newAlbum() {
-		const name = (await prompt({ title: t('New album'), label: t('Name'), confirm: t('Create') }))?.trim();
+	async function newAlbum(of?: SongGroup) {
+		const name = (await prompt({ title: t('New album'), label: t('Name'), value: of?.name ?? '', confirm: t('Create') }))?.trim();
 		if (!name) return;
+		const ids = of?.songs.map((n) => n.id) ?? [];
 		try {
-			const a = await api.createAlbum(name, [], 'music');
+			const a = await api.createAlbum(name, ids.slice(0, 1000), 'music');
+			for (let i = 1000; i < ids.length; i += 1000) await api.addToAlbum(a.id, ids.slice(i, i + 1000));
 			loadOwn();
 			goto(ownAddress(a.id));
 		} catch (e) {
 			toasts.error(e);
 		}
+	}
+
+	// What can be done with an album right where it stands: a click with the right button, or holding it.
+	function ownMenu(e: MouseEvent, a: Album) {
+		e.preventDefault();
+		menu = {
+			x: e.clientX,
+			y: e.clientY,
+			items: a.mine
+				? [{ label: t('Rename album'), icon: Pencil, action: () => rename(a) }, { separator: true }, { label: t('Delete album'), icon: Trash2, danger: true, action: () => destroy(a) }]
+				: [{ label: t('Leave album'), icon: LogOut, danger: true, action: () => leave(a) }]
+		};
+	}
+	// One the files themselves name is written in each of them: one of one's own is made of it, to change that.
+	function groupMenu(e: MouseEvent, g: SongGroup) {
+		if (part !== 'albums') return;
+		e.preventDefault();
+		menu = { x: e.clientX, y: e.clientY, items: [{ label: t('Play'), icon: Play, action: () => player.playAll(g.songs, false) }, { label: t('Make it an album of your own'), icon: Disc3, action: () => newAlbum(g) }] };
+	}
+	async function rename(a: Album) {
+		const name = (await prompt({ title: t('Rename album'), label: t('Name'), value: a.name, confirm: t('Rename') }))?.trim();
+		if (!name || name === a.name) return;
+		await api.updateAlbum(a.id, { name }).catch((e) => toasts.error(e));
+		loadOwn();
+	}
+	function destroy(a: Album) {
+		albumsGoing.add(a.id);
+		deferred(
+			t('Deleted “{name}”', { name: a.name }),
+			() => api.deleteAlbum(a.id).then(loadOwn, (e) => (albumsGoing.delete(a.id), Promise.reject(e))),
+			() => albumsGoing.delete(a.id)
+		);
+	}
+	async function leave(a: Album) {
+		if (!(await confirm({ title: t('Leave “{name}”?', { name: a.name }), body: t('The songs you put in leave it with you.'), confirm: t('Leave') }))) return;
+		await api.leaveAlbum(a.id, session.me?.user.id ?? '').catch((e) => toasts.error(e));
+		loadOwn();
 	}
 
 	// Several songs chosen: what is done with photos chosen is done with them.
@@ -167,7 +207,7 @@
 			{#if part === 'songs'}
 				{@render playButtons()}
 			{:else if part === 'albums'}
-				<button type="button" class="flex h-9 items-center gap-2 rounded-full bg-accent px-4 text-sm font-medium text-accent-fg hover:bg-accent-hover" onclick={newAlbum}><Plus size={16} />{t('New album')}</button>
+				<button type="button" class="flex h-9 items-center gap-2 rounded-full bg-accent px-4 text-sm font-medium text-accent-fg hover:bg-accent-hover" onclick={() => newAlbum()}><Plus size={16} />{t('New album')}</button>
 			{/if}
 			<span class="me-auto text-sm text-muted" role="status">{part === 'songs' ? count(songs.length) : ''}{arriving ? ` · ${t('Loading more…')}` : ''}</span>
 			<label class="flex h-9 min-w-0 items-center gap-2 rounded-md border border-line px-2.5 focus-within:border-accent max-sm:order-last max-sm:w-full">
@@ -201,7 +241,7 @@
 			{#if part === 'albums'}
 				{#each own as a (a.id)}
 					<li class="min-w-0" data-own-album>
-						<a href={ownAddress(a.id)} class="block">
+						<a href={ownAddress(a.id)} class="block" oncontextmenu={(e) => ownMenu(e, a)}>
 							<span class="block aspect-square w-full overflow-hidden rounded-xl"><AlbumCover album={a}>{#snippet empty()}<SongCover name={a.name} class="size-full" />{/snippet}</AlbumCover></span>
 							<span class="mt-2 block truncate font-medium">{a.name}</span>
 							<span class="block truncate text-sm text-muted">{a.mine ? count(a.count) : t('From {name}', { name: a.owner.display_name || a.owner.username })}</span>
@@ -211,7 +251,7 @@
 			{/if}
 			{#each groups.slice(0, drawn) as g (g.key)}
 				<li class="group relative min-w-0">
-					<a href={address(g)} class="block">
+					<a href={address(g)} class="block" oncontextmenu={(e) => groupMenu(e, g)}>
 						<SongCover node={g.cover} icon={icons[part]} name={g.name} class="aspect-square w-full rounded-xl" size={768} />
 						<span class="mt-2 block truncate font-medium">{g.name}</span>
 						<span class="block truncate text-sm text-muted">{g.line}</span>

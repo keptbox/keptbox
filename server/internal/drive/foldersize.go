@@ -174,7 +174,7 @@ func (d *Drive) sumFolders(ctx context.Context, ownerID string, ids []string) (m
 			UNION ALL
 			SELECT t.top, n.id FROM nodes n JOIN t ON n.parent_id = t.id WHERE n.trashed_at IS NULL
 		)
-		SELECT t.top, COALESCE(SUM(CASE WHEN n.kind = 'file' THEN n.size ELSE 0 END), 0) FROM t JOIN nodes n ON n.id = t.id GROUP BY t.top`, args...)
+		SELECT t.top, COALESCE(SUM(CASE WHEN n.kind = 'file' THEN n.size ELSE 0 END), 0) FROM t CROSS JOIN nodes n WHERE n.id = t.id GROUP BY t.top`, args...)
 		if err != nil {
 			return nil, err
 		}

@@ -4,7 +4,7 @@ description: "Keep folders on your Windows, macOS or Linux computer the same as 
 
 # On your computer
 
-The desktop program keeps folders on your computer the same as on your server, both ways. It is for Windows and Linux, on PCs with an Intel or AMD processor,
+The desktop program keeps folders on your computer the same as on your server, or only backs them up. It is for Windows and Linux, on PCs with an Intel or AMD processor,
 and for Macs. There is also the web app, and your files as a [network drive](/use/webdav).
 
 <Shot name="computer" alt="The desktop program while it keeps files the same" />
@@ -23,7 +23,7 @@ For macOS 13 and newer, on Macs with an Apple or Intel processor.
 
 1. Download [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg), open it and drag **KeptBox** to **Applications**.
 2. Open KeptBox from Applications. macOS does not know it yet and says it was not opened. Click **Done**, not *Move to Trash*.
-3. Open **System Settings → Privacy & Security**, scroll down to *"KeptBox" was blocked* and click **Open Anyway**. This is only needed once.
+3. Open **System Settings → Privacy & Security**, scroll down to *"KeptBox" was blocked* and click **Open Anyway**. macOS can ask this again for each new version you download.
 
 ## Install it on Linux {#install-it}
 
@@ -39,6 +39,39 @@ For macOS 13 and newer, on Macs with an Apple or Intel processor.
 its properties and allow it to run as a program (or `chmod +x KeptBox-x86_64.AppImage`), then double-click it. It adds itself to the menu. Does it say
 that FUSE is missing? Install `fuse3`, or start it with `--appimage-extract-and-run`.
 
+### New versions with your system's updates {#repository}
+
+Add KeptBox's package repository once, and new versions of the computer program come with the other updates of your system. It is signed, so your system refuses packages that are not ours.
+It does not matter whether KeptBox is installed already.
+
+<!-- repository: apt -->
+**Debian, Ubuntu, Mint**
+
+```sh
+sudo wget -O /etc/apt/keyrings/keptbox.asc https://keptbox.github.io/keptbox/apt/keptbox.asc
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/keptbox.asc] https://keptbox.github.io/keptbox/apt stable main" | sudo tee /etc/apt/sources.list.d/keptbox.list
+sudo apt update
+sudo apt install keptbox-desktop
+```
+
+<!-- repository: dnf -->
+**Fedora, RHEL**
+
+```sh
+sudo curl -o /etc/yum.repos.d/keptbox.repo https://keptbox.github.io/keptbox/rpm/keptbox.repo
+sudo dnf install keptbox-desktop
+```
+
+<!-- repository: zypper -->
+**openSUSE**
+
+```sh
+sudo zypper addrepo https://keptbox.github.io/keptbox/rpm/keptbox.repo
+sudo zypper install keptbox-desktop
+```
+
+`dnf` and `zypper` ask once whether to trust the key of KeptBox's packages.
+
 ## Start
 
 1. Open KeptBox and sign in with your server's address and your account.
@@ -49,15 +82,40 @@ that FUSE is missing? Install `fuse3`, or start it with `--appimage-extract-and-
 **More than one disk on the server?** Choose under **Disk on the server** where the folder goes. While a disk is not connected its folder waits, and nothing is
 deleted on either side.
 
-What you change on the computer is on the server about two seconds later, and the other way round. Under **Folders** you can leave sub-folders out:
+What you change on the computer is on the server about two seconds later, and the other way round.
+
+### Both ways, or only a backup {#backup-only}
+
+You choose it for each folder when you add it, and can change it later under **Folders**:
+
+| What happens | Keep both the same | Back up only |
+| --- | --- | --- |
+| A file is new or changed on the computer | It goes to the server | It goes to the server, and the old one stays in its [versions](/use/undo#old-versions) |
+| A file is deleted on the computer | It goes to the trash on the server | It stays on the server |
+| A file is new or changed on the server | It comes to the computer | It does not come |
+| A file is deleted on the server | It goes from the computer too | It stays on the computer, and goes again only when you change it |
+
+Changing it deletes nothing. When you go back to **Keep both the same**, what is only on the server comes to the computer too.
+
+### Only some folders or files {#only-some}
+
+Under **Folders** you can leave sub-folders out:
 they stay on the server and take no space here.
+
+Under **Files to sync** (or **Files to back up**) you choose which files go, for each folder:
+
+- **Only what I choose**: just photos, videos, music or documents, or files by the end of their name, such as `mp3, flac`.
+- **All but what I choose**: everything except those, such as `iso, zip`.
+- **Hidden files**: turn it off and files such as `.env` or `.git` stay where they are.
+
+This never deletes a file. One that is no longer synced stays on the computer and on the server, and changes to it no longer go from one to the other.
 
 **Files on demand** (Linux) shows every file and downloads one when you open it. It needs `fuse3`. Turn it on when you add a folder, or later under **Folders**.
 
 ## Desktop, Documents and Pictures {#own-folders}
 
 **Back up this computer**, on the first page and under **Folders**, keeps these three on your server at once. They stay where they are. On the server they are
-in a folder named after the computer. Folders that OneDrive keeps are left out, and so are the libraries of Photos, Music and TV on a Mac.
+in a folder named after the computer. They are only backed up, so what you delete on the computer stays on the server; choose **Keep both the same** if you want it otherwise. Folders that OneDrive keeps are left out, and so are the libraries of Photos, Music and TV on a Mac.
 
 ## On battery
 
@@ -90,7 +148,8 @@ taken gets a number.
 Once a day KeptBox looks on GitHub for a new version and shows it in its window. You can turn this off in the settings, or click **Look now** there. Nothing is installed by itself:
 
 - The AppImage is replaced when you click **Install**, after its signature has been checked. Then click **Start again**. AppImageUpdate and similar programs can update it too, and download only what changed.
-- On Windows, on a Mac and for a package, **Download** opens the page of the release. Install the new one like the first.
+- A package for Linux comes with your system's updates if you added [the repository](#repository).
+- On Windows, on a Mac and for a package without the repository, **Download** opens the page of the release. Install the new one like the first.
 
 ## Remove it
 

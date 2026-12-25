@@ -381,16 +381,7 @@ func (d *Drive) DeleteAccount(ctx context.Context, userID, username string) erro
 				return nil, err
 			}
 		}
-		// What is in their trash, for FinishDeleting to remove once its rows are gone. In the data folder's own
-		// trash only: an attached disk is left as it is.
-		_, err = tx.ExecContext(ctx, `INSERT INTO deletions (node_id, owner_id, path, asked_at)
-			SELECT id, owner_id, id, ? FROM nodes WHERE owner_id = ? AND trashed_at > 0 ON CONFLICT (node_id) DO NOTHING`, now, userID)
-		if err != nil {
-			return nil, err
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO deletions (node_id, owner_id, path, asked_at)
-			SELECT id, owner_id, 'locked/' || id, ? FROM nodes WHERE owner_id = ? AND trashed_at = -1 ON CONFLICT (node_id) DO NOTHING`, now, userID)
-		return nil, err
+		return nil, nil
 	})
 	if err != nil {
 		return err
@@ -413,6 +404,15 @@ func (d *Drive) DeleteAccount(ctx context.Context, userID, username string) erro
 			return errors.New("delete account: files keep coming in; try again in a moment")
 		}
 		if err := d.inTurns(ctx, len(ids), func(tx *turn, i int) error {
+			// What is in their trash or their locked folder is known by its row alone: written down as that goes, for
+			// FinishDeleting, which leaves the files until the account is gone (leavingPath). In the data folder's own
+			// trash only: an attached disk is left as it is.
+			if _, err := tx.exec(ctx, `INSERT INTO deletions (node_id, owner_id, path, asked_at)
+				SELECT id, owner_id, CASE WHEN trashed_at = -1 THEN '`+leavingPath+lockedPrefix+`' ELSE '`+leavingPath+`' END || id, ? FROM nodes
+				WHERE id = ? AND (trashed_at > 0 OR trashed_at = -1) AND NOT EXISTS (SELECT 1 FROM nodes c WHERE c.parent_id = ?)
+				ON CONFLICT (node_id) DO UPDATE SET path = excluded.path`, now, ids[i], ids[i]); err != nil {
+				return err
+			}
 			_, err := tx.exec(ctx, `DELETE FROM nodes WHERE id = ? AND NOT EXISTS (SELECT 1 FROM nodes c WHERE c.parent_id = ?)`, ids[i], ids[i])
 			return err
 		}, nil); err != nil {
@@ -451,6 +451,9 @@ func (d *Drive) DeleteAccount(ctx context.Context, userID, username string) erro
 	err = d.write(ctx, func(tx *sql.Tx) (func(), error) {
 		var err error
 		if uploads, err = queryStrings(ctx, tx, `SELECT id FROM upload_sessions WHERE user_id = ?`, userID); err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE deletions SET path = substr(path, ?) WHERE owner_id = ? AND path LIKE '`+leavingPath+`%'`, len(leavingPath)+1, userID); err != nil {
 			return nil, err
 		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, userID)

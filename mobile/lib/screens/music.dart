@@ -261,14 +261,14 @@ class _MusicScreenState extends State<MusicScreen> {
     final width = MediaQuery.sizeOf(context).width, scale = MediaQuery.textScalerOf(context), list = groups[part];
     final columns = view.columns > 0 ? view.columns : width > 1000 ? 6 : width > 700 ? 4 : 2; // until one chooses
     final icon = part == 0 ? LucideIcons.disc3 : LucideIcons.micVocal, mine = part == 0 ? own : const <ServerAlbum>[];
-    // Its name, what is under it, its picture and what a tap does.
-    (String, String, Widget, VoidCallback) card(int i) {
+    // Its name, what is under it, its picture, what a tap does, and what holding it does.
+    (String, String, Widget, VoidCallback, VoidCallback?) card(int i) {
       if (i < mine.length) {
         final a = mine[i];
-        return (a.name, a.mine ? songCount(a.count) : t('From {name}', {'name': a.owner.name}), OwnAlbumCover(api: widget.app.api, album: a, radius: view.grid ? 16 : 10), () => _openOwn(a));
+        return (a.name, a.mine ? songCount(a.count) : t('From {name}', {'name': a.owner.name}), OwnAlbumCover(api: widget.app.api, album: a, radius: view.grid ? 16 : 10), () => _openOwn(a), () => unawaited(songAlbumMenu(context, widget.app, a)));
       }
       final g = list[i - mine.length];
-      return (g.name, g.line, SongCover(api: widget.app.api, node: g.cover, icon: part == 0 ? null : icon, name: g.name, radius: view.grid ? 16 : 10), () => _open(g, icon));
+      return (g.name, g.line, SongCover(api: widget.app.api, node: g.cover, icon: part == 0 ? null : icon, name: g.name, radius: view.grid ? 16 : 10), () => _open(g, icon), part == 0 ? () => unawaited(songGroupMenu(context, widget.app, g)) : null);
     }
 
     final count = mine.length + list.length, room = navRoom(context) + 90, key = PageStorageKey('music-covers-$part-${view.grid ? 'grid' : 'list'}');
@@ -284,9 +284,10 @@ class _MusicScreenState extends State<MusicScreen> {
           itemExtent: max(side + 14, scale.scale(48) + 12),
           itemCount: count,
           itemBuilder: (_, i) {
-            final (name, line, cover, tap) = card(i);
+            final (name, line, cover, tap, hold) = card(i);
             return InkWell(
               onTap: tap,
+              onLongPress: hold,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: Gap.screen),
                 child: Row(children: [
@@ -325,9 +326,10 @@ class _MusicScreenState extends State<MusicScreen> {
           ),
           itemCount: count,
           itemBuilder: (_, i) {
-            final (name, line, cover, tap) = card(i);
+            final (name, line, cover, tap, hold) = card(i);
             return Tap(
               onTap: tap,
+              onLongPress: hold,
               borderRadius: BorderRadius.circular(16),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Expanded(child: cover),
@@ -594,7 +596,12 @@ class _SongGroupScreenState extends State<SongGroupScreen> {
         selection: selection,
         all: () => songs,
         under: true,
-        bar: SongsBar(list: list, title: widget.group.name.isEmpty ? t('My files') : widget.group.name),
+        bar: SongsBar(list: list, title: widget.group.name.isEmpty ? t('My files') : widget.group.name, actions: [
+          // An album the files name cannot be changed, one of one's own made of it can.
+          if (widget.icon == LucideIcons.disc3 && widget.colours == null)
+            IconButton(key: const ValueKey('songs-group-more'), tooltip: t('More actions'), icon: const Icon(LucideIcons.ellipsisVertical, size: 21), onPressed: () => songGroupMenu(context, widget.app, widget.group)),
+          const SizedBox(width: 6),
+        ]),
         body: Stack(children: [
           ListenableBuilder(
             listenable: SongLibrary.instance,

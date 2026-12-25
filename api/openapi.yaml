@@ -1423,6 +1423,7 @@ paths:
               required: [items, parent_id]
               properties:
                 parent_id: { type: string }
+                background: { type: boolean, description: "Answer within about a second, even if it goes on: then with 202 and where to look (ADR 0104)" }
                 items:
                   type: array
                   maxItems: 10000
@@ -1437,6 +1438,154 @@ paths:
                 properties:
                   moved: { type: array, items: { $ref: "#/components/schemas/Node" } }
                   refused: { type: array, items: { $ref: "#/components/schemas/Refused" } }
+        "202":
+          description: Asked for in the background, and it goes on
+          content: { application/json: { schema: { type: object, required: [work], properties: { work: { $ref: "#/components/schemas/Work" } } } } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /nodes/copy:
+    post:
+      operationId: copyNodes
+      summary: Copy many into one folder at once, each under a free name
+      description: Each as with POST /nodes/{id}/copy. A folder copied by half when it is stopped goes to the trash (ADR 0104).
+      tags: [files]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids, parent_id]
+              properties:
+                parent_id: { type: string }
+                background: { type: boolean, description: "Answer within about a second, even if it goes on: then with 202 and where to look (ADR 0104)" }
+                ids: { type: array, maxItems: 10000, items: { type: string } }
+      responses:
+        "200":
+          description: The copies, and what was not copied
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  copied: { type: array, items: { $ref: "#/components/schemas/Node" } }
+                  refused: { type: array, items: { $ref: "#/components/schemas/Refused" } }
+        "202":
+          description: Asked for in the background, and it goes on
+          content: { application/json: { schema: { type: object, required: [work], properties: { work: { $ref: "#/components/schemas/Work" } } } } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /photos/arrange:
+    post:
+      operationId: arrangePhotos
+      summary: Put your photos into folders by album and by date, or say what would go where
+      description: |
+        ADR 0107. Photos and videos go, with what lies beside them under the same name (the film of a moving photo, a raw file,
+        `.xmp`, `.aae`, `.json`), out of the folders named and out of those by date below them. Other files and other folders
+        stay. Nothing is written over: a taken name gets a number. A folder with nothing left in it goes to the trash, unless
+        somebody else reaches it.
+      tags: [files]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from]
+              properties:
+                plan: { type: boolean, description: Only say what would go; nothing is changed }
+                background: { type: boolean, description: "Answer within about a second, even if it goes on: then with 202 and where to look (ADR 0104)" }
+                from:
+                  type: array
+                  maxItems: 2000
+                  items:
+                    type: object
+                    required: [id, into]
+                    properties:
+                      id: { type: string, description: The folder the photos are in }
+                      into: { type: string, description: The folder they go to; those by album and date are made in it }
+                      album: { type: string, description: The album of the phone they are of. Left out where the folder does not say it }
+                      own: { type: boolean, description: "The album has the folder `into` to itself, and gets none by its name in there" }
+                      flat: { type: boolean, description: "Only what lies in the folder itself, not what is in those by date below it" }
+                albums: { type: array, maxItems: 2000, items: { type: string }, description: "The names of all the phone's albums: a folder called so among those by date is one" }
+                album: { type: boolean, description: A folder for each album }
+                date: { type: string, description: "Names the folders by date: `yyyy`, `yyyy/MM`, `yyyy/yyyy-MM-dd` and the like. Empty: none", example: yyyy/MM }
+                date_first: { type: boolean, description: "Those by date first, and in them those of the albums" }
+                offset: { type: integer, description: "How many minutes your clock is ahead of UTC: a film says when it was taken in UTC" }
+      responses:
+        "200":
+          description: With "plan" what would go, else how many went and what did not
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  folders:
+                    type: array
+                    description: As many as in "from", in that order
+                    items:
+                      type: object
+                      required: [id, files, there, unknown, shared, across]
+                      properties:
+                        id: { type: string }
+                        files: { type: integer, description: That would go }
+                        there: { type: integer, description: That are where they belong }
+                        unknown: { type: integer, description: "That stay, for nothing says which album they are of" }
+                        shared: { type: boolean, description: "Others reach this folder, or a link does: they would lose sight of what goes" }
+                        across: { type: integer, format: int64, description: Bytes that go to another disk and are copied }
+                  examples:
+                    type: array
+                    maxItems: 3
+                    items: { type: object, properties: { from: { type: string }, to: { type: string } } }
+                  went: { type: integer }
+                  refused: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/Refused" } }
+        "202":
+          description: Asked for in the background, and it goes on
+          content: { application/json: { schema: { type: object, required: [work], properties: { work: { $ref: "#/components/schemas/Work" } } } } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/work:
+    get:
+      operationId: listWork
+      summary: What the server moves and copies for you now, and what of it was over in the last ten minutes
+      tags: [files]
+      responses:
+        "200":
+          description: Oldest first
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Work" } } } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/work/{work}:
+    parameters:
+      - { name: work, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getWork
+      summary: How far one is, and once it is over what went and what did not
+      description: After a restart of the server it is not known any more. What had not gone is where it was.
+      tags: [files]
+      responses:
+        "200":
+          description: With "moved", "copied" or "went", and "refused", once it is over
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [work]
+                properties:
+                  work: { $ref: "#/components/schemas/Work" }
+                  moved: { type: array, items: { $ref: "#/components/schemas/Node" } }
+                  copied: { type: array, items: { $ref: "#/components/schemas/Node" } }
+                  went: { type: integer, description: "Of photos put in order: how many went. Each is not named" }
+                  refused: { type: array, items: { $ref: "#/components/schemas/Refused" } }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: stopWork
+      summary: Stop one; what went stays where it went, the rest is where it was
+      tags: [files]
+      responses:
+        "204": { description: It comes to its end now }
         default: { $ref: "#/components/responses/Error" }
 
   /trash/restore:
@@ -1682,6 +1831,24 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Node" }
         "409": { $ref: "#/components/responses/Error" }
+
+  /nodes/{id}/folder-sizes:
+    get:
+      operationId: folderSizes
+      summary: What is in each folder of this one, worked out now if it has to be
+      description: The listing does not wait for a size it does not know yet and says -1 (or the last known one, with size_old). This answers once all of them are known.
+      tags: [files]
+      parameters: [{ $ref: "#/components/parameters/NodeId" }]
+      responses:
+        "200":
+          description: The sizes in bytes, by the folders' IDs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sizes: { type: object, additionalProperties: { type: integer, format: int64 } }
+        "404": { $ref: "#/components/responses/Error" }
 
   /nodes/{id}/path:
     get:
@@ -2970,6 +3137,14 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
+  /admin/crash:
+    delete:
+      operationId: forgetCrash
+      summary: The server's note of its last crash has been read and can go
+      tags: [admin]
+      responses:
+        "204": { description: Done }
+
   /admin/storage:
     get:
       operationId: adminStorage
@@ -3865,6 +4040,21 @@ paths:
         "204": { description: Done }
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deletePerson
+      summary: Forget a person, and with photos=trash put their photos in the trash too
+      tags: [people]
+      parameters: [{ name: photos, in: query, schema: { type: string, enum: [trash] } }]
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  trashed: { type: integer, description: How many photos went to the trash }
+        "404": { $ref: "#/components/responses/Error" }
 
   /people/{id}/photos:
     parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
@@ -4480,6 +4670,8 @@ paths:
         `locked` = `1` sends the file straight into the locked folder (ADR 0064), in no list on the way. It
         replaces nothing, and `parent_id`, which may be left out, is where it goes when it is taken out. A server
         that does not know this would put it among the other files: ask GET /locked first.
+        `album` is the album of a phone a photo is of. It is kept with it, for photos of all albums can lie together by date
+        (POST /photos/arrange).
       parameters:
         - { name: If-Match, in: header, required: false, schema: { type: string }, description: Required for replace_if_match. }
       tags: [uploads]
@@ -4935,11 +5127,34 @@ components:
             added_by: { type: string }
             added_at: { type: integer }
             mine: { type: boolean, description: You put it in }
+    Work:
+      type: object
+      description: A move or a copy that goes on in the background (ADR 0104)
+      required: [id, kind, state, items, parent_id, folder, went, refused, started_at, files, done_files, bytes, done_bytes]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [move, copy, arrange] }
+        state: { type: string, enum: [running, done, stopped, failed] }
+        items: { type: integer, description: How many were asked for }
+        parent_id: { type: string, description: The folder they go to }
+        folder: { type: string, description: Its name }
+        went: { type: integer, description: "Once it is over: how many went" }
+        refused: { type: integer, description: "Once it is over: how many did not" }
+        started_at: { type: integer, format: int64 }
+        finished_at: { type: integer, format: int64 }
+        code: { type: string, description: Why it failed as a whole }
+        message: { type: string }
+        files: { type: integer, description: The files to be read and written; those that only change their folder are not counted }
+        done_files: { type: integer }
+        bytes: { type: integer, format: int64 }
+        done_bytes: { type: integer, format: int64 }
+        name: { type: string, description: The file it is at }
     Node:
       type: object
       required: [id, parent_id, name, kind, size, rev, mtime]
       properties:
         id: { type: string }
+        was: { type: string, description: "Of an item just moved to another disk: its ID before, for it is a new one there. Left out otherwise." }
         parent_id: { type: [string, "null"] }
         name: { type: string }
         kind: { type: string, enum: [file, dir] }

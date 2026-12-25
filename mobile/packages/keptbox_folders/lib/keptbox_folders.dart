@@ -152,6 +152,9 @@ class Folders {
   /// What [photoFile] wrote is not needed any more.
   static Future<void> forgetPhotoFiles() async => await _call<void>('forgetPhotoFiles', null, () {});
 
+  /// When a picture itself says it was taken, by its camera's clock: "2026:12:25 16:40:00". Null when it does not say.
+  static Future<String?> pictureClock(String path) => _call<String>('pictureClock', {'path': path}, () => null);
+
   /// Where the phone keeps that photo, if the app can read it there.
   static Future<String?> photoPath(String id) => _call<String>('photoPath', {'id': id}, () => null);
 

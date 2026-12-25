@@ -117,16 +117,28 @@ func listing(root string) map[string]string {
 	return out
 }
 
+// The seeds of a random walk: n of them, or KEPT_SEEDS=200 for a long run, from KEPT_SEED on (1).
+func seeds(n int64) []int64 {
+	from := int64(1)
+	if v, err := strconv.ParseInt(os.Getenv("KEPT_SEEDS"), 10, 64); err == nil {
+		n = v
+	}
+	if v, err := strconv.ParseInt(os.Getenv("KEPT_SEED"), 10, 64); err == nil {
+		from = v
+	}
+	s := make([]int64, n)
+	for i := range s {
+		s[i] = from + int64(i)
+	}
+	return s
+}
+
 // Two computers and the server, each changing the same few names, on networks that fail one request in
 // six or so (ADR 0033). Once the network is well again and both have looked, all three are the same,
 // and nothing is lost but what the person wrote over or deleted on a computer: every other content
 // written is somewhere, here, there, in a trash, or among the server's versions.
 func TestTwoComputersOnABadNetworkEndTheSameAndLoseNothing(t *testing.T) {
-	seeds := 4 // KEPT_SEEDS=200 for a long run
-	if n, err := strconv.Atoi(os.Getenv("KEPT_SEEDS")); err == nil {
-		seeds = n
-	}
-	for seed := int64(1); seed <= int64(seeds); seed++ {
+	for _, seed := range seeds(4) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			w := newWorld(t)
 			rnd := rand.New(rand.NewSource(seed))

@@ -22,6 +22,7 @@ lunes. Lo que escuchas se cuenta solo en el teléfono y no se envía a ninguna p
 - Mantén pulsada una canción para elegirla junto con otras, y luego **Añadir a un álbum**. En el navegador, marca la casilla junto a la canción.
 - Las canciones suenan en el orden que les des: arrastra una por su tirador a otro sitio.
 - **Compartir** permite que otros en tu servidor escuchen, y añadan sus propias canciones si se lo permites.
+- Mantén pulsado un álbum en la lista para renombrarlo, añadir canciones, compartirlo o eliminarlo. En el navegador, el botón derecho lo renombra o lo elimina. Un álbum que solo indican tus archivos se puede convertir en uno propio del mismo modo.
 
 Un álbum solo apunta a tus canciones. Quitar una, o eliminar el álbum, no borra ningún archivo.
 

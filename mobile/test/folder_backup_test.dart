@@ -87,6 +87,8 @@ class FakeServer {
   int trimFails = 0;
   final holds = <String, List<Map<String, dynamic>>>{};
   int fail = 0;
+  Map<String, String> sums = {};
+  bool old = false; // from before files were compared one by one
 
   // In UTF-8 as the server's, names such as "odd．␠" too.
   static http.Response _utf8(String body, int status, {Map<String, String> headers = const {}}) => http.Response.bytes(utf8.encode(body), status, headers: {'content-type': 'application/json; charset=utf-8', ...headers});
@@ -116,6 +118,10 @@ class FakeServer {
         ...?holds[folders[parent]],
       ]}), 200);
     }
+    if (path.endsWith('/files/compare')) {
+      return old ? http.Response('', 404) : _utf8(jsonEncode({'items': [for (final i in jsonDecode(r.body)['items']) {'id': i['id'], 'state': sums[i['id']] == i['sha256'] ? 'same' : 'other'}]}), 200);
+    }
+    if (path.endsWith('/files/verify')) return _utf8(jsonEncode({'items': [for (final i in jsonDecode(r.body)['items']) if (sums.containsValue(i['sha256'])) {...i, 'id': 'y'}]}), 200);
     if (path.endsWith('/uploads')) {
       if (fail > 0) return _utf8(jsonEncode({'error': {'code': fail == 507 ? 'disk_full' : 'bad', 'message': 'no'}}), fail);
       final meta = {for (final kv in r.headers['Upload-Metadata']!.split(',')) kv.split(' ')[0]: utf8.decode(base64.decode(kv.split(' ')[1]))};
@@ -141,9 +147,9 @@ void main() {
 
   FolderEntry entry(String path, {int size = 3, int mtime = 1}) => FolderEntry(path.replaceAll('/', '_'), path, size, mtime);
 
-  Future<dynamic> run(FakeServer s, FakeFolders p, {List<WatchedFolder>? folders, bool wifiOnly = false, bool Function()? stop}) => runFolderBackup(
+  Future<dynamic> run(FakeServer s, FakeFolders p, {List<WatchedFolder>? folders, bool wifiOnly = false, bool Function()? stop, String Function(FolderEntry)? sum}) => runFolderBackup(
       Api('https://k', token: 't', client: s.client), p, 'root', [for (final f in folders ?? [signal]) f.copyWith(wifiOnly: wifiOnly)],
-      stop: stop);
+      stop: stop, sum: (_, e) async => (sum ?? (_) => 'mine')(e));
 
   test('Stop is heard while folders are listed, before anything goes (K1601)', () async {
     final s = FakeServer(), p = FakeFolders(dir, {'signal': [entry('a.backup')], 'notes': [entry('n.txt')]});
@@ -249,6 +255,36 @@ void main() {
       expect(s2.uploads.length, 6, reason: 'hidden files asked for, nothing left out');
     });
 
+    // As for the photos (the owner, 2026-12-25: "klasörlere uygulamadın mı").
+    test('from a date on: older files stay on the phone, and one the phone has no date of goes', () async {
+      int at(int y, int m, int d, [int h = 0]) => DateTime(y, m, d, h).millisecondsSinceEpoch;
+      final all = [entry('old.txt', mtime: at(2024, 5, 1)), entry('sub/eve.txt', mtime: at(2026, 12, 24, 23)), entry('sub/day.txt', mtime: at(2026, 12, 25)), entry('new.txt', mtime: at(2026, 12, 26)), entry('none.txt', mtime: 0)];
+      final s = FakeServer(), p = FakeFolders(dir, {'signal': all});
+      final late = signal.copyWith(from: () => DateTime(2026, 12, 25));
+      final res = await run(s, p, folders: [late]);
+      expect(s.uploads, unorderedEquals(['Backups/Signal/sub/day.txt replace', 'Backups/Signal/new.txt replace', 'Backups/Signal/none.txt replace']));
+      expect((res.sent, res.failed, res.stopped), (3, 0, null), reason: 'the older ones wait for nothing');
+      expect(p.remembered.keys, everyElement(isNot(contains('old.txt'))), reason: 'nothing says it was sent: free up space goes by that');
+      // One that went before goes again when it changed, whatever its date: an older copy put in its place.
+      p.files['signal'] = [...all.take(3), entry('new.txt', size: 5, mtime: at(2020, 1, 1)), all.last];
+      s.uploads.clear();
+      await run(s, p, folders: [late]);
+      expect(s.uploads, ['Backups/Signal/new.txt replace']);
+      // Without the date the older ones go after all.
+      s.uploads.clear();
+      await run(s, p, folders: [late.copyWith(from: () => null)]);
+      expect(s.uploads, unorderedEquals(['Backups/Signal/old.txt replace', 'Backups/Signal/sub/eve.txt replace']));
+    });
+
+    test('the date is kept with the folder, and another setting leaves it', () {
+      WatchedFolder again(WatchedFolder f) => WatchedFolder.fromJson(jsonDecode(jsonEncode(f)));
+      final late = again(signal.copyWith(from: () => DateTime(2026, 12, 25)));
+      expect(late.from, DateTime(2026, 12, 25));
+      expect(again(late.copyWith(wifiOnly: false)).from, DateTime(2026, 12, 25));
+      expect(again(late.copyWith(from: () => null)).from, isNull);
+      expect(again(signal).from, isNull);
+    });
+
     test('what people type becomes endings', () {
       expect(WatchedFolder.endings(' .tmp, LOG;*.part  ..bak ,, '), ['tmp', 'log', 'part', 'bak']);
       expect(WatchedFolder.endings(''), isEmpty);
@@ -320,11 +356,39 @@ void main() {
   });
 
   test('after a reinstall what is on the server is not sent again', () async {
-    final s = FakeServer()..holds['Backups/Signal'] = [{'id': 'x', 'name': 'a.backup', 'kind': 'file', 'size': 3}];
+    final s = FakeServer()..holds['Backups/Signal'] = [{'id': 'x', 'name': 'a.backup', 'kind': 'file', 'size': 3, 'mtime': 1}];
     final p = FakeFolders(dir, {'signal': [entry('a.backup')]});
-    expect((await run(s, p)).sent, 0);
+    expect((await run(s, p, sum: (_) => throw StateError('the date says it: nothing is read'))).sent, 0);
     expect(s.uploads, isEmpty);
     expect(p.remembered, isNotEmpty);
+  });
+
+  // A note with another word in it can be just as long.
+  test('of another date it is read, and goes if it is not the same', () async {
+    for (final (there, old, sent) in [('mine', false, 0), ('another', false, 1), ('mine', true, 0), ('another', true, 1)]) {
+      final s = FakeServer()
+        ..holds['Backups/Signal'] = [{'id': 'x', 'name': 'a.backup', 'kind': 'file', 'size': 3, 'mtime': 5}]
+        ..sums = {'x': there}
+        ..old = old;
+      final p = FakeFolders(dir, {'signal': [entry('a.backup')]});
+      expect((await run(s, p, sum: (_) => 'mine')).sent, sent, reason: '$there, an ${old ? 'old' : 'up to date'} server');
+      expect(p.remembered, isNotEmpty);
+    }
+    final s = FakeServer()..holds['Backups/Signal'] = [{'id': 'x', 'name': 'a.backup', 'kind': 'file', 'size': 3, 'mtime': 5}]..sums = {'x': 'mine'};
+    expect((await run(s, FakeFolders(dir, {'signal': [entry('a.backup')]}), sum: (_) => throw PlatformException(code: 'folders'))).sent, 1, reason: 'one that cannot be read whole goes');
+  });
+
+  // The server takes no dot at the end, so it goes with one that looks the same; another file may have that very name.
+  test('two files whose names become one on the server both go, now and later', () async {
+    final s = FakeServer(), p = FakeFolders(dir, {'signal': [entry('a.'), entry('n/b.txt'), entry('n/b．'), entry('n/b.')]});
+    expect((await run(s, p)).sent, 4);
+    expect(s.uploads, unorderedEquals(['Backups/Signal/a． replace', 'Backups/Signal/n/b.txt replace', 'Backups/Signal/n/b． replace', 'Backups/Signal/n/b． (2) replace']));
+    s.uploads.clear();
+    p.files['signal'] = [entry('a.'), entry('a．'), entry('n/b.txt'), entry('n/b.', mtime: 2)];
+    expect((await run(s, p)).sent, 3);
+    expect(s.uploads, unorderedEquals(['Backups/Signal/a． (2) replace', 'Backups/Signal/a． replace', 'Backups/Signal/n/b． (2) replace']), reason: 'the first goes again beside the new one, and one with a number keeps it');
+    s.uploads.clear();
+    expect((await run(s, p)).sent, 0);
   });
 
   test('a folder that cannot be read is skipped, and the others go', () async {

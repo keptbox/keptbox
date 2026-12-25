@@ -466,7 +466,7 @@ func TestAFileWrittenHereMeanwhileIsNotWrittenOver(t *testing.T) {
 // Random histories (ADR 0033's main tool): changes on both sides between passes, in a small set of names
 // so that they meet. After each pass both sides are the same, and nothing is reported wrong.
 func TestRandomHistoriesEndTheSame(t *testing.T) {
-	for seed := int64(1); seed <= 6; seed++ {
+	for _, seed := range seeds(6) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			w := newWorld(t)
 			rnd := rand.New(rand.NewSource(seed))
@@ -568,6 +568,34 @@ func TestTwoConflictsInAMinuteKeepBothCopies(t *testing.T) {
 	h := w.here()
 	if h["a (conflict, laptop, 2026-12-01 14.05).txt"] != "first here" || h["a (conflict, laptop, 2026-12-01 14.05) (2).txt"] != "second here" {
 		t.Fatalf("%v", h)
+	}
+}
+
+// The same for names without an ending, a hidden file's among them: the number is no part of the time.
+func TestConflictCopiesOfNamesWithoutAnEnding(t *testing.T) {
+	w := newWorld(t)
+	w.write("notes", "base")
+	w.write(".env", "base")
+	w.sync()
+	for i, words := range []string{"first here", "second here"} {
+		for _, name := range []string{"notes", ".env"} {
+			w.write(name, words)
+			w.upload(w.synced, name, fmt.Sprintf("there %d", i))
+		}
+		if rep := w.sync(); rep.Conflicts != 2 {
+			t.Fatalf("%d: %+v", i, rep)
+		}
+	}
+	w.same()
+	h := w.here()
+	for _, name := range []string{"notes", ".env"} {
+		first := name + " (conflict, laptop, 2026-12-01 14.05)"
+		if h[first] != "first here" || h[first+" (2)"] != "second here" {
+			t.Fatalf("%v", h)
+		}
+		if m := w.e.Mark(first + " (2)"); m != desktop.MarkConflict {
+			t.Fatalf("%q is %q", first+" (2)", m)
+		}
 	}
 }
 

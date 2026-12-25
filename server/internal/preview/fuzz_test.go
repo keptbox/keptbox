@@ -65,6 +65,8 @@ func FuzzThumbnail(f *testing.F) {
 	f.Add(flatJPEG(32, 16, true, 3, [2]int{2, 2}, [2]int{1, 1}, [2]int{1, 1}))
 	f.Add(pngHeader(50_000, 50_000))
 	f.Add([]byte("GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"))
+	// A picture in it that has no width, though the file says it is 12336 wide.
+	f.Add([]byte("GIF87a000\x00\x8000000000,00 \x00\x00\x00\x01\x000\x02\x00"))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		from := time.Now()
 		if out, err := render(context.Background(), bytes.NewReader(b), 256); err == nil {

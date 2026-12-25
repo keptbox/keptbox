@@ -50,7 +50,7 @@ func (s *server) cookieToken(r *http.Request) string {
 		return cookies[0].Value
 	}
 	token, user := cookies[0].Value, ""
-	for _, c := range cookies[:min(len(cookies), 5)] {
+	for _, c := range cookies[:min(len(cookies), 200)] { // more than a browser keeps for one domain
 		u, err := s.Auth.Authenticate(r.Context(), c.Value)
 		switch {
 		case err != nil || u.ID == user:
@@ -167,13 +167,16 @@ func (s *server) meFor(r *http.Request, u auth.User) (meResponse, error) {
 	return me, err
 }
 
-func (s *server) startSession(w http.ResponseWriter, r *http.Request, u auth.User, status int) {
-	s.startSessionAs(w, r, u, status, fromTheApp(r))
+func (s *server) startSession(w http.ResponseWriter, r *http.Request, u auth.User, by auth.Proof, status int) {
+	s.startSessionAs(w, r, u, by, status, fromTheApp(r))
 }
 
 // startSessionAs starts a session of the kind given: the app's only for the app's own sign-in.
-func (s *server) startSessionAs(w http.ResponseWriter, r *http.Request, u auth.User, status int, app bool) {
-	token, expires, err := s.Auth.CreateSession(r.Context(), u.ID, auth.SessionMeta{UserAgent: r.UserAgent(), IP: s.clientIP(r), App: app})
+func (s *server) startSessionAs(w http.ResponseWriter, r *http.Request, u auth.User, by auth.Proof, status int, app bool) {
+	token, expires, err := s.Auth.CreateSession(r.Context(), u.ID, by, auth.SessionMeta{UserAgent: r.UserAgent(), IP: s.clientIP(r), App: app})
+	if errors.Is(err, auth.ErrSessionNotFound) {
+		err = errAppCode // the session that vouched has ended
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -318,7 +321,7 @@ func (s *server) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Log.Info("server set up", "admin", u.Username)
-	s.startSession(w, r, u, http.StatusCreated)
+	s.startSession(w, r, u, auth.Proof{}, http.StatusCreated)
 }
 
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
@@ -346,7 +349,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many sign-in attempts; wait a minute and try again")
 		return
 	}
-	u, err := s.Auth.Login(r.Context(), in.Login, in.Password)
+	u, by, err := s.Auth.Login(r.Context(), in.Login, in.Password)
 	if held && !errors.Is(err, auth.ErrBadCredentials) {
 		s.accountFails.GiveBack(name)
 	}
@@ -361,7 +364,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	if !s.secondFactor(w, r, u, in.Code) {
 		return
 	}
-	s.startSession(w, r, u, http.StatusOK)
+	s.startSession(w, r, u, by, http.StatusOK)
 }
 
 // knownAddress says whether the account (as AccountKey names it) is signed in from where this request comes.

@@ -5,6 +5,7 @@
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { staying } from '#lib/leaving.svelte.ts';
 	import { api, type Node, type Person } from '#lib/api.ts';
 	import { allTaken } from '#lib/pages.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
@@ -193,7 +194,7 @@
 {:else}
 	<p class="px-4 pb-3 text-sm text-muted md:px-6">{t('{n} items', { n: items.length })}</p>
 	<div use:ctrlWheel>
-		<PhotoTimeline {items} bind:selected tile={PHOTO_SIZES[fileView.photoSize]} dateOf={when} onopen={(n) => (viewerId = n.id)} onmenu={tileMenu} />
+		<PhotoTimeline items={staying(items)} bind:selected tile={PHOTO_SIZES[fileView.photoSize]} dateOf={when} onopen={(n) => (viewerId = n.id)} onmenu={tileMenu} />
 	</div>
 {/if}
 {#if albumFor}

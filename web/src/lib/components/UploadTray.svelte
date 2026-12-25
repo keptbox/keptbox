@@ -76,7 +76,7 @@
 {/snippet}
 
 {#if lines.length > 0}
-	<div class="fixed end-4 bottom-4 z-40 w-[min(24rem,calc(100vw-2rem))] overflow-hidden rounded-lg border border-line bg-bg shadow-pop" role="region" aria-label={t('Uploads')}>
+	<div class="pointer-events-auto overflow-hidden rounded-lg border border-line bg-bg shadow-pop" role="region" aria-label={t('Uploads')}>
 		<div class="flex h-11 items-center gap-2 bg-subtle pe-2 ps-4">
 			<span class="min-w-0 flex-1 truncate font-medium">{title}</span>
 			<button type="button" class="grid size-7 place-items-center rounded text-muted hover:bg-hover hover:text-fg" aria-label={collapsed ? t('Expand') : t('Collapse')} onclick={() => (collapsed = !collapsed)}>

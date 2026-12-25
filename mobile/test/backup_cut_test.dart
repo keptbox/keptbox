@@ -161,6 +161,16 @@ void main() {
       expect(RunLock(lock()).take(), true);
     });
 
+    test('is not taken from a run that lives when the clock is set back', () {
+      final run = RunLock(lock())..take();
+      lock().setLastModifiedSync(DateTime.now().add(const Duration(hours: 2)));
+      expect((RunLock(lock()).take(), RunLock.left(lock()), run.mine), (false, false, true));
+      expect(run.touch(), true); // and from then on its time is right again
+      expect(RunLock(lock()).take(), false);
+      lock().setLastModifiedSync(DateTime.now().subtract(const Duration(seconds: 25)));
+      expect(RunLock(lock()).take(), true);
+    });
+
     test('taken over is not touched or removed by the run that had it', () {
       final old = RunLock(lock())..take();
       RunLock.takeAway(lock());

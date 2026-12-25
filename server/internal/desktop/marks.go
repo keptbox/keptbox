@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path"
@@ -30,7 +31,10 @@ type look struct {
 	clouds  map[string]bool     // Folders with online files below them.
 	base    map[string]Entry
 	skipped map[string]bool
-	done    bool // a pass ended well: what is not in the base is not kept yet
+	what    Choice
+	aside   map[string]bool // left aside here, whatever their names say
+	lone    map[string]bool // folders here with nothing in them that is synced
+	done    bool            // a pass ended well: what is not in the base is not kept yet
 }
 
 // publish makes what the engine knows now the marks' to read.
@@ -64,7 +68,7 @@ func (e *Engine) publish(done bool) {
 			}
 		}
 	}
-	e.seen.Store(&look{base: base, skipped: skipped, done: done, online: online, clouds: clouds})
+	e.seen.Store(&look{base: base, skipped: skipped, what: e.what, aside: maps.Clone(e.aside), lone: maps.Clone(e.lone), done: done, online: online, clouds: clouds})
 	e.fresh.Clear()
 }
 
@@ -96,7 +100,7 @@ func relOf(root, p string) string {
 }
 
 // conflictCopy is a name conflictName made, numbered or not.
-var conflictCopy = regexp.MustCompile(`\(conflict, [^()]*, \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\)( \(\d+\))?(\.[^.]*)?$`)
+var conflictCopy = regexp.MustCompile(`\(conflict, [^()]*, \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\)( \(\d+\))?(\.[^/]*)?$`)
 
 // Mark is what rel ("/" between names, "" for the folder itself) is now. It reads the last pass's look and
 // the file's size and time here, nothing more: it is asked for every file a window shows.
@@ -122,11 +126,17 @@ func (e *Engine) Mark(rel string) string {
 	if lk.skipped[rel] {
 		return MarkProblem
 	}
+	if rel != "" && (lk.lone[rel] || in(rel, lk.aside) || lk.what.leaves(rel, fi.IsDir())) {
+		return MarkNone
+	}
 	if fi.Mode()&os.ModeSymlink != 0 || (!fi.IsDir() && !fi.Mode().IsRegular()) {
 		return MarkProblem // not looked at yet, and will not be kept
 	}
 	if rel != "" && conflictCopy.MatchString(path.Base(rel)) {
 		return MarkConflict
+	}
+	if rel != "" && lk.base[rel].Gone {
+		return MarkNone // deleted on the server, from a folder that is only backed up: it is only here now
 	}
 	if !fi.IsDir() {
 		b, ok := lk.base[rel]
@@ -287,7 +297,7 @@ func (e *Engine) node(rel string) (Entry, bool) {
 		return Entry{}, false
 	}
 	b, ok := lk.base[rel]
-	return b, ok
+	return b, ok && !b.Gone
 }
 
 // WebAddress is the web app's address that shows p (absolute, in a kept folder) as see asks.
@@ -371,7 +381,7 @@ func (c *Client) Kept() (files int, bytes int64) {
 	for _, e := range es {
 		if lk := e.seen.Load(); lk != nil {
 			for _, b := range lk.base {
-				if !b.Dir && !b.Online {
+				if !b.Dir && !b.Online && !b.Gone {
 					files++
 					bytes += b.Size
 				}

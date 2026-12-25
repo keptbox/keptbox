@@ -71,6 +71,7 @@ type Node struct {
 	Thumbhash   *string `json:"thumbhash,omitempty"`   // a very small picture of it, in base64, likewise
 	Song        *Song   `json:"song,omitempty"`        // what a music file says about itself, likewise (WithSongs)
 	Favorite    bool    `json:"favorite,omitempty"`    // for the person asking, where lists fill it in
+	Was         string  `json:"was,omitempty"`         // the ID it had before it was moved to another disk, in that move's answer
 }
 
 func (n Node) IsDir() bool { return n.Kind == "dir" }
@@ -126,6 +127,7 @@ type Drive struct {
 	// Deleting for good, in the background (ADR 0053).
 	deleting   chan struct{}      // something was marked
 	deleteMu   sync.Mutex         // one at a time deletes what is marked
+	use        use                // who is asking something now
 	progressMu sync.Mutex         // guards the two below
 	progress   map[string]*halves // per owner, how far it is
 	awaited    map[string]int     // per owner, how many wait for a disk that is not there
@@ -338,7 +340,7 @@ func (d *Drive) chain(ctx context.Context, q querier, id string) ([]Node, error)
 			UNION ALL
 			SELECT n.parent_id, anc.depth + 1 FROM nodes n JOIN anc ON n.id = anc.id WHERE n.parent_id IS NOT NULL
 		)
-		SELECT `+prefixed("n.", nodeCols)+` FROM anc JOIN nodes n ON n.id = anc.id ORDER BY anc.depth`, id))
+		SELECT `+prefixed("n.", nodeCols)+` FROM anc CROSS JOIN nodes n WHERE n.id = anc.id ORDER BY anc.depth`, id))
 	if err != nil {
 		return nil, err
 	}
@@ -559,10 +561,6 @@ func (q SearchQuery) Filtered() bool {
 	return q.Category != "" || len(q.Ext) > 0 || q.MinSize > 0 || q.ModifiedSince > 0
 }
 
-// searchPage and searchMost bound a filtered search's walk: it reads in pages until it has enough, and stops
-// after this many candidates, so that a filter few files pass cannot read a huge library row by row.
-const searchPage, searchMost = 2000, 50000
-
 // SearchWith finds the user's items by letters of their name and the filters, outside the trash and the vault:
 // folders first, then by name.
 func (d *Drive) SearchWith(ctx context.Context, userID string, sq SearchQuery, limit int) ([]Node, error) {
@@ -571,16 +569,30 @@ func (d *Drive) SearchWith(ctx context.Context, userID string, sq SearchQuery, l
 	if key == "" && !sq.Filtered() {
 		return out, nil
 	}
-	where, args := `owner_id = ? AND parent_id IS NOT NULL AND trashed_at IS NULL`+notVault(""), []any{userID}
+	// The folders that show are walked once, and the rows gone through once, the database passing over what does not
+	// fit: a search that finds little used to be asked for in pages, each of them sorting every file anew.
+	tree, where, args := liveTree, `owner_id = ? AND trashed_at IS NULL AND parent_id IN (SELECT id FROM t)`+notVault(""), []any{userID, userID}
+	if sq.NoHidden {
+		tree = strings.Replace(liveTree, `n.trashed_at IS NULL`, `n.trashed_at IS NULL AND n.name NOT LIKE '.%'`, 1)
+		where += ` AND name NOT LIKE '.%'`
+	}
+	like := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace
 	if key != "" {
-		esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(key)
-		where, args = where+` AND name_key LIKE ? ESCAPE '\'`, append(args, "%"+esc+"%")
+		where, args = where+` AND name_key LIKE ? ESCAPE '\'`, append(args, "%"+like(key)+"%")
 	}
 	switch {
 	case sq.Category == SearchFolders:
 		where += ` AND kind = 'dir'`
-	case sq.Category != "" || len(sq.Ext) > 0 || sq.MinSize > 0:
+	case sq.Category != "":
+		where, args = where+` AND kind = 'file' AND category = ?`, append(args, sq.Category)
+	case len(sq.Ext) > 0 || sq.MinSize > 0:
 		where += ` AND kind = 'file'`
+	}
+	if len(sq.Ext) > 0 {
+		where += ` AND (` + strings.Repeat(`name_key LIKE ? ESCAPE '\' OR `, len(sq.Ext)-1) + `name_key LIKE ? ESCAPE '\')`
+		for _, x := range sq.Ext {
+			args = append(args, "%."+like(names.Key(strings.TrimPrefix(strings.TrimSpace(x), "."))))
+		}
 	}
 	if sq.MinSize > 0 {
 		where, args = where+` AND size >= ?`, append(args, sq.MinSize)
@@ -588,27 +600,14 @@ func (d *Drive) SearchWith(ctx context.Context, userID string, sq SearchQuery, l
 	if sq.ModifiedSince > 0 {
 		where, args = where+` AND mtime >= ?`, append(args, sq.ModifiedSince)
 	}
-	// Without filters the first few hundred by name are enough (as before); with them, page on.
-	page, most := limit*4, limit*4
-	if sq.Filtered() || sq.NoHidden {
-		page, most = searchPage, searchMost
+	// A few more than asked for: each is looked at once again, by the rules the hits inside files go by.
+	candidates, err := scanNodes(d.db.QueryContext(ctx, tree+`SELECT `+nodeCols+` FROM nodes WHERE `+where+` ORDER BY kind, name_key, id LIMIT ?`, append(args, limit+20)...))
+	if err != nil {
+		return nil, err
 	}
-	for from := 0; from < most && len(out) < limit; from += page {
-		candidates, err := scanNodes(d.db.QueryContext(ctx, `SELECT `+nodeCols+` FROM nodes WHERE `+where+
-			` ORDER BY kind, name_key, id LIMIT ? OFFSET ?`, append(args, page, from)...))
-		if err != nil {
-			return nil, err
-		}
-		for _, n := range candidates {
-			if len(out) == limit {
-				break
-			}
-			if d.searchMatch(ctx, userID, sq, n) {
-				out = append(out, n)
-			}
-		}
-		if len(candidates) < page {
-			break
+	for _, n := range candidates {
+		if len(out) < limit && d.searchMatch(ctx, userID, sq, n) {
+			out = append(out, n)
 		}
 	}
 	return out, nil
@@ -1031,10 +1030,11 @@ func (d *Drive) updateTx(ctx context.Context, tx *sql.Tx, userID, id string, bas
 	}
 	newPath := filepath.Join(parentPath, name)
 
-	n.Name, n.ParentID, n.Rev, n.Mtime = name, &parentID, n.Rev+1, d.now().UnixMilli()
+	// It keeps its date, as on any disk: for a photo that says nothing of itself that is all there is of when it was taken.
+	n.Name, n.ParentID, n.Rev = name, &parentID, n.Rev+1
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE nodes SET name = ?, name_key = ?, moved_at = CASE WHEN parent_id = ? THEN moved_at ELSE ? END, parent_id = ?, rev = ?, mtime = ? WHERE id = ?`,
-		n.Name, names.Key(n.Name), parentID, n.Mtime, parentID, n.Rev, n.Mtime, n.ID); err != nil {
+		`UPDATE nodes SET name = ?, name_key = ?, moved_at = CASE WHEN parent_id = ? THEN moved_at ELSE ? END, parent_id = ?, rev = ? WHERE id = ?`,
+		n.Name, names.Key(n.Name), parentID, d.now().UnixMilli(), parentID, n.Rev, n.ID); err != nil {
 		return Node{}, nil, "", err
 	}
 	if err := d.logChange(ctx, tx, n, "move"); err != nil {
@@ -1057,6 +1057,18 @@ func (d *Drive) Trash(ctx context.Context, userID, id string, baseRev int64) err
 
 // TrashChecked can require a folder to be empty under the same lock.
 func (d *Drive) TrashChecked(ctx context.Context, userID, id string, baseRev int64, emptyOnly bool) error {
+	return d.trashIf(ctx, userID, id, baseRev, func(tx *sql.Tx) (bool, error) {
+		if !emptyOnly {
+			return true, nil
+		}
+		var held bool // a file holds nothing
+		err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM nodes WHERE parent_id = ? AND trashed_at IS NULL)", id).Scan(&held)
+		return !held, err
+	})
+}
+
+// trashIf moves an item to the trash if may says so, asked under the same lock; else it answers ErrStale.
+func (d *Drive) trashIf(ctx context.Context, userID, id string, baseRev int64, may func(tx *sql.Tx) (bool, error)) error {
 	return d.write(ctx, func(tx *sql.Tx) (func(), error) {
 		n, anc, err := d.live(ctx, tx, userID, id)
 		if err != nil {
@@ -1068,14 +1080,10 @@ func (d *Drive) TrashChecked(ctx context.Context, userID, id string, baseRev int
 		if n.Rev != baseRev {
 			return nil, ErrStale
 		}
-		if emptyOnly && n.IsDir() {
-			var count int
-			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM nodes WHERE parent_id = ? AND trashed_at IS NULL", id).Scan(&count); err != nil {
-				return nil, err
-			}
-			if count != 0 {
-				return nil, ErrStale
-			}
+		if ok, err := may(tx); err != nil {
+			return nil, err
+		} else if !ok {
+			return nil, ErrStale
 		}
 		from, err := d.diskPath(ctx, tx, anc)
 		if err != nil {

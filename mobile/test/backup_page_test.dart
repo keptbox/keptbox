@@ -12,7 +12,9 @@ import 'package:keptbox/camera_backup.dart';
 import 'package:keptbox/connection.dart';
 import 'package:keptbox/folder_backup.dart';
 import 'package:keptbox/phone.dart';
+import 'package:keptbox/photo_layout.dart';
 import 'package:keptbox/screens/backup.dart';
+import 'package:keptbox/screens/photo_layout.dart';
 import 'package:keptbox/screens/shell.dart';
 import 'package:keptbox/ui/theme.dart';
 import 'package:keptbox/ui/widgets.dart';
@@ -209,6 +211,30 @@ const top1 = 'content://com.android.externalstorage.documents/tree/primary%3APap
     await end(tester);
   });
 
+  testWidgets('a folder has its own date to go from, as the photos have', (tester) async {
+    await page(tester, {
+      'camera-folders': [jsonEncode(WatchedFolder(signal, 'Signal', wifiOnly: false, lastRun: DateTime.now()))],
+    });
+    await tester.tap(card(signal));
+    await tester.pumpAndSettle();
+    final row = find.byKey(const ValueKey('folder-from')), now = DateTime.now();
+    expect(find.descendant(of: row, matching: find.text('All of them')), findsOneWidget);
+    await tester.tap(row);
+    await settle(tester);
+    expect(find.text('Older ones stay on the phone only. Nothing is deleted.'), findsOneWidget);
+    await tester.tap(find.text('From today on'));
+    await settle(tester);
+    var f = (await tester.runAsync(watchedFolders))!.single;
+    expect((f.from, f.wifiOnly), (DateTime(now.year, now.month, now.day), false));
+    expect(find.descendant(of: row, matching: find.textContaining('Changed on')), findsOneWidget);
+    expect((await loadRules()).from, isNull, reason: 'the photos have their own');
+    await tester.tap(find.text('All of them').last);
+    await settle(tester);
+    f = (await tester.runAsync(watchedFolders))!.single;
+    expect(f.from, isNull);
+    await end(tester);
+  });
+
   testWidgets('a folder\'s page: off hides its settings and keeps them, and it can be removed', (tester) async {
     await page(tester, {
       'camera-folders': [jsonEncode(WatchedFolder(signal, 'Signal', wifiOnly: false, lastRun: DateTime.now()))],
@@ -273,6 +299,82 @@ const top1 = 'content://com.android.externalstorage.documents/tree/primary%3APap
     await end(tester);
     await page(tester, {enabledKey: true, albumsKey: ['cam'], 'camera-last': last(0)});
     expect(said(), findsNothing);
+    await end(tester);
+  });
+
+  // The owner, 2026-12-25: the choices were small pills on a line that slid sideways, and some were off the screen.
+  testWidgets('when photos go: every choice on a line of its own, all of them in sight on a small phone', (tester) async {
+    await page(tester, {enabledKey: true, albumsKey: ['cam'], 'camera-photo-state': through()}, size: const Size(360, 740));
+    await tester.tap(card('photos'));
+    await settle(tester);
+    await tester.scrollUntilVisible(find.text('Soon after you take them'), 200, scrollable: find.byType(Scrollable).last);
+    await tester.tap(find.text('Soon after you take them'));
+    await settle(tester);
+    Finder line(String title) => find.widgetWithText(Row2, title).last;
+    IconData mark(String title) => tester.widget<Row2>(line(title)).icon!;
+    void inSight(List<String> all) {
+      var above = -1.0;
+      for (final title in all) {
+        final r = tester.getRect(line(title));
+        expect((r.left >= 0, r.right <= 360, r.bottom <= 740), (true, true, true), reason: '$title: $r');
+        expect(r.width, greaterThan(340), reason: '$title is as wide as the sheet');
+        expect(r.height, greaterThanOrEqualTo(44), reason: '$title is easy to hit');
+        expect(r.top, greaterThan(above), reason: '$title is under the one before it');
+        above = r.top;
+      }
+    }
+
+    const all = ['Soon after you take them', 'Every hour', 'Every 12 hours', 'Every day', 'Other interval', 'On chosen days'];
+    inSight(all);
+    expect([for (final c in all) if (mark(c) == LucideIcons.circleCheckBig) c], ['Soon after you take them']);
+    await tester.tap(line('Every 12 hours'));
+    await settle(tester);
+    expect([for (final c in all) if (mark(c) == LucideIcons.circleCheckBig) c], ['Every 12 hours']);
+    expect((await loadCameraTiming())!.minutes, 12 * 60);
+    await tester.tap(line('On chosen days'));
+    await settle(tester);
+    inSight([...all, 'Time']);
+    expect((await loadCameraTiming())!.mode, 'days');
+    await end(tester);
+  });
+
+  testWidgets('from which date: all of them at first, then from today on, and all again; the other switches stay', (tester) async {
+    await page(tester, {enabledKey: true, albumsKey: <String>[], 'camera-videos': false, 'camera-photo-state': through()});
+    await tester.tap(card('photos'));
+    await settle(tester);
+    expect(find.descendant(of: find.byKey(const ValueKey('photos-from')), matching: find.text('All of them')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('photos-from')));
+    await settle(tester);
+    expect(find.text('Older ones stay on the phone only. Nothing is deleted.'), findsOneWidget);
+    await tester.tap(find.text('From today on'));
+    await settle(tester);
+    final now = DateTime.now();
+    var kept = await loadRules();
+    expect((kept.from, kept.videos), (DateTime(now.year, now.month, now.day), false));
+    expect(find.descendant(of: find.byKey(const ValueKey('photos-from')), matching: find.textContaining('or later')), findsOneWidget);
+    await tester.tap(find.text('All of them').last);
+    await settle(tester);
+    kept = await loadRules();
+    expect((kept.from, kept.videos), (null, false));
+    await end(tester);
+  });
+
+  testWidgets('folders on the server: how they lie, in a line, and a page of its own', (tester) async {
+    final row = find.byKey(const ValueKey('photos-sorted'));
+    for (final (layout, says) in [
+      (const PhotoLayout(), 'My files › Album'),
+      (const PhotoLayout(main: 'Photos', dates: DateFolders.month), 'Photos › Album › Year › Month'),
+      (const PhotoLayout(main: 'Old/Photos', dates: DateFolders.year, dateFirst: true), 'Old › Photos › Year › Album'),
+      (const PhotoLayout(main: 'Photos', albums: false, dates: DateFolders.dayInYear), 'Photos › Year › Day'),
+    ]) {
+      await page(tester, {enabledKey: true, albumsKey: <String>[], 'camera-photo-state': through(), if (layout.main != null) 'camera-layout': jsonEncode(layout.toJson())});
+      await tester.tap(card('photos'));
+      await settle(tester);
+      expect(find.descendant(of: row, matching: find.text(says)), findsOneWidget);
+    }
+    await tester.tap(row);
+    await settle(tester);
+    expect(find.byType(PhotoLayoutPage), findsOneWidget);
     await end(tester);
   });
 }

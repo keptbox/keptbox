@@ -435,6 +435,9 @@ func decodeUpright(ctx context.Context, src io.ReadSeeker) (img image.Image, ori
 		}
 		return nil, 0, done, ErrUnsupported
 	}
+	if img.Bounds().Empty() { // a GIF's first picture has a size of its own, which can be nothing
+		return nil, 0, done, ErrUnsupported
+	}
 	if clear, ok := img.(*image.NRGBA); ok {
 		img = multiplied(clear)
 	}
