@@ -21,6 +21,10 @@ over, and `DELETE /me/work/{id}` stops it. Without the word the request is answe
 **Stopping leaves everything whole.** What went stays where it went, the rest is where it was. A file is copied, compared and only then taken from its old place, so a stop in the middle loses
 nothing. A folder copied by half goes to the trash.
 
+**What happens in a folder while it is copied to another disk.** Before the original goes to the trash, what it holds is compared, under the lock, with what was copied. What came into it since is copied
+too, up to twenty times, as a phone may be sending its photos there. When something that was copied has changed, or more keeps coming, the original stays beside the copy, and the item is
+answered as one that changed. What was deleted from it meanwhile is in the copy.
+
 **Both clients say it the same way.** A bar shows the folder it goes to, how far it is, and Stop, on every page. The end is a message with Undo, on whatever page one is by then. In the app it is among the
 jobs too. What ended while the page or the app was closed is said when it is opened again on the same device, without Undo.
 

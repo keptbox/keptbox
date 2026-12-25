@@ -53,16 +53,16 @@ func (d *Drive) CopyAcross(ctx context.Context, fromUser, toUser, id, parentID s
 		return Node{}, err
 	}
 	defer h.Release()
-	return d.copyNode(WithHold(ctx, h), fromUser, userID, src, parentID, map[string]string{})
+	return d.copyNode(WithHold(ctx, h), fromUser, userID, src, parentID, map[string]madeOf{})
 }
 
 // copyNode copies src and what it holds into parentID. made is what was made so far, each with what it is a copy of: the
 // folder the copy goes to can be moved into what is copied while that goes on, and the copy would then be copied without end.
-func (d *Drive) copyNode(ctx context.Context, fromUser, userID string, src Node, parentID string, made map[string]string) (Node, error) {
+func (d *Drive) copyNode(ctx context.Context, fromUser, userID string, src Node, parentID string, made map[string]madeOf) (Node, error) {
 	if !src.IsDir() {
 		n, err := d.copyFile(ctx, fromUser, userID, src, parentID)
 		if err == nil {
-			made[n.ID] = src.ID
+			made[n.ID] = madeOf{src.ID, src.Rev}
 		}
 		return n, err
 	}
@@ -70,7 +70,7 @@ func (d *Drive) copyNode(ctx context.Context, fromUser, userID string, src Node,
 	if err != nil {
 		return Node{}, err
 	}
-	made[dir.ID] = src.ID
+	made[dir.ID] = madeOf{src.ID, src.Rev}
 	if d.beforeCopyList != nil {
 		d.beforeCopyList()
 	}
@@ -79,7 +79,7 @@ func (d *Drive) copyNode(ctx context.Context, fromUser, userID string, src Node,
 		return dir, err
 	}
 	for _, c := range children {
-		if made[c.ID] != "" {
+		if _, ours := made[c.ID]; ours {
 			continue
 		}
 		if _, err := d.copyNode(ctx, fromUser, userID, c, dir.ID, made); err != nil {
@@ -167,6 +167,9 @@ func (d *Drive) tempFor(ctx context.Context, userID, parentID string) (*Temp, er
 	if err != nil {
 		return nil, err
 	}
+	if err := d.checkWrite(filepath.Join(dirPath, "x")); err != nil {
+		return nil, err // before anything is made on a disk that is away: it would lie on the empty mount point, and pass for the disk
+	}
 	dir := d.uploadDirFor(dirPath)
 	if err := d.mkdirAll(dir); err != nil {
 		return nil, err
@@ -208,7 +211,8 @@ func (d *Drive) acrossDisks(ctx context.Context, userID, id, parentID string) (b
 }
 
 // moveAcross moves an item to another disk (ADR 0044): it is copied, each file read back and compared,
-// and only then does the original go to its own trash, from where it can still come back. Shares and
+// and only then does the original go to its own trash, from where it can still come back. What comes into a folder meanwhile is copied too; when
+// something in it was changed, the original stays, beside the copy. Shares and
 // links of the original stay with it there; hearts and albums have the new one too.
 func (d *Drive) moveAcross(ctx context.Context, userID, id string, baseRev int64, parentID string, newName *string) (Node, error) {
 	n, anc, err := d.live(ctx, d.db, userID, id)
@@ -268,26 +272,104 @@ func (d *Drive) moveAcross(ctx context.Context, userID, id string, baseRev int64
 	defer h.Release()
 	src := n
 	src.Name = name
-	made := map[string]string{}
+	made := map[string]madeOf{}
 	copied, err := d.copyNode(WithHold(ctx, h), userID, userID, src, parentID, made)
-	if err == nil {
-		err = d.follows(ctx, made)
+	for round := 0; err == nil; round++ {
+		if err = d.follows(ctx, made); err != nil {
+			break
+		}
+		var came []cameSince
+		same := true
+		stays := d.trashIf(context.WithoutCancel(ctx), userID, n.ID, n.Rev, func(tx *sql.Tx) (ok bool, err error) {
+			came, same, err = d.notCopied(context.WithoutCancel(ctx), tx, n.ID, made)
+			return same && len(came) == 0, err
+		})
+		if stays == nil {
+			return copied, nil
+		}
+		if !same || len(came) == 0 || round == catchUps {
+			return copied, fmt.Errorf("copied, but the original stayed where it was: %w", stays)
+		}
+		err = d.copyRest(WithHold(ctx, h), userID, came, made)
 	}
-	if err != nil {
-		if copied.ID != "" { // a folder half made: to the trash, the original untouched; also when the person left
-			ctx := context.WithoutCancel(ctx)
-			if fresh, gerr := d.Get(ctx, userID, copied.ID); gerr == nil {
-				if terr := d.Trash(ctx, userID, fresh.ID, fresh.Rev); terr != nil {
-					d.log.Warn("a folder half moved to another disk could not go to the trash", "node", fresh.ID, "err", terr)
-				}
+	if copied.ID != "" { // a folder half made: to the trash, the original untouched; also when the person left
+		ctx := context.WithoutCancel(ctx)
+		if fresh, gerr := d.Get(ctx, userID, copied.ID); gerr == nil {
+			if terr := d.Trash(ctx, userID, fresh.ID, fresh.Rev); terr != nil {
+				d.log.Warn("a folder half moved to another disk could not go to the trash", "node", fresh.ID, "err", terr)
 			}
 		}
-		return Node{}, err
 	}
-	if err := d.Trash(context.WithoutCancel(ctx), userID, n.ID, n.Rev); err != nil {
-		return copied, fmt.Errorf("copied, but the original stayed where it was: %w", err)
+	return Node{}, err
+}
+
+// madeOf is what a copy was made of: its ID, and its revision when it was copied.
+type madeOf struct {
+	src string
+	was int64
+}
+
+// catchUps is how often a move goes back for what came into the folder while it was copied: a phone may be sending its photos there. After
+// that the original stays.
+const catchUps = 20
+
+// cameSince is something in a folder that is not in its copy yet, and the folder of the copy it belongs in.
+type cameSince struct{ id, into string }
+
+// notCopied looks at what a folder holds now, against what was copied of it: what has come since (a folder without naming what is in it),
+// and whether all that was copied is still as it was then. What was deleted meanwhile does not count: it is in the trash already.
+func (d *Drive) notCopied(ctx context.Context, tx *sql.Tx, id string, made map[string]madeOf) (came []cameSince, same bool, err error) {
+	type copyOf struct {
+		id  string
+		was int64
 	}
-	return copied, nil
+	copies := make(map[string]copyOf, len(made))
+	for c, m := range made {
+		copies[m.src] = copyOf{c, m.was}
+	}
+	rows, err := tx.QueryContext(ctx, `WITH RECURSIVE t(id, parent_id, rev) AS (
+		SELECT id, parent_id, rev FROM nodes WHERE id = ?
+		UNION ALL SELECT n.id, n.parent_id, n.rev FROM nodes n JOIN t ON n.parent_id = t.id WHERE n.trashed_at IS NULL)
+		SELECT id, parent_id, rev FROM t`, id)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var node, parent string
+		var rev int64
+		if err := rows.Scan(&node, &parent, &rev); err != nil {
+			return nil, false, err
+		}
+		if _, ours := made[node]; ours {
+			return nil, false, nil // the copy itself was moved in here: it would go to the trash with the original
+		}
+		if c, ok := copies[node]; ok {
+			if c.was != rev {
+				return nil, false, nil
+			}
+		} else if into, ok := copies[parent]; ok {
+			came = append(came, cameSince{node, into.id})
+		}
+	}
+	return came, true, rows.Err()
+}
+
+// copyRest copies what came into a folder since it was copied.
+func (d *Drive) copyRest(ctx context.Context, userID string, came []cameSince, made map[string]madeOf) error {
+	for _, c := range came {
+		n, _, err := d.live(ctx, d.db, userID, c.id)
+		if errors.Is(err, ErrNotFound) {
+			continue // gone again
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := d.copyNode(ctx, userID, userID, n, c.into, made); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // roomFor keeps the room that what fromUser's id holds takes in the folder at dirPath of userID's: the
@@ -306,11 +388,11 @@ func (d *Drive) roomFor(ctx context.Context, fromUser, userID, id, dirPath strin
 
 // follows puts the copies where their originals were (each by its new ID, with the old one): into the same albums, as their
 // picture, and with the hearts. The originals keep their places, for when they are taken back out of the trash.
-func (d *Drive) follows(ctx context.Context, made map[string]string) error {
+func (d *Drive) follows(ctx context.Context, made map[string]madeOf) error {
 	now, fresh := d.now().UnixMilli(), slices.Sorted(maps.Keys(made))
 	return d.write(ctx, func(tx *sql.Tx) (func(), error) {
 		for _, id := range fresh {
-			was := made[id]
+			was := made[id].src
 			for _, q := range []struct {
 				sql  string
 				args []any

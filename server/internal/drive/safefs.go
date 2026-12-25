@@ -163,6 +163,16 @@ func (d *Drive) openRead(p string) (*os.File, error) {
 	}
 	root, rel, ok, err := d.inUserRoot(p)
 	if !ok {
+		// The trash and the locked folder hold what was in a person's folder, and with it a link that was put there in a file's place.
+		for _, own := range []string{d.trashDir, d.lockedDir} {
+			if r, rerr := filepath.Rel(own, p); rerr == nil && r != "." && inside(p, own) {
+				root, rel, err = openOnDisk(own, r, false)
+				ok = true
+				break
+			}
+		}
+	}
+	if !ok {
 		return os.Open(p)
 	}
 	if err != nil {

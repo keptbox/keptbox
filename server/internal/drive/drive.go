@@ -1223,6 +1223,9 @@ func (d *Drive) restoreTx(ctx context.Context, tx *sql.Tx, userID, id string, sy
 		return Node{}, nil, "", err
 	}
 	from, to := filepath.Join(trash, n.ID), filepath.Join(parentPath, name)
+	if err := d.checkWrite(to); err != nil {
+		return Node{}, nil, "", err // a disk that is away has nothing in its trash either
+	}
 	if _, err := d.lstat(from); errors.Is(err, fs.ErrNotExist) {
 		return n, nil, "", nil // went to the trash with nothing on the disk (K1792): its rows alone come back
 	}
