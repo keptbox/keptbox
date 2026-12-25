@@ -143,6 +143,10 @@ type Drive struct {
 	// UploadQuiet is how long a write to an upload may bring nothing before a newer one takes its place.
 	UploadQuiet time.Duration
 
+	lastUse atomic.Int64  // when somebody last used KeptBox (Used)
+	waits   atomic.Bool   // something on a disk waits for that
+	used    chan struct{} // it need not wait any more
+
 	beforeRestoreCommit func()       // for tests
 	beforeCommit        func() error // for tests: the process ends here
 }
@@ -157,6 +161,7 @@ func New(db *sql.DB, cfg config.Config, log *slog.Logger) *Drive {
 	}
 	roots, home := homeIn(cfg.DiskRoots)
 	return &Drive{
+		used:         make(chan struct{}, 1),
 		prepare:      make(chan struct{}, 1),
 		disksChanged: make(chan struct{}, 1),
 		deleting:     make(chan struct{}, 1),

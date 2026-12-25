@@ -1,5 +1,5 @@
 "NSPhotoLibraryUsageDescription" = "KeptBox sichert deine Fotos und Videos auf deinem eigenen Server.";
-"NSPhotoLibraryAddUsageDescription" = "KeptBox speichert Fotos und Videos von deinem Server auf diesem iPhone, wenn du darum bittest.";
+"NSPhotoLibraryAddUsageDescription" = "KeptBox speichert Fotos und Videos auf diesem iPhone: die, die du in der App aufnimmst, und die auf deinem Server, wenn du darum bittest.";
 "NSCameraUsageDescription" = "KeptBox nimmt ein Foto oder ein Video auf, um es auf deinem Server abzulegen.";
 "NSMicrophoneUsageDescription" = "KeptBox zeichnet den Ton eines Videos auf, das du aufnimmst.";
 "NSFaceIDUsageDescription" = "KeptBox öffnet deinen Tresor mit Face ID.";

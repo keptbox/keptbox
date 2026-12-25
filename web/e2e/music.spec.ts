@@ -56,6 +56,11 @@ test('the page of music: songs, an album with its picture, search, the queue and
 	await expect(songs.getByText('Yaz Akşamı').first()).toBeVisible();
 	await page.getByRole('searchbox', { name: 'Song, artist or album' }).fill('aksami deniz');
 	await expect(songs.getByRole('listitem').first()).toContainText('Deniz Kaya · Kıyı');
+	// How long it plays, before its menu.
+	const length = songs.getByRole('listitem').first().getByText('0:00', { exact: true });
+	await expect(length).toBeVisible();
+	const menu = songs.getByRole('listitem').first().getByRole('button', { name: /^More actions for/ });
+	expect((await length.boundingBox())!.x + (await length.boundingBox())!.width).toBeLessThanOrEqual((await menu.boundingBox())!.x);
 
 	await page.getByRole('navigation', { name: 'Music' }).getByRole('link', { name: 'Albums' }).click();
 	await page.getByRole('link', { name: /Kıyı/ }).first().click();

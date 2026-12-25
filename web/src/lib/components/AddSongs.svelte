@@ -4,6 +4,7 @@
 	import { onMount } from 'svelte';
 	import type { Node } from '#lib/api.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { clock } from '#lib/clock.ts';
 	import { pick, songLine, songTitle } from '#lib/songs.ts';
 	import SongCover from './SongCover.svelte';
 
@@ -32,7 +33,8 @@
 				<label class="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-hover">
 					<input type="checkbox" class="size-4 shrink-0 accent-accent" checked={chosen.includes(n.id)} onchange={() => toggle(n.id)} />
 					<SongCover node={n} class="size-10 rounded-md" />
-					<span class="min-w-0"><span class="block truncate font-medium">{songTitle(n)}</span>{#if songLine(n)}<span class="block truncate text-sm text-muted">{songLine(n)}</span>{/if}</span>
+					<span class="min-w-0 flex-1"><span class="block truncate font-medium">{songTitle(n)}</span>{#if songLine(n)}<span class="block truncate text-sm text-muted">{songLine(n)}</span>{/if}</span>
+					{#if n.song?.duration_ms}<span class="shrink-0 text-sm text-muted tabular-nums">{clock(n.song.duration_ms)}</span>{/if}
 				</label>
 			</li>
 		{:else}

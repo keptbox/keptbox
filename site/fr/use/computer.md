@@ -77,7 +77,7 @@ Les fichiers qui ne se trouvent dans aucun de vos dossiers KeptBox peuvent être
 
 Une fois par jour, KeptBox recherche une nouvelle version sur GitHub et l'affiche dans sa fenêtre. Vous pouvez désactiver cela dans les paramètres, ou y cliquer sur **Vérifier maintenant**. Rien ne s'installe tout seul :
 
-- L'AppImage est remplacée lorsque vous cliquez sur **Install**, après vérification de sa signature. Cliquez ensuite sur **Start again**.
+- L'AppImage est remplacée lorsque vous cliquez sur **Install**, après vérification de sa signature. Cliquez ensuite sur **Start again**. AppImageUpdate et des programmes similaires peuvent aussi la mettre à jour, en ne téléchargeant que ce qui a changé.
 - Sous Windows, sur un Mac et pour un paquet, **Download** ouvre la page de la version. Installez la nouvelle comme la première.
 
 ## Le désinstaller {#remove-it}

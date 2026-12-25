@@ -20,6 +20,7 @@ type Song struct {
 	Year        int    `json:"year,omitempty"`
 	Cover       bool   `json:"cover,omitempty"` // the file has a picture: its thumbnail
 	Folder      string `json:"folder,omitempty"`
+	DurationMs  int64  `json:"duration_ms,omitempty"`
 }
 
 func (n Node) isSong() bool {
@@ -87,10 +88,10 @@ func (d *Drive) storeSongs(ctx context.Context, nodes []Node, read []tags.Song) 
 		if s.Picture {
 			cover = 1
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO songs (node_id, rev, title, artist, album, album_artist, track, disc, year, cover) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO songs (node_id, rev, title, artist, album, album_artist, track, disc, year, cover, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (node_id) DO UPDATE SET rev = excluded.rev, title = excluded.title, artist = excluded.artist, album = excluded.album,
-				album_artist = excluded.album_artist, track = excluded.track, disc = excluded.disc, year = excluded.year, cover = excluded.cover`,
-			n.ID, n.Rev, s.Title, s.Artist, s.Album, s.AlbumArtist, s.Track, s.Disc, s.Year, cover); err != nil {
+				album_artist = excluded.album_artist, track = excluded.track, disc = excluded.disc, year = excluded.year, cover = excluded.cover, duration_ms = excluded.duration_ms`,
+			n.ID, n.Rev, s.Title, s.Artist, s.Album, s.AlbumArtist, s.Track, s.Disc, s.Year, cover, s.Length); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE nodes SET facts_rev = ? WHERE id = ?`, n.Rev, n.ID); err != nil {
@@ -113,7 +114,7 @@ func (d *Drive) WithSongs(ctx context.Context, nodes []Node) ([]Node, error) {
 	for len(ids) > 0 { // SQLite takes a limited number of parameters
 		part := ids[:min(len(ids), 500)]
 		ids = ids[len(part):]
-		rows, err := d.db.QueryContext(ctx, `SELECT s.node_id, s.title, s.artist, s.album, s.album_artist, s.track, s.disc, s.year, s.cover, p.name
+		rows, err := d.db.QueryContext(ctx, `SELECT s.node_id, s.title, s.artist, s.album, s.album_artist, s.track, s.disc, s.year, s.cover, s.duration_ms, p.name
 			FROM songs s JOIN nodes n ON n.id = s.node_id LEFT JOIN nodes p ON p.id = n.parent_id
 			WHERE s.rev = n.rev AND s.node_id IN (?`+strings.Repeat(",?", len(part)-1)+`)`, part...)
 		if err != nil {
@@ -123,7 +124,7 @@ func (d *Drive) WithSongs(ctx context.Context, nodes []Node) ([]Node, error) {
 			var id string
 			var s Song
 			var folder sql.NullString
-			if err := rows.Scan(&id, &s.Title, &s.Artist, &s.Album, &s.AlbumArtist, &s.Track, &s.Disc, &s.Year, &s.Cover, &folder); err != nil {
+			if err := rows.Scan(&id, &s.Title, &s.Artist, &s.Album, &s.AlbumArtist, &s.Track, &s.Disc, &s.Year, &s.Cover, &s.DurationMs, &folder); err != nil {
 				rows.Close()
 				return nil, err
 			}

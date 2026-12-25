@@ -296,3 +296,33 @@ func TestPDFsAreReadAgain(t *testing.T) {
 		t.Fatalf("left: %v", left)
 	}
 }
+
+// How long songs play came with 0057: those read before are read once more, nothing else is, and what was known stays.
+func TestSongsAreReadAgainForTheirLength(t *testing.T) {
+	d, dir := openDB(t)
+	ctx := context.Background()
+	if _, err := migrate.RunTo(ctx, d, migrate.Embedded(), filepath.Join(dir, "backups"), 56); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO users (id, username, email, display_name, created_at, updated_at) VALUES ('u1', 'a', 'a@example.com', 'A', 0, 0)`,
+		`INSERT INTO nodes (id, owner_id, parent_id, name, kind, mtime, created_at) VALUES ('root', 'u1', NULL, '', 'dir', 0, 0)`,
+		`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, mtime, created_at, rev, facts_rev) VALUES ('song', 'u1', 'root', 'a.mp3', 'a.mp3', 'file', 0, 0, 4, 4)`,
+		`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, mtime, created_at, rev, facts_rev) VALUES ('photo', 'u1', 'root', 'c.jpg', 'c.jpg', 'file', 0, 0, 4, 4)`,
+		`INSERT INTO songs (node_id, rev, title) VALUES ('song', 4, 'Liman')`,
+	} {
+		if _, err := d.ExecContext(ctx, q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	if _, err := migrate.Run(ctx, d, migrate.Embedded(), filepath.Join(dir, "backups")); err != nil {
+		t.Fatal(err)
+	}
+	var waiting, title string
+	if err := d.QueryRowContext(ctx, `SELECT group_concat(id) FROM nodes WHERE kind = 'file' AND facts_rev <> rev`).Scan(&waiting); err != nil || waiting != "song" {
+		t.Fatalf("waiting: %q, %v", waiting, err)
+	}
+	if err := d.QueryRowContext(ctx, `SELECT s.title FROM songs s JOIN nodes n ON n.id = s.node_id WHERE s.rev = n.rev AND s.duration_ms = 0`).Scan(&title); err != nil || title != "Liman" {
+		t.Fatalf("%q, %v", title, err)
+	}
+}

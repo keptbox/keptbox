@@ -55,7 +55,7 @@ Uzun bir video bıraktığınız yerden devam eder; **Baştan** baştan başlat�
 
 Uygulamadaki *Albümler* üç bölümden oluşur: kendi albümleriniz, bu telefondakiler ve başkalarıyla paylaşılan ya da başkalarının paylaştığı albümler. Aralarında alttaki bir çubuktan ya da başlıktaki bir menüden geçersiniz. **Albümlerde ne görünsün**, sayfanın sonunda ve ayarlarda *Görünüm* altında, bu seçimi ve albümlerinizin önünde duran kutuları içerir: kişiler, paylaşılan albümler, bu telefonunkiler ve daha fazlası, sizin sıranızla.
 
-Bir albümde **+**, fotoğraf ekler: KeptBox'takilerden, doğrudan kameradan ya da **Bu cihazdan seç** ile. Henüz sunucunuzda olmayanlar önce yedeklenir.
+Bir albümde **+**, fotoğraf ekler: KeptBox'takilerden, doğrudan kameradan ya da **Bu cihazdan seç** ile. Henüz sunucunuzda olmayanlar önce yedeklenir. Uygulamayla çektiğiniz bir fotoğraf veya video, telefonunuzun galerisine de kaydedilir. Sunucunuza ulaşılamıyorsa daha sonra kendiliğinden yüklenir.
 
 Bir albüm, farklı klasörlerdeki fotoğrafları bir araya toplar. Kopya oluşturmaz: üç albümde birden bulunan bir fotoğraf yalnızca
 bir kez yer kaplar ve bir albümü silmek hiçbir fotoğrafı silmez.

@@ -8,6 +8,7 @@ nfpm=github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
 export SOURCE_DATE_EPOCH
 stage=$(mktemp -d); appdir=$(mktemp -d); trap 'rm -rf "$stage" "$appdir"' EXIT
 here=/src/desktop/linux
+home=https://github.com/keptbox/keptbox
 
 cd /src/server
 CGO_ENABLED=1 go build -buildmode=pie -trimpath -ldflags "$LDFLAGS" -o /out/keptbox-desktop ./cmd/keptbox-desktop
@@ -41,11 +42,26 @@ for lib in libXcursor.so.1 libXinerama.so.1 libXrandr.so.2 libXi.so.6 libXxf86vm
 	for f in $(rpm -q --licensefiles "$package"); do install -D -m 644 "$f" "$appdir/usr/share/licenses/$package/${f##*/}"; done
 done
 install -m 755 $here/AppRun "$appdir/AppRun"
-cp "$stage/usr/share/applications/app.keptbox.desktop.desktop" "$stage/usr/share/icons/hicolor/scalable/apps/app.keptbox.desktop.svg" "$appdir/"
+# What programs that look after AppImages read of it; a package has its own number and address.
+entry="$appdir/usr/share/applications/app.keptbox.desktop.desktop"
+sed -i "/^\[Desktop Entry\]\$/a X-AppImage-Name=KeptBox\nX-AppImage-Version=$PACKAGE_VERSION\nX-AppImage-Arch=x86_64\nX-AppImage-Homepage=$home\nX-AppImage-UpdateURL=$home" "$entry"
+desktop-file-validate "$entry"
+cp "$entry" "$stage/usr/share/icons/hicolor/scalable/apps/app.keptbox.desktop.svg" "$appdir/"
 ln -s app.keptbox.desktop.svg "$appdir/.DirIcon"
 r=/root/.cache/keptbox-runtime-$runtime_sha
 [ -f "$r" ] || { curl -fsSL --proto '=https' "$runtime" -o "$r.new" && mv "$r.new" "$r"; }
 echo "$runtime_sha  $r" | sha256sum -c --quiet || { rm -f "$r"; exit 1; }
 mksquashfs "$appdir" /tmp/app.squashfs -root-owned -noappend -comp zstd -no-progress -quiet
-cat "$r" /tmp/app.squashfs > /out/KeptBox-x86_64.AppImage
-chmod 755 /out/KeptBox-x86_64.AppImage
+image=KeptBox-x86_64.AppImage
+cd /out
+cat "$r" /tmp/app.squashfs > $image
+
+# For AppImageUpdate and its like, which fetch only what changed: where the newest release's .zsync is, in the place the
+# runtime keeps for it, and that .zsync, made of the finished file.
+info="gh-releases-zsync|keptbox|keptbox|latest|$image.zsync"
+read -r size at < <(objdump -h $image | awk '$2 == ".upd_info" { print "0x" $3, "0x" $6 }')
+[ ${#info} -lt $((size)) ] || { echo "the runtime has no room for where updates are" >&2; exit 1; }
+printf %s "$info" | dd of=$image bs=1 seek=$((at)) conv=notrunc status=none
+chmod 755 $image
+touch -d "@$SOURCE_DATE_EPOCH" $image # its time is written into the .zsync
+zsyncmake -u $image -o $image.zsync $image

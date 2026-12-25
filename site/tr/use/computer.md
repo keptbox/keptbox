@@ -81,7 +81,7 @@ zaten kullanılan bir dosyaya numara eklenir.
 
 Günde bir kez KeptBox GitHub'da yeni bir sürüm arar ve bunu penceresinde gösterir. Bunu ayarlardan kapatabilirsiniz ya da oradaki **Şimdi kontrol et** düğmesine tıklayabilirsiniz. Hiçbir şey kendi kendine kurulmaz:
 
-- İmzası kontrol edildikten sonra **Kur**'a tıkladığınızda AppImage değiştirilir. Ardından **Yeniden başlat**'a tıklayın.
+- İmzası kontrol edildikten sonra **Kur**'a tıkladığınızda AppImage değiştirilir. Ardından **Yeniden başlat**'a tıklayın. AppImageUpdate ve benzeri programlar da onu güncelleyebilir ve yalnızca değişen kısımları indirir.
 - Windows'ta, Mac'te ve bir paket için **İndir** sürümün sayfasını açar. Yenisini ilki gibi kurun.
 
 ## Kaldırın {#remove-it}

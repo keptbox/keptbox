@@ -3,6 +3,7 @@
 	// are chosen. ongrab: its place in an album of one's own can be changed by drawing it (ADR 0094).
 	import { Check, Ellipsis, GripVertical, Volume2 } from '@lucide/svelte';
 	import type { Node } from '#lib/api.ts';
+	import { clock } from '#lib/clock.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { player } from '#lib/player.svelte.ts';
 	import { songArtist, songLine, songTitle } from '#lib/songs.ts';
@@ -46,6 +47,7 @@
 			{#if line}<span class="block truncate text-sm text-muted">{line}</span>{/if}
 		</span>
 		{#if plays}<Volume2 size={18} class="shrink-0 text-accent" aria-label={t('Playing now')} />{/if}
+		{#if n.song?.duration_ms}<span class="shrink-0 text-sm text-muted tabular-nums">{clock(n.song.duration_ms)}</span>{/if}
 	</button>
 	{#if ongrab}
 		<span class="grid size-10 shrink-0 cursor-grab place-items-center text-faint group-hover:text-muted [@media(pointer:coarse)]:hidden" title={t('Change the order')} role="presentation" onpointerdown={() => (held = true)} onpointerup={() => (held = false)}><GripVertical size={18} /></span>

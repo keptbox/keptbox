@@ -16,8 +16,19 @@ check='set -e
 [ "$(keptbox-desktop version)" = "$WANT" ]
 if LD_TRACE_LOADED_OBJECTS=1 /usr/bin/keptbox-desktop | grep "not found"; then exit 1; fi
 grep -qx "Exec=keptbox-desktop send %F" /usr/share/applications/app.keptbox.desktop.desktop
+if grep X-AppImage /usr/share/applications/app.keptbox.desktop.desktop; then exit 1; fi
 for f in /usr/share/icons/hicolor/scalable/apps/app.keptbox.desktop.svg /usr/share/metainfo/app.keptbox.desktop.metainfo.xml /usr/lib/keptbox-desktop/keptboxoverlay.so /usr/lib/keptbox-desktop/keptboxshare.so; do [ -s $f ]; done
 [ "$(stat -c "%U %a" /usr/lib/keptbox-desktop/keptbox-desktop)" = "root 755" ]'
+# What other programs update an AppImage by: where to look, a .zsync made of this very file, and the version in its menu entry.
+delta='set -x; image=/in/KeptBox-x86_64.AppImage
+[ "$($image --appimage-updateinformation)" = "gh-releases-zsync|keptbox|keptbox|latest|KeptBox-x86_64.AppImage.zsync" ]
+sed "/^\$/q" $image.zsync | tr -d "\0" > zsync.head; cat zsync.head
+grep -qx "Filename: KeptBox-x86_64.AppImage" zsync.head; grep -qx "URL: KeptBox-x86_64.AppImage" zsync.head
+grep -qx "Length: $(stat -c %s $image)" zsync.head; grep -qx "SHA-1: $(sha1sum < $image | cut -d" " -f1)" zsync.head
+sed -n "/^\[Desktop Entry\]/,/^\$/p" squashfs-root/app.keptbox.desktop.desktop > entry; cat entry
+for l in Name=KeptBox Arch=x86_64 Homepage=https://github.com/keptbox/keptbox UpdateURL=https://github.com/keptbox/keptbox; do grep -qx "X-AppImage-$l" entry; done
+v=$(sed -n "s/^X-AppImage-Version=//p" entry); [ -n "$v" ]; grep -q "<release version=\"$v\"" squashfs-root/usr/share/metainfo/app.keptbox.desktop.metainfo.xml
+case $WANT in *.*.*) [ "$v" = "${WANT#* }" ] ;; esac'
 gone='! [ -e /usr/lib/keptbox-desktop ] && ! [ -e /usr/bin/keptbox-desktop ] && ! [ -e /usr/share/applications/app.keptbox.desktop.desktop ]'
 try() { # name, image, commands
   local log="$WORK/packages-$1.log"
@@ -43,7 +54,8 @@ for name in ${*:-$all}; do case $name in
                 [ \"\$(/in/KeptBox-x86_64.AppImage --appimage-extract-and-run version)\" = \"\$WANT\" ]
                 cd /tmp; /in/KeptBox-x86_64.AppImage --appimage-extract >/dev/null; $apt libxcursor1
                 [ \"\$(sh -x squashfs-root/AppRun version 2>&1 >/dev/null | grep -c '+ LD_LIBRARY_PATH=.*libXcursor.so.1\$')\" = 0 ]
-                [ \"\$(sh -x squashfs-root/AppRun version 2>&1 >/dev/null | grep -c '+ LD_LIBRARY_PATH=.*libxkbcommon.so.0\$')\" = 1 ]" ;;
+                [ \"\$(sh -x squashfs-root/AppRun version 2>&1 >/dev/null | grep -c '+ LD_LIBRARY_PATH=.*libxkbcommon.so.0\$')\" = 1 ]
+                $delta" ;;
   # On this machine, mounted as everywhere with FUSE.
   appimage-fuse) if [ "$(host "$IN/KeptBox-x86_64.AppImage" version)" = "$want" ]; then echo "PASS $name"; else echo "FAIL $name"; bad=1; fi ;;
   window)     try $name docker.io/library/debian:12 "$apt /in/KeptBox-amd64.deb xvfb xauth x11-utils imagemagick libgl1-mesa-dri procps dbus >/dev/null

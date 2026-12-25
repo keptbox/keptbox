@@ -54,7 +54,7 @@ Um vídeo longo continua de onde você parou; **Do início** começa de novo. **
 *Álbuns* no aplicativo tem três partes: os seus, os deste celular e os compartilhados com outras pessoas ou por elas. Você troca entre eles em uma barra na parte de baixo ou em um menu no título. **Escolha o que os Álbuns mostram**, no fim da página e em *Aparência* nas configurações,
 tem essa escolha e as caixas que aparecem antes dos seus álbuns: pessoas, álbuns compartilhados, os deste celular e mais, na sua ordem.
 
-**+** em um álbum adiciona fotos: das que estão no KeptBox, direto da câmera, ou com **Escolher deste telefone**. O que ainda não está no seu servidor tem backup primeiro.
+**+** em um álbum adiciona fotos: das que estão no KeptBox, direto da câmera, ou com **Escolher deste telefone**. O que ainda não está no seu servidor tem backup primeiro. Uma foto ou vídeo feito com o app também é salvo na galeria do seu telefone. Se o servidor não responder, ele é enviado mais tarde, sozinho.
 
 Um álbum reúne fotos de qualquer pasta. Ele não guarda cópias: uma foto em três álbuns ocupa espaço uma única vez, e excluir um álbum não exclui nenhuma foto.
 

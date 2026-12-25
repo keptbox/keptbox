@@ -132,12 +132,19 @@ void main() {
 
   void tap(List<Node> songs, Node song) => unawaited(music.play(api, songs, song).catchError((_) {}));
   Future<void> rest([int ms = 200]) => Future<void>.delayed(Duration(milliseconds: ms));
-  void plays(String id) => expect((phone.now?.song, phone.now?.playing, music.current?.id, music.playing), (id, true, id, true));
+  // A busy computer takes longer than the rest before it: once it was asked while the song was still being loaded.
+  Future<void> plays(String id) async {
+    (String?, bool?, String?, bool) now() => (phone.now?.song, phone.now?.playing, music.current?.id, music.playing);
+    for (var i = 0; i < 250 && now() != (id, true, id, true); i++) {
+      await rest(20);
+    }
+    expect(now(), (id, true, id, true));
+  }
 
   test('the song that is tapped plays', () async {
     tap(a, a[5]);
     await rest();
-    plays('a5');
+    await plays('a5');
   });
 
   test('from the tap on, no other song is named, however long the server takes', () async {
@@ -154,7 +161,7 @@ void main() {
       await rest(10);
     }
     expect(said, {'b2'});
-    plays('b2');
+    await plays('b2');
   });
 
   for (final ms in [0, 1, 4, 10, 30, 60]) {
@@ -163,7 +170,7 @@ void main() {
       if (ms > 0) await rest(ms);
       tap(a, a[6]);
       await rest(400);
-      plays('a6');
+      await plays('a6');
     });
 
     test('two taps $ms ms apart: the last one plays, with one playing already', () async {
@@ -173,7 +180,7 @@ void main() {
       if (ms > 0) await rest(ms);
       tap(b, b[7]);
       await rest(400);
-      plays('b7');
+      await plays('b7');
     });
 
     test('a swipe to the next song and then a tap, $ms ms apart', () async {
@@ -183,7 +190,7 @@ void main() {
       if (ms > 0) await rest(ms);
       tap(a, a[6]);
       await rest(1300);
-      plays('a6');
+      await plays('a6');
     });
   }
 
@@ -217,11 +224,11 @@ void main() {
     await music.stop();
     tap(b, b[4]);
     await rest();
-    plays('b4');
+    await plays('b4');
     await music.toggleShuffle();
     tap(a, a[7]);
     await rest();
-    plays('a7');
+    await plays('a7');
     expect(music.loop, LoopMode.off);
   });
 }

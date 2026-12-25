@@ -1,5 +1,5 @@
 "NSPhotoLibraryUsageDescription" = "يقوم KeptBox بنسخ صورك وفيديوهاتك احتياطيًا إلى خادمك الخاص.";
-"NSPhotoLibraryAddUsageDescription" = "يحفظ KeptBox الصور والفيديوهات من خادمك إلى هذا الـ iPhone عندما تطلب ذلك.";
+"NSPhotoLibraryAddUsageDescription" = "يحفظ KeptBox الصور والفيديوهات إلى هذا الـ iPhone: تلك التي تلتقطها في التطبيق، وتلك الموجودة على خادمك عندما تطلب ذلك.";
 "NSCameraUsageDescription" = "يلتقط KeptBox صورة أو فيديو لوضعه على خادمك.";
 "NSMicrophoneUsageDescription" = "يسجّل KeptBox صوت الفيديو الذي تصوّره.";
 "NSFaceIDUsageDescription" = "يفتح KeptBox خزنتك باستخدام Face ID.";

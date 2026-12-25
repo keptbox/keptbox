@@ -3,17 +3,15 @@ import 'dart:io' show FileSystemException;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:keptbox_folders/keptbox_folders.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:photo_manager/photo_manager.dart' show PhotoManager;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
+import '../gallery.dart';
 import '../i18n.dart';
 import '../locked.dart';
 import '../locked_phone.dart';
 import '../network_wait.dart' show unreachable;
-import '../phone.dart' show onIOS;
 import '../phone_delete.dart' show PhoneDelete;
 import '../phone_media.dart' show PhoneFolder, PhoneLibrary, PhonePhoto, PhotoBadge;
 import '../phone_words.dart';
@@ -445,33 +443,7 @@ Future<({Set<String> done, List<Refused> refused})?> _both(BuildContext context,
 }
 
 /// Puts a file of the locked folder back into the phone's gallery, and answers which it is there. Tests put their own here.
-Future<String?> Function(LockedCopy copy) intoGallery = (c) async {
-  // The iPhone's photos have no folders of an app's choice, and a Live Photo is two files there again.
-  if (onIOS) return Folders.savePhoto(c.file.path, name: c.name, video: c.video, taken: c.mtime);
-  final date = DateTime.fromMillisecondsSinceEpoch(c.mtime), usual = c.video ? 'Movies/KeptBox' : 'Pictures/KeptBox';
-  Future<String> save(String path) async {
-    final asset = c.video
-        ? await PhotoManager.editor.saveVideo(c.file, title: c.name, relativePath: path, creationDate: date)
-        : await PhotoManager.editor.saveImageWithPath(c.file.path, title: c.name, relativePath: path, creationDate: date);
-    // Android keeps no date an app gives a new file, and one that has none inside would stand under today in the gallery:
-    // the file itself gets its old one.
-    try {
-      await platform.invokeMethod<bool>('mediaDated', {'asset': asset.id, 'mtime': c.mtime});
-    } on Exception {
-      // The file is there, which is what counts.
-    }
-    return asset.id;
-  }
-
-  // Android lets an app put photos into these folders only; what came from another goes to one of KeptBox's own.
-  final path = c.path ?? '', may = [...const ['DCIM/', 'Pictures/'], if (c.video) 'Movies/'].any(path.startsWith);
-  try {
-    return await save(may ? path : usual);
-  } on Exception {
-    if (!may) rethrow;
-    return save(usual);
-  }
-};
+Future<String?> Function(LockedCopy copy) intoGallery = (c) => putInGallery(c.file, name: c.name, video: c.video, mtime: c.mtime, path: c.path);
 
 /// Whether the gallery's file is written out to the disk. Tests put their own here.
 Future<bool> Function(String asset, {required bool video}) galleryOnDisk = (asset, {required video}) async {

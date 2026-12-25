@@ -77,7 +77,7 @@ description: "حافظ على المجلدات في حاسوبك الذي يعم
 
 مرة واحدة يوميًا، يبحث KeptBox على GitHub عن إصدار جديد ويعرضه في نافذته. يمكنك إيقاف ذلك من الإعدادات، أو النقر على <strong>Look now</strong> هناك. لا يُثبَّت أي شيء تلقائيًا:
 
-- يُستبدل AppImage عند النقر على <strong>Install</strong> بعد التحقق من توقيعه. ثم انقر على <strong>Start again</strong>.
+- يُستبدل AppImage عند النقر على <strong>Install</strong> بعد التحقق من توقيعه. ثم انقر على <strong>Start again</strong>. يمكن لبرنامج AppImageUpdate والبرامج المشابهة تحديثه أيضًا، وتنزيل الأجزاء التي تغيّرت فقط.
 - على Windows وMac وبالنسبة إلى حزمة، يفتح <strong>Download</strong> صفحة الإصدار. ثبّت الإصدار الجديد كما ثبّت الأول.
 
 ## إزالته {#remove-it}

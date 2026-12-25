@@ -102,7 +102,7 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>KeptBox backs up your photos and videos to your own server.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>KeptBox saves photos and videos from your server to this iPhone when you ask.</string>
+	<string>KeptBox saves photos and videos to this iPhone: those you take in the app, and those on your server when you ask.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>KeptBox takes a photo or a video to put on your server.</string>
 	<key>NSMicrophoneUsageDescription</key>

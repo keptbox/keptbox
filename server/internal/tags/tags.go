@@ -19,7 +19,8 @@ import (
 type Song struct {
 	Title, Artist, Album, AlbumArtist string
 	Track, Disc, Year                 int
-	Picture                           bool // it has one: see Picture
+	Picture                           bool  // it has one: see Picture
+	Length                            int64 // how long it plays, in milliseconds
 }
 
 const (
@@ -34,6 +35,7 @@ func Read(r io.ReadSeeker) Song {
 	s := &reader{r: r}
 	s.read()
 	s.song.Picture = s.picSize > 0 || len(s.pic) > 0
+	s.song.Length = s.length(s.after())
 	return s.song
 }
 

@@ -431,3 +431,99 @@ func TestWhatIsNewIsLookedForOnADiskThatRests(t *testing.T) {
 		t.Fatal("another file now")
 	}
 }
+
+// A camera that writes to an attached disk day and night had each film put in the list at once, and the list is on another
+// disk: that one never slept. While nobody uses KeptBox it is only kept in mind, and there as soon as somebody does.
+func TestWhatComesToADiskWhileNobodyLooksWaits(t *testing.T) {
+	e, big, old := twoDisks(t)
+	f := e.follow(func(s *drive.Scanner) { s.Unused = 700 * time.Millisecond })
+	time.Sleep(800 * time.Millisecond)
+	f.looks.Take()
+	put(t, filepath.Join(big, "Films", "night-1.mkv"), "a film")
+	put(t, filepath.Join(big, "Films", "night-2.mkv"), "another")
+	if got := f.rest(); len(got) != 0 {
+		t.Fatalf("scanned with nobody there: %v", got)
+	}
+	if _, ok := e.find("Big/Films/night-1.mkv"); ok {
+		t.Fatal("written with nobody there")
+	}
+	e.d.Used()
+	f.sees("Big/Films/night-1.mkv")
+	f.sees("Big/Films/night-2.mkv")
+	for _, l := range f.rest() {
+		if l.Left != "Old" {
+			t.Fatalf("left %q", l.Left)
+		}
+	}
+	// With somebody there it shows at once, as before.
+	e.d.Used()
+	put(t, filepath.Join(old, "Papers", "day.txt"), "d")
+	f.sees("Old/Papers/day.txt")
+
+	// The own folder is where the list is: what comes there is seen, and what waits goes along.
+	time.Sleep(800 * time.Millisecond)
+	f.rest()
+	put(t, filepath.Join(big, "Films", "night-3.mkv"), "a third")
+	f.rest()
+	e.write("mine.txt", "in the own folder")
+	f.sees("mine.txt")
+	f.sees("Big/Films/night-3.mkv")
+
+	// Moved from a disk where it waits to the own folder, it stays the same item.
+	time.Sleep(800 * time.Millisecond)
+	f.rest()
+	before := e.mustFind("Big/Films/night-2.mkv")
+	if err := os.Rename(filepath.Join(big, "Films", "night-2.mkv"), e.disk("night-2.mkv")); err != nil {
+		t.Fatal(err)
+	}
+	f.sees("night-2.mkv")
+	if after := e.mustFind("night-2.mkv"); after.ID != before.ID {
+		t.Fatal("another item after the move")
+	}
+}
+
+// What waited is found by the daily scan too, when nobody comes.
+func TestWhatWaitsIsScannedOnceADay(t *testing.T) {
+	e, big, _ := twoDisks(t)
+	f := e.follow(func(s *drive.Scanner) { s.Unused, s.Rarely = time.Millisecond, 3*time.Second })
+	put(t, filepath.Join(big, "Films", "night.mkv"), "a film")
+	f.sees("Big/Films/night.mkv")
+}
+
+// The daily scan reads every folder, and came at the time of day the server was started, at night as well. Once half a day has
+// passed it comes right after somebody used KeptBox, while the disks are awake anyway.
+func TestTheDailyScanFollowsTheLastUse(t *testing.T) {
+	e, big, _ := twoDisks(t)
+	f := e.follow(func(s *drive.Scanner) { s.Unused, s.Rarely = 500*time.Millisecond, 6*time.Second })
+	whole := func(looks []drive.Look) (n int) {
+		for _, l := range looks {
+			if l.Left == "" {
+				n++
+			}
+		}
+		return n
+	}
+	put(t, filepath.Join(big, "Films", "a.mkv"), "a") // it waits
+	time.Sleep(1200 * time.Millisecond)
+	e.d.Used() // less than half a day after the last one: only what waited
+	f.sees("Big/Films/a.mkv")
+	time.Sleep(1200 * time.Millisecond)
+	if n := whole(f.looks.Take()); n != 0 {
+		t.Fatalf("%d whole scans too early", n)
+	}
+	time.Sleep(1000 * time.Millisecond)
+	e.d.Used()
+	f.looks.Take()
+	time.Sleep(300 * time.Millisecond)
+	if n := whole(f.looks.Take()); n != 0 {
+		t.Fatal("a whole scan while somebody is there")
+	}
+	time.Sleep(900 * time.Millisecond)
+	if n := whole(f.looks.Take()); n != 1 {
+		t.Fatalf("%d whole scans after the last use, want one", n)
+	}
+	time.Sleep(2 * time.Second) // the day begins anew with it
+	if n := whole(f.looks.Take()); n != 0 {
+		t.Fatalf("%d more", n)
+	}
+}

@@ -25,6 +25,10 @@ rules, which their tests hold side by side:
   one artist: two records of the same name stay two.
 - A file that names no album goes by its folder.
 
+**How long a song plays** (2026-12-25) is read with the tags, out of the few bytes that say it: the header of FLAC, MP4 and WAV, the last page of Ogg, the
+table at the beginning of an MP3, or its size when all of it has one rate. Where nothing says it, the list shows none: AAC on its own, WMA, and an MP3 whose rate
+changes without a table. Songs read before are read once more after the update.
+
 Songs in the vault are never read, and those in the locked folder are named nowhere, the phone's notification included.
 
 ## What this costs

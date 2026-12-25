@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'api.dart';
+import 'by_hand.dart' show ByHand;
 import 'data_limit.dart';
 import 'native_cipher.dart';
 import 'photo_news.dart';
@@ -382,15 +383,17 @@ const _tooBigTries = 20;
 /// [onProgress] is told how it goes; [onSent] each file that arrived. [stop] ends the run after
 /// the file in hand. [onThere] is told of each that was on the server already, and as which file. [albumsToo] is given, at the end of a run not stopped, each album with what was found
 /// in it and where it goes, and the folders' ids: the albums made on the server (K1713). [data] counts what
-/// goes over mobile data, and holds back what would go over its limit.
+/// goes over mobile data, and holds back what would go over its limit. [byHand]: the lengths of the files the person is
+/// sending: a photo taken in the app is one of those and lies in the gallery too, and goes once.
 Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
     {required MediaRules rules, MobileData? data, int width = 1, Future<void> Function(List<String>)? onQueue, void Function(BackupProgress)? onProgress, FutureOr<void> Function(String name, int size, String? id, String node)? onSent, FutureOr<void> Function(int size, String id, String node)? onThere, void Function(String name)? onFailed, bool Function()? stop, bool Function(String key)? skip, Map<String, Set<String>>? changed,
     Future<void> Function(List<(Album, List<MediaItem>, String)> found, Map<String, String> places)? albumsToo,
-    Future<String> Function(File) sum = nativeSha256}) async {
+    Future<String> Function(File) sum = nativeSha256, Future<Set<int>> Function()? byHand}) async {
   final res = BackupResult();
   final now = BackupProgress();
   onProgress?.call(now);
   if (!await phone.hasPermission()) return res..stopped = 'permission';
+  final hand = byHand ?? ByHand.instance.lengths;
   final locked = await phone.locked(api);
   final sent = await phone.sent(), chosen = await phone.chosenAlbums(), dests = await phone.albumDestinations(), seen = <String>{};
   final todo = <(MediaItem, String)>[], albumOf = <String, String>{};
@@ -529,6 +532,12 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
       ..done += 1;
   }
 
+  // It goes by hand just now, by its length: the next run looks whether it has arrived.
+  void later(MediaItem m) {
+    (res.missed[albumOf[m.id]!] ??= {}).add(m.id);
+    now.done += 1;
+  }
+
   bool halted() => (stop?.call() ?? false) || fatal != null;
   final tooBig = {true: 0, false: 0}; // videos and photos that did not fit, each on their own
   void noWifi() {
@@ -577,6 +586,9 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
         alike.add(mine); // before the first wait: of two, only the later one waits
         twin = await atItsTwin(mine, before);
       }
+      // Asked before the server is: what arrives in between is found there.
+      final goes = !shared && twin == null && (await hand()).contains(size);
+      if (goes) there.arrived(size);
       if (halted()) return; // it waited, and the run is over meanwhile
       // Only the same bytes count: two different photos can share a name and a length (two cameras, an edit).
       if (twin ?? (shared ? null : await there.find(mine, size)) case final node?) {
@@ -587,6 +599,8 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
           ids[dest] = _noFolder;
           await phone.savePlaceIds(ids);
         }
+      } else if (goes) {
+        return later(m);
       } else {
         final folder = await place(dest);
         going[key] = 0;
@@ -662,7 +676,9 @@ Future<BackupResult> runCameraBackup(Api api, Phone phone, String rootId,
   // A few at a time, in batches: between them the phone's copies of what went are let go, which
   // cannot happen while another file is still being read.
   try {
+    final goes = await hand(); // before the server is asked, as below
     await there.look((await phone.sizes([for (final (m, _) in todo) m.id])).values);
+    goes.forEach(there.arrived);
     for (var i = 0; i < todo.length && (i == 0 || !halted()); i += width * 4) { // the lanes ask before each file
       try {
         await eachAtOnce(todo.skip(i).take(width * 4), width, one, stop: halted);

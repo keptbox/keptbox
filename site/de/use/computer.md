@@ -84,7 +84,7 @@ vergeben ist, bekommt eine Nummer.
 
 Einmal am Tag sucht KeptBox auf GitHub nach einer neuen Version und zeigt sie in seinem Fenster an. Du kannst das in den Einstellungen ausschalten oder dort auf **Jetzt nachsehen** klicken. Nichts wird von selbst installiert:
 
-- Die AppImage wird ersetzt, wenn du auf **Install** klickst, nachdem ihre Signatur geprüft wurde. Klicke danach auf **Start again**.
+- Die AppImage wird ersetzt, wenn du auf **Install** klickst, nachdem ihre Signatur geprüft wurde. Klicke danach auf **Start again**. AppImageUpdate und ähnliche Programme können sie ebenfalls aktualisieren und dabei nur die geänderten Teile herunterladen.
 - Unter Windows, auf einem Mac und bei einem Paket öffnet **Download** die Seite der Version. Installiere die neue wie die erste.
 
 ## Entfernen {#remove-it}

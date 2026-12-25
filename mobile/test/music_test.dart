@@ -29,7 +29,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 // Music in the app (ADR 0077): songs, albums, artists and folders as the files say, a page for the one that plays, and
 // a time after which it stops.
 
-Map<String, dynamic> _song(String id, {String? title, String? artist, String? album, String? by, int track = 0, int disc = 0, int year = 0, bool cover = false, String parent = 'f1', String folder = 'Music', int at = 1, String? name}) => {
+Map<String, dynamic> _song(String id, {int ms = 0, String? title, String? artist, String? album, String? by, int track = 0, int disc = 0, int year = 0, bool cover = false, String parent = 'f1', String folder = 'Music', int at = 1, String? name}) => {
       'id': id,
       'name': name ?? '$id.mp3',
       'kind': 'file',
@@ -38,7 +38,7 @@ Map<String, dynamic> _song(String id, {String? title, String? artist, String? al
       'rev': 1,
       'mtime': at,
       'parent_id': parent,
-      'song': {'title': ?title, 'artist': ?artist, 'album': ?album, 'album_artist': ?by, if (track > 0) 'track': track, if (disc > 0) 'disc': disc, if (year > 0) 'year': year, if (cover) 'cover': true, 'folder': folder},
+      'song': {'title': ?title, 'artist': ?artist, 'album': ?album, 'album_artist': ?by, if (track > 0) 'track': track, if (disc > 0) 'disc': disc, if (year > 0) 'year': year, if (ms > 0) 'duration_ms': ms, if (cover) 'cover': true, 'folder': folder},
     };
 
 class _Player extends Music {
@@ -190,7 +190,7 @@ void main() {
     songs = [
       _song('c', title: 'Harbour', artist: 'Deniz Kaya', album: 'Shore', track: 2, year: 2019, at: 5),
       _song('a', title: 'Summer Evening', artist: 'Deniz Kaya', album: 'Shore', track: 1, year: 2019, cover: true, at: 4),
-      _song('b', title: 'Long Road', artist: 'Blue Room', album: 'Night', track: 1, year: 2021, at: 9),
+      _song('b', ms: 271400, title: 'Long Road', artist: 'Blue Room', album: 'Night', track: 1, year: 2021, at: 9),
       _song('d', name: 'voice 12.m4a', parent: 'f2', folder: 'Recordings', at: 1),
     ];
   });
@@ -280,6 +280,17 @@ void main() {
       await tester.tap(find.text('Long Road'));
       await tester.pumpAndSettle();
       expect(music.asked.last, 'b of c b a d', reason: 'one of the list, the others after it');
+    });
+
+    testWidgets('how long each plays stands before its menu, and nothing where it is not known', (tester) async {
+      await open(tester);
+      final row = find.ancestor(of: find.text('Long Road'), matching: find.byType(InkWell)).first;
+      final length = find.descendant(of: row, matching: find.text('4:31')), menu = find.descendant(of: row, matching: find.byTooltip('More actions'));
+      expect(length, findsOneWidget);
+      expect(tester.getRect(length).right, lessThanOrEqualTo(tester.getRect(menu).left));
+      expect(tester.getRect(length).left, greaterThan(tester.getRect(find.text('Long Road')).right));
+      expect(find.textContaining(RegExp(r'^\d+:\d\d$')), findsOneWidget, reason: 'the others do not say');
+      expect(Node.fromJson(Node.fromJson(_song('x', ms: 5000)).toJson()).song?.length, const Duration(seconds: 5), reason: 'kept with the list');
     });
 
     testWidgets('thousands: the first part at once, then all of them', (tester) async {

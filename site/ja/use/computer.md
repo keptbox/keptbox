@@ -77,7 +77,7 @@ KeptBox のどのフォルダーにも入っていないファイルは、今の
 
 KeptBox は 1 日 1 回 GitHub で新しいバージョンを確認し、ウィンドウに表示します。設定でこの機能をオフにするか、**Look now** をクリックできます。何も自動ではインストールされません：
 
-- AppImage は、署名が確認された後に <strong>Install</strong> をクリックすると置き換えられます。その後、<strong>Start again</strong> をクリックします。
+- AppImage は、署名が確認された後に <strong>Install</strong> をクリックすると置き換えられます。その後、<strong>Start again</strong> をクリックします。AppImageUpdate などのプログラムでも更新でき、変更された部分だけをダウンロードします。
 - Windows の場合、Mac の場合、またパッケージの場合も、<strong>ダウンロード</strong> をクリックするとリリースのページが開きます。最初と同じように新しいものをインストールしてください。
 
 ## 削除 {#remove-it}

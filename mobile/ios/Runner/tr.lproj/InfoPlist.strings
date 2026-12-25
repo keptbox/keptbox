@@ -1,5 +1,5 @@
 "NSPhotoLibraryUsageDescription" = "KeptBox fotoğraflarınızı ve videolarınızı kendi sunucunuza yedekler.";
-"NSPhotoLibraryAddUsageDescription" = "KeptBox, istediğinizde fotoğraf ve videoları sunucunuzdan bu iPhone'a kaydeder.";
+"NSPhotoLibraryAddUsageDescription" = "KeptBox, fotoğraf ve videoları bu iPhone'a kaydeder: uygulamada çektiklerinizi ve istediğinizde sunucunuzdakileri.";
 "NSCameraUsageDescription" = "KeptBox, sunucunuza koymak için fotoğraf veya video çeker.";
 "NSMicrophoneUsageDescription" = "KeptBox, çektiğiniz videonun sesini kaydeder.";
 "NSFaceIDUsageDescription" = "KeptBox kasanızı Face ID ile açar.";

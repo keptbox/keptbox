@@ -153,6 +153,7 @@ func (s *server) dav(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.Drive.Used()
 	r = r.WithContext(drive.Through(r.Context(), "webdav")) // a program, not a hand (ADR 0070)
 
 	// Check the name of what is being created first: the webdav package would

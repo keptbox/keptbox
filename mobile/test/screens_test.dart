@@ -1587,6 +1587,33 @@ void main() {
       expect(item.cancelled, true);
     });
 
+    testWidgets('a message is not read through the bar: it stands in its place while it is there', (tester) async {
+      final item = Transfer('film.mp4', 100);
+      Transfers.instance.items.add(item);
+      addTearDown(() => Transfers.instance.items.clear());
+      late BuildContext page;
+      await tester.pumpWidget(MaterialApp(
+        theme: themeOf(KB.dark, Brightness.dark),
+        builder: (_, child) => Stack(children: [child!, const TransferBar()]),
+        home: Scaffold(body: Builder(builder: (c) {
+          page = c;
+          return const SizedBox();
+        })),
+      ));
+      say(page, 'one');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('0%'), findsNothing);
+      say(page, 'two'); // the first one goes, and the second is there still
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('two'), findsOneWidget);
+      expect(find.text('0%'), findsNothing);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('two'), findsNothing);
+      expect(find.text('0%'), findsOneWidget);
+    });
+
     testWidgets('the bar works where it really is, above the pages, with no overlay to draw in', (tester) async {
       final item = Transfer('film.mp4', 100, up: false);
       Transfers.instance.items.add(item);

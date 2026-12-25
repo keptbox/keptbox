@@ -1,7 +1,7 @@
 // Songs, albums, artists and folders out of the list of all music files (ADR 0077), the same way as in the app.
 import type { Node } from './api.ts';
 
-export type SongInfo = { title?: string; artist?: string; album?: string; album_artist?: string; track?: number; disc?: number; year?: number; cover?: boolean; folder?: string };
+export type SongInfo = { title?: string; artist?: string; album?: string; album_artist?: string; track?: number; disc?: number; year?: number; cover?: boolean; folder?: string; duration_ms?: number };
 export type SongSort = 'title' | 'artist' | 'album' | 'new';
 export type SongGroup = { key: string; name: string; line: string; songs: Node[]; cover?: Node; year: number };
 type Words = { various: string; unknownArtist: string; unknownAlbum: string; count: (n: number) => string };

@@ -78,7 +78,7 @@ Arquivos que não estão em nenhuma das suas pastas do KeptBox podem ser enviado
 
 Uma vez por dia, o KeptBox procura uma nova versão no GitHub e a mostra na sua janela. Você pode desativar isso nas configurações, ou clicar em **Verificar agora** ali. Nada é instalado por conta própria:
 
-- O AppImage é substituído quando você clica em **Install**, após a verificação da assinatura. Depois clique em **Start again**.
+- O AppImage é substituído quando você clica em **Install**, após a verificação da assinatura. Depois clique em **Start again**. O AppImageUpdate e programas semelhantes também podem atualizá-lo, baixando apenas o que mudou.
 - No Windows, no Mac e para um pacote, **Download** abre a página da versão. Instale a nova como a primeira.
 
 ## Remover {#remove-it}

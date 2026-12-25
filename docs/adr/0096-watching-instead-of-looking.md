@@ -57,8 +57,8 @@ session ends 29 to 30 days after its last use.
 - A disk is watched only after its folders were gone through once, so on a very large one changes show at once only some minutes after a start.
 - Each watched folder takes 1 to 2 KB of the kernel's memory.
 - A file that a program keeps open for days is seen when it is made, when it is closed, and at every scan in between.
-- Whatever slips through (a program that writes to the bare device, a fault here) is found by the daily scan. That wakes the disk once a day, at the
-  time of day the server was started.
+- Whatever slips through (a program that writes to the bare device, a fault here) is found by the daily scan. That comes after somebody used KeptBox, or
+  after a day without use (ADR 0100).
 - Each new file is written to the database and gets its small pictures (about 0.3 MB for a clip of a camera, measured). Where a camera or another program
   puts files on an attached disk all day, the disk of the data folder wakes for each: keep such a folder outside what is attached.
 - A change on a disk still has that whole disk gone through, not only the folder it is in.

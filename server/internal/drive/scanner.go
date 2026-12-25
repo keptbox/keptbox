@@ -24,11 +24,12 @@ type Scanner struct {
 	d        *Drive
 	log      *slog.Logger
 	Interval time.Duration // everything is scanned this often; 0 never, ScanAuto as Rarely and Often say
-	Rarely   time.Duration // with ScanAuto: how often everything is scanned
+	Rarely   time.Duration // with ScanAuto: everything is scanned at least this often, and after half of it when somebody just used KeptBox
 	Often    time.Duration // with ScanAuto: how often what is not surely watched is
 	Look     time.Duration // how often to see whether a disk came or went; it reads no disk
 	Debounce time.Duration // quiet time after a change before scanning
 	MostWait time.Duration // how long a scan waits for that quiet, at most
+	Unused   time.Duration // when nobody used KeptBox for this long, what changed on a disk waits until somebody does
 	Watch    bool
 
 	mu    sync.Mutex
@@ -76,7 +77,7 @@ const restFactor = 20
 
 func (d *Drive) NewScanner(interval time.Duration, watching bool) *Scanner {
 	return &Scanner{d: d, log: d.log, Interval: interval, Rarely: 24 * time.Hour, Often: 15 * time.Minute, Look: 30 * time.Second,
-		Debounce: 2 * time.Second, MostWait: 5 * time.Minute, Watch: watching,
+		Debounce: 2 * time.Second, MostWait: 5 * time.Minute, Unused: 10 * time.Minute, Watch: watching,
 		dirty: map[part]bool{}, kick: make(chan struct{}, 1), idle: make(chan struct{}),
 		roots: map[string]*root{}, away: map[string]away{}, rest: map[part]time.Time{}, said: map[string]bool{}, tells: disks.Now}
 }
@@ -112,8 +113,9 @@ func (s *Scanner) Run(ctx context.Context) {
 			all, often = s.Often, 0
 		}
 	}
-	allTick, stop := every(all)
-	defer stop()
+	allDue := time.NewTimer(time.Hour)
+	allDue.Stop()
+	defer allDue.Stop()
 	oftenTick, stop := every(often)
 	defer stop()
 	look := s.Look
@@ -133,16 +135,24 @@ func (s *Scanner) Run(ctx context.Context) {
 			again.Reset(s.Often)
 		}
 	}
-	made(s.ScanAll(ctx))
+	s.d.lastUse.CompareAndSwap(0, time.Now().UnixNano()) // whoever starts it is about to use it
+	var scanned time.Time                                // everything, the last time
+	scanAll := func() {
+		made(s.ScanAll(ctx))
+		if scanned = time.Now(); all > 0 {
+			allDue.Reset(all)
+		}
+	}
+	scanAll()
 	s.sayHow()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-allTick:
-			made(s.ScanAll(ctx))
+		case <-allDue.C:
+			scanAll()
 		case <-again.C:
-			made(s.ScanAll(ctx))
+			scanAll()
 		case <-oftenTick:
 			if !s.markUnsure(ctx) {
 				continue // everything is watched: nothing to look for
@@ -150,11 +160,16 @@ func (s *Scanner) Run(ctx context.Context) {
 			made(s.round(ctx, later))
 		case <-lookTick:
 			s.follow(ctx, false)
-			continue
+			if s.Interval >= 0 || time.Since(scanned) < s.Rarely/2 || !s.justLeft() {
+				continue
+			}
+			scanAll() // the disks are awake now; at the end of the day they may sleep
 		case <-s.d.disksChanged:
 			s.follow(ctx, false)
 			continue
 		case <-later.C:
+			made(s.round(ctx, later))
+		case <-s.d.used:
 			made(s.round(ctx, later))
 		case <-s.kick:
 			// Wait until changes settle, so a large copy is scanned once; but not for ever, as a long backup never settles.
@@ -227,6 +242,9 @@ func (s *Scanner) round(ctx context.Context, later *time.Timer) (ok bool) {
 			case due && now.Before(s.rest[p]):
 				wait(p, s.rest[p])
 				leave[name], unsure[name] = true, true
+			case due && !dirty[part{user: username}] && s.nobody() && s.surely(m.Path):
+				s.hold(p)
+				leave[name], unsure[name] = true, true
 			case due:
 				look = append(look, p)
 			case gone || s.surely(m.Path):
@@ -251,6 +269,29 @@ func (s *Scanner) round(ctx context.Context, later *time.Timer) (ok bool) {
 		later.Reset(max(time.Until(next), time.Millisecond))
 	}
 	return ok
+}
+
+// nobody reports whether nobody has used KeptBox for a while.
+func (s *Scanner) nobody() bool {
+	return time.Since(s.d.LastUse()) > s.Unused
+}
+
+// justLeft reports whether somebody used KeptBox until a while ago. Disks usually wait half an hour before they sleep.
+func (s *Scanner) justLeft() bool {
+	return s.nobody() && time.Since(s.d.LastUse()) < 2*s.Unused
+}
+
+// hold keeps in mind that a disk has changes, without a scan. A scan writes to the list of files, which is on the disk of the
+// data folder: a camera that writes to another disk all night kept that one awake. They are looked at when somebody
+// uses KeptBox (Used), with the next change in the person's own folder, or by the daily scan.
+func (s *Scanner) hold(p part) {
+	s.mu.Lock()
+	s.dirty[p] = true
+	s.mu.Unlock()
+	s.d.waits.Store(true)
+	if !s.nobody() { // somebody came just now
+		s.d.Used()
+	}
 }
 
 // ScanAll scans every user's folder, then hashes new files. It reports whether nothing failed.

@@ -31,6 +31,11 @@ files should not stay behind on a fix unnoticed. The request carries nothing abo
 checksum checked, started once to see that it runs, then one rename; from any failure the old file is as it was. A package or a file on its own is not
 touched: the button opens the release's page, because the package manager owns those files. A build of no release does not ask at all.
 
+**Other programs may update the AppImage too** (issue 2). AppImageUpdate, Gear Lever and the like read in the file itself where the next one is
+(`gh-releases-zsync|keptbox|keptbox|latest|KeptBox-x86_64.AppImage.zsync`, in the runtime's `.upd_info`) and fetch only the parts that changed, by the `.zsync` published
+beside it. `pack.sh` writes both; the `.zsync` is made of the finished file, so nothing may change the AppImage after it. Its menu entry says the version (`X-AppImage-Version`
+and four more), the packages' does not. Such a program checks the file against the `.zsync`, which came over https from GitHub, and not against KeptBox's signature: that is the choice of whoever uses it.
+
 ## Not done
 
 - Only amd64. An arm64 build needs a machine or an emulator to be tried on.
@@ -46,7 +51,8 @@ touched: the button opens the release's page, because the package manager owns t
   on Fedora. The window of the `.deb` and of the AppImage opened on a virtual screen on Debian 12, under X11.
 - An AppImage of 1.0.0 replaced itself with 1.1.0 by two clicks, over https with a release signed by a key made for the trial, and was started again
   from its place. That trial showed the old one staying mounted as long as the new one ran; it no longer does.
+- zsync made a 0.10.2 out of a 0.10.1 of almost the same code: 134 KB fetched of 13.7 MB, the same file byte for byte.
 - By tests: lists and files that are not signed, changed, older, without the desktop program or sent on to an open connection; a new build that does not
   run or says another version; what stays when an install fails; the switch.
 - Dolphin's plugins of the packages, on Fedora 45, against the program's socket.
-- **Not tried:** a real desktop other than KDE on Fedora, the packages' plugins inside a Dolphin older than Fedora's, a real release on GitHub.
+- **Not tried:** AppImageUpdate itself, which needs a release on GitHub with a `.zsync`; a real desktop other than KDE on Fedora, the packages' plugins inside a Dolphin older than Fedora's, a real release on GitHub.

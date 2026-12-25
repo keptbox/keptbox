@@ -223,10 +223,12 @@ class SongInfo {
         track = j['track'] ?? 0,
         disc = j['disc'] ?? 0,
         year = j['year'] ?? 0,
-        cover = j['cover'] == true;
+        cover = j['cover'] == true,
+        length = Duration(milliseconds: j['duration_ms'] ?? 0);
   final String title, artist, album, by, folder; // by: whose album it is
   final int track, disc, year;
   final bool cover; // the file has a picture: its thumbnail
+  final Duration length; // nought where it is not known
   Map<String, dynamic> toJson() => {
         if (title.isNotEmpty) 'title': title,
         if (artist.isNotEmpty) 'artist': artist,
@@ -237,6 +239,7 @@ class SongInfo {
         if (disc > 0) 'disc': disc,
         if (year > 0) 'year': year,
         if (cover) 'cover': true,
+        if (length > Duration.zero) 'duration_ms': length.inMilliseconds,
       };
 }
 

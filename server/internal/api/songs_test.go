@@ -18,6 +18,7 @@ type songOf struct {
 		AlbumArtist                  string `json:"album_artist"`
 		Track, Disc, Year            int
 		Cover                        bool
+		DurationMs                   int64 `json:"duration_ms"`
 	}
 }
 
@@ -64,7 +65,10 @@ func TestSongsSayWhoPlaysThem(t *testing.T) {
 	if s == nil || s.Title != "Yaz Akşamı" || s.Artist != "Deniz Kaya" || s.Album != "Kıyı" || s.AlbumArtist != "Çeşitli" || s.Track != 3 || s.Disc != 2 || s.Year != 2024 || !s.Cover || s.Folder != "Kaset" {
 		t.Fatalf("%+v", s)
 	}
-	if s := songs()["kayit.wav"].Song; s == nil || s.Title != "" || s.Cover {
+	if s.DurationMs < 290 || s.DurationMs > 370 {
+		t.Fatalf("it plays 0.3 seconds, not %d ms", s.DurationMs)
+	}
+	if s := songs()["kayit.wav"].Song; s == nil || s.Title != "" || s.Cover || s.DurationMs != 0 {
 		t.Fatalf("one that says nothing: %+v", s)
 	}
 	// Wherever the file is listed; the folder it lies in, which one with a shared file may not know, only in the list of all.

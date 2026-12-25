@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -20,8 +21,10 @@ import '../backup_log.dart';
 import '../camera_backup.dart' show cameraFolder;
 import '../connection.dart';
 import '../disks.dart';
+import '../gallery.dart';
 import '../i18n.dart';
 import '../locked.dart' show LockedBackup, LockedMoves;
+import '../network_wait.dart' show unreachable;
 import '../offline.dart';
 import '../phone.dart' show realName;
 import '../songs.dart';
@@ -86,10 +89,17 @@ class App {
 /// the room kept for the tab bar would then lift it to the middle of the page.
 void say(BuildContext context, Object message, {Notice kind = Notice.info, String? action, VoidCallback? onAction, bool long = false, bool overButton = false}) {
   final to = messenger.currentState ?? (context.mounted ? ScaffoldMessenger.maybeOf(context) : null);
-  to
-    ?..hideCurrentSnackBar()
-    ..showSnackBar(noticeBar(message, kind, action: action, onAction: onAction, long: long, margin: overButton ? const EdgeInsets.fromLTRB(16, 0, 16, 10) : null));
+  if (to == null) return;
+  to.hideCurrentSnackBar();
+  final shown = to.showSnackBar(noticeBar(message, kind, action: action, onAction: onAction, long: long, margin: overButton ? const EdgeInsets.fromLTRB(16, 0, 16, 10) : null));
+  _notice.value = shown;
+  unawaited(shown.closed.whenComplete(() {
+    if (_notice.value == shown) _notice.value = null;
+  }));
 }
+
+/// The message on screen. The bar of transfers lies over every page, and over the message as well: it makes room.
+final _notice = ValueNotifier<Object?>(null);
 
 /// Says it went to the trash, with a way back. Lists hear of both. [refused] did not go: how many, and the
 /// first one's why, in the same notice, which is then long enough to be read (K1770).
@@ -367,15 +377,101 @@ Future<void> uploadMedia(BuildContext context, Api api, String folder, {String? 
 /// Takes a photo or a video with the phone's camera. It goes into the folder open in Files, as an
 /// upload from there would; from anywhere else, to the Camera folder.
 /// [to]: somewhere else chosen for it, a shared folder or an album.
+///
+/// The phone's gallery gets it at the same moment, as from the phone's own camera, whatever becomes of the upload: one on
+/// the server and one here (the owner, 2026-12-25). What is taken in the vault stays out of it.
+///
+/// With the server out of reach the gallery has it, and it goes by itself as a photo chosen there does, also with the app
+/// closed.
 Future<void> capture(BuildContext context, App app, {bool video = false, String? into, PutWhere? to}) async {
-  final picker = ImagePicker();
-  final shot = await (video ? picker.pickVideo(source: ImageSource.camera) : picker.pickImage(source: ImageSource.camera));
+  final picker = ImagePicker(), prefs = await SharedPreferences.getInstance();
+  // The vault says nothing here, and what it takes must not come into the gallery.
+  await prefs.setString(_takingKey, jsonEncode({'video': video, 'into': ?into, if (to != null) 'to': {'id': to.id, 'name': to.name, 'album': to.album}}));
+  final XFile? shot;
+  try {
+    shot = await (video ? picker.pickVideo(source: ImageSource.camera) : picker.pickImage(source: ImageSource.camera));
+  } finally {
+    await prefs.remove(_takingKey);
+  }
   if (shot == null || !context.mounted) return;
-  final done = await guard(context, () async {
-    final folder = to != null && !to.album ? to.id : into ?? await cameraOf(app);
-    await Transfers.instance.upload(app.api, File(shot.path), folder, name: shotName(shot.path, video: video), removeAfter: true, album: to != null && to.album ? to.id : null);
+  await _taken(context, app, File(shot.path), video: video, into: into, to: to);
+}
+
+const _takingKey = 'camera-taking'; // what is being taken, and where it goes
+
+/// Android ends an app out of sight when the camera needs the memory. What was taken meanwhile it hands over once the
+/// app is back, and that goes where it was to go.
+Future<void> leftByCamera(BuildContext context, App app) async {
+  final prefs = await SharedPreferences.getInstance(), was = prefs.getString(_takingKey);
+  if (was == null) return;
+  await prefs.remove(_takingKey);
+  final Map<String, dynamic> j = jsonDecode(was);
+  final LostDataResponse left;
+  try {
+    left = await ImagePicker().retrieveLostData();
+  } on UnimplementedError {
+    return; // the iPhone's camera is in the app itself, and ends with it
+  }
+  if (left.file == null || !context.mounted) return;
+  final to = j['to'];
+  await _taken(context, app, File(left.file!.path), video: j['video'] == true, into: j['into'], to: to == null ? null : PutWhere(to['id'], to['name'], album: to['album'] == true));
+}
+
+Future<void> _taken(BuildContext context, App app, File file, {required bool video, String? into, PutWhere? to}) async {
+  final name = shotName(file.path, video: video);
+  // It may be so all evening: said now, not when it has gone.
+  void waits() {
+    if (context.mounted) say(context, t('It is on this phone, and goes to KeptBox once your server is reached'), kind: Notice.info);
+  }
+
+  void saved() {
+    if (context.mounted) say(context, to != null ? t('Saved to {name}', {'name': to.name}) : into == null ? t('Saved to the Camera folder') : t('Saved here'), kind: Notice.success);
+  }
+
+  // The backup finds it in the gallery, and must not send it a second time.
+  final left = await ByHand.instance.soon(file, () async {
+    final gallery = _keep(file, name, video: video);
+    String? left; // in the gallery alone: not even its folder could be asked for
+    if (!context.mounted) return left;
+    final done = await guard(context, () async {
+      final String folder;
+      try {
+        folder = to != null && !to.album ? to.id : into ?? await cameraOf(app);
+      } on Exception catch (e) {
+        if (!unreachable(e) || (left = await gallery) == null) rethrow;
+        return;
+      }
+      await Transfers.instance.upload(app.api, file, folder, name: name, removeAfter: true, album: to != null && to.album ? to.id : null, gallery: gallery, waits: () async {
+        if (await gallery != null) waits();
+      });
+    });
+    if (left != null) return left;
+    final kept = await gallery != null;
+    if (!context.mounted || kept && !done) return null;
+    if (kept) {
+      saved();
+    } else {
+      say(context, t('It could not be put into this phone\'s gallery'), kind: Notice.error);
+    }
+    return null;
   });
-  if (done && context.mounted) say(context, to != null ? t('Saved to {name}', {'name': to.name}) : into == null ? t('Saved to the Camera folder') : t('Saved here'), kind: Notice.success);
+  if (left == null) return;
+  waits();
+  if (await file.exists()) await file.delete();
+  final root = app.me.rootId, sum = Transfers.instance.sum, camera = [for (final a in await handPhone().albums()) if (a.isCamera) (asset: left, album: a.id)];
+  final why = to != null ? (await phoneToAlbum(app.api, root, to.id, camera, sum: sum)).why : await sendByHand(app.api, root, camera, sum: sum);
+  if (why == null) return saved();
+  if (context.mounted) say(context, why, kind: Notice.error);
+}
+
+// Null when the gallery did not take it: that never stands in the way of the upload.
+Future<String?> _keep(File file, String name, {required bool video}) async {
+  try {
+    return await putInGallery(file, name: name, video: video, mtime: DateTime.now().millisecondsSinceEpoch, path: 'DCIM/Camera');
+  } on Object catch (e, stack) {
+    unawaited(BackupLog.error('the gallery', e, stack));
+    return null;
+  }
 }
 
 /// The Camera folder among one's own files, made if missing.
@@ -566,7 +662,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     widget.app.photo.addListener(_toPhoto);
     unawaited(platform.invokeMethod('launcherActions', {'upload': t('Upload'), 'search': t('Search'), 'text': t('New text document')}).catchError((_) => null));
     unawaited(warmShareTargets()); // the apps to share a photo with, before the first Share (2026-12-20)
-    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_restoreText()));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_restoreText());
+      if (mounted) unawaited(leftByCamera(context, widget.app));
+    });
   }
 
   Future<void> _restoreText() async {
@@ -942,11 +1041,11 @@ class TransferBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([Transfers.instance, Music.instance, Offline.instance, PopupWatch.covered, _swiped]),
+        listenable: Listenable.merge([Transfers.instance, Music.instance, Offline.instance, PopupWatch.covered, _swiped, _notice]),
         builder: (context, _) {
           final items = Transfers.instance.active.toList(), kept = Offline.instance.coming;
           // Under a sheet or a dialog, not over its buttons.
-          if ((items.isEmpty && kept.isEmpty) || Transfers.instance.listShown || PopupWatch.covered.value > 0) return const SizedBox();
+          if ((items.isEmpty && kept.isEmpty) || Transfers.instance.listShown || PopupWatch.covered.value > 0 || _notice.value != null) return const SizedBox();
           final ids = <Object>{...items.map(identityHashCode), ...kept.map((k) => k.id)};
           if (_hidden.containsAll(ids)) return const SizedBox();
           _hidden.retainAll(ids); // what has ended is forgotten

@@ -17,6 +17,8 @@ import 'network_wait.dart';
 import 'offline.dart';
 import 'patience.dart';
 import 'phone.dart' show onIOS;
+import 'phone_copies.dart';
+import 'phone_match.dart';
 import 'pool.dart';
 import 'i18n.dart';
 import 'share_in.dart' show platform;
@@ -50,6 +52,7 @@ class Transfer {
   /// what is read from another app, which is one stream that can be read once.
   bool canPause = false;
   Future<void> Function()? _again, _gone;
+  void Function()? _waits; // told the first time it is
   String? _shareDirectory;
   Completer<void>? _resumed;
   Completer<void>? _downloadAbort;
@@ -274,6 +277,8 @@ class Transfers extends ChangeNotifier {
         if (unreachable(e)) {
           item.waiting = true;
           _changed();
+          item._waits?.call();
+          item._waits = null;
           // A server away for ten minutes may be so all night, and the app lives on without its window.
           await untilOnline(stop: () => item._stop, most: Duration(seconds: ++waited > 40 ? 60 : 15));
           item.waiting = false;
@@ -311,11 +316,12 @@ class Transfers extends ChangeNotifier {
   }
 
   /// [replace]: a file of this name that is there already gets this one as its new version; otherwise
-  /// the new one takes another name.
-  Future<void> upload(Api api, File file, String parent, {required String name, bool removeAfter = false, bool replace = false, String? album}) async {
-    final chosen = await HandFile.of(file, parent, name, replace: replace, removeAfter: removeAfter, album: album);
+  /// the new one takes another name. [gallery]: the phone's gallery is getting this very file as well.
+  /// [waits] is told, once, that the server is out of reach.
+  Future<void> upload(Api api, File file, String parent, {required String name, bool removeAfter = false, bool replace = false, String? album, Future<String?>? gallery, void Function()? waits}) async {
+    final chosen = await HandFile.of(file, parent, name, replace: replace, removeAfter: removeAfter, album: album, gallery: gallery);
     if (chosen == null) throw FileSystemException('not there', file.path);
-    await _upload(api, chosen);
+    await _upload(api, chosen, waits: waits);
   }
 
   /// All of them, [width] at a time. They are written down before the first goes, and go on after the app has ended.
@@ -373,12 +379,13 @@ class Transfers extends ChangeNotifier {
     return null;
   }
 
-  Future<void> _upload(Api api, HandFile f) async {
-    final file = File(f.path), item = Transfer(f.name, f.size, file: file)..canPause = true;
+  Future<void> _upload(Api api, HandFile f, {void Function()? waits}) async {
+    final file = File(f.path), item = Transfer(f.name, f.size, file: file)..canPause = true.._waits = waits;
     await ByHand.instance.noteFiles([f]);
     Future<void> away() async {
       await ByHand.instance.dropFiles([f]);
       if (item.cancelled && f.at != null) await api.dropUpload(f.at!); // kept for a pause or a retry that will not come
+      await f.gallery; // it reads the same file
       if (f.removeAfter && await file.exists()) await file.delete();
     }
 
@@ -390,6 +397,12 @@ class Transfers extends ChangeNotifier {
             f.node = node;
             await ByHand.instance.noteFiles([f]);
             await api.addToAlbum(album, [node]);
+          }
+          // One on the page of photos, not two.
+          if (await f.gallery case final asset?) {
+            await PhoneCopies.instance.writeReceipts({node: (asset: asset, size: f.size)});
+            await PhoneCopies.instance.note(node, asset);
+            PhoneMatch.instance.joined.value++;
           }
           arrived.value++;
         }

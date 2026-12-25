@@ -28,6 +28,20 @@ func (d *Drive) listed(ctx context.Context, userID, disk string) bool {
 	return !errors.Is(err, ErrNotFound)
 }
 
+// Used is told when somebody uses KeptBox. What came to a disk while nobody did is scanned now.
+func (d *Drive) Used() {
+	d.lastUse.Store(time.Now().UnixNano())
+	if d.waits.CompareAndSwap(true, false) {
+		select {
+		case d.used <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// LastUse is when somebody last used KeptBox.
+func (d *Drive) LastUse() time.Time { return time.Unix(0, d.lastUse.Load()) }
+
 // wanted gives the folders to watch: whose they are, and for a disk what it is.
 func (s *Scanner) wanted() (map[string][]part, map[string]mountPoint) {
 	parts, points := map[string][]part{s.d.filesDir: nil}, map[string]mountPoint{}

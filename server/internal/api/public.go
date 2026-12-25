@@ -56,6 +56,7 @@ func (s *server) publicWith(h http.HandlerFunc, receipts bool) http.Handler {
 				return
 			}
 		}
+		s.Drive.Used()
 		h(w, r.WithContext(context.WithValue(drive.Through(r.Context(), "link"), linkKey{}, l)))
 	})
 }

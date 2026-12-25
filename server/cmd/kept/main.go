@@ -247,7 +247,7 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 			steadily(ctx, log, panicWait, work)
 		}()
 	}
-	inBackground(func() { maintenance(ctx, log, cfg, database, authSvc, drv, prev) })
+	inBackground(func() { maintenance(ctx, log, cfg, database, authSvc, drv, prev, newRounds(), time.Minute) })
 	drv.OnDeleted = func(ids []string) { prev.Forget(ids...) }
 	inBackground(func() { drv.DeleteLoop(ctx) })
 	inBackground(func() { drv.NewScanner(cfg.ScanInterval, cfg.Watch).Run(ctx) })
@@ -504,8 +504,9 @@ func restore(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// maintenance does housekeeping in-process, so no cron job is needed.
-func maintenance(ctx context.Context, log *slog.Logger, cfg config.Config, database *sql.DB, a *auth.Service, d *drive.Drive, p *preview.Service) {
+// maintenance does housekeeping in-process, so no cron job is needed. It looks every so often whether a round is due.
+func maintenance(ctx context.Context, log *slog.Logger, cfg config.Config, database *sql.DB, a *auth.Service, d *drive.Drive, p *preview.Service,
+	due *rounds, look time.Duration) {
 	var forgot time.Time
 	ages, began := &clock{db: database, drive: d, log: log}, sinceBoot()
 	run := func() {
@@ -519,6 +520,10 @@ func maintenance(ctx context.Context, log *slog.Logger, cfg config.Config, datab
 		}
 		if err := d.EnsureBallast(); err != nil {
 			log.Warn("maintenance: room for signing in on a full disk", "err", err)
+		}
+		// Along with this round, so that it need not be written on its own at some hour of the night.
+		if err := a.SaveSeen(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("maintenance: when devices were last used", "err", err)
 		}
 		if err := a.PurgeExpired(ctx); err != nil && ctx.Err() == nil {
 			log.Warn("maintenance: purge sessions", "err", err)
@@ -555,15 +560,25 @@ func maintenance(ctx context.Context, log *slog.Logger, cfg config.Config, datab
 			log.Info("maintenance: freed space from old versions", "bytes", freed)
 		}
 	}
+	saved := func() time.Time {
+		if db.IsPostgres(cfg.Database) && cfg.DatabaseGiven {
+			return time.Time{} // elsewhere
+		}
+		return lastSaved(cfg)
+	}
 	run()
-	t := time.NewTicker(time.Hour)
+	due.done(sinceBoot(), saved())
+	t := time.NewTicker(look)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			run()
+			if due.due(sinceBoot(), saved()) {
+				run()
+				due.done(sinceBoot(), saved())
+			}
 		}
 	}
 }

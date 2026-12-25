@@ -103,6 +103,9 @@ func (s *server) authed(h http.HandlerFunc) http.Handler {
 			s.fail(w, r, err)
 			return
 		}
+		if !onlyWaits(r) {
+			s.Drive.Used()
+		}
 		ctx := context.WithValue(context.WithValue(r.Context(), ctxKey{}, u), appKey{}, app && !viaCookie)
 		ctx = context.WithValue(ctx, tokenKey{}, token)
 		if name, ok := strings.CutPrefix(r.UserAgent(), "KeptBox-Desktop ("); ok { // it syncs: nobody does that by hand (ADR 0070)
@@ -111,6 +114,14 @@ func (s *server) authed(h http.HandlerFunc) http.Handler {
 		}
 		h(w, r.WithContext(ctx))
 	})
+}
+
+// onlyWaits reports whether a request only asks whether something is new: nobody uses KeptBox then (drive.Used). The desktop
+// program asks every half minute and lists its folders every five, all night if the computer is on. It counts when it sends or
+// changes something, and when it begins to listen: a computer was turned on.
+func onlyWaits(r *http.Request) bool {
+	return r.URL.Path == "/api/v1/changes" ||
+		safeMethod(r.Method) && r.URL.Path != "/api/v1/events" && strings.HasPrefix(r.UserAgent(), "KeptBox-Desktop (")
 }
 
 func safeMethod(m string) bool {

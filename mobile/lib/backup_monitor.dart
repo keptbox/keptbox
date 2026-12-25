@@ -1223,7 +1223,7 @@ Future<void> goOnByHand(Api api, String rootId, {bool waits = true, Phone? phone
   }
 }
 
-@visibleForTesting
+/// The phone photos are sent from by hand. Tests put their own here.
 Phone Function() handPhone = RealPhone.new;
 
 /// How often it looks whether the run before it is over.

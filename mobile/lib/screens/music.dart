@@ -549,6 +549,8 @@ class SongList extends StatelessWidget {
               if (below.isNotEmpty) Text(below, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodySmall),
             ]),
           ),
+          if (s.song?.length case final length? when length > Duration.zero)
+            Padding(padding: const EdgeInsetsDirectional.only(start: 10), child: Text(formatDuration(length), style: context.type.bodySmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]))),
           if (selecting)
             Padding(padding: const EdgeInsets.all(13), child: Icon(chosen ? LucideIcons.circleCheck : LucideIcons.circle, size: 22, color: chosen ? kb.accent : kb.faint))
           else

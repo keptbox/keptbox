@@ -4613,6 +4613,7 @@ components:
         year: { type: integer }
         cover: { type: boolean, description: "The file has a picture, which its thumbnail is" }
         folder: { type: string, description: "The name of the folder it lies in; only in GET /files" }
+        duration_ms: { type: integer, format: int64, description: "How long it plays, in milliseconds" }
     Rollback:
       type: object
       required: [items, unknown, failed]

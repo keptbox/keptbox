@@ -50,7 +50,7 @@ Une longue vidéo reprend là où vous l'aviez laissée ; **Depuis le début** r
 
 *Albums* dans l'application comporte trois parties : les vôtres, ceux de ce téléphone, et ceux partagés avec d'autres ou par eux. Vous passez de l'une à l'autre dans une barre en bas ou dans un menu du titre. **Choisir ce qu'affichent les Albums**, à la fin de la page et sous *Apparence* dans les paramètres, propose ce choix, et les cases placées devant vos albums : personnes, albums partagés, ceux de ce téléphone et plus, dans votre ordre.
 
-**+** dans un album ajoute des photos : depuis celles de KeptBox, directement depuis l'appareil photo, ou avec **Choisir sur ce téléphone**. Ce qui n'est pas encore sur votre serveur est d'abord sauvegardé.
+**+** dans un album ajoute des photos : depuis celles de KeptBox, directement depuis l'appareil photo, ou avec **Choisir sur ce téléphone**. Ce qui n'est pas encore sur votre serveur est d'abord sauvegardé. Une photo ou une vidéo prise avec l'app est aussi enregistrée dans la galerie de votre téléphone. Si votre serveur n'est pas joignable, elle est envoyée plus tard, toute seule.
 
 Un album rassemble des photos issues de n'importe quel dossier. Il ne crée aucune copie : une photo présente dans trois albums n'occupe de l'espace qu'une seule fois, et supprimer un album ne supprime aucune photo.
 

@@ -89,7 +89,7 @@ taken gets a number.
 
 Once a day KeptBox looks on GitHub for a new version and shows it in its window. You can turn this off in the settings, or click **Look now** there. Nothing is installed by itself:
 
-- The AppImage is replaced when you click **Install**, after its signature has been checked. Then click **Start again**.
+- The AppImage is replaced when you click **Install**, after its signature has been checked. Then click **Start again**. AppImageUpdate and similar programs can update it too, and download only what changed.
 - On Windows, on a Mac and for a package, **Download** opens the page of the release. Install the new one like the first.
 
 ## Remove it

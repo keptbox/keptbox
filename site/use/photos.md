@@ -71,7 +71,8 @@ A long video goes on where you left it; **From the start** begins anew. **Playba
 has that choice, and the boxes that stand before your albums: people, shared albums, this phone's and more, in your order.
 
 **+** in an album adds photos: from those on KeptBox, straight from the camera, or with **Choose from this phone**. What is not on your server yet is
-backed up first.
+backed up first. A photo or video you take with the app is saved in your phone's gallery too.
+With your server out of reach it is uploaded later, by itself.
 
 An album gathers photos from any folder. It holds no copies: a photo in three albums takes up room once, and
 deleting an album deletes no photo.

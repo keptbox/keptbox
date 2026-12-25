@@ -5,13 +5,13 @@ import 'long_lists.dart';
 
 /// A file the person chose to upload, from the phone's storage or the copy the picker made of it.
 class HandFile {
-  HandFile(this.path, this.parent, this.name, {this.size = 0, this.mtime = 0, this.replace = false, this.removeAfter = false, this.at, this.again = false, this.album, this.node});
+  HandFile(this.path, this.parent, this.name, {this.size = 0, this.mtime = 0, this.replace = false, this.removeAfter = false, this.at, this.again = false, this.album, this.node, this.gallery});
 
   /// Null when it is not there.
-  static Future<HandFile?> of(File file, String parent, String name, {bool replace = false, bool removeAfter = false, String? album}) async {
+  static Future<HandFile?> of(File file, String parent, String name, {bool replace = false, bool removeAfter = false, String? album, Future<String?>? gallery}) async {
     final s = await file.stat();
     if (s.type != FileSystemEntityType.file) return null;
-    return HandFile(file.path, parent, name, size: s.size, mtime: s.modified.millisecondsSinceEpoch, replace: replace, removeAfter: removeAfter, album: album);
+    return HandFile(file.path, parent, name, size: s.size, mtime: s.modified.millisecondsSinceEpoch, replace: replace, removeAfter: removeAfter, album: album, gallery: gallery);
   }
 
   factory HandFile._read(Map<String, dynamic> j) =>
@@ -23,6 +23,7 @@ class HandFile {
   String? at; // where the server keeps what it has of it
   final String? album; // the album on the server it is for, once it has arrived
   String? node; // what it is there, once it has: only the album is missing then
+  final Future<String?>? gallery; // the phone's gallery is getting it as well: which it is there, null when it did not
   bool again; // read back after the app had ended: it may have arrived just before that
 
   String get key => '$parent $path';
@@ -40,7 +41,7 @@ class HandFile {
 class ByHand {
   static ByHand instance = ByHand();
 
-  static const _photosName = 'by-hand-photos.json', _filesName = 'by-hand-files.json', _sharedName = 'by-hand-shared.json', _albumsName = 'by-hand-albums.json';
+  static const _photosName = 'by-hand-photos.json', _filesName = 'by-hand-files.json', _sharedName = 'by-hand-shared.json', _albumsName = 'by-hand-albums.json', _soonName = 'by-hand-soon.json';
 
   /// As long as the server keeps the beginning of an upload.
   static const _kept = Duration(days: 7);
@@ -95,9 +96,27 @@ class ByHand {
   Future<void> dropForAlbum(Iterable<String> assets, String album) => _changeAlbum(album, (all) => all.removeAll(assets.toList()));
 
   // Files: only the app itself sends these.
-  late final _files = _Kept(_filesName), _shared = _Kept(_sharedName);
+  late final _files = _Kept(_filesName), _shared = _Kept(_sharedName), _soon = _Kept(_soonName);
 
   Future<List<HandFile>> files() async => [for (final j in (await _files.all()).values) HandFile._read((j as Map).cast())];
+
+  /// How long they are, for the backup, which may run beside the app and has only the list to go by: read each time.
+  Future<Set<int>> lengths() async => {
+        for (final j in [...?_files.known?.values, ...?(await LongMap(_filesName).read())?.values]) (j as Map)['size'] as int,
+        for (final j in [...?(await LongMap(_soonName).read())?.values])
+          if (DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch((j as Map)['when'])) < const Duration(hours: 1)) j['size'] as int,
+      };
+
+  /// [work] ends with this file on its way, or without; from now until then it counts among [lengths].
+  Future<T> soon<T>(File file, Future<T> Function() work) async {
+    final size = await file.length();
+    await _soon.change((all) => all[file.path] = {'size': size, 'when': DateTime.now().millisecondsSinceEpoch});
+    try {
+      return await work();
+    } finally {
+      await _soon.change((all) => all.remove(file.path));
+    }
+  }
 
   Future<void> noteFiles(Iterable<HandFile> files) => _files.change((all) => all.addAll({for (final f in files) f.key: f._json()}));
   Future<void> dropFiles(Iterable<HandFile> files) => _files.change((all) {
@@ -128,6 +147,7 @@ class ByHand {
     await LongMap(_albumsName).forget();
     await _files.forget();
     await _shared.forget();
+    await _soon.forget();
   }
 }
 
@@ -136,6 +156,7 @@ class _Kept {
   _Kept(this.name);
   final String name;
   Map<String, dynamic>? _all;
+  Map<String, dynamic>? get known => _all;
   Future<void>? _writing, _next;
 
   Future<Map<String, dynamic>> all() async {

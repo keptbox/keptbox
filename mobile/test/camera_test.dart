@@ -414,6 +414,52 @@ void main() {
     });
   });
 
+  // A photo taken in the app goes up by hand and lies in the gallery as well (the owner, 2026-12-25): the backup finds
+  // it there, and it must not go twice.
+  group('what goes by hand at the same time', () {
+    final by = <int>[];
+    Future<BackupResult> run(FakePhone phone) => runCameraBackup(api(), phone, 'root', rules: anyNetwork, sum: (f) async => f.readAsStringSync(), byHand: () async => {...by});
+    setUp(by.clear);
+
+    test('is left for the next run, which looks at it again; the others go', () async {
+      final phone = FakePhone([item('shot', body: 'taken in the app'), item('b')])..lengths = {'shot': 16, 'b': 7};
+      by.add('taken in the app'.length);
+      final r = await run(phone);
+      expect(uploaded, ['b.jpg']);
+      expect(r.missed, {'camera': {'shot'}});
+      expect((r.sent, r.failed, r.left, r.stopped), (1, 0, 0, null));
+      expect(phone.marked, {'b'});
+
+      by.clear();
+      serverHas.add('taken in the app'); // it has arrived
+      final next = await run(phone);
+      expect((next.sent, next.already), (0, 1));
+      expect(uploaded, ['b.jpg']);
+      expect(phone.marked, {'b', 'shot'});
+    });
+
+    test('taken back by the person, it goes with the backup', () async {
+      final phone = FakePhone([item('shot', body: 'taken in the app')])..lengths = {'shot': 16};
+      by.add('taken in the app'.length);
+      await run(phone);
+      by.clear();
+      expect((await run(phone)).sent, 1);
+      expect(uploaded, ['shot.jpg']);
+    });
+
+    test('that arrives while the run goes on is found, though the server had none of its length before', () async {
+      final phone = FakePhone([item('shot', body: 'taken in the app')])..lengths = {'shot': 16};
+      var asked = 0;
+      final r = await runCameraBackup(api(), phone, 'root', rules: anyNetwork, sum: (f) async => f.readAsStringSync(), byHand: () async {
+        if (asked++ == 0) return {'taken in the app'.length}; // on its way as the run begins, and there right after
+        serverHas.add('taken in the app');
+        return {};
+      });
+      expect((r.sent, r.already), (0, 1));
+      expect(uploaded, isEmpty);
+    });
+  });
+
   test('a different photo with a name already taken is sent, not skipped', () async {
     inFolder = [
       {'id': '1', 'name': 'IMG_0001.jpg', 'kind': 'file', 'size': 3},

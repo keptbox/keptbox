@@ -69,7 +69,7 @@ listet **?** die Tastenkürzel auf.
 bietet diese Auswahl und die Kästchen, die vor deinen Alben stehen: Personen, geteilte Alben, die dieses Telefons und mehr, in deiner Reihenfolge.
 
 **+** in einem Album fügt Fotos hinzu: aus denen auf KeptBox, direkt aus der Kamera, oder mit **Aus diesem Telefon auswählen**. Was noch nicht auf deinem Server ist, wird
-zuerst gesichert.
+zuerst gesichert. Ein Foto oder Video, das du mit der App aufnimmst, wird auch in der Galerie deines Telefons gespeichert. Ist dein Server nicht erreichbar, wird es später von selbst hochgeladen.
 
 Ein Album sammelt Fotos aus beliebigen Ordnern. Es legt keine Kopien an: Ein Foto in drei Alben braucht nur einmal Speicherplatz, und
 wenn du ein Album löschst, bleibt jedes Foto erhalten.

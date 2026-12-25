@@ -70,7 +70,7 @@ Un vídeo largo sigue donde lo dejaste; **Desde el principio** empieza de nuevo.
 tiene esa elección, y las casillas que aparecen antes de tus álbumes: personas, álbumes compartidos, los de este teléfono y más, en tu orden.
 
 **+** en un álbum añade fotos: de las que hay en KeptBox, directamente de la cámara o con **Elegir de este teléfono**. Lo que aún no está en tu servidor se
-respalda primero.
+respalda primero. Una foto o video que tomes con la app también se guarda en la galería de tu teléfono. Si tu servidor no está disponible, se sube solo más tarde.
 
 Un álbum reúne fotos de cualquier carpeta. No guarda copias: una foto en tres álbumes ocupa espacio una sola vez, y
 eliminar un álbum no borra ninguna foto.

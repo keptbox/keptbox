@@ -19,7 +19,11 @@ func TestSongsSayWhatTheyAre(t *testing.T) {
 			t.Fatal(err)
 		}
 		want.Picture = picture
-		if got := Read(bytes.NewReader(b)); got != want {
+		got := Read(bytes.NewReader(b))
+		if got.Length < 290 || got.Length > 370 { // 0.3 seconds, and what an MP3 is filled up with
+			t.Errorf("%s plays %d ms", name, got.Length)
+		}
+		if got.Length = 0; got != want {
 			t.Errorf("%s: %+v", name, got)
 		}
 		pic := Picture(bytes.NewReader(b))
@@ -126,6 +130,47 @@ func TestOggComments(t *testing.T) {
 	}
 }
 
+// How long it plays (the owner, 2026-12-25), from the few bytes that say so and never by reading the whole file.
+func TestHowLongItPlays(t *testing.T) {
+	file := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	join := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+	wav := func(rate uint32, said uint32, data int) []byte {
+		b := append([]byte("RIFF\x00\x00\x00\x00WAVELIST\x03\x00\x00\x00abc\x00fmt \x10\x00\x00\x00\x01\x00\x01\x00"), 0x40, 0x1f, 0, 0) // a part of an odd length first
+		b = append(binary.LittleEndian.AppendUint32(b, rate), 1, 0, 8, 0)
+		return append(binary.LittleEndian.AppendUint32(append(b, "data"...), said), make([]byte, data)...)
+	}
+	big := append([]byte("fLaC\x00\x00\x00\x22"), make([]byte, 34)...)
+	big[8+10], big[8+11], big[8+12] = 0x0a, 0xc4, 0x42 // 44100 a second
+	big[8+13] = 0xff                                   // and more samples than 32 bits hold
+	plain, vbr := file("plain.mp3"), file("vbr.mp3")
+	for what, c := range map[string]struct {
+		b        []byte
+		from, to int64
+	}{
+		"an MP3 of one rate that does not say":         {plain, 12300, 12700},
+		"the same with an old tag at its end":          {join(plain, []byte("TAG"), make([]byte, 125)), 12300, 12700},
+		"with a tag and empty room before it":          {join(id3(3, frame3("TIT2", 0, 'O')), make([]byte, 3000), plain), 12300, 12700},
+		"an MP3 whose rate changes, which says":        {vbr, 2950, 3150},
+		"the same without saying: better nothing":      {vbr[bytes.LastIndex(vbr[:2000], []byte("Xing"))+500:], 0, 0},
+		"sound as it is":                               {wav(8000, 12000, 12000), 1500, 1500},
+		"written while it came, its length never said": {wav(8000, 0xffffffff, 12000), 1500, 1500},
+		"FLAC inside Ogg, where the last page says it": {file("flac.oga"), 1200, 1200},
+		"at no speed at all":                           {wav(0, 12000, 12000), 0, 0},
+		"longer than a week":                           {big, 0, 0},
+		"an MP3's first letters and nothing":           {[]byte("\xff\xfb\x90\x00 nothing more of it here"), 0, 0},
+	} {
+		if got := Read(bytes.NewReader(c.b)).Length; got < c.from || got > c.to {
+			t.Errorf("%s: %d ms, not %d to %d", what, got, c.from, c.to)
+		}
+	}
+}
+
 func FuzzRead(f *testing.F) {
 	files, _ := filepath.Glob("testdata/*.*")
 	for _, name := range files {
@@ -136,6 +181,9 @@ func FuzzRead(f *testing.F) {
 		s := Read(bytes.NewReader(b))
 		if len([]rune(s.Title)) > longest || strings.ContainsAny(s.Title, "\x00\n") {
 			t.Fatalf("%q", s.Title)
+		}
+		if s.Length < 0 || s.Length > 7*24*3600*1000 {
+			t.Fatal(s.Length)
 		}
 		if p := Picture(bytes.NewReader(b)); len(p) > len(b) {
 			t.Fatal("more than there is")

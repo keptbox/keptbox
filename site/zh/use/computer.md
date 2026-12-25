@@ -77,7 +77,7 @@ description: "让你的 Windows、macOS 或 Linux 电脑上的文件夹与 KeptB
 
 KeptBox 每天会在 GitHub 上查找一次新版本，并在窗口中显示出来。你可以在设置中关闭此功能，也可以在那里点击 **立即查看**。不会有任何东西自动安装：
 
-- 点击 <strong>Install</strong> 后，AppImage 会在其签名验证通过后替换为新版本。然后点击 <strong>Start again</strong>。
+- 点击 <strong>Install</strong> 后，AppImage 会在其签名验证通过后替换为新版本。然后点击 <strong>Start again</strong>。AppImageUpdate 及类似程序也可以更新它，并且只下载发生更改的部分。
 - 在 Windows、Mac 上以及对于软件包，<strong>下载</strong> 会打开该版本的页面。像第一次那样安装新版本即可。
 
 ## 移除 {#remove-it}
