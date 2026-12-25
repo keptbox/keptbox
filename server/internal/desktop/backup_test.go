@@ -453,7 +453,7 @@ func TestANewFileInThePlaceOfADeletedOne(t *testing.T) {
 	if err := d.Decode(&st); err != nil {
 		t.Fatal(err)
 	}
-	for old, now := range map[string]string{"old.txt": "new.txt", "old": "new"} {
+	for old, now := range map[string]string{"old.txt": "new.txt", "old": "new", "old/f.txt": "new/f.txt"} {
 		st["sent"].(map[string]any)[old].(map[string]any)["ino"] = desktop.FileID(filepath.Join(w.local, now))
 	}
 	b, _ = json.Marshal(st)

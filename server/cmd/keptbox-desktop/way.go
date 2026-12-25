@@ -87,7 +87,7 @@ func (u *ui) changeWay(p desktop.Pair) {
 		}
 		go func() {
 			err := u.c.SetWay(p.RemoteID, now)
-			fyne.Do(func() {
+			inWindow(func() {
 				u.built = false
 				u.refresh()
 				if err != nil {

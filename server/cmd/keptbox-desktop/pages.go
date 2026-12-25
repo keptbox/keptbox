@@ -258,7 +258,7 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 				}
 				return u.c.Keep(desktop.Pair{Local: local, RemoteID: id, RemotePath: path, OnDemand: on, Way: way}, out, what)
 			}()
-			fyne.Do(func() {
+			inWindow(func() {
 				start.Enable()
 				if err != nil {
 					wrong.Say(said(err))

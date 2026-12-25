@@ -5,7 +5,6 @@ import (
 	"errors"
 	"maps"
 	"path"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -493,7 +492,7 @@ func (e *Engine) renamedHere(ctx context.Context, loc map[string]*local, m *mirr
 }
 
 // sameThing says whether what is at p now is surely what was at q, and not something new with the identity of
-// what was deleted: disks give those again at once.
+// what was deleted: disks give those again at once. A file is known by its bytes, a folder by those of one file in it.
 func (e *Engine) sameThing(q, p string, b Entry, loc map[string]*local) bool {
 	l := loc[p]
 	if l.dir != b.Dir {
@@ -506,20 +505,45 @@ func (e *Engine) sameThing(q, p string, b Entry, loc map[string]*local) bool {
 		hash, err := e.hashOf(p, l)
 		return err == nil && hash == b.Hash
 	}
-	return slices.ContainsFunc(slices.Collect(maps.Keys(e.base)), func(f string) bool {
-		was := e.base[f]
+	var like []string // the files in it that look the same, by their old names
+	for f, was := range e.base {
 		if was.Dir || was.Ino == 0 || !strings.HasPrefix(f, q+"/") {
-			return false
+			continue
 		}
 		n, here := loc[p+strings.TrimPrefix(f, q)]
 		if !here || n.dir || n.size != was.Size || n.mtime != was.Mtime {
-			return false
+			continue
 		}
 		if n.ino == 0 {
 			n.ino = fileID(e.abs(p + strings.TrimPrefix(f, q)))
 		}
-		return n.ino == was.Ino
+		if n.ino == was.Ino {
+			like = append(like, f)
+		}
+	}
+	// The smallest first, as one is enough. An empty one tells nothing by its bytes: it comes last.
+	sort.Slice(like, func(i, j int) bool {
+		a, b := e.base[like[i]].Size, e.base[like[j]].Size
+		if (a == 0) != (b == 0) {
+			return b == 0
+		}
+		return a < b || a == b && like[i] < like[j]
 	})
+	same := false
+	for _, f := range like {
+		now, was := p+strings.TrimPrefix(f, q), e.base[f]
+		hash, err := e.hashOf(now, loc[now])
+		if err != nil {
+			continue // it cannot be read now: another one tells
+		}
+		if hash != was.Hash {
+			return false // it only looks the same, and so may the others
+		}
+		if same = true; was.Size > 0 {
+			break
+		}
+	}
+	return same
 }
 
 // toSend is what a pass is about to send, by path, as far as the listings tell.

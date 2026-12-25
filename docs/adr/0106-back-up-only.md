@@ -28,7 +28,7 @@ forgotten place away from a lost file. The backup's pass has no code that writes
   manager, because it is only on the computer.
 - *Changed on both sides.* The computer's goes on top. The server's stays in the versions of the file. There is no conflict copy: it would have to be written here.
 - *Renamed or moved there.* A file is known by its node, so its changes go to where it is now. The same holds for what is new in a folder that was renamed there.
-- *Renamed here.* It is renamed there, but only when it is surely the same: its bytes, or for a folder a file in it that is the same one. Disks give the identity of a deleted file to the next
+- *Renamed here.* It is renamed there, but only when it is surely the same: its bytes, or for a folder those of a file in it, the smallest that looks the same. Disks give the identity of a deleted file to the next
   new one, and the deleted one is to stay under its own name.
 - *A name that is taken there* by something else (a file deleted here, then a folder made with its name; or another folder of this computer that was renamed there): the new one gets a number there, and is known by its node from then on.
 - *The server went back in time.* What it lost is sent again. What the person had deleted there is not.

@@ -83,8 +83,11 @@ func TestTheComputersOwnFoldersAreOnlyBackedUpUnlessAsked(t *testing.T) {
 
 func TestTheWayOfAKeptFolderIsChanged(t *testing.T) {
 	u, _ := chooseWorld(t, false, disksOf())
-	buttonIn(t, u.w.Content(), T("Start syncing"), 0).Tapped(nil)
-	kept(u, 1)
+	u.over.Store(true) // the client's states are not drawn: the pages are made by hand here, and the test's window has no thread of its own for both
+	start := buttonIn(t, u.w.Content(), T("Start syncing"), 0)
+	start.Tapped(nil)
+	until(t, "kept", func() bool { return len(u.c.Settings().Folders) == 1 && !start.Disabled() })
+	u.refresh()
 	card := func() string { return linesSeen(u.foldersPage(u.c.Settings())) }
 	if s := card(); !strings.Contains(s, T("How it works")+"|"+T("Keep both the same")) || !strings.Contains(s, T("Folders to sync")) {
 		t.Fatal(s)
