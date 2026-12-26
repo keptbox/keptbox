@@ -397,6 +397,9 @@ class PhoneDelete {
   bool ios = Platform.isIOS;
   Future<bool> hasTrash() async => ios || await sdk() >= 30;
 
+  /// Of the last ones that were to go: those still on the phone, which lists them under another number now (old → new).
+  final renumbered = <String, String>{};
+
   /// Takes these phone files away: to the phone's trash, or for good. How many went; the phone asks first.
   /// On iOS a delete from the library always goes to its "Recently Deleted", after iOS's own question.
   Future<int> Function(List<String> assets, bool toTrash) remove = (assets, toTrash) async {
@@ -404,9 +407,17 @@ class PhoneDelete {
       final version = await PhoneDelete.instance.sdk();
       // Up to Android 10 the app does it itself, and looks whether the file is gone: 10 only took it off its list.
       if (!Platform.isIOS && version > 0 && version < 30) {
-        final gone = assets.isEmpty ? 0 : await platform.invokeMethod<int>('deleteMedia', {'ids': assets});
-        if (gone == null) throw PhoneKept(t('Allow access to photos in the phone settings.'));
-        if (gone == 0 && assets.isNotEmpty) throw PhoneKept(t('Something went wrong'));
+        final it = PhoneDelete.instance;
+        it.renumbered.clear();
+        if (assets.isEmpty) return 0;
+        if (await platform.invokeMethod<bool>('mayDeleteMedia') != true) throw PhoneKept(t('Allow access to photos in the phone settings.'));
+        // Its question may have stood there for long. What was compared before it and is another photo now stays.
+        final changed = await it.changedSince(assets), go = [for (final a in assets) if (!changed.contains(a)) a];
+        if (go.isEmpty) return 0;
+        final said = await platform.invokeMapMethod<String, Object?>('deleteMedia', {'ids': go});
+        it.renumbered.addAll(((said?['now'] as Map?) ?? const {}).cast<String, String>());
+        final gone = (said?['gone'] as List?)?.length ?? 0;
+        if (gone == 0) throw PhoneKept(t('Something went wrong'));
         return gone;
       }
       return (await PhotoManager.editor.deleteWithIds(assets)).length;

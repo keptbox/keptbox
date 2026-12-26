@@ -595,6 +595,9 @@ class LockedMover {
     } on Exception {
       // All of them.
     }
+    // Still there, and the phone lists it under another number now: no backup is to take it for a new photo.
+    final now = PhoneDelete.instance.renumbered;
+    await LockedAssets.add({for (final asset in go) ?now[asset]: off[asset]!.node});
     out.kept += stay;
     if (stay == 0) {
       out.off.addAll(go);

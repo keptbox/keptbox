@@ -187,7 +187,7 @@
 	{#key ownId}<OwnSongs id={ownId} all={all ?? []} onchanged={loadOwn} />{/key}
 {:else if all === null}
 	<Loading kind="rows" count={10} />
-{:else if all.length === 0}
+{:else if all.length === 0 && !open}
 	<EmptyState icon={Music} title={t('No music yet')} body={t('Songs in your files are shown here, by album and artist.')} />
 {:else}
 	{#if selected.size}
@@ -223,7 +223,7 @@
 		</div>
 	{/if}
 
-	{#if !songs.length && !(part === 'albums' && own.length)}
+	{#if !songs.length && !open && !(part === 'albums' && own.length)}
 		<EmptyState icon={SearchX} title={t('Nothing found')} body="" />
 	{:else if part === 'songs' || open}
 		<ul class="px-2 pb-6 md:px-4" aria-label={t('Songs')}>

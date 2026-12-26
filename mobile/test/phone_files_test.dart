@@ -24,6 +24,7 @@ void main() {
   final calls = <MethodCall>[];
   late Directory tmp;
   String? readable; // where Android lets the app read a saved file; null: it is gone
+  Object? went; // what the phone says of a delete
   Completer<void>? deleting; // a delete that takes its time, as a big file's does
   final api = Api('https://k', token: 't', client: MockClient((r) async {
     if (r.url.path.endsWith('/nodes/f1/content') || r.url.path.contains('/content')) return http.Response('hello', 200);
@@ -34,11 +35,13 @@ void main() {
     calls.clear();
     readable = null;
     deleting = null;
+    went = 'gone';
     tmp = await Directory.systemTemp.createTemp('kb');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(platform, (call) async {
       calls.add(call);
       if (call.method == 'shareTargets') return [{'label': 'Mail', 'target': 'mail/Send'}];
       if (call.method == 'deleteSaved' && deleting != null) await deleting!.future;
+      if (call.method == 'deleteSaved') return went;
       return call.method == 'savedFile' ? readable : null;
     });
     await Offline.instance.load(tmp);
@@ -246,6 +249,28 @@ void main() {
     expect(calls.where((c) => c.method == 'deleteSaved'), hasLength(1));
     expect(find.text('a.txt'), findsNothing);
   });
+
+  // Up to Android 9 a saved file is known by its path alone, and another file of the person can lie there by now. The phone's
+  // side leaves that one (its size and when it was saved are told), and what would not go is not said to be gone.
+  for (final (answer, listed) in [('stays', true), ('other', false)]) {
+    testWidgets('a file that is not deleted is not said to be: $answer', (tester) async {
+      went = answer;
+      await show(tester, [file('a.txt', 7, 300)]);
+      await tester.longPress(find.text('a.txt'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete').last);
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump(const Duration(milliseconds: 400));
+      final said = calls.singleWhere((c) => c.method == 'deleteSaved').arguments as Map;
+      expect((said['size'], said['when']), (7, 300));
+      expect(find.text('a.txt'), listed ? findsOneWidget : findsNothing);
+      expect(find.text('Something went wrong'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 20));
+    });
+  }
 
   testWidgets('a deleted file leaves the list at once, while the phone is still deleting it', (tester) async {
     deleting = Completer();

@@ -439,6 +439,16 @@ class BackupMonitor extends ChangeNotifier {
 
   Future<void> _door = Future.value();
 
+  /// A test that ended while a run was being decided leaves the door shut: nothing of it goes on any more.
+  @visibleForTesting
+  void forgetRuns() {
+    _door = Future.value();
+    _turn++;
+    _runningHere = _runningAll = _pause = _resume = false;
+    _again = _owed = null;
+    live = null;
+  }
+
   // Whether a run begins now, and which. Null: not now, or one is going on and this comes after it.
   Future<({bool all, bool photos, Set<String> only, int me})?> _begin(Api api, String rootId, bool allFolders, bool photosNow, Phone? phone, String? folder, FolderPhone? folderPhone) async {
     await refresh();

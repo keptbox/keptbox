@@ -893,12 +893,20 @@ void main() {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     const library = MethodChannel('com.fluttercandies/photo_manager');
     Object? gone;
+    var let = true;
+    void Function()? meanwhile; // while Android's question is on the screen
     late List<MethodCall> asked;
     setUp(() {
       asked = [];
+      let = true;
+      meanwhile = null;
       PhoneDelete.instance.remove = PhoneDelete().remove;
       messenger.setMockMethodCallHandler(platform, (c) async {
         asked.add(c);
+        if (c.method == 'mayDeleteMedia') {
+          meanwhile?.call();
+          return let;
+        }
         return gone;
       });
       messenger.setMockMethodCallHandler(library, (c) async {
@@ -915,10 +923,11 @@ void main() {
       for (final version in [24, 28, 29]) {
         sdk = version;
         asked = [];
-        gone = 1;
+        gone = {'gone': ['1'], 'now': {'2': '72'}};
         expect(await PhoneDelete.instance.remove(['1', '2'], false), 1, reason: 'Android $version: one of them is still there');
-        expect([for (final c in asked) c.method], ['deleteMedia']);
-        expect((asked.single.arguments as Map)['ids'], ['1', '2']);
+        expect([for (final c in asked) c.method], ['mayDeleteMedia', 'deleteMedia']);
+        expect((asked.last.arguments as Map)['ids'], ['1', '2']);
+        expect(PhoneDelete.instance.renumbered, {'2': '72'}, reason: 'the phone lists it anew, and it is the same photo');
       }
       sdk = 30;
       asked = [];
@@ -926,10 +935,25 @@ void main() {
       expect([for (final c in asked) c.method], ['deleteWithIds']);
     });
 
+    // The question can stand there for long, and what was compared before it is not what goes after it.
+    test('one that changed while the phone asked stays', () async {
+      sdk = 28;
+      final p = PhoneDelete.instance;
+      expect(await p.compare(api, {'a': 'asset-a', 'b': 'asset-b'}, known: false), {'a': PhoneSame.same, 'b': PhoneSame.same});
+      meanwhile = () {
+        onPhone['asset-a'] = ('another', 10);
+        p.touched = (assets) async => {for (final a in assets) a: a == 'asset-a' ? 'now' : 'then'};
+      };
+      gone = {'gone': ['asset-b'], 'now': <String, String>{}};
+      expect(await p.remove(['asset-a', 'asset-b'], false), 1);
+      expect((asked.last.arguments as Map)['ids'], ['asset-b']);
+    });
+
     testWidgets('not let, or nothing went: said in words, and never that it is deleted', (tester) async {
       sdk = 29;
-      for (final (answer, why) in [(null, 'Allow access to photos in the phone settings.'), (0, 'Something went wrong')]) {
-        gone = answer;
+      for (final (yes, why) in [(false, 'Allow access to photos in the phone settings.'), (true, 'Something went wrong')]) {
+        let = yes;
+        gone = {'gone': <String>[], 'now': <String, String>{}};
         await tester.pumpWidget(MaterialApp(
           key: UniqueKey(),
           theme: themeOf(KB.dark, Brightness.dark),

@@ -44,7 +44,18 @@ import 'viewer.dart' show openFile;
 /// What the backup page showed last, shown again at once while it is asked anew (K1038): it had the
 /// albums and the switches come in a moment late, and jump.
 class _Last {
+  static String? of; // whose they are
   static bool ready = false;
+  static void begin(String account) {
+    if (of == account) return;
+    of = account;
+    ready = false;
+    layout = const PhotoLayout();
+    folders = [];
+    albums = [];
+    chosen = null;
+  }
+
   static MediaRules rules = const MediaRules();
   static MobileData data = MobileData();
   static List<WatchedFolder> folders = [];
@@ -85,7 +96,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
   Set<String>? chosen;
   List<WatchedFolder> folders = [];
   List<OtherPhone> others = const []; // with folders that are not backed up here
-  PhotoLayout layout = _Last.layout;
+  PhotoLayout layout = const PhotoLayout();
   // The pages opened from here (photos, a folder) show this state: they are drawn again with it.
   final _pages = ValueNotifier(0);
 
@@ -101,6 +112,8 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
     WidgetsBinding.instance.addObserver(this);
     monitor.watch();
     monitor.addListener(_changed);
+    _Last.begin(widget.app.me.rootId);
+    layout = _Last.layout;
     if (_Last.ready) {
       rules = _Last.rules;
       data = _Last.data;
@@ -147,13 +160,13 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
   Future<void> _background() async {
     final isFree = await backgroundIsFree(), hasPage = await hasMakerPage(), few = await seesSomePhotos();
     if (!mounted) return;
-    final allNow = some && !few;
+    final allNow = some && few == false;
     setState(() {
       free = isFree;
       maker = hasPage;
-      some = few;
+      some = few ?? some;
     });
-    if (allNow && monitor.enabled && await _loadAlbums()) _run(); // the rest of them goes at once
+    if (allNow && monitor.enabled && await _loadAlbums()) _goOn(); // the rest of them goes at once
   }
 
   Future<void> _load() async {
@@ -206,7 +219,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
       // The last run stopped for want of just this access: they go now, and the page no longer asks for it.
       if (allowed && mounted && !_turningOn && !_wentOnceAllowed && !monitor.running && (await loadPhotoState())?.stopped == 'permission') {
         _wentOnceAllowed = true;
-        _run();
+        _goOn();
       }
     } else if (albums.isNotEmpty && mounted) {
       setState(() => albums = _Last.albums = []); // turned off: last time's albums are not this time's
@@ -1338,6 +1351,9 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
     monitor.run(widget.app.api, widget.app.me.rootId, folder: f.uri, phone: phone);
     say(context, busy ? t('“{name}” goes first; the rest goes on after it.', {'name': f.name}) : t('Backing up “{name}” now.', {'name': f.name}), kind: Notice.info);
   }
+
+  /// The photos go as they do by themselves: nobody pressed for the folders, which have their own times and may wait for a charger.
+  void _goOn() => monitor.run(widget.app.api, widget.app.me.rootId, photosNow: true, phone: phone);
 
   void _run() {
     final busy = monitor.running;

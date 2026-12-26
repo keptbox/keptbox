@@ -882,8 +882,12 @@ class SavedFiles {
   /// In another app. False if the file is gone from the phone.
   static Future<bool> open(SavedFile f) async => await platform.invokeMethod<bool>('openSaved', {'at': f.at, 'mime': f.mime}) ?? false;
 
-  static Future<void> delete(SavedFile f) async {
-    await platform.invokeMethod('deleteSaved', {'at': f.at});
+  /// Whether it is gone from the phone. One that would not go stays in the list; where another file lies in its place by
+  /// now, only the list lets go of it.
+  static Future<bool> delete(SavedFile f) async {
+    final said = await platform.invokeMethod<Object>('deleteSaved', {'at': f.at, 'size': f.size, 'when': f.when});
+    if (said == 'stays') return false;
     await forget(f);
+    return said != 'other';
   }
 }

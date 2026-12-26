@@ -843,6 +843,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     super.didUpdateWidget(old);
     if (identical(old.app, widget.app)) return;
     _leaveOff(old.app);
+    _asking?.cancel(); // it asks the way there was before
+    _asking = null;
     _listen(widget.app);
     _lineChanged();
   }

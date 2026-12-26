@@ -252,6 +252,14 @@ void main() {
       expect(albums, hasLength(5), reason: 'two records of one name are two');
       expect(albums.firstWhere((g) => g.name == 'Shore').cover?.id, 'a', reason: 'the song with the picture');
       expect([for (final g in SongLibrary.artistsOf(list)) '${g.name}: ${g.songs.length}'], containsAll(['Deniz Kaya: 2', 'Blue Room: 1', 'Many: 2', 'Unknown artist: 1']));
+      // Ann is not Anna, whose song lies in Ann's album.
+      Node by(String id, String artist, [String of = '']) => Node.fromJson({'id': id, 'name': '$id.mp3', 'kind': 'file', 'parent_id': 'f', 'song': {'artist': artist, 'album_artist': of}});
+      final anna = by('j', 'Anna', 'Ann'), own = by('k', 'Anna');
+      expect(SongLibrary.byArtist([anna, own], anna).songs, hasLength(2));
+      expect(SongLibrary.byArtist([anna, own], anna).name, 'Anna');
+      for (final artist in ['Ann feat. Bo', 'Ann, Bo', 'Ann & Bo', 'Ann']) {
+        expect(SongLibrary.byArtist([], by('l', artist, 'Ann')).name, 'Ann');
+      }
       expect([for (final g in SongLibrary.foldersOf(list)) '${g.name}: ${g.songs.length}'], containsAll(['Music: 3', 'Recordings: 1']));
     });
   });

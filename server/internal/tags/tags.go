@@ -24,7 +24,8 @@ type Song struct {
 }
 
 const (
-	mostText    = 1 << 20  // of all that is read for the words
+	mostText    = 1 << 20  // of what is read at once for the words
+	mostWords   = 4 << 20  // of all that is read for them
 	mostPicture = 16 << 20 // of a picture
 	longest     = 300      // letters of a title or a name
 	mostParts   = 5000     // frames, boxes or comments looked at
@@ -54,6 +55,7 @@ type reader struct {
 	picSize     int64
 	front       bool // the picture found is the front cover
 	size        int64
+	words       int64 // read for the words so far
 }
 
 func (s *reader) at(off int64, b []byte) bool {
@@ -76,6 +78,17 @@ func (s *reader) part(off, n, most int64) []byte {
 		return nil
 	}
 	return b
+}
+
+// text is a part with words in it. A file can say again and again that there are more: it is not followed for long.
+func (s *reader) text(off, n int64) []byte {
+	if n > 0 && n <= mostText {
+		s.words += n
+	}
+	if s.words > mostWords {
+		return nil
+	}
+	return s.part(off, n, mostText)
 }
 
 func (s *reader) read() {
@@ -299,7 +312,7 @@ func (s *reader) frame(version byte, name string, how byte, at, n int64, flags b
 	default:
 		return
 	}
-	b := s.part(at, n, mostText)
+	b := s.text(at, n)
 	if b == nil {
 		return
 	}
@@ -438,7 +451,7 @@ func (s *reader) flac(at int64) {
 		n := int64(h[1])<<16 | int64(h[2])<<8 | int64(h[3])
 		switch h[0] & 0x7f {
 		case 4:
-			s.comments(s.part(at+4, n, mostText))
+			s.comments(s.text(at+4, n))
 		case 6:
 			s.flacPicture(at+4, n)
 		}
@@ -664,7 +677,7 @@ func (s *reader) mp4() {
 			s.picture(from, to-from, true)
 			return true
 		}
-		b := s.part(from, to-from, mostText)
+		b := s.text(from, to-from)
 		switch kind {
 		case "\xa9nam":
 			s.set(&s.song.Title, string(b))

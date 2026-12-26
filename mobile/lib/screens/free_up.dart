@@ -84,8 +84,7 @@ class RealFreeUp implements FreeUpPhone {
     final gone = <String>{};
     for (final f in files) {
       if (_saved[f.key] case final saved?) {
-        await SavedFiles.delete(saved);
-        gone.add(f.key);
+        if (await SavedFiles.delete(saved)) gone.add(f.key);
       }
     }
     final byFolder = <String, List<PhoneFile>>{};
@@ -354,9 +353,8 @@ class _FreeUpScreenState extends State<FreeUpScreen> {
         }
         for (final (assets, toTrash) in [(sure, false), (alone, trash)]) {
           if (assets.isEmpty) continue;
-          await phone.remove(assets, toTrash);
-          final still = await phone.present(assets);
-          gone.addAll([for (final a in assets) if (still != null && !still.containsKey(a)) 'media:$a']);
+          final went = await phone.remove(assets, toTrash), still = await phone.present(assets);
+          gone.addAll([for (final a in assets) if (still == null ? went == assets.length : !still.containsKey(a) && !phone.renumbered.containsKey(a)) 'media:$a']);
         }
         if (files.isNotEmpty && !stopped) {
           final r = await FreeUp(widget.api, space.phone!).delete(files, onProgress: (d, _) => said(held.length + d));

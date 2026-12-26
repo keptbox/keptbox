@@ -807,6 +807,20 @@ void main() {
       expect({for (final c in await here()) c.size}, {3, 1});
     });
 
+    // Up to Android 10 one that would not go is taken off the phone's list, and listed again under another number.
+    test('one that stayed under another number is kept from the backup under that one', () async {
+      gallery['x'] = [7, 7, 7];
+      PhoneDelete.instance.remove = (assets, _) async {
+        PhoneDelete.instance.renumbered.addAll({'x': '72'});
+        return 0;
+      };
+      final r = await LockedMover(server.api, 'ada').run([], [phonePhoto('x')]);
+      expect(r.kept, 1);
+      final c = (await here()).single;
+      expect(await marks(), {'x': c.id, '72': c.id});
+      expect(await LockedAssets.still(server.api), containsPair('72', '7'));
+    });
+
     test('a copy that has rotted here meanwhile is no reason to delete the gallery\'s', () async {
       gallery['x'] = [7, 7];
       allows = false;

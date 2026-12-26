@@ -65,7 +65,10 @@ class Opening {
 /// the very first time, with nothing remembered, is there nothing to open into.
 ///
 /// [onKnown] gets what is remembered at once, before the server is asked: the app is on screen then, not a ring that turns.
-Future<Opening> openSession(Session session, {void Function(bool)? onSession, void Function(Opening)? onKnown}) async {
+/// [still]: whether nobody signed in or out since. A late answer is about somebody who may be gone: nothing is written down of
+/// it then, nor forgotten.
+Future<Opening> openSession(Session session, {void Function(bool)? onSession, void Function(Opening)? onKnown, bool Function()? still}) async {
+  bool over() => !(still?.call() ?? true);
   final saved = await session.restore();
   onSession?.call(saved != null);
   if (saved == null) return Opening();
@@ -75,7 +78,9 @@ Future<Opening> openSession(Session session, {void Function(bool)? onSession, vo
   try {
     // Out of reach it says no more than why: not worth the minutes a dead line can take.
     final found = way.unreachable ? await saved.me().timeout(const Duration(seconds: 2)) : await saved.me();
-    if (await answersForAnother(found)) {
+    final another = await answersForAnother(found);
+    if (over()) return Opening();
+    if (another) {
       // Not whose phone this is. What is here (what was sent, what is still to go) stays that person's, and nothing of it goes to
       // the other: who it is to be from here on is said at the sign-in, which clears it for someone else ([useAccount]).
       if (saved.atHome && way.proofKey == null) return await _away(saved, way, null);
@@ -88,6 +93,7 @@ Future<Opening> openSession(Session session, {void Function(bool)? onSession, vo
     await way.learnProofKey();
     return Opening(api: saved, me: found, connection: way);
   } on ApiError catch (e) {
+    if (over()) return Opening();
     // Only KeptBox's own 401 ends it: one from a proxy or another program at the address is no answer
     // from the server (the owner, 2026-12-12).
     // And only from an address that is surely the server: at a home address with no proof anything may answer

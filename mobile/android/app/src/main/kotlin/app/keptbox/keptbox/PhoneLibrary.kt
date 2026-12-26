@@ -18,6 +18,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -44,9 +45,10 @@ internal class PhoneLibrary(context: Context) {
     private val uri = MediaStore.Files.getContentUri("external")
 
     /** Up to Android 10: photos and videos deleted for good. Those that are really gone from the phone: Android 10 took one off
-     *  its list, said yes, and left the file where it was (the trial on Android 10, 2026-12-26). */
-    fun delete(ids: List<String>): List<String> {
-        val stays = mutableListOf<String>()
+     *  its list, said yes, and left the file where it was (the trial on Android 10, 2026-12-26). "now": those that could not
+     *  go and are listed under another number since. */
+    fun delete(ids: List<String>): Map<String, Any> {
+        val stays = mutableMapOf<String, String>() // where it is, and the number it had
         val gone = ids.filter { id ->
             val one = ContentUris.withAppendedId(uri, id.toLongOrNull() ?: return@filter false)
             try {
@@ -54,19 +56,24 @@ internal class PhoneLibrary(context: Context) {
                 val path = resolver.query(one, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)
                     ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: return@filter false
                 val file = File(path)
-                resolver.delete(one, null, null)
-                (!file.exists() || file.delete()).also { if (!it) stays += path }
+                if (resolver.delete(one, null, null) == 0) return@filter !file.exists() // not on the list any more: what lies there now is not ours to take
+                (!file.exists() || file.delete()).also { if (!it) stays[path] = id }
             } catch (e: Exception) {
                 Diagnostics.note(context, "phone: could not delete", e)
                 false
             }
         }
+        val now = ConcurrentHashMap<String, String>()
         if (stays.isNotEmpty()) { // back on the phone's list before anyone looks there
             val listed = CountDownLatch(stays.size)
-            MediaScannerConnection.scanFile(context, stays.toTypedArray(), null) { _, _ -> listed.countDown() }
+            MediaScannerConnection.scanFile(context, stays.keys.toTypedArray(), null) { path, at ->
+                val old = stays[path]
+                if (old != null && at != null) now[old] = ContentUris.parseId(at).toString()
+                listed.countDown()
+            }
             listed.await(10, TimeUnit.SECONDS)
         }
-        return gone
+        return mapOf("gone" to gone, "now" to now.toMap())
     }
 
     private val visible = buildString {

@@ -191,7 +191,7 @@ class PhoneLibrary {
     if (!Platform.isAndroid && !onIOS) return false;
     try {
       if (ask) {
-        await askForPhotos(const PermissionRequestOption());
+        await askForPhotos();
       }
       return await _phone.invokeMethod<bool>('mediaAccess') ?? false;
     } on Exception {

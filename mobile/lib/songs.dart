@@ -235,9 +235,13 @@ class SongLibrary extends ChangeNotifier {
   /// The album a song is in, out of [songs]; one that is not among them comes along.
   static SongGroup albumOf(List<Node> songs, Node song) => albumsOf(_with(songs, song)).firstWhere((g) => g.songs.any((s) => s.id == song.id));
 
+  // What stands between two who sing together. Ann is not Anna.
+  static final _together = RegExp(r'^(\s*[,;/&+×]|\s+(feat|ft|featuring|with|vs|x|and|ve|und|et|y|e)\b)');
+  static bool _sings(String artist, String by) => by.isNotEmpty && artist.startsWith(by) && (artist.length == by.length || _together.hasMatch(artist.substring(by.length)));
+
   /// Everything by whoever sings a song: also what lies in an album of many, and what they sing with others.
   static SongGroup byArtist(List<Node> songs, Node song) {
-    final by = song.song?.by ?? '', name = by.isNotEmpty && plain(song.songArtist).startsWith(plain(by)) ? by : song.songArtist, key = plain(name);
+    final by = song.song?.by ?? '', name = _sings(plain(song.songArtist), plain(by)) ? by : song.songArtist, key = plain(name);
     final list = [for (final s in _with(songs, song)) if (plain(s.songArtist) == key || plain(s.song?.by ?? '') == key) s];
     return SongGroup(key, name, songCount(list.length), _sorted(list, (s) => _order(s, 'album')));
   }

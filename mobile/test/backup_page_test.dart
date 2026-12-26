@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:keptbox/api.dart';
+import 'package:keptbox/backup_log.dart';
 import 'package:keptbox/backup_monitor.dart';
 import 'package:keptbox/camera_backup.dart';
 import 'package:keptbox/connection.dart';
@@ -687,6 +689,16 @@ const top1 = 'content://com.android.externalstorage.documents/tree/primary%3APap
       return null;
     });
     addTearDown(() => phone.setMockMethodCallHandler(const MethodChannel('keptbox/platform'), null));
+    const net = MethodChannel('dev.fluttercommunity.plus/connectivity');
+    phone.setMockMethodCallHandler(net, (c) async => ['wifi']);
+    addTearDown(() => phone.setMockMethodCallHandler(net, null));
+    final files = Directory.systemTemp.createTempSync('log'), place = BackupLog.place;
+    BackupLog.place = () async => files;
+    addTearDown(() {
+      BackupLog.place = place;
+      files.deleteSync(recursive: true);
+    });
+    BackupMonitor.instance.forgetRuns();
     await page(tester, {'camera-enabled': true, 'camera-albums': <String>[]});
     final said = find.text('KeptBox sees only some of your photos');
     expect(said, findsOneWidget);
@@ -698,6 +710,28 @@ const top1 = 'content://com.android.externalstorage.documents/tree/primary%3APap
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await settle(tester);
     expect(said, findsNothing);
+    await settle(tester);
+    final log = await tester.runAsync(BackupLog.read);
+    expect(log, contains('run by the app: photos true, by itself'), reason: 'no press of the button: a folder that waits for the charger or its time goes on waiting');
+    await tester.pumpWidget(const SizedBox());
+    BackupMonitor.instance.unwatch();
+    await tester.pump(const Duration(seconds: 30));
+  });
+
+  // The page draws at once what it knew last. That was the person's before, for a moment, after somebody else signed in.
+  testWidgets('another account sees nothing of the folders of the one before', (tester) async {
+    await page(tester, {'camera-folders': [jsonEncode(WatchedFolder('content://signal', 'Divorce papers'))]});
+    expect(find.text('Divorce papers'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    SharedPreferences.setMockInitialValues({});
+    final api = Api('https://k', token: 't', client: MockClient((r) async => http.Response('{"items":[]}', 200)));
+    final app = App(api: api, me: Me('ada', 'other', 1 << 30), connection: Connection(api, remote: api.base), signOut: () async {});
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: BackupScreen(app: app)));
+    expect(find.text('Divorce papers'), findsNothing);
+    await tester.pump();
+    expect(find.text('Divorce papers'), findsNothing);
+    await settle(tester);
+    expect(find.text('Divorce papers'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     BackupMonitor.instance.unwatch();
     await tester.pump(const Duration(seconds: 30));

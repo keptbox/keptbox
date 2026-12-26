@@ -96,7 +96,7 @@ void main() {
         await slow?.future;
         return status == 200
             ? http.Response(jsonEncode({'user': {'username': 'robin', 'is_admin': false}, 'root_id': 'root', 'used_bytes': 5}), 200)
-            : http.Response(jsonEncode({'error': {'code': 'disk_away', 'message': 'The disk is not connected'}}), status);
+            : http.Response(jsonEncode({'error': {'code': status == 401 ? 'unauthenticated' : 'disk_away', 'message': 'The disk is not connected'}}), status);
       }
       return http.Response('{"error":{"code":"not_found","message":"no"}}', 404);
     }));
@@ -135,6 +135,50 @@ void main() {
     now.photo.value = Node('p', 'beach.jpg', false, 5, 'image/jpeg', 1, 10);
     await settle(tester);
     expect(find.byType(PhotosScreen), findsOneWidget);
+    await close(tester);
+  });
+
+  // Out of reach for a moment the server answers late: by then that person may have signed out, and somebody else be here.
+  testWidgets('who signed out does not come back with a late answer of the server', (tester) async {
+    slow = Completer();
+    addTearDown(() => slow = null);
+    await start(tester, lock: false, known: true);
+    expect(find.byType(Shell), findsOneWidget);
+    App.current!.signOut().ignore();
+    for (var i = 0; i < 100 && find.byType(LoginScreen).evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(App.current, isNull);
+    await tester.runAsync(() async {
+      slow!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await settle(tester);
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.byType(Shell), findsNothing);
+    expect(await rememberedMe(), isNull);
+    await close(tester);
+  });
+
+  // A page opened over the tabs, as from a notification, stayed there when the server said that the sign-in had ended.
+  testWidgets('a sign-in that ended takes its open pages along', (tester) async {
+    slow = Completer();
+    addTearDown(() => slow = null);
+    await start(tester, lock: false, known: true, status: 401);
+    navigator.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('my papers')))).ignore();
+    await settle(tester);
+    expect(find.text('my papers'), findsOneWidget);
+    await tester.runAsync(() async {
+      slow!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await settle(tester);
+    expect(session.cleared, isTrue);
+    expect(find.text('my papers'), findsNothing);
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(App.current, isNull);
     await close(tester);
   });
 

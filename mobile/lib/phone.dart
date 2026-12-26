@@ -199,16 +199,16 @@ Future<PermissionState>? _asking;
 /// The phone's question whether KeptBox may see the photos, one at a time: who asks while it is on the screen gets the same
 /// answer. The library keeps the last asker only, and Android tells a second question "no" at once: on Android 12 and older
 /// a page that looked again just then left the backup being switched on waiting for good (the trial on Android 9, 2026-12-26).
-Future<PermissionState> askForPhotos([PermissionRequestOption option = _access]) =>
-    _asking ??= PhotoManager.requestPermissionExtend(requestOption: option).whenComplete(() => _asking = null);
+Future<PermissionState> askForPhotos() => // the same for all of them: one that asked for less would have the backup lose the places
+    _asking ??= PhotoManager.requestPermissionExtend(requestOption: _access).whenComplete(() => _asking = null);
 
 /// Whether the person let KeptBox see a few photos only, as Android 14 and the iPhone offer: what they take later is not
-/// among them.
-Future<bool> seesSomePhotos() async {
+/// among them. Null when the phone did not say.
+Future<bool?> seesSomePhotos() async {
   try {
     return await PhotoManager.getPermissionState(requestOption: _access) == PermissionState.limited;
   } catch (_) {
-    return false; // the phone did not say: nothing to warn of
+    return null;
   }
 }
 

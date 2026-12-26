@@ -405,9 +405,11 @@ class MainActivity : AudioServiceFragmentActivity() {
                     // Off the main thread: a big file in Downloads takes a while to go, and the app must not stop.
                     "deleteSaved" -> {
                         val at = call.argument<String>("at")!!
+                        val size = call.argument<Number>("size")?.toLong() ?: 0
+                        val saved = call.argument<Number>("when")?.toLong() ?: 0
                         thread {
-                            deleteSaved(at)
-                            runOnUiThread { result.success(null) }
+                            val said = deleteSaved(at, size, saved)
+                            runOnUiThread { result.success(said) }
                         }
                     }
                     // Android's own save dialog: the person chooses the folder and the name.
@@ -483,11 +485,14 @@ class MainActivity : AudioServiceFragmentActivity() {
                         @Suppress("DEPRECATION")
                         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), SAVE_ALL)
                     }
-                    // Up to Android 10: from the phone for good; how many are gone. Null: the person did not let it.
-                    "deleteMedia" -> withStorage(29) {
+                    // Up to Android 10 the app deletes photos itself. Asked on its own: what is to go is looked at again after the answer.
+                    "mayDeleteMedia" -> withStorage(29) { result.success(mayWrite()) }
+                    // From the phone for good: which are gone, and which stayed under another number.
+                    "deleteMedia" -> {
+                        val ids = call.argument<List<String>>("ids")!!
                         thread {
-                            val gone = if (mayWrite()) PhoneLibrary(this@MainActivity).delete(call.argument<List<String>>("ids")!!).size else null
-                            runOnUiThread { result.success(gone) }
+                            val said = if (mayWrite()) PhoneLibrary(this@MainActivity).delete(ids) else null
+                            runOnUiThread { result.success(said) }
                         }
                     }
                     // Up to Android 9 a photo comes into the gallery only with the permission.
@@ -737,7 +742,8 @@ class MainActivity : AudioServiceFragmentActivity() {
             var file = uniqueIn(dir, name)
             while (!file.createNewFile()) file = uniqueIn(dir, name) // another of that name came in this moment: it is not ours
             try {
-                return from.copyTo(file, overwrite = true)
+                from.inputStream().use { i -> file.outputStream().use { o -> i.copyTo(o) } } // into the one just made: never deleted and made anew
+                return file
             } catch (e: Exception) {
                 file.delete() // no half file left behind
                 throw e
@@ -1001,18 +1007,35 @@ class MainActivity : AudioServiceFragmentActivity() {
         }
     }
 
-    private fun deleteSaved(at: String) {
+    /** "gone"; "stays": the phone did not let it go; "other": it is not KeptBox's any more, as another file in its place. A place
+     *  in the phone's own list means that one file. A path means whatever lies there: it has to be as KeptBox left it. */
+    private fun deleteSaved(at: String, size: Long, saved: Long): String {
         try {
             if (at.startsWith("content:")) {
-                contentResolver.delete(Uri.parse(at), null, null)
-            } else if (File(at).delete()) {
-                MediaScannerConnection.scanFile(this, arrayOf(at), null, null) // gone from the gallery too
+                val uri = Uri.parse(at)
+                if (android.provider.DocumentsContract.isDocumentUri(this, uri)) { // a place the person chose
+                    return if (android.provider.DocumentsContract.deleteDocument(contentResolver, uri)) "gone" else "stays"
+                }
+                if (contentResolver.delete(uri, null, null) > 0) return "gone"
+                val there = contentResolver.query(uri, null, null, null, null)?.use { it.count > 0 } ?: false
+                return if (there) "stays" else "gone"
             }
+            val file = File(at)
+            if (!file.exists()) return "gone"
+            if (size > 0 && file.length() != size || saved > 0 && Math.abs(file.lastModified() - saved) > 120_000) return "other"
+            if (!file.delete()) return "stays"
+            MediaScannerConnection.scanFile(this, arrayOf(at), null, null) // gone from the gallery too
+            return "gone"
+        } catch (e: java.io.FileNotFoundException) {
+            return "gone"
+        } catch (e: SecurityException) { // KeptBox was set up anew, or let out of that folder: it is the person's file now
+            Diagnostics.note(this, "download: may not delete", e)
+            return "other"
         } catch (e: Exception) {
             Diagnostics.note(this, "download: could not delete", e)
+            return "stays"
         }
     }
-
 
     private fun displayName(uri: Uri): String? = try {
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->

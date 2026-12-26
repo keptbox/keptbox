@@ -39,6 +39,10 @@ test('songs fall into albums, artists and folders as in the app', () => {
 	const guest = song('i', 'f1', { artist: 'Deniz Kaya & Ada', album: 'Shore', album_artist: 'Deniz Kaya' });
 	expect(byArtist(list, guest, words).songs.map((n) => n.id).sort(), 'with a guest is still theirs; what Music leaves out comes along').toEqual(['a', 'c', 'i']);
 	expect(albumOf([], guest, words).songs).toEqual([guest]);
+	// Ann is not Anna, whose song lies in Ann's album.
+	const anna = song('j', 'f6', { artist: 'Anna', album: 'Duets', album_artist: 'Ann' }), own = song('k', 'f7', { artist: 'Anna' });
+	expect(byArtist([anna, own], anna, words)).toMatchObject({ name: 'Anna', songs: [anna, own] });
+	for (const artist of ['Ann feat. Bo', 'Ann, Bo', 'Ann & Bo', 'Ann']) expect(byArtist([], song('l', 'f6', { artist, album_artist: 'Ann' }), words).name).toBe('Ann');
 	expect([soundByName(of('a')), soundByName({ name: 'x.FLAC' } as Node), soundByName({ name: 'mp3' } as Node)]).toEqual([{ format: 'MP3' }, { format: 'FLAC' }, undefined]);
 });
 
@@ -217,5 +221,22 @@ test('an album right where it stands: renamed and deleted with the right button,
 	await dialog.getByRole('button', { name: 'Create' }).click();
 	await expect(page.getByRole('heading', { name: 'Mine now' })).toBeVisible();
 	await expect(page.getByRole('main').getByRole('list', { name: 'Songs' }).getByRole('listitem').first()).toBeVisible();
+});
+
+// Issue #4: a song out of a folder that Music does not look through, by somebody with no songs of their own.
+test('from the player to the artist and the album with no music of one’s own', async () => {
+	await page.getByRole('main').getByRole('button', { name: 'Play', exact: true }).click();
+	const bar = page.getByRole('region', { name: 'Music player' });
+	await expect(bar.getByRole('link', { name: 'Deniz Kaya' })).toBeVisible();
+	await page.route(/\/api\/v1\/files\?.*type=audio/, (r) => r.fulfill({ json: { items: [] } }));
+	await page.getByRole('link', { name: 'Trash' }).first().click();
+	await bar.getByRole('link', { name: 'Deniz Kaya' }).click();
+	const songs = page.getByRole('main').getByRole('list', { name: 'Songs' });
+	await expect(page.getByRole('heading', { name: 'Deniz Kaya' })).toBeVisible();
+	await expect(songs.getByRole('listitem')).toHaveCount(1);
+	await expect(page.getByText('No music yet')).toHaveCount(0);
+	await bar.getByRole('link', { name: 'Kıyı' }).click();
+	await expect(page.getByRole('heading', { name: 'Kıyı' })).toBeVisible();
+	await expect(songs.getByRole('listitem')).toHaveCount(1);
 	await page.close();
 });

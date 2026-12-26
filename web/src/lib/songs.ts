@@ -79,9 +79,13 @@ const withIt = (songs: Node[], song: Node) => (songs.some((n) => n.id === song.i
 /** The album a song is in; one that is not among [songs] comes along. */
 export const albumOf = (songs: Node[], song: Node, words: Words) => albumsOf(withIt(songs, song), words).find((g) => g.songs.some((n) => n.id === song.id))!;
 
+// What stands between two who sing together. Ann is not Anna.
+const together = /^(\s*[,;/&+×]|\s+(feat|ft|featuring|with|vs|x|and|ve|und|et|y|e)\b)/;
+const sings = (artist: string, by: string) => !!by && artist.startsWith(by) && (artist === by || together.test(artist.slice(by.length)));
+
 /** Everything by whoever sings a song: also what lies in an album of many, and what they sing with others. */
 export function byArtist(songs: Node[], song: Node, words: Words): SongGroup {
-	const by = song.song?.album_artist ?? '', name = by && plain(songArtist(song)).startsWith(plain(by)) ? by : songArtist(song), key = plain(name);
+	const by = song.song?.album_artist ?? '', name = sings(plain(songArtist(song)), plain(by)) ? by : songArtist(song), key = plain(name);
 	const list = withIt(songs, song).filter((n) => plain(songArtist(n)) === key || plain(n.song?.album_artist ?? '') === key);
 	return group(key, name || words.unknownArtist, words.count(list.length), sorted(list, order.album));
 }

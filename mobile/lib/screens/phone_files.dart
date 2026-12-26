@@ -250,15 +250,17 @@ class _SavedScreenState extends State<SavedScreen> {
 
   // Gone from the list at once, as anywhere: deleting a big file takes the phone a while.
   Future<void> _delete(List<_Item> gone) async {
+    var stays = false;
     setState(() => _leaving.addAll(gone.map((x) => x.key)));
     try {
       for (final x in gone) {
         if (x.root case final r?) await o.drop(r.id);
-        if (x.saved case final f?) await SavedFiles.delete(f);
+        if (x.saved case final f?) stays = !await SavedFiles.delete(f) || stays;
       }
     } finally {
       await _load();
       if (mounted) setState(() => _leaving.removeAll(gone.map((x) => x.key)));
+      if (stays && mounted) say(context, t('Something went wrong'), kind: Notice.warning);
     }
   }
 

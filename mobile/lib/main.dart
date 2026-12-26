@@ -267,9 +267,12 @@ class _StartState extends State<Start> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) unawaited(Transfers.instance.pruneShares());
   }
 
+  int _turn = 0; // one more whenever somebody signs in or out: what was asked before that is about nobody here
   Future<void> _open() async {
-    final opened = await openSession(widget.session, onSession: tailnet?.signedIn, onKnown: !loading ? null : (known) {
-      if (!mounted) return;
+    final turn = _turn;
+    bool still() => turn == _turn;
+    final opened = await openSession(widget.session, still: still, onSession: tailnet?.signedIn, onKnown: !loading ? null : (known) {
+      if (!mounted || !still()) return;
       setState(() {
         api = known.api;
         me = known.me;
@@ -277,6 +280,8 @@ class _StartState extends State<Start> with WidgetsBindingObserver {
         loading = false;
       });
     });
+    if (!still()) return;
+    if (opened.api == null && opened.problem == null) _nobody();
     api = opened.api;
     me = opened.me;
     connection = opened.connection;
@@ -287,6 +292,13 @@ class _StartState extends State<Start> with WidgetsBindingObserver {
       retry?.cancel();
       retry = null;
     }
+  }
+
+  /// Nobody is signed in from here on: the pages that are open were that person's, and nothing opens for them any more.
+  void _nobody() {
+    _turn++;
+    App.current = _account = null;
+    navigator.currentState?.popUntil((r) => r.isFirst);
   }
 
   Future<void> _again() async {
@@ -415,6 +427,7 @@ class _StartState extends State<Start> with WidgetsBindingObserver {
   void _say(String text, [Notice kind = Notice.info]) => messenger.currentState?.showSnackBar(noticeBar(text, kind));
 
   Future<void> _signedIn(Api a, Me m) async {
+    _turn++;
     await (await SharedPreferences.getInstance()).setString(lastServerKey, a.base); // filled in after signing out
     await useAccount('${a.base}|${m.username}');
     await widget.session.save(a);
@@ -457,6 +470,7 @@ class _StartState extends State<Start> with WidgetsBindingObserver {
       ))) {
         return;
       }
+      _turn++;
       tailnet?.signedIn(false);
       if (stopRetry) {
         retry?.cancel();
@@ -484,6 +498,7 @@ class _StartState extends State<Start> with WidgetsBindingObserver {
         me = null;
         problem = null;
       });
+      _nobody();
     } finally {
       _signingOut = false;
     }

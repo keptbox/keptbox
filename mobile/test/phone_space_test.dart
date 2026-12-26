@@ -348,6 +348,22 @@ void main() {
     await tester.pump(const Duration(seconds: 9));
   });
 
+  // Up to Android 10 one that would not go is taken off the phone's list and listed anew: its room was said to be free.
+  testWidgets('one that stayed under another number is not said to be gone', (tester) async {
+    PhoneDelete.instance.remove = (assets, _) async {
+      PhoneDelete.instance.renumbered.addAll({for (final a in assets) a: '7$a'});
+      phone.items.removeWhere((p) => assets.contains(p.asset));
+      return 0;
+    };
+    await open(tester);
+    await tester.longPress(at('film'));
+    await tester.pumpAndSettle();
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+    expect(find.text('Nothing was deleted.'), findsOneWidget);
+    expect(find.textContaining('freed'), findsNothing);
+  });
+
   testWidgets('going back in the phone\'s question leaves everything, still chosen', (tester) async {
     PhoneDelete.instance.remove = (assets, _) async => 0;
     await open(tester);

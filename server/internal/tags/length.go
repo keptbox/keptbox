@@ -199,8 +199,9 @@ func (s *reader) mp3Length(start int64) int64 {
 	if b := s.part(at+4+32, 18, 18); b != nil && string(b[:4]) == "VBRI" {
 		return millis(uint64(binary.BigEndian.Uint32(b[14:]))*uint64(p.samples), uint64(p.rate))
 	}
-	// Without one, its size says it, if all of it has one rate: looked at where it begins and in its middle.
-	for _, from := range []int64{at, at + (s.size-at)/2} {
+	// Without one, its size says it, if all of it has one rate: looked at in sixteen places, from where it begins.
+	for i := range int64(16) {
+		from := at + (s.size-at)/16*i
 		q, to, ok := s.first(from)
 		for range 20 {
 			if !ok || q.kind != p.kind {
