@@ -28,6 +28,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/keptbox/keptbox/server/internal/config"
 	"github.com/keptbox/keptbox/server/internal/ids"
 	"github.com/keptbox/keptbox/server/internal/names"
 )
@@ -251,17 +252,18 @@ func (d *Drive) listDisk(dirPath string, preferred map[string]string, p *plan) (
 		return nil, err
 	}
 	out := map[string]diskEntry{}
-	own := "" // on a disk that holds the data folder: the folder here on the way to it, passed over
+	own, real := "", "" // on a disk that holds the data folder: the folder here on the way to it, passed over
 	if m, onDisk := d.diskAt(dirPath); onDisk {
 		if r, err := filepath.Rel(d.filesDir, dirPath); err == nil {
 			parts := strings.Split(r, string(filepath.Separator))
-			own = d.dataChild(filepath.Join(append([]string{m.Path}, parts[2:]...)...))
+			real = filepath.Join(append([]string{m.Path}, parts[2:]...)...)
+			own = d.dataChild(real)
 		}
 	}
 	for _, de := range des {
 		name := de.Name()
 		path := filepath.Join(dirPath, name)
-		if ignored(name) || name == own {
+		if ignored(name) || name == own || name == stateFolder && real != "" && config.HasData(real) { // another server's, as in holdsData
 			if asideName(name) {
 				p.asides = append(p.asides, path)
 			}
@@ -406,6 +408,11 @@ func (d *Drive) apply(ctx context.Context, userID string, p *plan, res *ScanResu
 	if err := d.dropAsides(ctx, p.asides); err != nil {
 		return 0, err
 	}
+	finished, err := d.finishBack(ctx, userID, p)
+	if err != nil {
+		return 0, err
+	}
+	res.Updated += finished
 	lost, err := d.lostByInode(ctx, p.missing)
 	if err != nil {
 		return 0, err
@@ -420,7 +427,7 @@ func (d *Drive) apply(ctx context.Context, userID string, p *plan, res *ScanResu
 		res.Updated += n
 	}
 
-	moved := 0
+	moved := finished // looked through once more: what is in a folder that came back
 	for start := 0; start < len(p.added); {
 		// What is new in one folder goes in together: a new disk is all new at its top (showDisk), and a transaction for
 		// each entry there keeps a hard disk busy for long.

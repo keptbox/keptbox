@@ -10,6 +10,7 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"math"
 	"mime"
 	"net/http"
 	"os"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/zeebo/blake3"
 
+	"github.com/keptbox/keptbox/server/internal/filetypes"
 	"github.com/keptbox/keptbox/server/internal/ids"
 	"github.com/keptbox/keptbox/server/internal/names"
 )
@@ -32,6 +34,9 @@ var (
 	ErrQuotaExceeded  = errors.New("there is not enough space left in your storage quota")
 	ErrLinkFull       = errors.New("this upload link has no space left; ask the person who shared it")
 	ErrDiskFull       = errors.New("the server is running out of disk space")
+	// The two reasons for which a link that takes some kinds of files only refuses one (ADR 0112).
+	ErrFileKind       = errors.New("this link does not take files of this kind")
+	ErrFileFalse      = errors.New("this file is not what its name says, so this link does not take it")
 	ErrTooManyUploads = errors.New("too many unfinished uploads through this link; finish or cancel some first")
 )
 
@@ -75,6 +80,9 @@ type Upload struct {
 	// the meantime, or another file that took the name, is left alone.
 	replaces    string
 	replacesRev int64
+
+	// asNamed: for an upload through a link, that the finished file can be what its name says (ADR 0112).
+	asNamed bool
 
 	// locked is an upload that goes straight into the locked folder (ADR 0064); ParentID is where it goes when
 	// it is taken out.
@@ -271,6 +279,13 @@ func (d *Drive) createUpload(ctx context.Context, userID, parentID, name string,
 	if err := d.checkWrite(filepath.Join(dirPath, name)); err != nil {
 		return Upload{}, err // before the file is sent, not after
 	}
+	if linkID != "" {
+		if kinds, err := linkKinds(ctx, d.db, linkID); err != nil {
+			return Upload{}, err
+		} else if !filetypes.Allows(kinds, name) {
+			return Upload{}, ErrFileKind
+		}
+	}
 	if onConflict == "fail" {
 		if _, err := d.sibling(ctx, d.db, parentID, name); err == nil {
 			return Upload{}, ErrConflict
@@ -424,7 +439,25 @@ func (d *Drive) WriteUpload(ctx context.Context, userID, id string, offset int64
 		return u, nil, ErrOffsetMismatch
 	}
 
-	var copyErr error
+	refused := func(err error) (Upload, *Node, error) {
+		if errors.Is(err, ErrStale) || errors.Is(err, ErrFileKind) || errors.Is(err, ErrFileFalse) {
+			d.dropUpload(ctx, id) // it can never finish: release its quota
+			// What is still on its way of this part is read and thrown away: a sender cut off in the middle does not hear why.
+			io.CopyN(io.Discard, h, 32<<20)
+		}
+		return u, nil, err
+	}
+	// Through a link, the beginning says whether the file can be what its name says: that is asked before the rest is taken,
+	// not only after gigabytes. A short file is asked as it is finished.
+	ask := u.LinkID != "" && u.Size > filetypes.HeadLen
+	if ask && u.Received >= filetypes.HeadLen {
+		if err := d.linkTakesBeginning(ctx, u); err != nil {
+			return refused(err)
+		}
+		ask = false
+	}
+
+	var copyErr, notTaken error
 	if u.Received < u.Size {
 		f, err := d.openAppend(d.uploadPath(id))
 		if err != nil {
@@ -435,8 +468,19 @@ func (d *Drive) WriteUpload(ctx context.Context, userID, id string, offset int64
 		if rh != nil {
 			w = io.MultiWriter(f, rh.h)
 		}
-		n, cerr := io.Copy(w, io.LimitReader(h, u.Size-u.Received))
-		copyErr = cerr
+		first := int64(0)
+		if ask {
+			first, copyErr = io.Copy(w, io.LimitReader(h, filetypes.HeadLen-u.Received))
+			if copyErr == nil && u.Received+first == filetypes.HeadLen {
+				notTaken = d.linkTakesBeginning(ctx, u)
+			}
+		}
+		n := first
+		if copyErr == nil && notTaken == nil {
+			var rest int64
+			rest, copyErr = io.Copy(w, io.LimitReader(h, u.Size-u.Received-first))
+			n += rest
+		}
 		if serr := f.Sync(); serr != nil && copyErr == nil {
 			copyErr = serr
 		}
@@ -446,6 +490,9 @@ func (d *Drive) WriteUpload(ctx context.Context, userID, id string, offset int64
 			rh.offset = u.Received
 		}
 		d.db.ExecContext(ctx, `UPDATE upload_sessions SET received = ? WHERE id = ?`, u.Received, id)
+	}
+	if notTaken != nil {
+		return refused(notTaken)
 	}
 	if copyErr != nil {
 		if d.uploads.wasEnded(h) {
@@ -457,17 +504,98 @@ func (d *Drive) WriteUpload(ctx context.Context, userID, id string, offset int64
 		return u, nil, nil
 	}
 	n, err := d.finishUpload(ctx, u)
-	if errors.Is(err, ErrStale) {
-		// This upload can never finish. Release its quota.
-		if _, drop := d.db.ExecContext(context.WithoutCancel(ctx), "DELETE FROM upload_sessions WHERE id = ?", id); drop == nil {
-			d.remove(d.uploadPath(id))
-		}
-	}
 	if err != nil {
-		return u, nil, err
+		return refused(err)
 	}
 	d.WakePreparing()
 	return u, &n, nil
+}
+
+func (d *Drive) dropUpload(ctx context.Context, id string) {
+	path := d.uploadPath(id)
+	if _, err := d.db.ExecContext(context.WithoutCancel(ctx), "DELETE FROM upload_sessions WHERE id = ?", id); err == nil {
+		d.remove(path)
+	}
+}
+
+// linkKinds are the kinds of files a link takes now, none for every kind.
+func linkKinds(ctx context.Context, q querier, linkID string) ([]string, error) {
+	var kept sql.NullString
+	err := q.QueryRowContext(ctx, `SELECT upload_types FROM share_links WHERE id = ?`, linkID).Scan(&kept)
+	return filetypes.Split(kept.String), err
+}
+
+// linkTakesBeginning asks of an upload on its way whether its link takes it, as far as its beginning tells.
+func (d *Drive) linkTakesBeginning(ctx context.Context, u Upload) error {
+	kinds, err := linkKinds(ctx, d.db, u.LinkID)
+	if err != nil || len(kinds) == 0 {
+		return err
+	}
+	if !filetypes.Allows(kinds, u.Name) {
+		return ErrFileKind
+	}
+	f, head, err := d.beginning(d.uploadPath(u.ID))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if !filetypes.Fits(u.Name, head) {
+		return ErrFileFalse
+	}
+	return nil
+}
+
+// beginning opens a file and reads what filetypes.Fits looks at.
+func (d *Drive) beginning(p string) (*os.File, []byte, error) {
+	f, err := d.openRead(p)
+	if err != nil {
+		return nil, nil, err
+	}
+	head := make([]byte, filetypes.HeadLen)
+	n, err := f.ReadAt(head, 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		f.Close()
+		return nil, nil, err
+	}
+	return f, head[:n], nil
+}
+
+// asNamed says whether a whole file can be what its name says: by its beginning, and for a kind that is a zip with certain
+// things in it (a .docx) by what is in it.
+func (d *Drive) asNamed(p, name string) (bool, error) {
+	f, head, err := d.beginning(p)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	if !filetypes.Fits(name, head) {
+		return false, nil
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return false, err
+	}
+	tail := make([]byte, min(fi.Size(), filetypes.TailLen))
+	if n, err := f.ReadAt(tail, fi.Size()-int64(len(tail))); n < len(tail) {
+		return false, err
+	}
+	if !filetypes.Ends(name, head, tail) {
+		return false, nil
+	}
+	if !filetypes.NeedsDirectory(name, head) {
+		return true, nil
+	}
+	z, err := openZipCapped(f, fi.Size())
+	if err != nil {
+		return false, nil // no zip, or one with a list no document has
+	}
+	return filetypes.Holds(name, func(yield func(string) bool) {
+		for _, e := range z.File {
+			if !yield(e.Name) {
+				return
+			}
+		}
+	}), nil
 }
 
 // CancelUpload discards an unfinished upload.
@@ -515,6 +643,9 @@ func (d *Drive) CleanupUploads(ctx context.Context) error {
 		}
 		d.remove(d.uploadPath(id))
 	}
+	if err := d.dropFinished(ctx); err != nil {
+		return err
+	}
 	for _, dir := range d.uploadDirs() { // the data folder's, and each disk's (ADR 0044)
 		entries, err := os.ReadDir(dir)
 		if err != nil {
@@ -533,7 +664,80 @@ func (d *Drive) CleanupUploads(ctx context.Context) error {
 	return nil
 }
 
+// dropFinished ends the uploads whose file is in its place already: the server stopped right after it was put there. Nobody can go on with
+// one, and it would hold its room for a week. One on another disk is left alone: the disk may only be unplugged.
+func (d *Drive) dropFinished(ctx context.Context) error {
+	rows, err := d.db.QueryContext(ctx, `SELECT id, user_id, parent_id FROM upload_sessions`)
+	if err != nil {
+		return err
+	}
+	var gone [][3]string
+	for rows.Next() {
+		var u [3]string
+		if err := rows.Scan(&u[0], &u[1], &u[2]); err != nil {
+			rows.Close()
+			return err
+		}
+		if _, err := d.lstat(d.uploadPath(u[0])); errors.Is(err, fs.ErrNotExist) {
+			gone = append(gone, u)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, u := range gone {
+		_, anc, err := d.liveDir(ctx, d.db, u[1], u[2])
+		if err != nil {
+			continue
+		}
+		dir, err := d.diskPath(ctx, d.db, anc)
+		if err != nil || d.uploadDirFor(dir) != d.uploadsDir {
+			continue
+		}
+		h, free := d.uploads.acquire(ctx, u[0], nil, math.MaxInt64)
+		if !free {
+			continue // it is being put in its place right now
+		}
+		if !exists(d.uploadPath(u[0])) { // it was, and may be back: what could not be put in its place
+			_, err = d.db.ExecContext(ctx, `DELETE FROM upload_sessions WHERE id = ?`, u[0])
+			d.uploads.take(u[0])
+		}
+		d.uploads.release(u[0], h)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type allowedKey struct{}
+
+// WhileAllowed has what is done with this context ask once more whether it may be done, after what can take long: the bytes of a big file
+// come in for hours, a few lines of JSON as slowly as their sender likes, and who sends them may have been signed out meanwhile, or taken
+// out of the folder. What was to be asked already still is, before still.
+func WhileAllowed(ctx context.Context, still func(context.Context) error) context.Context {
+	before := ctx
+	return context.WithValue(ctx, allowedKey{}, func(ctx context.Context) error {
+		if err := StillAllowed(context.WithValue(ctx, allowedKey{}, before.Value(allowedKey{}))); err != nil {
+			return err
+		}
+		return still(ctx)
+	})
+}
+
+// StillAllowed is nil while everything WhileAllowed was given still says so.
+func StillAllowed(ctx context.Context) error {
+	if still, ok := ctx.Value(allowedKey{}).(func(context.Context) error); ok {
+		return still(ctx)
+	}
+	return nil
+}
+
 func (d *Drive) finishUpload(ctx context.Context, u Upload) (Node, error) {
+	if err := StillAllowed(ctx); err != nil {
+		return Node{}, err
+	}
 	tmp := d.uploadPath(u.ID)
 	u.fromSession = true
 	var sum string
@@ -542,6 +746,12 @@ func (d *Drive) finishUpload(ctx context.Context, u Upload) (Node, error) {
 	} else {
 		var err error
 		if sum, err = d.hashFile(tmp); err != nil {
+			return Node{}, err
+		}
+	}
+	if u.LinkID != "" {
+		var err error
+		if u.asNamed, err = d.asNamed(tmp, u.Name); err != nil {
 			return Node{}, err
 		}
 	}
@@ -642,6 +852,15 @@ func (d *Drive) commitFile(ctx context.Context, u Upload, tmp, sum, mimeType str
 			}
 			if n, err := res.RowsAffected(); err != nil || n == 0 {
 				return nil, cmp.Or(err, ErrLinkFull)
+			}
+			// So are the kinds of files it takes, and now the file is there to be looked at.
+			switch kinds, err := linkKinds(ctx, tx, u.LinkID); {
+			case err != nil:
+				return nil, err
+			case !filetypes.Allows(kinds, u.Name):
+				return nil, ErrFileKind
+			case len(kinds) > 0 && !u.asNamed:
+				return nil, ErrFileFalse
 			}
 		}
 		now := d.now().UnixMilli()

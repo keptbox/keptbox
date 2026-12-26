@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import 'package:keptbox_folders/keptbox_folders.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -18,18 +19,21 @@ import '../locked.dart' show LockedAssets;
 import '../notify.dart';
 import '../phone.dart';
 import '../shared_place.dart';
+import '../phone_folders.dart';
 import '../phone_albums.dart' show albumsAsAlbumsKey, emptyAlbumsKey;
 import '../share_in.dart' show platform;
 import '../vault_key.dart';
 import '../waits.dart';
 import '../week.dart';
 import 'night_backup.dart';
+import 'other_phone.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../photo_layout.dart';
 import 'actions.dart' show pickFolderAt;
 import 'photo_layout.dart';
 import 'files.dart' show FilesScreen;
+import 'folder_rules.dart';
 import 'home.dart';
 import 'sections.dart' show formatDate;
 import 'shell.dart';
@@ -66,6 +70,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
   MediaRules rules = const MediaRules();
   MobileData data = MobileData(); // its limit, and what went this month
   bool free = true; // Android leaves background work alone
+  bool some = false; // the phone shows KeptBox a few photos only
   bool maker = false; // the phone's maker has a page of its own for it
   bool wasGoing = false, charging = false;
   bool asAlbums = true; // the phone's albums become albums on the server (K1713)
@@ -79,6 +84,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
   List<Album> albums = [];
   Set<String>? chosen;
   List<WatchedFolder> folders = [];
+  List<OtherPhone> others = const []; // with folders that are not backed up here
   PhotoLayout layout = _Last.layout;
   // The pages opened from here (photos, a folder) show this state: they are drawn again with it.
   final _pages = ValueNotifier(0);
@@ -111,14 +117,15 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
       albums = _Last.albums;
       chosen = _Last.chosen;
     }
-    _load();
+    _load().then((_) => mounted ? _others() : null);
     _background();
   }
 
-  // A run that ended has moved the folders' times.
+  // A run that ended has moved the folders' times. A short one is over before it is seen going: its times tell.
   void _changed() {
     final going = monitor.live != null;
-    if (wasGoing && !going) _load();
+    final moved = !going && monitor.watched.any((w) => folders.any((f) => f.uri == w.uri && f.lastRun != w.lastRun));
+    if (wasGoing && !going || moved) _load();
     wasGoing = going;
   }
 
@@ -126,6 +133,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     monitor.removeListener(_changed);
+    unawaited(sayFolders(widget.app.api, widget.app.me.rootId)); // what was changed here, for another phone one day
     _pages.dispose();
     super.dispose();
   }
@@ -137,13 +145,15 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
   }
 
   Future<void> _background() async {
-    final isFree = await backgroundIsFree(), hasPage = await hasMakerPage();
-    if (mounted) {
-      setState(() {
-        free = isFree;
-        maker = hasPage;
-      });
-    }
+    final isFree = await backgroundIsFree(), hasPage = await hasMakerPage(), few = await seesSomePhotos();
+    if (!mounted) return;
+    final allNow = some && !few;
+    setState(() {
+      free = isFree;
+      maker = hasPage;
+      some = few;
+    });
+    if (allNow && monitor.enabled && await _loadAlbums()) _run(); // the rest of them goes at once
   }
 
   Future<void> _load() async {
@@ -192,37 +202,52 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
       _Last.width = width;
     }
     if (p.getBool(enabledKey) ?? false) {
-      await _loadAlbums();
+      final allowed = await _loadAlbums();
+      // The last run stopped for want of just this access: they go now, and the page no longer asks for it.
+      if (allowed && mounted && !_turningOn && !_wentOnceAllowed && !monitor.running && (await loadPhotoState())?.stopped == 'permission') {
+        _wentOnceAllowed = true;
+        _run();
+      }
     } else if (albums.isNotEmpty && mounted) {
       setState(() => albums = _Last.albums = []); // turned off: last time's albums are not this time's
     }
     await _readLayout();
   }
 
-  Future<void> _loadAlbums() async {
-    if (!await phone.hasPermission()) return;
+  bool _turningOn = false, _wentOnceAllowed = false;
+
+  /// Whether the phone lets KeptBox see them.
+  Future<bool> _loadAlbums() async {
+    if (!await phone.hasPermission()) return false;
     final found = await phone.albums(), picked = await phone.chosenAlbums();
     found.sort((a, b) => a.isCamera == b.isCamera ? b.count.compareTo(a.count) : (a.isCamera ? -1 : 1));
-    if (!mounted) return;
+    if (!mounted) return true;
     setState(() {
       albums = found;
       chosen = picked;
     });
     _Last.albums = found;
     _Last.chosen = picked;
+    return true;
   }
 
   Future<void> _enable(bool on) async {
     final p = await SharedPreferences.getInstance();
-    await p.setBool(enabledKey, on);
-    await scheduleBackup();
-    if (on) {
-      await Notify.ask();
-      await _loadAlbums();
-      // Nothing is chosen for the person: they pick what goes, if anything.
-      if (await phone.chosenAlbums() == null) await _choose({});
-      _run();
-      await _askForBackground();
+    _turningOn = on;
+    try {
+      // Nothing is chosen for the person: they pick what goes, if anything. Written down before Android hears of the
+      // backup: it may start a run while its questions are on the screen, and no choice at all means every folder.
+      if (on && await phone.chosenAlbums() == null) await _choose({});
+      await p.setBool(enabledKey, on);
+      await scheduleBackup();
+      if (on) {
+        await Notify.ask();
+        await _loadAlbums();
+        _run();
+        await _askForBackground(); // looks at what the person allowed, too
+      }
+    } finally {
+      _turningOn = false;
     }
     await monitor.refresh();
   }
@@ -368,9 +393,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
 
   String _timingText(BackupTiming timing) {
     if (timing.mode == 'days') {
-      final names = MaterialLocalizations.of(context).narrowWeekdays;
-      final days = timing.days.length == 7 ? t('Every day') : (timing.days.toList()..sort()).map((d) => names[d % 7]).join(' ');
-      return '$days · ${_clock(timing.minute)}';
+      return '${timing.days.length == 7 ? t('Every day') : daysText(timing.days, Localizations.localeOf(context).toString())} · ${_clock(timing.minute)}';
     }
     return _everyText(timing.minutes);
   }
@@ -697,26 +720,52 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
       ]);
 
   // Everything about one folder, in the order of the photos' page.
-  void _folder(String uri, String name) => _page(name, (c) {
+  /// One that was just added goes once its page is left: until then the person says what of it goes.
+  Future<void> _folder(String uri, String name) async {
+    await _folderPage(uri, name);
+    final f = (await watchedFolders()).where((x) => x.uri == uri && x.heldUntil != null).firstOrNull;
+    if (f == null) return;
+    final list = await updateFolder(uri, (now) => now.copyWith(heldUntil: () => null));
+    if (mounted) setState(() => folders = _Last.folders = list);
+    await scheduleBackup();
+    await _begin();
+  }
+
+  /// What was just set up goes now, by its own rules: what is due begins within a quarter of an hour by itself, and the page said "now".
+  Future<void> _begin() async {
+    if (folders.any((f) => !f.paused && f.lastRun == null)) {
+      unawaited(monitor.run(widget.app.api, widget.app.me.rootId, phone: phone));
+    } else {
+      await monitor.refresh();
+    }
+  }
+
+  Future<void> _folderPage(String uri, String name) => _page(name, (c) {
         final f = folders.where((x) => x.uri == uri).firstOrNull;
         if (f == null) return const [];
-        Future<void> save(WatchedFolder next) async {
-          final list = await updateFolder(next);
+        final skipped = [
+          if (!f.hidden) t('Hidden files'),
+          ...f.skip.map((e) => '.$e'),
+          ...f.words.map((w) => '“$w”'),
+          if (f.most != null) t('Larger than {size}', {'size': limitText(f.most!)}),
+          if (f.least != null) t('Smaller than {size}', {'size': limitText(f.least!)}),
+        ];
+        // From the folder as it is stored now, never from what this page read before: a run writes there too.
+        Future<void> change(WatchedFolder Function(WatchedFolder now) next) async {
+          final list = await updateFolder(uri, next);
           if (mounted) setState(() => folders = _Last.folders = list);
         }
-
-        final skipped = [if (!f.hidden) t('Hidden files'), ...f.skip.map((e) => '.$e')];
         return [
           RowGroup([
             Row2(
               icon: LucideIcons.cloudUpload,
               title: t('Back up this folder'),
-              subtitle: f.paused ? t('What was sent stays on your server.') : _folderState(f),
+              subtitle: f.paused ? t('What was sent stays on your server.') : f.held(DateTime.now()) ? t('Starts when you leave this page.') : _folderState(f),
               trailing: Switch(
                 key: const ValueKey('folder-on'),
                 value: !f.paused,
                 onChanged: (v) async {
-                  await save(f.copyWith(paused: !v));
+                  await change((now) => now.copyWith(paused: !v));
                   await scheduleBackup();
                   await monitor.refresh();
                 },
@@ -731,12 +780,16 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                 icon: LucideIcons.calendarDays,
                 title: t('From which date'),
                 subtitle: f.from == null ? t('All of them') : t('Changed on {date} or later', {'date': formatDate(c, f.from!.millisecondsSinceEpoch)}),
-                onTap: () => _fromPanel(t('From which date'), f.from, (next) async {
-                  final now = folders.where((x) => x.uri == uri).firstOrNull;
-                  if (now != null) await save(now.copyWith(from: () => next));
-                }),
+                onTap: () => _fromPanel(t('From which date'), f.from, (next) => change((now) => now.copyWith(from: () => next))),
               ),
-              Row2(icon: LucideIcons.fileX, title: t('Excluded'), subtitle: skipped.isEmpty ? t('Nothing') : skipped.join(', '), onTap: () => _leftOut(f, save)),
+              Row2(
+                key: const ValueKey('folder-subs'),
+                icon: LucideIcons.folderTree,
+                title: t('Sub-folders'),
+                subtitle: f.without.isEmpty ? t('All of them') : t('Without {names}', {'names': f.without.join(', ')}),
+                onTap: () => Navigator.of(c).push(MaterialPageRoute(builder: (_) => SubFoldersPage(folder: f, onChange: (without) => change((now) => now.copyWith(without: without))))),
+              ),
+              Row2(icon: LucideIcons.fileX, title: t('Excluded'), subtitle: skipped.isEmpty ? t('Nothing') : skipped.join(', '), onTap: () => _leftOut(f, change)),
             ]),
             GroupHead(t('Where to')),
             RowGroup([
@@ -745,7 +798,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                 title: f.toVault ? '${t('Vault')} / ${f.place}' : placeText(f.place),
                 onTap: () async {
                   final to = await _placeFor(f.toVault, f.place, folder: f.name);
-                  if (to != null) await save(f.copyWith(dest: to));
+                  if (to != null) await change((now) => now.copyWith(dest: to));
                 },
               ),
               Row2(
@@ -755,7 +808,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                 trailing: Switch(
                   value: f.toVault,
                   onChanged: (v) async {
-                    await save(f.copyWith(toVault: v));
+                    await change((now) => now.copyWith(toVault: v));
                     await _load();
                   },
                 ),
@@ -775,15 +828,56 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                   icon: LucideIcons.history,
                   title: t('Older copies to keep'),
                   subtitle: _versionsText(f.keepVersions),
-                  onTap: () => _versions(f, (keep) => save(f.copyWith(keepVersions: keep))),
+                  onTap: () => _versions(f, (keep) => change((now) => now.copyWith(keepVersions: keep))),
                 ),
             ]),
             GroupHead(t('When')),
             RowGroup([
-              Row2(icon: LucideIcons.clock, title: _timingText(f.timing), onTap: () => _whenPanel(f.name, f.timing, (next) async {
-                    final now = folders.where((x) => x.uri == uri).firstOrNull;
-                    if (now != null && next != null) await save(now.copyWith(timing: next));
-                  })),
+              for (final (i, at) in f.timings.indexed)
+                Row2(
+                  key: ValueKey('folder-time-$i'),
+                  icon: LucideIcons.clock,
+                  title: _timingText(at),
+                  trailing: f.more.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: t('Remove this time'),
+                          icon: const Icon(LucideIcons.x, size: 18),
+                          onPressed: () async {
+                            await change((now) {
+                              if (now.more.isEmpty || i >= now.timings.length) return now;
+                              final rest = [...now.timings]..removeAt(i);
+                              return now.copyWith(timing: rest.first, more: rest.sublist(1));
+                            });
+                            await scheduleBackup();
+                          },
+                        ),
+                  onTap: () => _whenPanel(f.name, at, (next) => change((now) {
+                        final all = [...now.timings];
+                        if (next == null || i >= all.length) return now;
+                        all[i] = next;
+                        return now.copyWith(timing: all.first, more: all.sublist(1));
+                      })),
+                ),
+              Row2(
+                key: const ValueKey('folder-more-times'),
+                icon: LucideIcons.plus,
+                title: t('Another time'),
+                subtitle: t('Such as weekdays at 23:00 and the weekend at 10:00.'),
+                chevron: false,
+                onTap: () async {
+                  final at = f.timings.length;
+                  // At the weekend, to begin with: every day is what the first one mostly says already.
+                  await change((now) => now.copyWith(more: [...now.more, const BackupTiming(mode: 'days', days: {6, 7}, minute: 10 * 60)]));
+                  await scheduleBackup();
+                  _whenPanel(f.name, const BackupTiming(mode: 'days', days: {6, 7}, minute: 10 * 60), (next) => change((now) {
+                        final all = [...now.timings];
+                        if (next == null || at >= all.length) return now;
+                        all[at] = next;
+                        return now.copyWith(timing: all.first, more: all.sublist(1));
+                      }));
+                },
+              ),
               Row2(
                 icon: LucideIcons.batteryCharging,
                 title: t('Only while charging'),
@@ -791,7 +885,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                 trailing: Switch(
                   value: f.chargerOnly,
                   onChanged: (v) async {
-                    await save(f.copyWith(chargerOnly: v));
+                    await change((now) => now.copyWith(chargerOnly: v));
                     await scheduleBackup();
                   },
                 ),
@@ -803,14 +897,52 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                 icon: LucideIcons.signal,
                 title: t('Also on mobile data'),
                 subtitle: t('Off: this folder waits for Wi-Fi.'),
-                trailing: Switch(key: const ValueKey('folder-on-data'), value: !f.wifiOnly, onChanged: (v) => save(f.copyWith(wifiOnly: !v))),
+                trailing: Switch(key: const ValueKey('folder-on-data'), value: !f.wifiOnly, onChanged: (v) => change((now) => now.copyWith(wifiOnly: !v))),
               ),
             ]),
+            if (!onIOS && !f.toVault && SharedPlace.of(f.place) == null) ...[
+              GroupHead(t('On the phone')),
+              RowGroup([
+                FutureBuilder<bool>(
+                  future: f.clearAfter == null ? null : Folders.canDelete(f.uri),
+                  builder: (_, may) => Row2(
+                    key: const ValueKey('folder-clear'),
+                    icon: LucideIcons.smartphone,
+                    title: t('Remove after sending'),
+                    subtitle: may.data == false
+                        ? t('Android does not allow it in this folder now. Tap to allow it.')
+                        : [
+                            _clearText(f.clearAfter),
+                            if (f.clearedFiles > 0) t('{files}, {size} so far', {'files': filesText(f.clearedFiles), 'size': formatSize(f.clearedBytes)}),
+                          ].join(' · '),
+                    onTap: () async {
+                      if (may.data != false) return _clearPanel(f, change);
+                      if (await Folders.allowDelete(f.uri) && mounted) _pages.value++;
+                    },
+                  ),
+                ),
+              ]),
+            ],
+            Padding(
+              padding: const EdgeInsets.only(top: 22),
+              child: OutlinedButton.icon(
+                key: const ValueKey('folder-look'),
+                style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+                onPressed: () {
+                  final wait = monitor.foldersWait.where((x) => x.$1.uri == f.uri).firstOrNull?.$2;
+                  Navigator.of(c).push(MaterialPageRoute(
+                      builder: (_) => FolderLookPage(
+                          folder: f, phone: RealFolders(phone.onWifi), api: widget.app.api, rootId: widget.app.me.rootId, wait: wait == null ? null : waitText(wait), onRun: !f.toVault || canDrop ? () => _runFolder(f) : null)));
+                },
+                icon: const Icon(LucideIcons.eye, size: 18),
+                label: Text(t('See what would go')),
+              ),
+            ),
             // This folder alone, now, whatever its time (K1701): a long button below, where the thumb is (K1778).
             // One kept in a vault that must be open goes when it is opened, not from here.
             if (!f.toVault || canDrop)
               Padding(
-                padding: const EdgeInsets.only(top: 22),
+                padding: const EdgeInsets.only(top: 10),
                 child: FilledButton.icon(
                   key: const ValueKey('folder-now'),
                   style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
@@ -822,6 +954,15 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
           ],
           const SizedBox(height: 14),
           RowGroup([
+            if (!f.paused && !f.toVault)
+              Row2(
+                key: const ValueKey('folder-compare'),
+                icon: LucideIcons.listChecks,
+                title: t('Compare from the start'),
+                subtitle: f.fresh ? t('Goes on with the next backup.') : t('When something seems to be missing on your server.'),
+                chevron: false,
+                onTap: () => _compare(f),
+              ),
             Row2(
               icon: LucideIcons.trash2,
               title: t('Remove from backup'),
@@ -835,14 +976,66 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
         ];
       });
 
-  // Hidden files, and endings of names that stay on the phone.
-  Future<void> _leftOut(WatchedFolder start, Future<void> Function(WatchedFolder) save) async {
+  static String _clearText(int? days) => days == null
+      ? t('Off')
+      : days == 1
+          ? t('After a day')
+          : t('After {n} days', {'n': days});
+
+  /// After how long what was sent leaves the phone (ADR 0110). Turned on, it is said what that means, and Android is asked.
+  void _clearPanel(WatchedFolder f, Future<void> Function(WatchedFolder Function(WatchedFolder)) change) {
+    const usual = [1, 7, 30, 90];
+    showPanel(context, (c) {
+      Future<void> choose(int? days) async {
+        Navigator.pop(c);
+        if (days != null && f.clearAfter == null) {
+          final sure = await askSure(context,
+              title: t('Remove sent files from the phone?'),
+              body: t('Files that were sent and not changed for this long are deleted from this folder on the phone. Before each one goes, your server reads its copy again and the two are compared. After that your server has the only copy. Android may first ask you to allow this folder.'),
+              confirm: t('Turn on'),
+              danger: true);
+          if (!sure) return;
+          if (!await Folders.canDelete(f.uri) && !await Folders.allowDelete(f.uri)) {
+            if (mounted) say(context, t('Android did not allow it, so nothing is removed.'), kind: Notice.warning);
+            return;
+          }
+        }
+        await change((now) => now.copyWith(clearAfter: () => days, cleared: now.cleared || days != null));
+      }
+
+      final own = f.clearAfter != null && !usual.contains(f.clearAfter);
+      return SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(padding: const EdgeInsets.fromLTRB(22, 2, 22, 6), child: Text(t('Remove after sending'), style: c.type.titleMedium)),
+          for (final days in const [null, ...usual]) _choice(c, _clearText(days), f.clearAfter == days, () => choose(days)),
+          _choice(c, own ? _clearText(f.clearAfter) : t('Another number of days'), own, () async {
+            final n = await _askNumber(c, title: t('Remove after sending'), unit: t('days'), start: f.clearAfter ?? 14, least: 1, most: 3650);
+            if (n != null) await choose(n);
+          }),
+          Padding(padding: const EdgeInsets.fromLTRB(22, 6, 22, 12), child: Text(t('Only what your server has just the same leaves the phone. It stays on your server.'), style: c.type.bodySmall)),
+        ]),
+      );
+    });
+  }
+
+  /// Every file of the folder is looked for on the server, whatever was written down as sent (ADR 0110).
+  Future<void> _compare(WatchedFolder f) async {
+    final sure = await askSure(context, title: t('Compare “{name}” from the start?', {'name': f.name}), body: t('Each file is looked for on your server. What is missing there is sent again, also what you deleted there.'), confirm: t('Compare'));
+    if (!sure) return;
+    final list = await updateFolder(f.uri, (now) => now.copyWith(fresh: true));
+    if (!mounted) return;
+    setState(() => folders = _Last.folders = list);
+    _runFolder(f);
+  }
+
+  // Hidden files, sizes, words and endings of names that stay on the phone.
+  Future<void> _leftOut(WatchedFolder start, Future<void> Function(WatchedFolder Function(WatchedFolder now)) save) async {
     final current = ValueNotifier(start);
     await showPanel(context, (c) => ValueListenableBuilder(
         valueListenable: current,
         builder: (c, f, _) {
-          Future<void> change(WatchedFolder next) async {
-            current.value = next;
+          Future<void> change(WatchedFolder Function(WatchedFolder now) next) async {
+            current.value = next(current.value);
             await save(next);
           }
 
@@ -853,11 +1046,35 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                 icon: LucideIcons.eyeOff,
                 title: t('Hidden files'),
                 subtitle: t('Names starting with a dot. Mostly what apps keep for themselves.'),
-                trailing: Switch(value: !f.hidden, onChanged: (v) => change(f.copyWith(hidden: !v))),
+                trailing: Switch(value: !f.hidden, onChanged: (v) => change((now) => now.copyWith(hidden: !v))),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(22, 8, 22, 4),
-                child: TypePills(types: f.skip, onChanged: (types) => change(f.copyWith(skip: types))),
+                child: TypePills(types: f.skip, onChanged: (types) => change((now) => now.copyWith(skip: types))),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 8, 22, 4),
+                child: TypePills.words(types: f.words, onChanged: (words) => change((now) => now.copyWith(words: words))),
+              ),
+              Row2(
+                key: const ValueKey('folder-most'),
+                icon: LucideIcons.arrowUpWideNarrow,
+                title: t('Larger than'),
+                subtitle: f.most == null ? t('No limit') : limitText(f.most!),
+                onTap: () async {
+                  final n = await _askNumber(c, title: t('Larger than'), unit: 'MB', help: t('0: no limit'), start: (f.most ?? 0) >> 20, least: 0, most: 1 << 20);
+                  if (n != null) await change((now) => now.copyWith(most: () => n == 0 ? null : n << 20));
+                },
+              ),
+              Row2(
+                key: const ValueKey('folder-least'),
+                icon: LucideIcons.arrowDownWideNarrow,
+                title: t('Smaller than'),
+                subtitle: f.least == null ? t('No limit') : limitText(f.least!),
+                onTap: () async {
+                  final n = await _askNumber(c, title: t('Smaller than'), unit: 'KB', help: t('0: no limit'), start: (f.least ?? 0) >> 10, least: 0, most: 1 << 30);
+                  if (n != null) await change((now) => now.copyWith(least: () => n == 0 ? null : n << 10));
+                },
               ),
               const SizedBox(height: 16),
             ]),
@@ -904,6 +1121,19 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                   ]),
                 ),
               ]),
+              if (!onIOS) ...[
+                const SizedBox(height: 14),
+                RowGroup([
+                  Row2(
+                    key: const ValueKey('tile'),
+                    icon: LucideIcons.panelTop,
+                    title: t('Button in the quick settings'),
+                    subtitle: t('“Back up now” beside Wi-Fi, when you pull the screen down. Starts without opening the app.'),
+                    chevron: false,
+                    onTap: () => _tile(c),
+                  ),
+                ]),
+              ],
               const SizedBox(height: 14),
               RowGroup([
                 Row2(
@@ -958,6 +1188,21 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
         ),
       ));
 
+  /// Android 13 and up ask the person; before, they put it there themselves and are told how.
+  Future<void> _tile(BuildContext c) async {
+    final there = await Folders.addTile();
+    if (!c.mounted || there == false) return;
+    if (there == true) return say(c, t('It is in your quick settings.'));
+    await showDialog<void>(
+      context: c,
+      builder: (d) => AlertDialog(
+        title: Text(t('Button in the quick settings')),
+        content: Text(t('Pull the screen down twice, tap the pencil and drag the KeptBox button up.')),
+        actions: [FilledButton(onPressed: () => Navigator.pop(d), child: Text(t('OK')))],
+      ),
+    );
+  }
+
   String _versionsText(int keep) => switch (keep) {
         WatchedFolder.serverKeeps => t('The server decides'),
         0 => t('None'),
@@ -979,13 +1224,65 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
         ]),
       ));
 
+  /// A folder of this phone, or those another phone had (ADR 0110), when there are any.
+  Future<void> _add() async {
+    if (others.isEmpty) return _addFolder();
+    await showPanel(context, (c) => SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(padding: const EdgeInsets.fromLTRB(22, 2, 22, 6), child: Text(t('Add a folder'), style: c.type.titleMedium)),
+            Row2(icon: LucideIcons.folderPlus, title: t('Choose a folder of this phone'), onTap: () {
+              Navigator.pop(c);
+              _addFolder();
+            }),
+            for (final o in others)
+              Row2(icon: LucideIcons.smartphone, title: t('As on {phone}', {'phone': o.name}), subtitle: _names(o), onTap: () {
+                Navigator.pop(c);
+                _asThere(o);
+              }),
+            const SizedBox(height: 10),
+          ]),
+        ));
+  }
+
+  static String _names(OtherPhone o) => o.folders.map((f) => f.name).join(', ');
+
+  Future<void> _asThere(OtherPhone o) async {
+    var added = false;
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => OtherPhonePage(api: widget.app.api, phone: o, onAdded: () async {
+            await scheduleBackup();
+            await monitor.refresh();
+            final list = await watchedFolders(), left = await otherPhones(widget.app.api);
+            added = true;
+            if (!mounted) return;
+            setState(() {
+              folders = _Last.folders = list;
+              others = left;
+            });
+          })));
+    if (added && mounted) await _begin();
+  }
+
+  /// Asked for apart, once the page is there. On a phone that backs up no folder yet it is offered, once.
+  Future<void> _others() async {
+    final found = await otherPhones(widget.app.api);
+    if (!mounted || found.isEmpty) return;
+    others = found;
+    final o = found.first;
+    if (folders.isNotEmpty || !await mayOffer(o) || !mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    final yes = await askSure(context,
+        title: t('Set up the folders of {phone}?', {'phone': o.name}), body: t('These were backed up there: {names}. They can be backed up from this phone the same way.', {'names': _names(o)}), confirm: t('Set them up'));
+    await notNow(o); // asked once; it stays under "Add a folder"
+    if (yes && mounted) _asThere(o);
+  }
+
   Future<void> _addFolder() async {
     try {
       final picked = await Folders.pick();
       if (picked == null) return;
       final all = _chargingAll(); // as the rest goes
       var list = await addFolder(picked);
-      if (all) list = await updateFolder(list.firstWhere((f) => f.uri == picked.uri).copyWith(chargerOnly: true));
+      if (all) list = await updateFolder(picked.uri, (now) => now.copyWith(chargerOnly: true));
       await scheduleBackup();
       if (!mounted) return;
       setState(() => folders = list);
@@ -1195,7 +1492,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                   : _mark(LucideIcons.clock, kb.warning, null),
       facts: [
         if (!f.paused) ...[
-          (LucideIcons.clock, whenOpen ? t('When the vault is open') : _timingText(f.timing)),
+          (LucideIcons.clock, whenOpen ? t('When the vault is open') : f.more.isEmpty ? _timingText(f.timing) : '${_timingText(f.timing)} +${f.more.length}'),
           if (f.chargerOnly) (LucideIcons.batteryCharging, t('While charging')),
           f.wifiOnly ? (LucideIcons.wifi, t('Wi-Fi only')) : (LucideIcons.signal, t('Wi-Fi and mobile data')),
           if (f.toVault) (LucideIcons.lock, t('Vault')),
@@ -1243,6 +1540,15 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                 refreshOn
                     ? Row2(key: const ValueKey('ios-background'), icon: LucideIcons.info, title: t('iOS decides when backups run in the background'), onTap: _explainIos)
                     : Row2(key: const ValueKey('ios-background'), icon: LucideIcons.batteryWarning, title: t('Background App Refresh is off for KeptBox'), color: context.kb.warning, onTap: _explainIos),
+              if (some && monitor.enabled)
+                Row2(
+                  key: const ValueKey('some-photos'),
+                  icon: LucideIcons.images,
+                  color: context.kb.warning,
+                  title: t('KeptBox sees only some of your photos'),
+                  subtitle: t('The ones you take from now on are not backed up. Allow all photos in the phone settings.'),
+                  onTap: () => platform.invokeMethod(onIOS ? 'openSettings' : 'openAppPage').catchError((_) => null),
+                ),
               if (!free && monitor.active && !onIOS) Row2(icon: LucideIcons.batteryWarning, title: t('Android may stop backups'), color: context.kb.warning, onTap: _explainBackground),
               if (!exact && !onIOS && (cameraTiming != null || folders.isNotEmpty))
                 Row2(
@@ -1276,7 +1582,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
               _photosCard(live),
               for (final f in folders) ...[const SizedBox(height: 10), _folderCard(f, live)],
               const SizedBox(height: 10),
-              DashedButton(icon: LucideIcons.plus, label: t('Add a folder'), onTap: _addFolder),
+              DashedButton(icon: LucideIcons.plus, label: t('Add a folder'), onTap: _add),
               if (monitor.active && live == null) ...[
                 const SizedBox(height: 12),
                 FilledButton.icon(
@@ -1542,7 +1848,11 @@ List<(SentFile, int)> groupVaultSent(List<SentFile> recent) {
 /// File types as pills: what is typed becomes one at a comma or Enter, with or without the dot, and
 /// each is shown with one and goes with its cross.
 class TypePills extends StatefulWidget {
-  const TypePills({super.key, required this.types, required this.onChanged});
+  const TypePills({super.key, required this.types, required this.onChanged}) : words = false;
+
+  /// The same for words in names: each may have spaces in it, and none has a dot put before it.
+  const TypePills.words({super.key, required this.types, required this.onChanged}) : words = true;
+  final bool words;
   final List<String> types;
   final void Function(List<String>) onChanged;
   @override
@@ -1560,7 +1870,8 @@ class _TypePillsState extends State<TypePills> {
   }
 
   void _add(String typed) {
-    final more = WatchedFolder.endings(typed).where((e) => !types.contains(e)).toList();
+    final found = widget.words ? {for (final w in typed.toLowerCase().split(RegExp('[,;]'))) if (w.trim().isNotEmpty) w.trim()} : WatchedFolder.endings(typed);
+    final more = found.where((e) => !types.contains(e)).toList();
     field.clear();
     if (more.isEmpty) return;
     setState(() => types = [...types, ...more]);
@@ -1578,12 +1889,12 @@ class _TypePillsState extends State<TypePills> {
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final e in types) InputChip(label: Text('.$e'), onDeleted: () => _remove(e), deleteButtonTooltipMessage: t('Remove'), visualDensity: VisualDensity.compact),
+              for (final e in types) InputChip(label: Text(widget.words ? e : '.$e'), onDeleted: () => _remove(e), deleteButtonTooltipMessage: t('Remove'), visualDensity: VisualDensity.compact),
             ]),
           ),
         TextField(
           controller: field,
-          decoration: InputDecoration(labelText: t('File types'), hintText: 'tmp, log', helperText: t('Separated by commas. Stays on the phone.')),
+          decoration: InputDecoration(labelText: widget.words ? t('Words in the name') : t('File types'), hintText: widget.words ? t('draft, copy') : 'tmp, log', helperText: t('Separated by commas. Stays on the phone.')),
           onChanged: (text) {
             if (text.contains(',') || text.contains(';')) _add(text);
           },
@@ -1819,4 +2130,19 @@ class _AlbumsPageState extends State<BackupAlbumsPage> {
       ),
     );
   }
+}
+
+/// Days of the week in a few words, 1 being Monday: "Mon – Fri", "Sat, Sun". Letters alone, "S S", said nothing.
+String daysText(Set<int> days, String locale) {
+  final name = DateFormat.E(Intl.verifiedLocale(locale, DateFormat.localeExists, onFailure: (_) => 'en_US')), out = <String>[];
+  String of(int d) => name.format(DateTime(2024, 1, d)); // the first of that month was a Monday
+  for (var d = 1; d <= 7; d++) {
+    if (!days.contains(d)) continue;
+    final from = d;
+    while (days.contains(d + 1)) {
+      d++;
+    }
+    out.addAll(d - from < 2 ? [for (var i = from; i <= d; i++) of(i)] : ['${of(from)} – ${of(d)}']);
+  }
+  return out.join(', ');
 }

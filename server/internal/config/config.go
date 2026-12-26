@@ -101,7 +101,7 @@ func parseBackupTargets(s, dataDir string) ([]BackupTarget, error) {
 			if !filepath.IsAbs(spec) {
 				return nil, fmt.Errorf("invalid backup target %q: the path must be absolute", item)
 			}
-			if rel, err := filepath.Rel(dataDir, filepath.Clean(spec)); err == nil && !strings.HasPrefix(rel, "..") {
+			if below(spec, dataDir) || below(Real(spec), Real(dataDir)) {
 				return nil, fmt.Errorf("invalid backup target %q: a backup inside the data folder is no backup", item)
 			}
 		}
@@ -129,15 +129,35 @@ func parseDisks(s, dataDir string) ([]Disk, error) {
 			return nil, fmt.Errorf("invalid disk %q: the path must be absolute", item)
 		}
 		path = filepath.Clean(path)
-		if rel, err := filepath.Rel(path, dataDir); err == nil && !strings.HasPrefix(rel, "..") {
+		// Also where links lead: through one the database and everybody's files would show on the disk.
+		if below(dataDir, path) || below(Real(dataDir), Real(path)) {
 			return nil, fmt.Errorf("invalid disk %q: it contains the data folder", item)
 		}
-		if rel, err := filepath.Rel(dataDir, path); err == nil && !strings.HasPrefix(rel, "..") {
+		if below(path, dataDir) || below(Real(path), Real(dataDir)) {
 			return nil, fmt.Errorf("invalid disk %q: it is inside the data folder", item)
 		}
 		out = append(out, Disk{User: user, Name: name, Path: path})
 	}
 	return out, nil
+}
+
+// below reports whether path is parent or in it.
+func below(path, parent string) bool {
+	rel, err := filepath.Rel(parent, filepath.Clean(path))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// Real is where a full path leads once its links are followed, also when the end of it is not there yet.
+func Real(path string) string {
+	path = filepath.Clean(path)
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(Real(parent), filepath.Base(path))
 }
 
 // Data layout under DataDir:
@@ -181,6 +201,32 @@ func Load(args []string, getenv func(string) string, output io.Writer) (Config, 
 		return def
 	}
 
+	// What cannot be read is said, and the default used. How long to keep what is deleted is not guessed, though:
+	// "never" read as 30 days would delete what somebody meant to keep.
+	unread := func(key, instead string) {
+		fmt.Fprintf(output, "%s=%s cannot be read; it is %s\n", key, strings.TrimSpace(getenv(key)), instead)
+	}
+	onOff := func(key string, def bool) bool {
+		v := strings.TrimSpace(getenv(key))
+		on, ok := switched(v)
+		if v == "" || !ok {
+			if v != "" {
+				unread(key, strconv.FormatBool(def))
+			}
+			return def
+		}
+		return on
+	}
+	number := func(key string, def int) int {
+		if v := strings.TrimSpace(getenv(key)); v != "" {
+			n, err := strconv.Atoi(v)
+			if err == nil {
+				return n
+			}
+			unread(key, strconv.Itoa(def))
+		}
+		return def
+	}
 	fs := flag.NewFlagSet("kept serve", flag.ContinueOnError)
 	fs.SetOutput(output)
 	listen := fs.String("listen", env("KEPT_LISTEN", ":8080"), "address to listen on (env KEPT_LISTEN)")
@@ -189,25 +235,40 @@ func Load(args []string, getenv func(string) string, output io.Writer) (Config, 
 	newData := fs.Bool("new-data", false, "start a new server even where it looks like a disk is not mounted")
 	logLevel := fs.String("log-level", env("KEPT_LOG_LEVEL", "info"), "debug, info, warn or error (env KEPT_LOG_LEVEL)")
 	logFormat := fs.String("log-format", env("KEPT_LOG_FORMAT", "text"), "text or json (env KEPT_LOG_FORMAT)")
-	scanInterval := scanEvery(envDuration(getenv, "KEPT_SCAN_INTERVAL", ScanAuto))
+	scanInterval := scanEvery(ScanAuto)
+	if v := strings.TrimSpace(getenv("KEPT_SCAN_INTERVAL")); v != "" {
+		if err := scanInterval.Set(v); err != nil {
+			scanInterval = scanEvery(ScanAuto)
+			unread("KEPT_SCAN_INTERVAL", "auto")
+		}
+	}
 	fs.Var(&scanInterval, "scan-interval", "full re-scan of the files folder and the attached disks, like 15m or 12h; 0 disables; auto: once a day, "+
 		"and every 15 minutes only what cannot be watched (env KEPT_SCAN_INTERVAL)")
-	watch := fs.Bool("watch", env("KEPT_WATCH", "true") != "false", "watch the files folder for changes made outside KeptBox (env KEPT_WATCH)")
-	previewWorkers := fs.Int("preview-workers", envInt(getenv, "KEPT_PREVIEW_WORKERS", defaultPreviewWorkers(runtime.NumCPU(), machineMemory())), "concurrent thumbnail/archive jobs (env KEPT_PREVIEW_WORKERS)")
+	watch := fs.Bool("watch", onOff("KEPT_WATCH", true), "watch the files folder for changes made outside KeptBox (env KEPT_WATCH)")
+	previewWorkers := fs.Int("preview-workers", number("KEPT_PREVIEW_WORKERS", defaultPreviewWorkers(runtime.NumCPU(), machineMemory())), "concurrent thumbnail/archive jobs (env KEPT_PREVIEW_WORKERS)")
 	publicURL := fs.String("public-url", env("KEPT_PUBLIC_URL", ""), "address used from outside, e.g. https://kept.example.com (env KEPT_PUBLIC_URL)")
-	versionDays := fs.Int("version-days", envInt(getenv, "KEPT_VERSION_DAYS", 90), "keep old file versions this many days; 0 = forever (env KEPT_VERSION_DAYS)")
-	trashDays := fs.Int("trash-days", envInt(getenv, "KEPT_TRASH_DAYS", 30), "delete items in the trash after this many days; 0 = never (env KEPT_TRASH_DAYS)")
+	versionDays := fs.Int("version-days", number("KEPT_VERSION_DAYS", 90), "keep old file versions this many days; 0 = forever (env KEPT_VERSION_DAYS)")
+	trashDays := fs.Int("trash-days", number("KEPT_TRASH_DAYS", 30), "delete items in the trash after this many days; 0 = never (env KEPT_TRASH_DAYS)")
 	disks := fs.String("disks", env("KEPT_DISKS", ""), "folders shown read-only to a user, e.g. alice:Photos=/mnt/d/Photos;bob:Backup=/mnt/e (env KEPT_DISKS)")
 	diskRoots := fs.String("disk-roots", env("KEPT_DISK_ROOTS", "/mnt:/media:/run/media:/srv:~"), "where disks can be chosen in the web app, separated by :; ~ is the home folder of the user KeptBox runs as (env KEPT_DISK_ROOTS)")
 	backupTargets := fs.String("backup-targets", env("KEPT_BACKUP_TARGETS", ""), "where users can send encrypted backups, e.g. disk=/mnt/e/backup;drive=rclone:gdrive:KeptBox (env KEPT_BACKUP_TARGETS)")
 	updateURL := fs.String("update-url", env("KEPT_UPDATE_URL", OfficialUpdates), "address of the release manifest, asked once a day; off = never (env KEPT_UPDATE_URL)")
-	trustProxy := fs.Bool("trust-proxy", env("KEPT_TRUST_PROXY", "false") == "true", "trust X-Forwarded-* headers from a reverse proxy (env KEPT_TRUST_PROXY)")
+	trustProxy := fs.Bool("trust-proxy", onOff("KEPT_TRUST_PROXY", false), "trust X-Forwarded-* headers from a reverse proxy (env KEPT_TRUST_PROXY)")
 	dropboxKey := fs.String("dropbox-app-key", env("KEPT_DROPBOX_APP_KEY", ""), "a Dropbox app's key, to bring files in from Dropbox; no secret needed (env KEPT_DROPBOX_APP_KEY)")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
 	if fs.NArg() > 0 {
 		return Config{}, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	said := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { said[f.Name] = true })
+	for name, key := range map[string]string{"version-days": "KEPT_VERSION_DAYS", "trash-days": "KEPT_TRASH_DAYS"} {
+		if v := strings.TrimSpace(getenv(key)); v != "" && !said[name] {
+			if _, err := strconv.Atoi(v); err != nil {
+				return Config{}, fmt.Errorf("%s=%s is not a number of days; 0 is for ever", key, v)
+			}
+		}
 	}
 
 	var level slog.Level
@@ -235,7 +296,7 @@ func Load(args []string, getenv func(string) string, output io.Writer) (Config, 
 	// KEPT_ASK_DISK: the folder KEPT_DATA_DIR names is where to start, and the setup still asks which disk
 	// the data goes on when there is more than one (the Docker image sets both: /data, and the host's
 	// disks under /mnt and /media where compose.yml mounts them).
-	if ask, _ := strconv.ParseBool(strings.TrimSpace(getenv("KEPT_ASK_DISK"))); ask {
+	if onOff("KEPT_ASK_DISK", false) {
 		given = false
 	}
 	fs.Visit(func(f *flag.Flag) { given = given || f.Name == "data-dir" })
@@ -271,21 +332,34 @@ func Load(args []string, getenv func(string) string, output io.Writer) (Config, 
 		LogFormat:      *logFormat,
 		TrustProxy:     *trustProxy,
 		PublicURL:      *publicURL,
-		VersionDays:    max(0, *versionDays),
-		TrashDays:      max(0, *trashDays),
+		VersionDays:    min(max(0, *versionDays), longest),
+		TrashDays:      min(max(0, *trashDays), longest),
 		ScanInterval:   time.Duration(scanInterval),
 		Watch:          *watch,
-		PreviewWorkers: max(1, *previewWorkers),
+		PreviewWorkers: min(max(1, *previewWorkers), 64),
 	}, nil
 }
 
-func envInt(getenv func(string) string, key string, def int) int {
-	if v := strings.TrimSpace(getenv(key)); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			return n
-		}
+// longest is a hundred years in days: more than 292 years of nanoseconds wrap around, and what was deleted an hour
+// ago would be older than that.
+const longest = 36500
+
+// switched reads a switch as people write one; ok is false for anything else.
+func switched(v string) (on, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "on", "yes":
+		return true, true
+	case "off", "no":
+		return false, true
 	}
-	return def
+	on, err := strconv.ParseBool(strings.ToLower(strings.TrimSpace(v)))
+	return on, err == nil
+}
+
+// SwitchedOff is whether a KEPT_ variable that is on without being set was turned off.
+func SwitchedOff(v string) bool {
+	on, ok := switched(v)
+	return ok && !on
 }
 
 // ScanAuto is ScanInterval when nobody chose one.
@@ -312,15 +386,6 @@ func (e *scanEvery) Set(v string) error {
 	}
 	*e = scanEvery(d)
 	return err
-}
-
-func envDuration(getenv func(string) string, key string, def time.Duration) time.Duration {
-	if v := strings.TrimSpace(getenv(key)); v != "" {
-		if d, err := time.ParseDuration(v); err == nil {
-			return d
-		}
-	}
-	return def
 }
 
 // defaultPreviewWorkers: up to four, so a grid of new photos fills fast, also on a four-core laptop; with 8 GB

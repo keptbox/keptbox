@@ -112,7 +112,7 @@ public class FoldersPlugin implements FlutterPlugin, MethodChannel.MethodCallHan
     public void onMethodCall(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
         switch (call.method) {
             case "pick":
-                pick(result);
+                pick(call.argument("at"), result);
                 break;
             case "list":
                 off(result, () -> list(Uri.parse(call.argument("uri"))));
@@ -130,6 +130,12 @@ public class FoldersPlugin implements FlutterPlugin, MethodChannel.MethodCallHan
                 result.success(null);
                 break;
             }
+            case "addTile":
+                BackupTile.offer(context, result::success);
+                break;
+            case "inside":
+                off(result, () -> inside(Uri.parse(call.argument("uri")), call.argument("id")));
+                break;
             case "open":
                 off(result, () -> open(Uri.parse(call.argument("uri")), call.argument("id")));
                 break;
@@ -147,6 +153,9 @@ public class FoldersPlugin implements FlutterPlugin, MethodChannel.MethodCallHan
                 break;
             case "delete":
                 off(result, () -> DocumentsContract.deleteDocument(context.getContentResolver(), DocumentsContract.buildDocumentUriUsingTree(Uri.parse(call.argument("uri")), call.argument("id"))));
+                break;
+            case "deleteAs":
+                off(result, () -> deleteAs(Uri.parse(call.argument("uri")), call.argument("id"), ((Number) call.argument("size")).longValue(), ((Number) call.argument("mtime")).longValue()));
                 break;
             case "read":
                 off(result, () -> read(call.argument("key"), ((Number) call.argument("offset")).longValue(), call.argument("count")));
@@ -419,7 +428,7 @@ public class FoldersPlugin implements FlutterPlugin, MethodChannel.MethodCallHan
         activity.getActivity().startActivityForResult(intent, PICK);
     }
 
-    private void pick(MethodChannel.Result result) {
+    private void pick(String at, MethodChannel.Result result) {
         if (activity == null) {
             result.error("folders", "no screen to ask on", null);
             return;
@@ -427,6 +436,14 @@ public class FoldersPlugin implements FlutterPlugin, MethodChannel.MethodCallHan
         picking = result;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        if (at != null && Build.VERSION.SDK_INT >= 26) {
+            try {
+                Uri tree = Uri.parse(at);
+                intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)));
+            } catch (IllegalArgumentException e) {
+                // Not an address of Android's: it begins where it was last.
+            }
+        }
         activity.getActivity().startActivityForResult(intent, PICK);
     }
 
@@ -527,6 +544,31 @@ public class FoldersPlugin implements FlutterPlugin, MethodChannel.MethodCallHan
                         seen.incrementAndGet(); // files only, as the app counts them; folders are not (K1702)
                     }
                 }
+            }
+        }
+        return out;
+    }
+
+    /** Deletes a file if it still is the one that was listed: whoever changed it meanwhile keeps it. */
+    private boolean deleteAs(Uri tree, String id, long size, long mtime) throws Exception {
+        Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, id);
+        try (Cursor c = context.getContentResolver().query(doc, COLUMNS, null, null, null)) {
+            if (c == null || !c.moveToFirst() || c.isNull(3) || c.isNull(4) || c.getLong(3) != size || c.getLong(4) != mtime) return false;
+        }
+        return DocumentsContract.deleteDocument(context.getContentResolver(), doc);
+    }
+
+    /** The folders right in this one, by name; [id] null: in the chosen folder itself. */
+    private List<Map<String, Object>> inside(Uri tree, String id) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id == null ? DocumentsContract.getTreeDocumentId(tree) : id);
+        try (Cursor c = context.getContentResolver().query(children, COLUMNS, null, null, null)) {
+            while (c != null && c.moveToNext()) {
+                if (!DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2))) continue;
+                Map<String, Object> folder = new HashMap<>();
+                folder.put("id", c.getString(0));
+                folder.put("name", c.getString(1));
+                out.add(folder);
             }
         }
         return out;

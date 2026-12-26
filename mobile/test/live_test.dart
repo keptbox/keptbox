@@ -43,7 +43,7 @@ void main() {
     final back = await api.download(list.single, File('${dir.path}/back.bin'));
     expect(await back.readAsBytes(), bytes);
 
-    expect(await api.createLink(list.single), contains('/s/'));
+    expect((await api.enableLink([list.single]))['url'], contains('/s/'));
     await api.rename(list.single, 'renamed.bin');
     final renamed = (await api.children(folder.id)).single;
     expect(renamed.name, 'renamed.bin');

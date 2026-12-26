@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isBlend } from '#lib/model-files.ts';
 	import { hasThumbnail, ownerSource, type FileSource, type Node } from '#lib/api.ts';
 	import { madeByBrowser, requestThumbnail } from '#lib/thumbnails.ts';
 	import { thumbhashUrl } from '#lib/thumbhash.ts';
@@ -60,7 +61,7 @@
 			{#if onRequest}<img src={onRequest} alt="" draggable="false" class={className} />{/if}
 		</span>
 	{/if}
-{:else if hasThumbnail(entry) || madeByBrowser(entry)}
+{:else if hasThumbnail(entry) || madeByBrowser(entry) || (entry.kind === 'file' && isBlend(entry.name))}
 	<!-- The picture over it is clear while it comes: its own grey would hide the colours. -->
 	{#if hint && missing !== url}<img src={hint} alt="" draggable="false" class={className} data-thumbhash />{/if}
 	{#key made}

@@ -1,9 +1,11 @@
 package desktop
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 )
 
@@ -22,10 +24,32 @@ func NotThere(err error) bool {
 	return errors.As(err, &asked) && (asked.Timeout() || errors.Is(asked, io.EOF) || errors.Is(asked, io.ErrUnexpectedEOF))
 }
 
+// GoneThereWords is what is said when a kept folder is not on the server any more: "not found" alone helped nobody (the owner, 2026-12-26).
+const GoneThereWords = "This folder was deleted on the server. Bring it back from the trash there, or stop keeping it here and add it again. Nothing is deleted on this computer."
+
+// errGoneThere is a "not found" of the kept folder itself, not of something in it.
+var errGoneThere = errors.New(GoneThereWords)
+
+// ofFolder is err, which ended the pass of the folder id: when that says "not found", the folder itself is asked for, as it may have been
+// something in it that went away in the middle of the pass.
+func (r *Remote) ofFolder(ctx context.Context, id string, err error) error {
+	if !IsStatus(err, http.StatusNotFound) {
+		return err
+	}
+	if e := r.json(ctx, http.MethodGet, "/api/v1/nodes/"+url.PathEscape(id)+"/children?limit=1", nil, nil, nil); IsStatus(e, http.StatusNotFound) {
+		return errGoneThere
+	}
+	return err
+}
+
 // words is err as it is kept for the window.
 func words(err error) string {
 	if NotThere(err) {
 		return NotThereWords
+	}
+	var on *SentOnError
+	if errors.As(err, &on) {
+		return on.Error()
 	}
 	return err.Error()
 }

@@ -41,6 +41,19 @@ public class BackupTile extends TileService {
         else startActivityAndCollapse(app);
     }
 
+    /** Asks the person to have the tile among their quick settings. Null: Android asks nobody before 13, or not now. */
+    static void offer(Context c, java.util.function.Consumer<Boolean> said) {
+        android.app.StatusBarManager bar = Build.VERSION.SDK_INT < 33 ? null : c.getSystemService(android.app.StatusBarManager.class);
+        if (bar == null) {
+            said.accept(null);
+            return;
+        }
+        bar.requestAddTileService(new ComponentName(c, BackupTile.class), BackupTriggers.tileName(c), android.graphics.drawable.Icon.createWithResource(c, R.drawable.ic_tile_backup), c.getMainExecutor(), answer -> {
+            if (answer == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED || answer == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) said.accept(true);
+            else said.accept(answer == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED ? Boolean.FALSE : null);
+        });
+    }
+
     /** The app says a run began or ended: the tile, if it is there, looks again. */
     static void refresh(Context c) {
         try {

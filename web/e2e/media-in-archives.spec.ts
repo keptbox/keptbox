@@ -68,6 +68,8 @@ for (const [title, options] of [
 			await page.goto('/');
 			const name = `music-${title.replace(' ', '-').replace(' ', '-')}.zip`;
 			await page.locator('input[type=file]').first().setInputFiles({ name, mimeType: 'application/zip', buffer: zip('song.wav', wav(4)) });
+			// The panel of what went up lies over the last lines of a long list.
+			await page.getByRole('region', { name: 'Uploads' }).getByRole('button', { name: 'Close' }).click();
 			await page.getByRole('row').filter({ hasText: name }).first().click();
 
 			const viewer = page.getByRole('dialog', { name });

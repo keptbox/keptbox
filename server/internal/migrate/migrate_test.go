@@ -326,3 +326,63 @@ func TestSongsAreReadAgainForTheirLength(t *testing.T) {
 		t.Fatalf("%q, %v", title, err)
 	}
 }
+
+// Up to 0.10.3 a song's number was lost when a zero stood behind it: those without one are read once more, no others.
+func TestSongsWithoutANumberAreReadAgain(t *testing.T) {
+	d, dir := openDB(t)
+	ctx := context.Background()
+	if _, err := migrate.RunTo(ctx, d, migrate.Embedded(), filepath.Join(dir, "backups"), 61); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO users (id, username, email, display_name, created_at, updated_at) VALUES ('u1', 'a', 'a@example.com', 'A', 0, 0)`,
+		`INSERT INTO nodes (id, owner_id, parent_id, name, kind, mtime, created_at) VALUES ('root', 'u1', NULL, '', 'dir', 0, 0)`,
+		`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, mtime, created_at, rev, facts_rev) VALUES ('none', 'u1', 'root', 'a.mp3', 'a.mp3', 'file', 0, 0, 4, 4), ('disc', 'u1', 'root', 'b.mp3', 'b.mp3', 'file', 0, 0, 4, 4), ('both', 'u1', 'root', 'd.mp3', 'd.mp3', 'file', 0, 0, 4, 4), ('photo', 'u1', 'root', 'c.jpg', 'c.jpg', 'file', 0, 0, 4, 4)`,
+		`INSERT INTO songs (node_id, rev, title, track, disc) VALUES ('none', 4, 'Liman', 0, 0), ('disc', 4, 'Kum', 3, 0), ('both', 4, 'Su', 3, 1)`,
+	} {
+		if _, err := d.ExecContext(ctx, q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	if _, err := migrate.Run(ctx, d, migrate.Embedded(), filepath.Join(dir, "backups")); err != nil {
+		t.Fatal(err)
+	}
+	var waiting string
+	if err := d.QueryRowContext(ctx, `SELECT group_concat(id) FROM (SELECT id FROM nodes WHERE kind = 'file' AND facts_rev <> rev ORDER BY id)`).Scan(&waiting); err != nil || waiting != "disc,none" {
+		t.Fatalf("waiting: %q, %v", waiting, err)
+	}
+}
+
+// Files in the folder of the copies that KeptBox did not name are somebody's: they stay, whatever they are called.
+func TestOnlyOwnCopiesAreRemoved(t *testing.T) {
+	ctx := context.Background()
+	d, dir := openDB(t)
+	backups := filepath.Join(dir, "backups")
+	if err := os.MkdirAll(backups, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	mine := []string{"db-v1-x", "db-v2-", "db-v0001-before the trip.sqlite",
+		"db-v0001-20200101T000000.000Z.sqlite.mine", "db-v0001-20200101T000000.000Z-notes.txt", "db-v0001-20200101T000000.000Z before the trip.sqlite"}
+	for i := range migrate.KeepBackups + 1 {
+		mine = append(mine, fmt.Sprintf("db-v%d-y", i))
+	}
+	for _, name := range mine {
+		if err := os.WriteFile(filepath.Join(backups, name), []byte("x"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for n := 1; n <= migrate.KeepBackups+3; n++ {
+		if _, err := migrate.Run(ctx, d, fakeMigrations(n), backups); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range mine {
+		if _, err := os.Stat(filepath.Join(backups, name)); err != nil {
+			t.Error(err)
+		}
+	}
+	all, _ := os.ReadDir(backups)
+	if n := len(all) - len(mine); n != migrate.KeepBackups {
+		t.Errorf("%d copies are kept", n)
+	}
+}

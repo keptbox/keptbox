@@ -39,6 +39,10 @@ Ein Kopiervorgang oder das Verschieben auf eine andere Festplatte kann eine Weil
 Bilder, Videos, Musik, PDF-, Text- und Zip-Dateien sowie Word-, Excel- und PowerPoint-Dateien öffnen sich direkt im Browser. Sie werden dort nur angezeigt,
 nicht bearbeitet: Um ein Dokument zu ändern, lade es herunter oder öffne es über [WebDAV](/use/webdav).
 
+Auch 3D-Modelle öffnen sich (`.glb`, `.gltf`, `.obj`, `.stl`): Drehe sie mit der Maus oder einem Finger, zoome hinein und spiele ihre Animationen ab.
+Dein Browser zeichnet sie selbst, daher belasten sie deinen Server nicht. Lass die Bilder eines Modells in dem Ordner, in dem es danach sucht.
+Eine `.blend`-Datei zeigt das kleine Bild, das Blender darin gespeichert hat.
+
 Eine Markdown-Notiz (`.md`), auch eine in Obsidian geschriebene, wird formatiert angezeigt: Ihre Bilder, Tabellen, Hinweisboxen und Links zu anderen Notizen funktionieren.
 
 ## Dateien finden {#finding-them}

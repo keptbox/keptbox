@@ -9,7 +9,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"sync"
 	"time"
 
@@ -308,6 +307,7 @@ func (c *Client) HandedIn() []string {
 		return nil
 	}
 	var paths []string
+	seen := map[string]bool{} // thousands may be chosen at once
 	for _, d := range all {
 		name := filepath.Join(dir, d.Name())
 		fi, err := d.Info()
@@ -327,7 +327,8 @@ func (c *Client) HandedIn() []string {
 			continue
 		}
 		for _, p := range h.Paths {
-			if filepath.IsAbs(p) && !slices.Contains(paths, p) {
+			if filepath.IsAbs(p) && !seen[p] {
+				seen[p] = true
 				paths = append(paths, p)
 			}
 		}

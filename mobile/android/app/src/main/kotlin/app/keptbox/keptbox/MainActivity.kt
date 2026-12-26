@@ -1,5 +1,6 @@
 package app.keptbox.keptbox
 
+import android.Manifest
 import android.app.PictureInPictureParams
 import android.content.ClipData
 import android.content.ComponentName
@@ -11,6 +12,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfDocument
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -199,7 +201,7 @@ class MainActivity : AudioServiceFragmentActivity() {
                             runOnUiThread { result.error("media", "Cannot read photo details", null) }
                         }
                     }
-                    "mediaPage", "mediaFolders", "mediaFolderCounts", "mediaPresent", "mediaTouched" -> thread {
+                    "mediaPage", "mediaFolders", "mediaFolderCounts", "mediaPresent", "mediaTouched", "mediaAlbums" -> thread {
                         try {
                             val rows = PhoneLibrary(this@MainActivity).read(call)
                             runOnUiThread { result.success(rows) }
@@ -481,6 +483,15 @@ class MainActivity : AudioServiceFragmentActivity() {
                         @Suppress("DEPRECATION")
                         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), SAVE_ALL)
                     }
+                    // Up to Android 10: from the phone for good; how many are gone. Null: the person did not let it.
+                    "deleteMedia" -> withStorage(29) {
+                        thread {
+                            val gone = if (mayWrite()) PhoneLibrary(this@MainActivity).delete(call.argument<List<String>>("ids")!!).size else null
+                            runOnUiThread { result.success(gone) }
+                        }
+                    }
+                    // Up to Android 9 a photo comes into the gallery only with the permission.
+                    "mayAddMedia" -> withStorage(28) { result.success(Build.VERSION.SDK_INT > 28 || mayWrite()) }
                     "saveToDownloads" -> saveToDownloads(call.argument("path")!!, call.argument("name")!!, call.argument("mime"), result)
                     "lastCrash" -> result.success(Diagnostics.read(this@MainActivity))
                     "note" -> {
@@ -699,15 +710,58 @@ class MainActivity : AudioServiceFragmentActivity() {
         entry.copy?.delete()
     }
 
-    /** Puts a downloaded file in the phone's Downloads folder, where every file app finds it. */
-    /** Into Downloads/KeptBox, where the phone's file manager finds it. Before Android 10 the app has no
-     *  way there without asking for storage, so it goes to the app's own Download folder. */
-    private fun saveToDownloads(path: String, name: String, mime: String?, result: MethodChannel.Result) {
+    // Who waits for the answer about the phone's storage.
+    private val storageAsked = mutableListOf<() -> Unit>()
+
+    /** Up to Android [last] this needs the storage permission: asked for the first time it does. [then] runs whatever the answer is. */
+    private fun withStorage(last: Int, then: () -> Unit) {
+        if (Build.VERSION.SDK_INT > last || mayWrite()) return then()
+        storageAsked += then
+        if (storageAsked.size == 1) requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), ASK_STORAGE)
+    }
+
+    private fun mayWrite() = checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != ASK_STORAGE) return
+        val waiting = storageAsked.toList()
+        storageAsked.clear()
+        waiting.forEach { it() }
+    }
+
+    /** Before Android 10: a plain file in Downloads/KeptBox, or in the app's own Download folder when the person said no. */
+    private fun saveAsFile(from: File, name: String): String {
+        fun into(downloads: File?): File {
+            val dir = File(downloads, "KeptBox").apply { mkdirs() }
+            var file = uniqueIn(dir, name)
+            while (!file.createNewFile()) file = uniqueIn(dir, name) // another of that name came in this moment: it is not ours
+            try {
+                return from.copyTo(file, overwrite = true)
+            } catch (e: Exception) {
+                file.delete() // no half file left behind
+                throw e
+            }
+        }
+        if (mayWrite()) {
+            try {
+                @Suppress("DEPRECATION")
+                val file = into(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS))
+                MediaScannerConnection.scanFile(this, arrayOf(file.path), null, null) // the gallery and the file apps hear of it
+                return file.path
+            } catch (e: Exception) {
+                Diagnostics.note(this, "download: not into Downloads", e)
+            }
+        }
+        return into(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)).path
+    }
+
+    /** Into Downloads/KeptBox, where the phone's file manager finds it. */
+    private fun saveToDownloads(path: String, name: String, mime: String?, result: MethodChannel.Result) = withStorage(28) {
         thread {
             val saved: String? = try {
                 if (Build.VERSION.SDK_INT < 29) {
-                    val dir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "KeptBox").apply { mkdirs() }
-                    File(path).copyTo(uniqueIn(dir, name)).path
+                    saveAsFile(File(path), name)
                 } else {
                     val values = ContentValues().apply {
                         put(MediaStore.MediaColumns.DISPLAY_NAME, name)
@@ -949,7 +1003,11 @@ class MainActivity : AudioServiceFragmentActivity() {
 
     private fun deleteSaved(at: String) {
         try {
-            if (at.startsWith("content:")) contentResolver.delete(Uri.parse(at), null, null) else File(at).delete()
+            if (at.startsWith("content:")) {
+                contentResolver.delete(Uri.parse(at), null, null)
+            } else if (File(at).delete()) {
+                MediaScannerConnection.scanFile(this, arrayOf(at), null, null) // gone from the gallery too
+            }
         } catch (e: Exception) {
             Diagnostics.note(this, "download: could not delete", e)
         }
@@ -1028,6 +1086,7 @@ class MainActivity : AudioServiceFragmentActivity() {
         private const val SAVE_ALL = 7302
         private const val PICK_TARGET = 7303
         private const val PICK_FOLDER = 7304
+        private const val ASK_STORAGE = 7305
         private const val APK = "application/vnd.android.package-archive"
     }
 }

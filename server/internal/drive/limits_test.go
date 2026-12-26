@@ -1,6 +1,7 @@
 package drive_test
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -99,3 +100,19 @@ func TestBringInSumsWhatComes(t *testing.T) {
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// An answer sent in chunks can end early without an error: what came is not the file, and is not kept as it.
+func TestAnImportThatEndsEarlyIsNotKept(t *testing.T) {
+	e := setup(t)
+	if _, err := e.d.BringIn(e.ctx, e.user.ID, e.root.ID, "short.jpg", strings.NewReader("abc"), 100, 0); !errors.Is(err, drive.ErrImportShorter) {
+		t.Errorf("%v", err)
+	}
+	if in := e.namesIn(e.root.ID); len(in) != 0 {
+		t.Errorf("kept: %v", in)
+	}
+	for size, name := range map[int64]string{3: "said.txt", -1: "not said.txt"} {
+		if n, err := e.d.BringIn(e.ctx, e.user.ID, e.root.ID, name, strings.NewReader("abc"), size, 0); err != nil || n.Size != 3 {
+			t.Errorf("%s: %v %v", name, n.Size, err)
+		}
+	}
+}

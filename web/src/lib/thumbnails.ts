@@ -1,4 +1,6 @@
-import { api, type Node } from '#lib/api.ts';
+import { api, ownerSource, wholeFile, type Node } from '#lib/api.ts';
+import { modelKind, type FindBeside } from '#lib/model-files.ts';
+import { FOR_A_LIST } from '#lib/model-limits.ts';
 import { categoryOf } from '#lib/sort.ts';
 
 // The server has no video or PDF decoders (ADR 0006), but the owner's browser
@@ -18,7 +20,18 @@ export function isPdf(n: Node): boolean {
 
 /** Whether thumbnails of this file come from the browser. */
 export function madeByBrowser(n: Node): boolean {
-	return n.kind === 'file' && (categoryOf(n) === 'videos' || isPdf(n));
+	return n.kind === 'file' && (categoryOf(n) === 'videos' || isPdf(n) || isSmallModel(n));
+}
+
+/** A 3D model whose picture is worth fetching all of it for. */
+export function isSmallModel(n: Node): boolean {
+	return !!modelKind(n.name) && n.size <= FOR_A_LIST.bytes;
+}
+
+/** Each byte costs whoever looks: mobile data, or they asked their browser to save it. */
+function costly(): boolean {
+	const c = (navigator as { connection?: { saveData?: boolean; type?: string } }).connection;
+	return !!c?.saveData || c?.type === 'cellular';
 }
 
 function readFailed(): string[] {
@@ -32,8 +45,9 @@ function readFailed(): string[] {
 // Types the browser cannot play stay that way: do not fetch them on every visit.
 const failed = new Set<string>(readFailed());
 
-function rememberFailed(key: string) {
-	failed.add(key);
+function rememberFailed(key: string, did = true) {
+	if (did) failed.add(key);
+	else failed.delete(key);
 	try {
 		localStorage.setItem(failedKey, JSON.stringify([...failed].slice(-maxRemembered)));
 	} catch {}
@@ -98,8 +112,16 @@ export async function pdfPage(from: { url: string } | { data: ArrayBuffer }): Pr
 	}
 }
 
+export async function modelFrame(n: Node, data: ArrayBuffer, find?: FindBeside): Promise<HTMLCanvasElement> {
+	const lib = await import('#lib/model.ts'), model = await lib.readModel(modelKind(n.name)!, data, find, FOR_A_LIST);
+	// A folder is uploaded file by file: what belongs to a model may still be on its way, and its picture is made only once.
+	if (model.missing.length && Date.now() / 1000 - n.created_at < 600) throw Object.assign(new Error('not all there yet'), { names: model.missing });
+	return lib.modelPicture(model, 768);
+}
+
 async function make(n: Node) {
-	const canvas = await (isPdf(n) ? pdfPage({ url: api.contentUrl(n.id) }) : videoFrame(api.contentUrl(n.id)));
+	const url = api.contentUrl(n.id);
+	const canvas = await (isPdf(n) ? pdfPage({ url }) : isSmallModel(n) ? modelFrame(n, await wholeFile(url), ownerSource.beside?.(n)) : videoFrame(url));
 	const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.8));
 	if (!blob) throw new Error('no picture');
 	await api.putThumbnail(n, blob);
@@ -118,17 +140,26 @@ const pending = new Map<string, Promise<boolean>>();
 /** Makes the thumbnail of n; true once the server has it. */
 export function requestThumbnail(n: Node): Promise<boolean> {
 	const key = `${n.id}-${n.rev}`;
-	if (failed.has(key)) return Promise.resolve(false);
+	if (failed.has(key) || (isSmallModel(n) && costly())) return Promise.resolve(false);
 	const running = pending.get(key);
 	if (running) return running;
 	const job = queue.then(async () => {
+		// Written down before it begins: a model that this browser breaks down over is not tried again at the next visit. Leaving the page is none.
+		const model = isSmallModel(n), forget = () => rememberFailed(key, false);
+		if (model) {
+			rememberFailed(key);
+			addEventListener('pagehide', forget);
+		}
 		try {
 			await limited(make(n));
+			if (model) forget();
 			return true;
-		} catch {
-			rememberFailed(key);
+		} catch (e) {
+			if (Array.isArray((e as { names?: unknown })?.names)) forget(); // files that belong to it are not there: they may come
+			else rememberFailed(key);
 			return false;
 		} finally {
+			removeEventListener('pagehide', forget);
 			pending.delete(key);
 		}
 	});

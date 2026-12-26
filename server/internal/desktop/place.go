@@ -46,7 +46,7 @@ func ForOthers() {
 
 func librariesOutside(paths, dir string) string {
 	return strings.Join(slices.DeleteFunc(strings.Split(paths, ":"), func(p string) bool {
-		return p == "" || strings.HasPrefix(p, dir+"/")
+		return p == "" || strings.HasPrefix(p, strings.TrimRight(dir, "/")+"/")
 	}), ":")
 }
 

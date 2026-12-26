@@ -251,6 +251,10 @@ func TestWebDAVRefusesCrossSiteAndGuessing(t *testing.T) {
 	user, secret, _ := c.appPassword("pc")
 	d := davClient{t: t, url: c.url, user: user, pass: secret}
 	d.expect(403, "PUT", "/x.txt", "x", "Origin", "https://evil.example")
+	d.expect(403, "PUT", "/x.txt", "x", "Sec-Fetch-Site", "cross-site")
+	d.expect(201, "PUT", "/x.txt", "x")
+	d.expect(403, "GET", "/x.txt", "", "Origin", "https://evil.example")
+	d.expect(200, "GET", "/x.txt", "", "Sec-Fetch-Site", "cross-site") // a link to it somewhere
 
 	guess := davClient{t: t, url: c.url, user: "alice", pass: "aaaa-bbbb-cccc-dddd-eeee-ffff-gggg-hhhh"}
 	limited := false
@@ -307,6 +311,16 @@ func TestWebDAVNeverRendersFilesAsPages(t *testing.T) {
 			if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox") || strings.Contains(csp, "script-src") {
 				t.Errorf("%s %s: CSP %q", method, name, csp)
 			}
+		}
+		if res, b := d.do("POST", "/"+name, ""); res.StatusCode != 405 || strings.Contains(b, "script") {
+			t.Errorf("POST %s: %d %q", name, res.StatusCode, b)
+		}
+	}
+	// A page of ours that was made to load a script from here gets none.
+	for _, name := range []string{"evil.js", "evil.MJS"} {
+		d.expect(201, "PUT", "/"+name, "alert(1)")
+		if res, _ := d.do("GET", "/"+name, ""); res.Header.Get("Content-Type") != "application/octet-stream" || res.Header.Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("GET %s: %v", name, res.Header)
 		}
 	}
 }
@@ -506,6 +520,9 @@ func TestWebDAVOnAttachedDisk(t *testing.T) {
 	d.expect(403, "MOVE", "/mine.txt", "", "Destination", dest("/Photos/mine.txt"))
 	d.expect(403, "COPY", "/mine.txt", "", "Destination", dest("/Photos/mine.txt"))
 	d.expect(403, "LOCK", "/Photos/photo.txt", "")
+	for _, method := range []string{"LOCK", "PUT", "MKCOL", "DELETE"} { // in capitals or not, it is the same disk
+		d.expect(403, method, "/photos/new", "")
+	}
 	d.expect(201, "COPY", "/Photos/photo.txt", "", "Destination", dest("/copy.txt")) // reading is fine
 	if got := d.expect(200, "GET", "/copy.txt", ""); got != "on the disk" {
 		t.Fatalf("copy: %q", got)
@@ -671,5 +688,172 @@ func TestWebDAVNamesThatLookLikeOurs(t *testing.T) {
 		if got, b := d.do("GET", name, ""); res.StatusCode != 201 || got.StatusCode != 200 || b != "x" {
 			t.Errorf("%s: PUT %d, GET %d %q", name, res.StatusCode, got.StatusCode, b)
 		}
+	}
+}
+
+// The checks, the package, its locks and the files read a path in the same way, however it is written.
+func TestWebDAVPathsAreReadInOneWay(t *testing.T) {
+	c := newClient(t)
+	c.setup()
+	user, secret, _ := c.appPassword("sync")
+	d := davClient{t: t, url: c.url, user: user, pass: secret}
+	d.expect(201, "MKCOL", "/Docs", "")
+	d.expect(201, "PUT", "/Docs/report.txt", "the report")
+	d.expect(201, "MKCOL", "/dav", "")
+	d.expect(201, "MKCOL", "/dav/Sub", "")
+	d.expect(201, "PUT", "/dav/Sub/deep.txt", "deep")
+	to := func(p string) []string { return []string{"Destination", c.url + p, "Overwrite", "T"} }
+	whole := func(when string) {
+		t.Helper()
+		for p, want := range map[string]string{"/docs/report.txt": "the report", "/dav/Sub/deep.txt": "deep"} {
+			if res, got := d.do("GET", p, ""); res.StatusCode != 200 || got != want {
+				t.Fatalf("%s: %s: %d %q", when, p, res.StatusCode, got)
+			}
+		}
+	}
+
+	// Only the capitals change, and the rest is written oddly: a rename, not a way into the trash.
+	for _, p := range []string{"/dav/docs/", "/dav/./DOCS", "/dav//docs/"} {
+		d.expect(201, "MOVE", "/Docs", "", to(p)...)
+		whole("MOVE to " + p)
+	}
+	d.expect(201, "MOVE", "/Docs/report.txt", "", to("/dav/docs//./REPORT.txt")...)
+	whole("a file")
+
+	// Onto itself, or into itself, by way of a folder that is called like the address.
+	for _, try := range [][2]string{{"COPY", "/dav/../dav/dav/Sub/new"}, {"MOVE", "/dav/../dav/dav/Sub/deep.txt"}, {"MOVE", "/dav/x/../dav/sub/new"}} {
+		if res, b := d.do(try[0], "/dav/Sub", "", to(try[1])...); res.StatusCode != 403 {
+			t.Errorf("%v: %d %s", try, res.StatusCode, b)
+		}
+		whole(try[0] + " " + try[1])
+	}
+	// Out of the files altogether, also where the name only begins alike.
+	for _, p := range []string{"/api/v1/x", "/davx", "/dav/../x"} {
+		if res, b := d.do("COPY", "/Docs/report.txt", "", to(p)...); res.StatusCode != 502 {
+			t.Errorf("to %s: %d %s", p, res.StatusCode, b)
+		}
+	}
+	for _, p := range []string{"/a%00b.txt", "/%ff%fe.txt"} {
+		if res, b := d.do("LOCK", p, lockAsk); res.StatusCode != 400 {
+			t.Errorf("LOCK %s: %d %s", p, res.StatusCode, b)
+		}
+	}
+}
+
+const lockAsk = `<?xml version="1.0"?><D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>`
+
+// What is at the destination makes way only for something that comes.
+func TestWebDAVKeepsWhatNothingReplaces(t *testing.T) {
+	c := newClient(t)
+	c.setup()
+	_, bob, _ := c.addUser("bob", `,"quota_bytes":1000`)
+	user, secret, _ := bob.appPassword("sync")
+	d := davClient{t: t, url: c.url, user: user, pass: secret}
+	d.expect(201, "PUT", "/keep.txt", "keep")
+	d.expect(201, "MKCOL", "/big", "")
+	d.expect(201, "PUT", "/big/a.bin", strings.Repeat("a", 700))
+	to := []string{"Destination", c.url + "/dav/keep.txt", "Overwrite", "T"}
+	if res, b := d.do("MOVE", "/not-there.txt", "", to...); res.StatusCode != 404 {
+		t.Errorf("MOVE of nothing: %d %s", res.StatusCode, b)
+	}
+	d.expect(200, "GET", "/keep.txt", "")
+
+	for _, from := range []string{"/big/a.bin", "/big"} {
+		if res, b := d.do("COPY", from, "", to...); res.StatusCode != 413 {
+			t.Errorf("COPY of %s without room: %d %s", from, res.StatusCode, b)
+		}
+		if got := d.expect(200, "GET", "/keep.txt", ""); got != "keep" {
+			t.Errorf("after a copy that did not fit: %q", got)
+		}
+	}
+}
+
+// Somebody else's lock holds, however the name is written and whatever other lock one has.
+func TestWebDAVLocksHold(t *testing.T) {
+	c := newClient(t)
+	c.setup()
+	user, secret, _ := c.appPassword("sync")
+	d := davClient{t: t, url: c.url, user: user, pass: secret}
+	lock := func(p string) string {
+		t.Helper()
+		res, b := d.do("LOCK", p, lockAsk, "Timeout", "Second-600")
+		if res.StatusCode != 200 && res.StatusCode != 201 {
+			t.Fatalf("LOCK %s: %d %s", p, res.StatusCode, b)
+		}
+		return "(" + res.Header.Get("Lock-Token") + ")"
+	}
+	d.expect(201, "MKCOL", "/Docs", "")
+	d.expect(201, "PUT", "/Docs/Café.txt", "mine")
+	mine, other := lock("/Docs/Café.txt"), lock("/other.txt")
+
+	for _, p := range []string{"/docs/CAFÉ.TXT", "/Docs/Café.txt"} {
+		for _, method := range []string{"PUT", "DELETE"} {
+			if res, b := d.do(method, p, "theirs"); res.StatusCode != 423 {
+				t.Errorf("%s %s: %d %s", method, p, res.StatusCode, b)
+			}
+		}
+	}
+	tagged := "<" + c.url + "/dav/other.txt> " + other
+	for _, method := range []string{"PUT", "DELETE"} {
+		if res, b := d.do(method, "/Docs/Café.txt", "theirs", "If", tagged); res.StatusCode != 412 {
+			t.Errorf("%s with the token of another file: %d %s", method, res.StatusCode, b)
+		}
+	}
+	if got := d.expect(200, "GET", "/Docs/Café.txt", ""); got != "mine" {
+		t.Errorf("%q", got)
+	}
+
+	// Whoever has the lock goes on, under any spelling, and the token of another file harms nothing that is free.
+	d.expect(201, "PUT", "/docs/café.txt", "mine too", "If", mine)
+	d.expect(201, "PUT", "/free.txt", "x", "If", tagged)
+	d.expect(201, "PUT", "/free.txt", "x again") // and leaves no lock behind
+	res, b := d.do("LOCK", "/Docs/Café.txt", "", "If", mine, "Timeout", "Second-600")
+	if res.StatusCode != 200 || !strings.Contains(b, "/Docs/Café.txt") {
+		t.Errorf("renewed: %d %s", res.StatusCode, b)
+	}
+	d.expect(201, "MOVE", "/free.txt", "", "Destination", c.url+"/dav/FREE.txt")
+	d.expect(201, "PUT", "/free.txt", "x once more")
+}
+
+// A lock is only given where a file can be, and the answer says what is wrong.
+func TestWebDAVLocksNothingThatCannotBe(t *testing.T) {
+	c := newClient(t)
+	c.setup()
+	user, secret, _ := c.appPassword("sync")
+	d := davClient{t: t, url: c.url, user: user, pass: secret}
+	for p, want := range map[string]int{
+		"/bad:name.txt": 403, "/CON": 403, "/trailing.": 403, "/.keptbox": 403, "/KeptBox%20Vault/new.kbv": 403, "/none/file.txt": 409,
+		"/new.txt": 201, "/._new.txt": 201,
+	} {
+		if res, b := d.do("LOCK", p, lockAsk); res.StatusCode != want {
+			t.Errorf("LOCK %s: %d %s, want %d", p, res.StatusCode, b, want)
+		}
+	}
+	// Nor is a folder made, or a file moved, where WebDAV itself does not see it.
+	d.expect(201, "PUT", "/real.txt", "real")
+	for _, name := range []string{"/.DS_Store", "/._x", "/~$x.docx", "/.keptbox"} {
+		if res, b := d.do("MKCOL", name, ""); res.StatusCode != 403 {
+			t.Errorf("MKCOL %s: %d %s", name, res.StatusCode, b)
+		}
+		if res, b := d.do("MOVE", "/real.txt", "", "Destination", c.url+"/dav"+name); res.StatusCode != 403 {
+			t.Errorf("MOVE to %s: %d %s", name, res.StatusCode, b)
+		}
+	}
+	d.expect(403, "PUT", "/.keptbox", "x")
+	d.expect(200, "GET", "/real.txt", "")
+}
+
+// A small question may not have an answer without end: each property asked for is answered for each file.
+func TestWebDAVQuestionsAreShort(t *testing.T) {
+	c := newClient(t)
+	c.setup()
+	user, secret, _ := c.appPassword("sync")
+	d := davClient{t: t, url: c.url, user: user, pass: secret}
+	ask := func(n int) string {
+		return `<D:propfind xmlns:D="DAV:"><D:prop>` + strings.Repeat("<D:getetag/>", n) + `</D:prop></D:propfind>`
+	}
+	d.expect(207, "PROPFIND", "/", ask(20), "Depth", "1")
+	if res, b := d.do("PROPFIND", "/", ask(5000), "Depth", "1"); res.StatusCode != 400 {
+		t.Errorf("%d, %d bytes", res.StatusCode, len(b))
 	}
 }

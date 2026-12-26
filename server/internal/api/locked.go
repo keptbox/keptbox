@@ -77,10 +77,16 @@ func (s *server) unlocked(h http.HandlerFunc) http.Handler {
 	return s.authed(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if !s.locks.isOpen(tokenFrom(r), true) {
-			writeError(w, http.StatusForbidden, "locked", "the locked folder is closed; open it first")
+			s.fail(w, r, errLockedClosed)
 			return
 		}
-		h(&lockedAnswer{w, func() { s.locks.isOpen(tokenFrom(r), true) }}, r.WithContext(context.WithValue(r.Context(), lockedKeyCtx{}, true)))
+		ctx := drive.WhileAllowed(context.WithValue(r.Context(), lockedKeyCtx{}, true), func(context.Context) error {
+			if !s.locks.isOpen(tokenFrom(r), false) {
+				return errLockedClosed
+			}
+			return nil
+		})
+		h(&lockedAnswer{w, func() { s.locks.isOpen(tokenFrom(r), true) }}, r.WithContext(ctx))
 	})
 }
 
@@ -146,7 +152,9 @@ func (s *server) closeLocked(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// appOnly refuses a browser.
+// appOnly refuses a browser. It goes by what the request says of itself, not by how the session was made (fromBrowser): a phone signed in
+// through the server's page asks these too, before each backup, and it may never have typed the password. What someone with a stolen session
+// learns by saying the same is whether a file they already knew of is in there. A key needs the password besides.
 func appOnly(w http.ResponseWriter, r *http.Request) bool {
 	if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") && fromTheApp(r) {
 		return true

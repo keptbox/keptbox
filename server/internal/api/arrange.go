@@ -36,3 +36,20 @@ func (s *server) arrangePhotos(w http.ResponseWriter, r *http.Request) {
 		return went, s.said(r, refused), err
 	})
 }
+
+// phoneAlbums takes a phone's word on which of its albums photos are of that were on the server before it came to send them
+// (ADR 0107): by the album's name, their files here.
+func (s *server) phoneAlbums(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Albums map[string][]string `json:"albums"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	noted, err := s.Drive.PhoneAlbums(r.Context(), userFrom(r.Context()).ID, in.Albums)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"noted": noted})
+}

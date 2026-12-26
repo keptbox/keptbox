@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io' show File;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -1495,21 +1496,6 @@ void main() {
     });
   });
 
-  testWidgets('a new link is shown with Copy and Share, and goes nowhere by itself', (tester) async {
-    screen(tester);
-    tester.view.physicalSize = const Size(400, 1000);
-    final api = server([], body: {'id': 's', 'token': 'tok', 'url': 'https://k/s/tok', 'node_id': 'link1', 'allow_download': true, 'allow_upload': false, 'created_at': 1, 'opens': 0});
-    await tester.pumpWidget(_app(Builder(builder: (c) => TextButton(onPressed: () => shareLink(c, api, _file('link1')), child: const Text('start')))));
-    await tester.tap(find.text('start'));
-    await _settle(tester);
-    await tester.tap(find.text('Create link'));
-    await _settle(tester);
-    expect(find.text('Your link is ready'), findsOneWidget);
-    expect(find.textContaining('/s/tok'), findsOneWidget);
-    expect(find.text('Copy'), findsOneWidget);
-    expect(find.text('Share'), findsOneWidget);
-  });
-
   group('sharing', () {
     Api routes(List<http.Request> seen, {Set<String> unknown = const {}, List<Map<String, String>> found = const []}) {
       final has = <String>[]; // who was given it
@@ -1548,20 +1534,14 @@ void main() {
       await _settle(tester);
     }
 
-    Future<void> open(WidgetTester tester, Api api, Node n, {String? fragment}) async {
-      screen(tester);
-      tester.view.physicalSize = const Size(420, 1200);
-      await tester.pumpWidget(_app(Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () => shareLink(c, api, n, fragment: fragment), child: const Text('start'))))));
-      await tester.tap(find.text('start'));
-      await _settle(tester);
-    }
-
     final folder = Node('dir1', 'Family', true, 0, null, 1, 0);
     Iterable<String> sent(List<http.Request> seen, String end) => seen.where((r) => r.method == 'POST' && r.url.path.endsWith(end)).map((r) => jsonDecode(r.body)['username'] as String);
     Finder box() => find.widgetWithText(TextField, 'Name or username');
-    // The switch on the row that says [label], on the link page.
-    Switch toggle(WidgetTester tester, String label) => tester.widget<Switch>(find.descendant(
-      of: find.ancestor(of: find.text(label), matching: find.byType(Row)).first, matching: find.byType(Switch)));
+    // Which of the three a folder's link allows, on the link page.
+    String allowed(WidgetTester tester) {
+      final row = find.ancestor(of: find.byIcon(LucideIcons.circleCheckBig), matching: find.byType(InkWell)).first;
+      return tester.widget<Text>(find.descendant(of: row, matching: find.byType(Text)).first).data!;
+    }
     Future<void> peopleOf(WidgetTester tester, Api api, Node n) async {
       screen(tester);
       tester.view.physicalSize = const Size(420, 1200);
@@ -1600,7 +1580,7 @@ void main() {
       expect(find.text('https://k/s/abc'), findsOneWidget);
       expect(find.text('Copy'), findsOneWidget);
       expect(find.text('Share'), findsOneWidget);
-      expect(toggle(tester, 'Allow downloading').onChanged, isNull);
+      expect(find.text('Upload only'), findsNothing, reason: 'a file takes no uploads');
       await tap('Require password');
       await tester.enterText(find.widgetWithText(TextField, 'Password'), 'abc');
       await tap('Save');
@@ -1612,12 +1592,32 @@ void main() {
       expect(jsonDecode(seen.last.body), {'password': 'abcd'});
       await tap('Require password');
       expect(jsonDecode(seen.last.body), {'password': ''});
-      await tap('Set expiry date');
-      await tap('OK');
-      expect(jsonDecode(seen.last.body)['expires_at'], greaterThan(DateTime.now().millisecondsSinceEpoch));
-      await tap('Set expiry date');
+      await tap('7 days');
+      final week = DateTime.fromMillisecondsSinceEpoch(jsonDecode(seen.last.body)['expires_at']);
+      expect(week.difference(DateTime.now()).inHours, inInclusiveRange(7 * 24 - 1, 7 * 24));
+      await tap('Never');
       expect(jsonDecode(seen.last.body), {'expires_at': null});
-      expect(seen.where((r) => r.method == 'PATCH').map((r) => r.url.path), List.filled(4, '/api/v1/links/new'));
+      // How often it may be downloaded, and a name to tell it by: on this page as well (the owner, 2026-12-26).
+      expect(find.text('No limit'), findsOneWidget);
+      await tap('Download limit');
+      await tester.enterText(find.widgetWithText(TextField, 'Download limit'), '0');
+      await tap('Save');
+      expect(jsonDecode(seen.last.body), {'expires_at': null}, reason: 'nothing sent that is no number of downloads');
+      await tap('Download limit');
+      await tester.enterText(find.widgetWithText(TextField, 'Download limit'), '5');
+      await tap('Save');
+      expect(jsonDecode(seen.last.body), {'max_downloads': 5});
+      expect(find.text('0 of 5 downloads'), findsOneWidget);
+      await tap('Download limit');
+      await tester.enterText(find.widgetWithText(TextField, 'Download limit'), '');
+      await tap('Save');
+      expect(jsonDecode(seen.last.body), {'max_downloads': null});
+      await tap('Name');
+      await tester.enterText(find.widgetWithText(TextField, 'Name'), 'For Ali');
+      await tap('Save');
+      expect(jsonDecode(seen.last.body), {'name': 'For Ali'});
+      expect(find.text('For Ali'), findsWidgets);
+      expect(seen.where((r) => r.method == 'PATCH').map((r) => r.url.path), List.filled(7, '/api/v1/links/new'));
       await tap('Turn off link');
       expect(find.text('Turn off this link?'), findsOneWidget);
       await tap('Cancel');
@@ -1677,21 +1677,21 @@ void main() {
         return http.Response('{"items":[{"id":"drop","node_id":"dir1","url":"/s/drop","allow_download":false,"allow_upload":true}]}', 200);
       }));
       await sheet(tester, api, folder);
-      await tester.tap(find.text('Allow downloading'));
+      await tester.tap(find.text('View and upload'));
       await _settle(tester);
       expect(find.text('Anyone with this link will be able to see and download what is in the folder.'), findsOneWidget);
       expect(requests.where((r) => r.method == 'PATCH'), isEmpty);
       await tester.tap(find.text('Cancel'));
       await _settle(tester);
       expect(requests.where((r) => r.method == 'PATCH'), isEmpty);
-      await tester.tap(find.text('Allow downloading'));
+      await tester.tap(find.text('View and upload'));
       await _settle(tester);
       await tester.tap(find.widgetWithText(TextButton, 'Allow downloading'));
       await _settle(tester);
       expect(requests.last.url.path, '/api/v1/links/drop');
       expect(jsonDecode(requests.last.body), {'allow_download': true});
       expect(find.text('Denied'), findsOneWidget);
-      expect(toggle(tester, 'Allow downloading').value, isFalse);
+      expect(allowed(tester), 'Upload only', reason: 'as it was');
       expect(requests.where((r) => r.method == 'POST'), isEmpty, reason: 'a live link is there: none made');
     });
 
@@ -1961,37 +1961,170 @@ void main() {
       expect(find.text('People'), findsNothing);
     });
 
-    testWidgets('its Link part lists the links and makes a new one', (tester) async {
+    // The owner, 2026-12-26: New link opened the sheet of before, with settings the page did not have. One page has them all.
+    testWidgets('another link is made on the page itself, and has its own settings', (tester) async {
       final seen = <http.Request>[];
-      await sheet(tester, routes(seen), _file('s3'));
-      await tester.tap(find.text('New link'));
+      var n = 0;
+      final api = Api('https://k', client: MockClient((r) async {
+        seen.add(r);
+        if (r.method == 'POST') return http.Response(jsonEncode({'id': 'l${++n}', 'node_id': 's3', 'url': '/s/no$n', 'allow_download': true, 'allow_upload': false}), 201);
+        return http.Response('{"items":[]}', 200);
+      }));
+      await sheet(tester, api, _file('s3'));
+      expect(find.text('https://k/s/no1'), findsOneWidget);
+      await tester.ensureVisible(find.text('Another link'));
+      await tester.tap(find.text('Another link'));
       await _settle(tester);
-      await tester.tap(find.widgetWithText(FilledButton, 'Create link'));
-      await _settle(tester);
+      expect(find.byType(BottomSheet), findsNothing);
       expect(seen.where((r) => r.method == 'POST' && r.url.path.endsWith('/links')), hasLength(2), reason: 'the one Link made at once, and this one');
-      expect(find.text('Your link is ready'), findsOneWidget);
+      // The new one is open, the first folded to its line; a tap turns that round.
+      expect(find.text('https://k/s/no2').hitTestable(), findsOneWidget, reason: 'in sight, at the top');
+      expect(find.text('https://k/s/no1'), findsNothing);
+      expect(find.text('Require password'), findsOneWidget, reason: 'one set of settings at a time');
+      await tester.tap(find.descendant(of: find.byKey(const ValueKey('l1')), matching: find.text('Can view and download')));
+      await _settle(tester);
+      expect(find.text('https://k/s/no1'), findsOneWidget);
+      expect(find.text('https://k/s/no2'), findsNothing);
+      await tester.ensureVisible(find.text('Require password'));
+      await tester.tap(find.text('Require password'));
+      await _settle(tester);
+      await tester.enterText(find.widgetWithText(TextField, 'Password'), 'abcd');
+      await tester.tap(find.text('Save'));
+      await _settle(tester);
+      expect(seen.last.url.path, '/api/v1/links/l1', reason: 'the open one, not the newest');
     });
 
-    testWidgets('a folder can be a drop box with a limit, and a file cannot', (tester) async {
+    testWidgets('a folder\'s link can be a drop box with a limit, or both', (tester) async {
       final seen = <http.Request>[];
-      await open(tester, routes(seen), folder);
-      await tester.tap(find.text('Upload only'));
-      await tester.pump();
-      expect(find.text('Times it can be opened'), findsNothing);
-      await tester.tap(find.widgetWithText(FilledButton, 'Create link'));
+      final api = Api('https://k', client: MockClient((r) async {
+        seen.add(r);
+        if (r.method == 'POST') return http.Response('{"id":"d","node_id":"dir1","url":"/s/d","allow_download":true,"allow_upload":false,"max_downloads":3}', 201);
+        return http.Response('{"items":[]}', 200);
+      }));
+      Future<void> tap(String label) async {
+        await tester.ensureVisible(find.text(label));
+        await tester.tap(find.text(label));
+        await _settle(tester);
+      }
+
+      await sheet(tester, api, folder);
+      expect(allowed(tester), 'View and download');
+      expect(find.text('Total upload limit'), findsNothing);
+      await tap('Upload only');
+      expect(jsonDecode(seen.last.body), {'allow_download': false, 'allow_upload': true, 'max_upload_bytes': 1 << 30}, reason: 'it cannot fill the disk by itself');
+      expect(find.text('Download limit'), findsNothing, reason: 'nothing can be downloaded');
+      expect(find.text('What they add takes room in your storage.'), findsOneWidget);
+      expect(find.text('0 B of 1.0 GB received'), findsOneWidget);
+      await tap('No limit');
+      expect(jsonDecode(seen.last.body), {'max_upload_bytes': null});
+      await tap('View and upload');
+      await tester.tap(find.widgetWithText(TextButton, 'Allow downloading'));
       await _settle(tester);
-      final body = jsonDecode(seen.singleWhere((r) => r.url.path.endsWith('/links')).body);
-      expect(body['allow_upload'], isTrue);
-      expect(body['allow_download'], isFalse);
-      expect(body['max_upload_bytes'], 1 << 30);
-      expect(find.text('Your link is ready'), findsOneWidget);
+      expect(jsonDecode(seen.last.body), {'allow_download': true}, reason: 'no limit was chosen, and stays');
+      expect(find.text('Download limit'), findsOneWidget);
+      await tap('View and download');
+      expect(jsonDecode(seen.last.body), {'allow_upload': false});
+      expect(find.text('Total upload limit'), findsNothing);
+      await tap('View and upload');
+      expect(jsonDecode(seen.last.body), {'allow_upload': true, 'max_upload_bytes': 1 << 30}, reason: 'the server forgot the limit with the uploads');
+      expect(seen.where((r) => r.method == 'POST'), hasLength(1));
+    });
+
+    // The owner, 2026-12-26: "I ask for a PDF and they send a zip". For links only (ADR 0112).
+    testWidgets('an upload link takes the kinds of files one chooses', (tester) async {
+      final seen = <http.Request>[];
+      final api = Api('https://k', client: MockClient((r) async {
+        seen.add(r);
+        if (r.method == 'POST') return http.Response('{"id":"d","node_id":"dir1","url":"/s/d","allow_download":true,"allow_upload":false,"upload_types":null}', 201);
+        return http.Response('{"items":[]}', 200);
+      }));
+      Future<void> tap(String label) async {
+        await tester.ensureVisible(find.text(label).last);
+        await tester.tap(find.text(label).last);
+        await _settle(tester);
+      }
+
+      Object? sent() => jsonDecode(seen.last.body);
+      await sheet(tester, api, folder);
+      tester.view.physicalSize = const Size(420, 1700); // all of the page at once
+      await _settle(tester);
+      expect(find.text('Kinds of files'), findsNothing, reason: 'nobody adds anything');
+      await tap('Upload only');
+      expect(find.text('All files'), findsOneWidget);
+      await tap('Kinds of files');
+      await tap('Only PDF');
+      expect(sent(), {'upload_types': ['.pdf']});
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.text('PDF'), findsOneWidget);
+      await tap('Kinds of files');
+      await tap('Photos and videos');
+      expect(sent(), {'upload_types': ['media']});
+      await tap('Kinds of files');
+      await tap('Audio and music');
+      expect(sent(), {'upload_types': ['audio']});
+      expect(find.text('Audio and music'), findsOneWidget);
+      final before = seen.length;
+      await tap('Kinds of files');
+      await tap('Other endings…');
+      await tester.enterText(find.widgetWithText(TextField, 'Endings'), 'zip/stl');
+      await tap('Save');
+      expect(seen, hasLength(before), reason: 'none that is no ending goes to the server');
+      expect(find.text('Endings of names, for example: zip, stl').hitTestable(), findsOneWidget);
+      await tap('Kinds of files');
+      await tap('Other endings…');
+      await tester.enterText(find.widgetWithText(TextField, 'Endings'), 'zip, .STL *.tar.gz zip');
+      await tap('Save');
+      expect(sent(), {'upload_types': ['.zip', '.stl', '.gz']});
+      expect(find.text('ZIP, STL, GZ'), findsOneWidget);
+      await tap('Kinds of files');
+      await tap('Other endings…');
+      expect(tester.widget<TextField>(find.widgetWithText(TextField, 'Endings')).controller!.text, 'zip, stl, gz', reason: 'to go on from');
+      await tap('Cancel');
+      await tap('Kinds of files');
+      await tap('All files');
+      expect(sent(), {'upload_types': null});
+      // With the uploads they go, as the server does it.
+      await tap('Kinds of files');
+      await tap('Documents');
+      await tap('View and download');
+      await tap('Allow downloading'); // the question before it
+      expect(sent(), {'allow_download': true, 'allow_upload': false});
+      await tap('Upload only');
+      expect(find.text('All files'), findsOneWidget);
+    });
+
+    testWidgets('a server from before says nothing of kinds, and is not asked', (tester) async {
+      await sheet(tester, Api('https://k', client: MockClient((r) async => http.Response(
+        '{"items":[{"id":"d","node_id":"dir1","url":"/s/d","allow_download":false,"allow_upload":true}]}', 200))), folder);
+      expect(find.text('Total upload limit'), findsOneWidget);
+      expect(find.text('Kinds of files'), findsNothing);
+    });
+
+    testWidgets('on a narrow phone with large letters what a link allows is there to read, all of it', (tester) async {
+      tester.view.physicalSize = const Size(320, 900);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await sheet(tester, Api('https://k', client: MockClient((r) async => r.method == 'POST'
+        ? http.Response('{"id":"d","node_id":"dir1","url":"/s/d","allow_download":true,"allow_upload":false}', 201)
+        : http.Response('{"items":[]}', 200))), folder);
+      for (final label in ['View and download', 'View and upload', 'Upload only']) {
+        await tester.ensureVisible(find.text(label));
+        expect(tester.renderObject<RenderParagraph>(find.text(label)).didExceedMaxLines, isFalse, reason: label);
+        expect(tester.widget<Text>(find.text(label)).maxLines, isNull, reason: 'whatever the language makes of it');
+      }
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('a link ends at a date and time one picks, said as how long that is (K717)', (tester) async {
       final seen = <http.Request>[];
-      await open(tester, routes(seen), _file('s4'));
-      expect(find.text('30 days'), findsNothing);
-      expect(find.text('Never'), findsOneWidget);
+      final api = Api('https://k', client: MockClient((r) async {
+        seen.add(r);
+        return r.method == 'POST' ? http.Response('{"id":"e","node_id":"s4","url":"/s/e","allow_download":true}', 201) : http.Response('{"items":[]}', 200);
+      }));
+      await sheet(tester, api, _file('s4'));
+      await tester.ensureVisible(find.text('Pick a date'));
       await tester.tap(find.text('Pick a date'));
       await _settle(tester);
       await tester.tap(find.text('OK')); // the date: a week from now to start with
@@ -1999,42 +2132,63 @@ void main() {
       await tester.tap(find.text('OK')); // the time: 23:59 to start with
       await _settle(tester);
       expect(find.textContaining('Valid'), findsOneWidget);
-      await tester.tap(find.widgetWithText(FilledButton, 'Create link'));
-      await _settle(tester);
-      final body = jsonDecode(seen.singleWhere((r) => r.url.path.endsWith('/links')).body);
-      final ends = DateTime.fromMillisecondsSinceEpoch(body['expires_at'] as int);
+      final ends = DateTime.fromMillisecondsSinceEpoch(jsonDecode(seen.last.body)['expires_at'] as int);
       expect(ends.difference(DateTime.now()).inDays, inInclusiveRange(6, 8));
       expect((ends.hour, ends.minute), (23, 59));
     });
 
-    testWidgets('a file has no drop box, and asks for view and download', (tester) async {
+    testWidgets('a link that has ended can be opened up again', (tester) async {
       final seen = <http.Request>[];
-      await open(tester, routes(seen), _file('s3'));
-      expect(find.text('Upload only'), findsNothing);
-      await tester.tap(find.widgetWithText(FilledButton, 'Create link'));
+      final api = Api('https://k', client: MockClient((r) async {
+        seen.add(r);
+        if (r.method == 'POST') return http.Response('{"id":"fresh","node_id":"s","url":"/s/fresh","allow_download":true}', 201);
+        return http.Response(jsonEncode({'items': [{'id': 'old', 'node_id': 's', 'url': '/s/old', 'allow_download': true, 'expires_at': 1}]}), 200);
+      }));
+      await sheet(tester, api, _file('s'));
+      await tester.ensureVisible(find.text('Ended'));
+      await tester.tap(find.text('Ended'));
       await _settle(tester);
-      final body = jsonDecode(seen.singleWhere((r) => r.url.path.endsWith('/links')).body);
-      expect(body['allow_upload'], isFalse);
-      expect(body['allow_download'], isTrue);
-      expect(body.containsKey('max_upload_bytes'), isFalse);
+      expect(find.text('https://k/s/old'), findsOneWidget);
+      await tester.ensureVisible(find.text('Never'));
+      await tester.tap(find.text('Never'));
+      await _settle(tester);
+      expect(seen.last.url.path, '/api/v1/links/old');
+      expect(jsonDecode(seen.last.body), {'expires_at': null});
+      expect(find.text('Ended'), findsNothing);
+      expect(find.text('https://k/s/old'), findsOneWidget, reason: 'it stays open where it is');
     });
 
-    testWidgets('a refused link leaves the form as it was, and says why', (tester) async {
-      await open(tester, routes([]), _file('s4'));
-      await tester.enterText(find.widgetWithText(TextField, 'Password (optional)'), 'ab');
-      await tester.tap(find.widgetWithText(FilledButton, 'Create link'));
+    // The owner, 2026-12-26: "whose room do these uploads take? I did not understand".
+    testWidgets('who adds to a folder of mine takes my room, said where they are let in and where they are allowed to', (tester) async {
+      await peopleOf(tester, routes([]), folder);
+      const room = 'What they add takes room in your storage, not in theirs.';
+      expect(find.text(room), findsOneWidget);
+      await tester.enterText(box(), 'ali');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await _settle(tester);
-      expect(find.text('too short'), findsOneWidget);
-      expect(find.text('Your link is ready'), findsNothing);
-      expect(find.widgetWithText(FilledButton, 'Create link'), findsOneWidget);
+      await tester.tap(find.text('ali').first); // this server also has a link for them, listed after the member
+      await _settle(tester);
+      expect(find.descendant(of: find.byType(BottomSheet), matching: find.text(room)), findsOneWidget, reason: 'under Add files and folders');
     });
 
-    testWidgets('a file of the vault can only be a link, and the link carries its key', (tester) async {
-      await open(tester, routes([]), _file('s5'), fragment: 'secret');
-      expect(find.text('Specific people'), findsNothing);
-      await tester.tap(find.widgetWithText(FilledButton, 'Create link'));
+    testWidgets('who cannot be added is said in sight, however many have the folder already', (tester) async {
+      final api = Api('https://k', client: MockClient((r) async {
+        if (r.method == 'POST') return http.Response('{"error":{"code":"not_found","message":"Nobody by that name"}}', 404);
+        if (r.url.path.endsWith('/members')) {
+          return http.Response(jsonEncode({'items': [for (var i = 0; i < 30; i++) {'id': 'u$i', 'username': 'guest$i', 'can_add': false, 'can_change': false, 'can_delete': false}]}), 200);
+        }
+        return http.Response('{"items":[]}', 200);
+      }));
+      await peopleOf(tester, api, folder);
+      await tester.enterText(box(), 'alli');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await _settle(tester);
-      expect(find.textContaining('/s/tok#secret'), findsOneWidget);
+      expect(find.text('Nobody by that name').hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('a file someone may only see says nothing of room', (tester) async {
+      await peopleOf(tester, routes([]), _file('s8'));
+      expect(find.textContaining('takes room'), findsNothing);
     });
   });
 

@@ -396,6 +396,8 @@ Deux serveurs ne peuvent pas tourner sur le même dossier de données : le secon
 Tous les réglages ont des valeurs par défaut prêtes à l'emploi. Définissez-les par variables d'environnement
 (ou lancez `kept serve -h` pour voir les options en ligne de commande).
 
+Un interrupteur accepte `on` et `off`, ou `true`, `false`, `yes`, `no`, `1` et `0`. Le serveur indique au démarrage quel réglage il n'a pas pu lire et ce qu'il utilise à la place. Seuls les deux qui décident quand quelque chose est supprimé, `KEPT_TRASH_DAYS` et `KEPT_VERSION_DAYS`, bloquent le démarrage tant qu'ils ne sont pas un nombre.
+
 | Variable | Valeur par défaut | Rôle |
 |---|---|---|
 | `KEPT_DATA_DIR` | `./data` (`/data` sous Docker) | Emplacement des fichiers et de l'état |
@@ -405,8 +407,8 @@ Tous les réglages ont des valeurs par défaut prêtes à l'emploi. Définissez-
 | `KEPT_SCAN_INTERVAL` | `auto` | Tout parcourir pour détecter les changements faits hors de KeptBox. `auto` : une fois par jour, et toutes les 15 minutes seulement ce qui ne peut pas être surveillé, comme les partages réseau. Ou une durée, comme `12h` (`0` = jamais) |
 | `KEPT_WATCH` | `true` | Détecter en quelques secondes les changements dans le dossier de données et sur les disques ajoutés |
 | `KEPT_PREVIEW_WORKERS` | jusqu'à 4, autant que de cœurs CPU ; avec moins de 4 Go de mémoire, la moitié des cœurs, entre 2 et 4 | Nombre de vignettes et de listes d'archives traitées en parallèle |
-| `KEPT_VERSION_DAYS` | `90` | Durée de conservation des anciennes versions de fichiers (les 3 plus récentes sont toujours gardées ; `0` = sans limite) |
-| `KEPT_TRASH_DAYS` | `30` | Suppression des éléments dans la corbeille après ce délai (`0` = jamais) |
+| `KEPT_VERSION_DAYS` | `90` | Conserver les anciennes versions de fichiers pendant ce nombre de jours (les 3 plus récentes sont toujours gardées ; `0` = sans limite) |
+| `KEPT_TRASH_DAYS` | `30` | Supprimer les éléments dans la corbeille après ce nombre de jours (`0` = jamais) |
 | `KEPT_DISKS` | — | Autres dossiers du serveur, affichés en lecture seule pour un compte, p. ex. `alice:Photos=/mnt/hdd/Photos;bob:Backup=/mnt/usb` (voir [Autres disques](#other-disks)) |
 | `KEPT_DISK_ROOTS` | `/mnt:/media:/run/media:/srv:~` | Emplacements où l'on peut choisir des disques et dossiers de sauvegarde dans l'application web |
 | `KEPT_BACKUP_TARGETS` | — | Destinations proposées aux utilisateurs pour leurs sauvegardes chiffrées, p. ex. `disk=/mnt/usb/backup;cloud=rclone:mycloud:KeptBox` (voir [Sauvegarde](#backup)) |

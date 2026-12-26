@@ -139,6 +139,11 @@ func databaseCommand(args []string, stdout, stderr io.Writer) error {
 	defer dst.Close()
 	counts, err := fill(ctx, cfg, dst, version, source)
 	if err != nil {
+		if dst.Close(); !db.IsPostgres(*to) { // made by this, and empty: it would only be in the way of trying again
+			for _, p := range sqliteFiles(*to) {
+				os.Remove(p)
+			}
+		}
 		return err
 	}
 	var total int64

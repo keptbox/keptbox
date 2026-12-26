@@ -472,7 +472,9 @@ test('password-protected link to a file', async ({ browser }) => {
 test('upload-only link, then turning it off', async ({ browser }) => {
 	await page.goto('/');
 	const url = await createLink('From the NAS', async () => {
-		await page.getByRole('dialog', { name: 'Share From the NAS' }).getByLabel(/Upload only/).check();
+		const share = page.getByRole('dialog', { name: 'Share From the NAS' });
+		await share.getByLabel(/Upload only/).check();
+		await expect(share.getByText('What they add takes room in your storage.', { exact: true })).toBeVisible();
 	});
 	const stranger = await (await browser.newContext()).newPage();
 	await stranger.goto(url);
@@ -536,6 +538,25 @@ test('administration: add a person, they sign in, then get disabled', async ({ b
 	await pw.getByLabel('New password').fill('bob own password');
 	await pw.getByRole('button', { name: 'Save new password' }).click();
 	await expect(bob.getByText('Password changed')).toBeVisible();
+	await expect(pw).toBeVisible(); // beside the page it stays, and nothing of bob's is shared
+	await expect(pw.getByText(/still open to others/)).toHaveCount(0);
+	// What is shared stays so with a new password, and is said: whoever knew the old one may have done it (2026-12-26).
+	const his = await (await bob.request.get('/api/v1/me')).json();
+	const shown = await (await bob.request.post(`/api/v1/nodes/${his.root_id}/children`, { data: { name: 'Shown', kind: 'dir' } })).json();
+	expect((await bob.request.post(`/api/v1/nodes/${shown.id}/links`, { data: { allow_download: true } })).ok()).toBe(true);
+	await pw.getByLabel('Current password').fill('bob own password');
+	await pw.getByLabel('New password').fill('bob own password 2');
+	await pw.getByRole('button', { name: 'Save new password' }).click();
+	await expect(pw.getByText(/still open to others/)).toBeVisible();
+	await expect(pw.getByText('1 link', { exact: true })).toBeVisible();
+	await pw.getByRole('button', { name: 'Leave it open' }).click();
+	await expect(pw.getByLabel('Current password')).toBeVisible();
+	await pw.getByLabel('Current password').fill('bob own password 2');
+	await pw.getByLabel('New password').fill('bob own password');
+	await pw.getByRole('button', { name: 'Save new password' }).click();
+	await pw.getByRole('button', { name: 'Look through it' }).click();
+	await expect(bob).toHaveURL(/\/links$/);
+	await expect(bob.getByText('Shown')).toBeVisible();
 
 	await bobRow.getByRole('button', { name: 'Edit bob' }).click();
 	const edit = page.getByRole('dialog', { name: 'Edit bob' });
@@ -1262,6 +1283,7 @@ test('a shared folder: everyone in it adds and deletes, and anyone can bring thi
 	await share.getByRole('combobox', { name: 'Name or username' }).fill('friend');
 	const can = share.getByRole('group', { name: 'What they can do' });
 	await can.getByRole('checkbox', { name: 'Can add' }).check(); // not to start with (K906)
+	await expect(share.getByText('What they add takes room in your storage, not in theirs.')).toBeVisible();
 	await can.getByRole('checkbox', { name: 'Can edit' }).check();
 	await can.getByRole('checkbox', { name: 'Can delete' }).check();
 	await share.getByRole('button', { name: 'Share', exact: true }).click();
@@ -1860,7 +1882,11 @@ test('a zip is unpacked beside itself from its menu', async () => {
 	await page.getByRole('menuitem', { name: 'Unpack to…' }).click();
 	const picker = page.getByRole('dialog', { name: 'Unpack to…' });
 	await picker.getByTitle('New folder').click(); // the picker's button, not a folder of that name
-	await picker.getByRole('textbox', { name: 'Folder name' }).fill('Unpacked there');
+	const naming = picker.getByRole('textbox', { name: 'Folder name' });
+	await expect(naming).toHaveValue(/^New folder( \(\d+\))?$/);
+	await expect.poll(() => naming.evaluate((el: HTMLInputElement) => el.selectionEnd! - el.selectionStart! === el.value.length)).toBe(true);
+	await page.keyboard.type('Unpacked there'); // in its place
+	await expect(naming).toHaveValue('Unpacked there');
 	await picker.getByRole('button', { name: 'Create' }).click();
 	await expect(picker.getByText('Unpacked there')).toBeVisible();
 	await picker.getByRole('button', { name: 'Unpack here' }).click();

@@ -93,7 +93,7 @@ func (s *Service) TOTPEnabled(ctx context.Context, userID string) (bool, error) 
 }
 
 // TOTPStart makes a new secret. It counts only after TOTPConfirm.
-func (s *Service) TOTPStart(ctx context.Context, u User, password string) (secret, uri string, err error) {
+func (s *Service) TOTPStart(ctx context.Context, u User, session, password string) (secret, uri string, err error) {
 	if err := s.checkOwnPassword(ctx, u.ID, password); err != nil {
 		return "", "", err
 	}
@@ -106,13 +106,18 @@ func (s *Service) TOTPStart(ctx context.Context, u User, password string) (secre
 	rand.Read(raw)
 	secret = totpB32.EncodeToString(raw)
 	// Not over one turned on since the look above: that would turn it off.
-	res, err := s.db.ExecContext(ctx, `INSERT INTO totp (user_id, secret) VALUES (?, ?)
-		ON CONFLICT (user_id) DO UPDATE SET secret = excluded.secret, last_step = 0 WHERE totp.enabled_at IS NULL`, u.ID, secret)
-	if err != nil {
+	if err := s.whileIn(ctx, u.ID, session, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `INSERT INTO totp (user_id, secret) VALUES (?, ?)
+			ON CONFLICT (user_id) DO UPDATE SET secret = excluded.secret, last_step = 0 WHERE totp.enabled_at IS NULL`, u.ID, secret)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrTOTPOn
+		}
+		return nil
+	}); err != nil {
 		return "", "", err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return "", "", ErrTOTPOn
 	}
 	label := url.PathEscape("KeptBox:" + u.Username)
 	return secret, fmt.Sprintf("otpauth://totp/%s?secret=%s&issuer=KeptBox&period=%d&digits=%d", label, secret, totpPeriod, totpDigits), nil
@@ -130,7 +135,7 @@ func normalRecovery(code string) string {
 }
 
 // TOTPConfirm turns it on with a first code, and returns recovery codes to show once.
-func (s *Service) TOTPConfirm(ctx context.Context, userID, code string) ([]string, error) {
+func (s *Service) TOTPConfirm(ctx context.Context, userID, session, code string) ([]string, error) {
 	var encoded string
 	var at sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `SELECT secret, enabled_at FROM totp WHERE user_id = ?`, userID).Scan(&encoded, &at)
@@ -151,31 +156,32 @@ func (s *Service) TOTPConfirm(ctx context.Context, userID, code string) ([]strin
 	if step == 0 {
 		return nil, ErrBadCode
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	// Only the secret the code was checked against, and once: a second confirmation would leave the recovery codes
-	// of the first one worthless.
-	res, err := tx.ExecContext(ctx, `UPDATE totp SET enabled_at = ?, last_step = ? WHERE user_id = ? AND enabled_at IS NULL AND secret = ?`, s.now().UnixMilli(), step, userID, encoded)
-	if err != nil {
-		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, ErrTOTPOn
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM totp_recovery WHERE user_id = ?`, userID); err != nil {
-		return nil, err
-	}
 	codes := make([]string, recoveryCodes)
-	for i := range codes {
-		codes[i] = recoveryCode()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO totp_recovery (user_id, code_hash) VALUES (?, ?)`, userID, hashToken(normalRecovery(codes[i]))); err != nil {
-			return nil, err
+	err = s.whileIn(ctx, userID, session, func(tx *sql.Tx) error {
+		// Only the secret the code was checked against, and once: a second confirmation would leave the recovery codes
+		// of the first one worthless.
+		res, err := tx.ExecContext(ctx, `UPDATE totp SET enabled_at = ?, last_step = ? WHERE user_id = ? AND enabled_at IS NULL AND secret = ?`, s.now().UnixMilli(), step, userID, encoded)
+		if err != nil {
+			return err
 		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrTOTPOn
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM totp_recovery WHERE user_id = ?`, userID); err != nil {
+			return err
+		}
+		for i := range codes {
+			codes[i] = recoveryCode()
+			if _, err := tx.ExecContext(ctx, `INSERT INTO totp_recovery (user_id, code_hash) VALUES (?, ?)`, userID, hashToken(normalRecovery(codes[i]))); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return codes, tx.Commit()
+	return codes, nil
 }
 
 // TOTPVerify checks a code at sign-in: from the app, or a recovery code. Each
@@ -219,19 +225,31 @@ func (s *Service) TOTPVerify(ctx context.Context, userID, code string) error {
 func IsTOTPCode(code string) bool { return len(strings.TrimSpace(code)) == totpDigits }
 
 // TOTPDisable turns it off, with the password.
-func (s *Service) TOTPDisable(ctx context.Context, userID, password string) error {
+func (s *Service) TOTPDisable(ctx context.Context, userID, session, password string) error {
 	if err := s.checkOwnPassword(ctx, userID, password); err != nil {
 		return err
 	}
-	return s.TOTPReset(ctx, userID)
+	return s.whileIn(ctx, userID, session, func(tx *sql.Tx) error { return totpOff(ctx, tx, userID) })
 }
 
 // TOTPReset turns it off without asking: for whoever runs the server, when
 // someone lost both their app and their recovery codes.
 func (s *Service) TOTPReset(ctx context.Context, userID string) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM totp_recovery WHERE user_id = ?`, userID); err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM totp WHERE user_id = ?`, userID)
+	defer tx.Rollback()
+	if err := totpOff(ctx, tx, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func totpOff(ctx context.Context, tx *sql.Tx, userID string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM totp_recovery WHERE user_id = ?`, userID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM totp WHERE user_id = ?`, userID)
 	return err
 }

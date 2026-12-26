@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptrace"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -186,10 +187,25 @@ func TestFolderOperations(t *testing.T) {
 	var changes struct {
 		Changes []struct{ Op string }
 		Cursor  int64
+		Mark    string
+		Back    *bool `json:"went_back"`
 	}
 	c.expect(c.do("GET", "/api/v1/changes?cursor=0", ""), 200).json(&changes)
 	if len(changes.Changes) != 5 { // root, mkdir, rename, trash, restore
 		t.Fatalf("changes: %+v", changes.Changes)
+	}
+	// Whether the server still has what it had then (a backup put back on it).
+	for q, want := range map[string]bool{
+		fmt.Sprintf("cursor=%d&mark=%s", changes.Cursor, url.QueryEscape(changes.Mark)):                   false,
+		fmt.Sprintf("cursor=%d&mark=%d-0123456789abcdef", changes.Cursor, changes.Cursor):                 true, // something else under this number
+		fmt.Sprintf("cursor=%d", changes.Cursor+1):                                                        true,
+		fmt.Sprintf("cursor=0&mark=%d%s", changes.Cursor+1, strings.TrimLeft(changes.Mark, "0123456789")): true,
+	} {
+		changes.Back = nil
+		c.expect(c.do("GET", "/api/v1/changes?"+q, ""), 200).json(&changes)
+		if changes.Mark == "" || changes.Back == nil || *changes.Back != want {
+			t.Errorf("%s: went back %v, mark %q", q, changes.Back, changes.Mark)
+		}
 	}
 }
 

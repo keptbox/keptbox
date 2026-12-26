@@ -59,6 +59,15 @@ func service(t *testing.T) (*Service, User) {
 	return s, u
 }
 
+func session(t *testing.T, s *Service, u User) string {
+	t.Helper()
+	token, _, err := s.CreateSession(t.Context(), u.ID, Proof{}, SessionMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
 func code(t *testing.T, s *Service, secret string) string {
 	t.Helper()
 	raw, err := totpB32.DecodeString(secret)
@@ -71,7 +80,7 @@ func code(t *testing.T, s *Service, secret string) string {
 // Confirmed twice at once, only one set of recovery codes is shown: those of the other would not work.
 func TestTwoFactorIsTurnedOnOnce(t *testing.T) {
 	s, u := service(t)
-	secret, _, err := s.TOTPStart(t.Context(), u, "the first password")
+	secret, _, err := s.TOTPStart(t.Context(), u, session(t, s, u), "the first password")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +93,7 @@ func TestTwoFactorIsTurnedOnOnce(t *testing.T) {
 		go func() {
 			defer all.Done()
 			<-start
-			codes, err := s.TOTPConfirm(t.Context(), u.ID, first)
+			codes, err := s.TOTPConfirm(t.Context(), u.ID, session(t, s, u), first)
 			if err == nil {
 				mu.Lock()
 				shown = append(shown, codes)
@@ -108,7 +117,7 @@ func TestTwoFactorIsTurnedOnOnce(t *testing.T) {
 func TestAnotherSetUpDoesNotTurnTwoFactorOff(t *testing.T) {
 	for range 8 {
 		s, u := service(t)
-		secret, _, err := s.TOTPStart(t.Context(), u, "the first password")
+		secret, _, err := s.TOTPStart(t.Context(), u, session(t, s, u), "the first password")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -123,7 +132,7 @@ func TestAnotherSetUpDoesNotTurnTwoFactorOff(t *testing.T) {
 					case <-stop:
 						return
 					default:
-						s.TOTPStart(t.Context(), u, "the first password")
+						s.TOTPStart(t.Context(), u, session(t, s, u), "the first password")
 					}
 				}
 			}()
@@ -131,7 +140,7 @@ func TestAnotherSetUpDoesNotTurnTwoFactorOff(t *testing.T) {
 		on := false
 		for range 40 { // each new set-up changes the secret: the code is of the one there now
 			s.db.QueryRow(`SELECT secret FROM totp`).Scan(&secret)
-			if _, err := s.TOTPConfirm(t.Context(), u.ID, code(t, s, secret)); err == nil {
+			if _, err := s.TOTPConfirm(t.Context(), u.ID, session(t, s, u), code(t, s, secret)); err == nil {
 				on = true
 				break
 			}

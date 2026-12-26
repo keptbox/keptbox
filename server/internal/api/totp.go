@@ -61,7 +61,7 @@ func (s *server) totpStart(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	secret, uri, err := s.Auth.TOTPStart(r.Context(), userFrom(r.Context()), in.Password)
+	secret, uri, err := s.Auth.TOTPStart(r.Context(), userFrom(r.Context()), tokenFrom(r), in.Password)
 	checked(err)
 	if err != nil {
 		s.fail(w, r, err)
@@ -81,7 +81,7 @@ func (s *server) totpConfirm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	codes, err := s.Auth.TOTPConfirm(r.Context(), userFrom(r.Context()).ID, in.Code)
+	codes, err := s.Auth.TOTPConfirm(r.Context(), userFrom(r.Context()).ID, tokenFrom(r), in.Code)
 	checked(err)
 	if err != nil {
 		s.fail(w, r, err)
@@ -95,7 +95,7 @@ func (s *server) totpDisable(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) || !s.passwordAndCode(w, r, in) {
 		return
 	}
-	if err := s.Auth.TOTPDisable(r.Context(), userFrom(r.Context()).ID, in.Password); err != nil {
+	if err := s.Auth.TOTPDisable(r.Context(), userFrom(r.Context()).ID, tokenFrom(r), in.Password); err != nil {
 		s.fail(w, r, err)
 		return
 	}

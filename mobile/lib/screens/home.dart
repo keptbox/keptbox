@@ -252,7 +252,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
 
-  // Mine's tiles, those chosen in the order chosen (K1746), two to a row.
+  // Mine's tiles, those chosen in the order chosen (K1746), two to a row; one left over takes its row alone.
   Widget _mine(bool away) {
     final kb = context.kb, trash = (report?['trash_bytes'] as int?) ?? 0;
     _Half tile(String id) => switch (id) {
@@ -280,8 +280,7 @@ class _HomeScreenState extends State<HomeScreen> {
           if (i > 0) const SizedBox(height: 8),
           Row(children: [
             Expanded(child: tile(ids[i])),
-            const SizedBox(width: 8),
-            Expanded(child: i + 1 < ids.length ? tile(ids[i + 1]) : const SizedBox()),
+            if (i + 1 < ids.length) ...[const SizedBox(width: 8), Expanded(child: tile(ids[i + 1]))],
           ]),
         ],
       ]),

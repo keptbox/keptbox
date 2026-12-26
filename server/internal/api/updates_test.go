@@ -105,6 +105,11 @@ func TestAdministratorsHearOfANewVersionAndUpdate(t *testing.T) {
 	if done.Version != "9.9.9" || installs.Load() != 1 || restarts.Load() != 1 {
 		t.Fatalf("installed %q %d times, %d restarts", done.Version, installs.Load(), restarts.Load())
 	}
+	// Until the server is back, a second press would take the new build for the one before, and going back would lead nowhere.
+	c.expect(c.do("POST", "/api/v1/admin/updates/install", `{"password":"correct horse battery"}`), 409)
+	if installs.Load() != 1 {
+		t.Fatal("installed twice before the restart")
+	}
 }
 
 // Where the server is not updated by itself (a container), the button does nothing.
@@ -127,7 +132,7 @@ func TestTheAppHearsOfANewApp(t *testing.T) {
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	f := update.File{URL: "https://example.com/KeptBox.apk", SHA256: "00", Size: 10}
 	f.Signature = update.Sign(key, "9.9.9", update.AppPlatform, f)
-	m := update.Manifest{Version: "9.9.9", Files: map[string]update.File{update.AppPlatform: f}}
+	m := update.Manifest{Version: "9.9.9", URL: "https://example.com/9.9.9", Files: map[string]update.File{update.AppPlatform: f}}
 	m.Signature = update.SignRelease(key, m)
 	raw, _ := json.Marshal(m)
 	rel := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(raw) }))

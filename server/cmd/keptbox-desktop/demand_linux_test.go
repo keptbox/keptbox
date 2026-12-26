@@ -60,7 +60,7 @@ func TestSafetyCopyControls(t *testing.T) {
 	w := a.NewWindow("test")
 	defer w.Close()
 	removed := false
-	row := (&ui{w: w}).copyRow([]string{".keptbox/trash/day/a", ".keptbox/trash/day/b"}, 2500000, func() { removed = true })
+	row := (&ui{w: w}).copyRow(safetyWords, []string{".keptbox/trash/day/a", ".keptbox/trash/day/b"}, 2500000, func() { removed = true })
 	w.SetContent(row)
 	w.Show()
 	var show, remove *widget.Button
@@ -95,5 +95,23 @@ func TestFreeExplainsVerification(t *testing.T) {
 		if !strings.Contains(strings.ToLower(text), s) {
 			t.Error(s, text)
 		}
+	}
+}
+
+// Any kept folder can have copies of what went into the locked folder in the meantime: there is room for the question.
+func TestLockedCopiesAreAskedAboutInAnyFolder(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	a.Settings().SetTheme(keptTheme{})
+	w := a.NewWindow("test")
+	defer w.Close()
+	u := &ui{w: w, copies: map[string]*copyBox{}, status: status{pairs: map[string]pairParts{}}}
+	u.pairCard(desktop.Settings{}, desktop.Pair{Local: "/home/ada"})
+	if u.copies["/home/ada"] == nil {
+		t.Fatal("no room for it")
+	}
+	row := u.copyRow(lockedWords, []string{".keptbox/trash/day/a"}, 2500000, func() {})
+	if said, ok := row.Objects[0].(*widget.Label); !ok || !strings.Contains(said.Text, "1 file went into the locked folder. Its copy") || !strings.Contains(said.Text, "2.5 MB") {
+		t.Fatal("not said how many")
 	}
 }

@@ -2,8 +2,10 @@ package drive_test
 
 import (
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/keptbox/keptbox/server/internal/drive"
@@ -281,5 +283,100 @@ func TestADiskWithEverythingInItsTrashAndNoMarkIsThere(t *testing.T) {
 	}
 	if _, err := e.d.Restore(e.ctx, e.user.ID, films.ID); err != nil {
 		t.Errorf("it does not come back: %v", err)
+	}
+}
+
+// Out of the trash or the locked folder as well: the file lies where it was to go, and only its row was not told. It is that file, not a
+// new one beside an entry that opens to nothing.
+func TestWhatWasBeingBroughtBackIsBroughtBack(t *testing.T) {
+	e := setup(t)
+	in := e.mkdir(e.root, "in")
+	file, locked, folder := e.upload(in, "a.txt", "a", ""), e.upload(in, "b.jpg", "b", ""), e.mkdir(e.root, "folder")
+	inside := e.upload(folder, "c.txt", "c", "")
+	e.housekeeping()
+	for _, n := range []drive.Node{file, folder} {
+		if n, err := e.d.Get(e.ctx, e.user.ID, n.ID); err != nil {
+			t.Fatal(err)
+		} else if err := e.d.Trash(e.ctx, e.user.ID, n.ID, n.Rev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, refused, err := e.d.LockMany(e.ctx, e.user.ID, []string{locked.ID}); err != nil || len(refused) > 0 {
+		t.Fatal(refused, err)
+	}
+	e.dies(func() error { _, err := e.d.Restore(e.ctx, e.user.ID, file.ID); return err })
+	e.dies(func() error { _, err := e.d.Restore(e.ctx, e.user.ID, folder.ID); return err })
+	e.dies(func() error { _, _, err := e.d.UnlockMany(e.ctx, e.user.ID, []string{locked.ID}); return err })
+	if res := e.housekeeping(); res.Added != 0 || res.Removed != 0 {
+		t.Errorf("%+v", res)
+	}
+	for id, content := range map[string]string{file.ID: "a", locked.ID: "b", inside.ID: "c"} {
+		if got := e.read(id); got != content {
+			t.Errorf("%q instead of %q", got, content)
+		}
+	}
+	if left, err := e.d.ListTrash(e.ctx, e.user.ID); err != nil || len(left) != 0 {
+		t.Errorf("in the trash: %+v %v", left, err)
+	}
+	if left, _, err := e.d.Locked(e.ctx, e.user.ID, 0, 10); err != nil || len(left) != 0 {
+		t.Errorf("in the locked folder: %+v %v", left, err)
+	}
+	if res := e.housekeeping(); res.Changed() {
+		t.Errorf("once more: %+v", res)
+	}
+}
+
+// What is in the trash is there: a copy of it made outside KeptBox, even one with the same date, is something new.
+func TestACopyOfWhatIsInTheTrashIsNew(t *testing.T) {
+	e := setup(t)
+	n := e.upload(e.root, "a.txt", "a", "")
+	if err := e.d.Trash(e.ctx, e.user.ID, n.ID, n.Rev); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(e.cfg.StateDir(), "trash", n.ID), e.disk("b.txt")); err != nil { // the same file, the same date
+		t.Fatal(err)
+	}
+	if res := e.housekeeping(); res.Added != 1 {
+		t.Errorf("%+v", res)
+	}
+	if left, err := e.d.ListTrash(e.ctx, e.user.ID); err != nil || len(left) != 1 {
+		t.Errorf("in the trash: %+v %v", left, err)
+	}
+}
+
+// The power went just as a new file was put in its place: its upload is over, and holds no room any more beside the file itself.
+func TestAnUploadCutOffAtItsEndHoldsNoRoom(t *testing.T) {
+	e := setup(t)
+	if _, err := e.db.Exec(`UPDATE users SET quota_bytes = 1000 WHERE id = ?`, e.user.ID); err != nil {
+		t.Fatal(err)
+	}
+	begin := func(name string, size int64) drive.Upload {
+		t.Helper()
+		u, err := e.d.CreateUpload(e.ctx, e.user.ID, e.root.ID, name, size, "rename")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	u, half := begin("a.bin", 600), begin("b.bin", 100)
+	if _, _, err := e.d.WriteUpload(e.ctx, e.user.ID, half.ID, 0, strings.NewReader("half")); err != nil {
+		t.Fatal(err)
+	}
+	e.dies(func() error {
+		_, _, err := e.d.WriteUpload(e.ctx, e.user.ID, u.ID, 0, strings.NewReader(strings.Repeat("A", 600)))
+		return err
+	})
+	e.d = drive.New(e.db, e.cfg, slog.New(slog.DiscardHandler)) // started again
+	if _, err := e.d.ScanUser(e.ctx, e.user.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.d.CleanupUploads(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if left, _, _, err := e.d.SpaceLeft(e.ctx, e.user.ID); err != nil || left != 300 {
+		t.Errorf("%d left of 1000, with a file of 600 and an upload of 100: %v", left, err)
+	}
+	if got, err := e.d.GetUpload(e.ctx, e.user.ID, half.ID); err != nil || got.Received != 4 {
+		t.Errorf("the other upload: %+v, %v", got, err)
 	}
 }

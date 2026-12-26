@@ -437,6 +437,9 @@ func (s *server) duplicateCleaningStart(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	if !allowedStill(w, r) {
+		return
+	}
 	if len(in.Keep) > maxMany {
 		writeError(w, http.StatusBadRequest, "bad_request", "at most 10000 at a time")
 		return

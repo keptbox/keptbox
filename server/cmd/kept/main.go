@@ -212,6 +212,10 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 	if err := bindFolder(ctx, cfg, database); err != nil {
 		return err
 	}
+	// A server that can write nothing takes no sign-in and no upload: better said now than at each of them.
+	if err := db.CheckWritable(ctx, database); err != nil {
+		return explainStart(cfg, err)
+	}
 
 	authSvc := auth.New(database)
 	defer func() { // before the database is closed
@@ -396,6 +400,8 @@ func explainStart(cfg config.Config, err error) error {
 	switch {
 	case errors.Is(err, syscall.EROFS):
 		return fmt.Errorf("the disk with the data (%s) is read-only. On NTFS, Windows may have left it marked as in use: turn off Fast Startup and shut Windows down fully, or run chkdsk. On Linux file systems, the system does this after disk errors: check the disk with fsck. Nothing was changed: %w", cfg.DataDir, err)
+	case errors.Is(err, db.ErrReadOnly):
+		return fmt.Errorf("the server may not write its database: give %s and what is in it to the user KeptBox runs as. Nothing was changed: %w", cfg.StateDir(), err)
 	case errors.Is(err, db.ErrDamaged), db.IsDamage(err):
 		copies, _ := filepath.Glob(filepath.Join(cfg.BackupDir(), "*.sqlite"))
 		sort.Slice(copies, func(i, j int) bool { return newer(copies[i], copies[j]) })
@@ -518,7 +524,11 @@ func maintenance(ctx context.Context, log *slog.Logger, cfg config.Config, datab
 			log.Warn("maintenance: waiting for the disk", "err", err)
 			return
 		}
-		if err := dbcopy.DailyCopy(ctx, database, cfg.BackupDir(), time.Now(), dailyCopies); err != nil && ctx.Err() == nil {
+		// Not before the setup: put back, a copy without accounts would offer the setup, with everybody's files, to whoever comes first,
+		// and it would be the only one of that day.
+		if !hasAccounts(ctx, database) {
+			log.Debug("maintenance: no copy of the database yet, nobody has an account")
+		} else if err := dbcopy.DailyCopy(ctx, database, cfg.BackupDir(), time.Now(), dailyCopies); err != nil && ctx.Err() == nil {
 			log.Warn("maintenance: daily copy of the database", "err", err)
 		}
 		if err := d.EnsureBallast(); err != nil {

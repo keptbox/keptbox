@@ -12,6 +12,7 @@ import 'package:keptbox/camera_backup.dart';
 import 'package:keptbox/connection.dart';
 import 'package:keptbox/data_limit.dart';
 import 'package:keptbox/folder_backup.dart';
+import 'package:keptbox/folder_clear.dart';
 import 'package:keptbox/notify.dart';
 import 'package:keptbox/phone.dart';
 import 'package:keptbox/screens/backup.dart';
@@ -24,6 +25,23 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'fake_phone.dart';
 
 const anyNetwork = MediaRules(photosOnData: true, videosOnData: true);
+
+class _Leaves implements ClearingPhone {
+  final asked = <String>[], gone = <String>[];
+  @override
+  Future<bool> canDelete(WatchedFolder f) async {
+    asked.add(f.uri);
+    return true;
+  }
+
+  @override
+  Future<String?> sum(WatchedFolder f, FolderEntry e) async => 'x';
+  @override
+  Future<bool> deleteAs(WatchedFolder f, FolderEntry e) async {
+    gone.add(e.path);
+    return true;
+  }
+}
 
 class _Folders implements FolderPhone {
   _Folders(this.dir, this.files, this.phone);
@@ -291,6 +309,34 @@ void main() {
   group('a whole run', () {
     Future<void> watch(List<WatchedFolder> folders) async => (await SharedPreferences.getInstance()).setStringList('camera-folders', [for (final f in folders) jsonEncode(f)]);
     Future<WatchedFolder> folder(String uri) async => (await watchedFolders()).firstWhere((f) => f.uri == uri);
+
+    test('one whose page is still open waits, and goes when one says so by hand', () async {
+      final files = {'big': [FolderEntry('1', 'a.bin', 5, 1)]};
+      await watch([WatchedFolder('big', 'Big', wifiOnly: false, heldUntil: DateTime.now().add(const Duration(minutes: 5)))]);
+      final phone = FakePhone([])..wifi = true;
+      await BackupMonitor.runHere(api(), phone, 'root', photos: false, folderPhone: _Folders(dir, files, phone));
+      expect((await folder('big')).lastRun, null);
+      await BackupMonitor.runHere(api(), phone, 'root', photos: false, only: {'big'}, folderPhone: _Folders(dir, files, phone));
+      expect((await folder('big')).lastRun, isNotNull);
+    });
+
+    test('what leaves the phone leaves after a run that went through, by the setting as it is then', () async {
+      final old = DateTime.now().subtract(const Duration(days: 40)).millisecondsSinceEpoch;
+      final files = {'big': [FolderEntry('1', 'a.bin', 5, old)]};
+      final leaves = _Leaves();
+      await watch([WatchedFolder('big', 'Big', wifiOnly: false, clearAfter: 30)]);
+      final phone = FakePhone([])..wifi = true;
+      await BackupMonitor.runHere(api(), phone, 'root', photos: false, allFolders: true, folderPhone: _Folders(dir, files, phone), clearing: leaves);
+      expect(leaves.asked, ['big'], reason: 'one that was sent this moment does not go yet');
+      expect((await folder('big')).lastRun, isNotNull);
+      await updateFolder('big', (now) => now.copyWith(clearAfter: () => null));
+      await BackupMonitor.runHere(api(), phone, 'root', photos: false, allFolders: true, folderPhone: _Folders(dir, files, phone), clearing: leaves);
+      expect(leaves.asked, hasLength(1), reason: 'turned off meanwhile');
+      await updateFolder('big', (now) => now.copyWith(clearAfter: () => 30));
+      await BackupMonitor.runHere(api(), phone, 'root', photos: false, allFolders: true, folderPhone: _Folders(dir, files, phone), clearing: leaves, stop: () => true);
+      expect(leaves.asked, hasLength(1), reason: 'the run was stopped');
+      expect(leaves.gone, isEmpty);
+    });
 
     test('photos and folders share the limit; the folder with a file left waits for Wi-Fi, the other is through', () async {
       await saveDataLimit(100);

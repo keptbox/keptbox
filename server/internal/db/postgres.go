@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -123,7 +125,7 @@ func IsPostgres(setting string) bool {
 func OpenPostgres(ctx context.Context, url string) (*sql.DB, error) {
 	d, err := sql.Open(pgDriverName, url)
 	if err != nil {
-		return nil, fmt.Errorf("open database: %w", err)
+		return nil, fmt.Errorf("open database: %w", without(err, url))
 	}
 	d.SetConnMaxIdleTime(5 * time.Minute)
 	d.SetMaxOpenConns(20)
@@ -132,23 +134,38 @@ func OpenPostgres(ctx context.Context, url string) (*sql.DB, error) {
 	defer cancel()
 	if err := d.PingContext(pingCtx); err != nil {
 		d.Close()
-		return nil, fmt.Errorf("open database %s: %w", Redacted(url), err)
+		return nil, fmt.Errorf("open database %s: %w", Redacted(url), without(err, url))
 	}
 	return d, nil
 }
 
-// Redacted is a PostgreSQL address with its password hidden, for logs and errors.
-func Redacted(url string) string {
-	at := strings.LastIndex(url, "@")
-	scheme := strings.Index(url, "://")
-	if at < 0 || scheme < 0 {
-		return url
+// secretIn finds the passwords an address gives after its question mark (password, sslpassword).
+var secretIn = regexp.MustCompile(`(?i)([?&][^=&#]*pass[^=&#]*=)([^&#]*)`)
+
+// Redacted is a PostgreSQL address with its passwords hidden, for logs and errors.
+func Redacted(address string) string {
+	address = secretIn.ReplaceAllString(address, "${1}***")
+	scheme := strings.Index(address, "://")
+	if scheme < 0 {
+		return address
 	}
-	creds := url[scheme+3 : at]
-	if i := strings.Index(creds, ":"); i >= 0 {
-		return url[:scheme+3] + creds[:i] + ":***" + url[at:]
+	rest := address[scheme+3:]
+	at := strings.LastIndex(rest, "@")
+	if at < 0 {
+		return address
 	}
-	return url
+	if user, _, has := strings.Cut(rest[:at], ":"); has {
+		return address[:scheme+3] + user + ":***" + rest[at:]
+	}
+	return address
+}
+
+// without is err with the address in it, as the driver repeats it when it cannot read it, redacted.
+func without(err error, address string) error {
+	if text := err.Error(); strings.Contains(text, address) || secretIn.MatchString(text) {
+		return errors.New(secretIn.ReplaceAllString(strings.ReplaceAll(text, address, Redacted(address)), "${1}***"))
+	}
+	return err
 }
 
 // DialectOf says which database d speaks to.

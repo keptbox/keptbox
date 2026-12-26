@@ -16,18 +16,17 @@ import (
 
 type sizeCache struct {
 	mu   sync.Mutex
-	seq  map[string]int64 // per owner: the journal number the sizes are for
-	size map[string]int64 // per folder
+	size map[string]sizeAt // per folder
 }
 
-func (c *sizeCache) get(owner string, seq int64, id string) (int64, bool) {
+// sizeAt is a folder's size, and the number of its owner's journal it is from.
+type sizeAt struct{ size, seq int64 }
+
+func (c *sizeCache) get(seq int64, id string) (int64, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.seq == nil || c.seq[owner] != seq {
-		return 0, false
-	}
 	v, ok := c.size[id]
-	return v, ok
+	return v.size, ok && v.seq == seq
 }
 
 // last is what a folder's size was when it was last worked out, before the owner's latest changes maybe.
@@ -35,20 +34,17 @@ func (c *sizeCache) last(id string) (int64, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	v, ok := c.size[id]
-	return v, ok
+	return v.size, ok
 }
 
-func (c *sizeCache) put(owner string, seq int64, sizes map[string]int64) {
+func (c *sizeCache) put(seq int64, sizes map[string]int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.seq == nil || len(c.size) > 50_000 {
-		c.seq, c.size = map[string]int64{}, map[string]int64{}
-	}
-	if c.seq[owner] != seq {
-		c.seq[owner] = seq // what was kept for this owner is older: only last still reads it
+	if c.size == nil || len(c.size) > 50_000 {
+		c.size = map[string]sizeAt{}
 	}
 	for id, v := range sizes {
-		c.size[id] = v
+		c.size[id] = sizeAt{v, seq}
 	}
 }
 
@@ -64,7 +60,7 @@ func (d *Drive) FolderSizes(ctx context.Context, ownerID string, ids []string) (
 	}
 	var missing []string
 	for _, id := range ids {
-		if v, ok := d.sizes.get(ownerID, seq, id); ok {
+		if v, ok := d.sizes.get(seq, id); ok {
 			out[id] = v
 		} else {
 			missing = append(missing, id)
@@ -192,7 +188,7 @@ func (d *Drive) sumFolders(ctx context.Context, ownerID string, ids []string) (m
 			return nil, err
 		}
 	}
-	d.sizes.put(ownerID, seq, found)
+	d.sizes.put(seq, found)
 	return found, nil
 }
 

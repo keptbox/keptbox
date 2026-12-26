@@ -491,6 +491,12 @@ func (e *Engine) mkdir(ctx context.Context, parent, p string, rem map[string]Nod
 	}
 	e.wrote = true
 	err = e.transfer(p, func() error { n, err = e.R.Mkdir(ctx, parent, path.Base(p)); return err })
+	if err == nil && (n.ID == "" || !n.IsDir() || n.ParentID == nil || *n.ParentID != parent || fold(n.Name) != fold(path.Base(p))) {
+		return Node{}, errors.New("the server made another folder than the one asked for") // taken for this one, it could cost the one here
+	}
+	if err == nil {
+		e.sent = append(e.sent, n.ID)
+	}
 	return
 }
 

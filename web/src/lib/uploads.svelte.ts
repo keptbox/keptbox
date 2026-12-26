@@ -418,7 +418,7 @@ export class Uploads {
 				}
 				let msg = t('Upload failed ({status})', { status: xhr.status });
 				try {
-					msg = JSON.parse(xhr.responseText).error.message ?? msg;
+					msg = t(JSON.parse(xhr.responseText).error.message) || msg;
 				} catch {}
 				reject(new HttpError(xhr.status, msg));
 			};

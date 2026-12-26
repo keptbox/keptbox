@@ -11,7 +11,7 @@
 	import { albumsGoing, deferred, photoMenu } from '#lib/photoActions.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { player } from '#lib/player.svelte.ts';
-	import { albumsOf, arranged, artistsOf, foldersOf, pick, plain, type SongGroup, type SongSort } from '#lib/songs.ts';
+	import { albumOf, albumsOf, arranged, artistsOf, byArtist, foldersOf, pick, plain, type SongGroup, type SongSort } from '#lib/songs.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { fileView } from '#lib/view.svelte.ts';
 	import AlbumCover from './AlbumCover.svelte';
@@ -51,7 +51,10 @@
 	const songs = $derived(pick(all ?? [], query, sort));
 	const groups = $derived(part === 'songs' ? [] : arranged((part === 'albums' ? albumsOf : part === 'artists' ? artistsOf : foldersOf)(songs, words), sort));
 	const openKey = $derived(page.url.searchParams.get('of'));
-	const open = $derived(openKey === null ? undefined : groups.find((g) => g.key === openKey));
+	// From the player: the album or the artist of one song, which may lie in a folder left out of Music.
+	const songId = $derived(page.url.searchParams.get('song'));
+	const song = $derived(songId ? (all?.find((n) => n.id === songId) ?? player.queue.find((n) => n.id === songId)) : undefined);
+	const open = $derived(song && part === 'albums' ? albumOf(songs, song, words) : song && part === 'artists' ? byArtist(songs, song, words) : openKey === null ? undefined : groups.find((g) => g.key === openKey));
 	const list = $derived(open ? open.songs : songs);
 	const icons = { songs: undefined, albums: undefined, artists: MicVocal, folders: Folder }; // none: a record
 	const numbered = $derived(part === 'albums' && !!open?.songs.some((n) => n.song?.track));

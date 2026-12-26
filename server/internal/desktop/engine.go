@@ -122,6 +122,8 @@ func (e *Engine) noteOf(what, p, to string, dir bool) {
 type Engine struct {
 	copies        copyIndex
 	origins       map[string]copyOrigin
+	lockedAway    map[string]lockedAway // by path in the trash here (lockedaway.go)
+	lockedShown   lockedList
 	workContext   func(context.Context) (context.Context, func())
 	result        func(path, action string, err error)
 	mu            sync.Mutex // Protects the base and local changes through the mount.
@@ -173,7 +175,10 @@ type Engine struct {
 	atHead      string // the node of the journal's entry there: another one, and the server went back
 	tail        int64  // the same of the last entry known, with those of what this program sent since
 	tailAt      string
+	mark        string            // what the server had then, of everybody: it says itself whether it still does
 	wrote       bool              // something was sent since then
+	sent        []string          // the nodes of it: until the journal is read, only they tell whether the server still has them
+	lost        map[string]bool   // those that the journal does not have, for the pass that follows
 	listed      map[string]string // the nodes there in this pass, and where (anothers)
 	twin        bool              // a folder here is the same as another one's there (twinOf)
 	back        bool              // the server went back, and no pass has come to follow that yet
@@ -208,9 +213,10 @@ func NewEngine(f Folder, r *Remote) (*Engine, error) {
 		var st state
 		if err := json.Unmarshal(b, &st); err == nil && (st.Base != nil || st.OneWay) {
 			e.review = st.Review
-			e.origins = st.Origins
+			e.origins, e.lockedAway = st.Origins, st.Locked
 			e.base, e.cursor, e.atHead = st.Base, st.Cursor, st.Head
 			e.tail, e.tailAt, e.back = st.Tail, st.TailAt, st.Back
+			e.mark, e.sent = st.Mark, st.Unread
 			if e.oneWay = st.OneWay; e.oneWay {
 				e.base = map[string]Entry{}
 				maps.Copy(e.base, st.Sent)
@@ -237,6 +243,7 @@ func NewEngine(f Folder, r *Remote) (*Engine, error) {
 		}
 	}
 	e.indexCopies()
+	e.showLocked()
 	e.publish(false)
 	return e, nil
 }
@@ -262,6 +269,7 @@ func firstState(b []byte) (map[string]Entry, error) {
 // state is what the state file holds.
 type state struct {
 	Origins map[string]copyOrigin `json:"safety_copies,omitempty"`
+	Locked  map[string]lockedAway `json:"locked_away,omitempty"`
 	Review  *DeletionReview       `json:"review,omitempty"`
 	// Older clients only read Base. If they saw an online file there,
 	// they would send its absence to the server as a deletion.
@@ -272,6 +280,8 @@ type state struct {
 	Head   string           `json:"head,omitempty"` // the node the entry at Cursor was about
 	Tail   int64            `json:"tail,omitempty"` // the last entry known, which a pass may have written itself
 	TailAt string           `json:"tail_at,omitempty"`
+	Mark   string           `json:"mark,omitempty"`   // what the server said it had then
+	Unread []string         `json:"unread,omitempty"` // nodes sent since, when the journal could not be read after it
 	Back   bool             `json:"back,omitempty"`
 	Base   map[string]Entry `json:"base"`
 	// Of a folder that is only backed up, in place of Base: an older version knows no such folder and would
@@ -289,18 +299,32 @@ const FullListingEvery = 10
 //
 // The entry the last pass ended at is read again, and the last one that was there when that pass was through: what it sent is after the
 // first and up to the second. When one is not there, or is about something else, the server is not as it was then but as it was before
-// (a backup restored). back says so, until followedBack.
+// (a backup restored). back says so, until a pass has followed it. The server says so too, of its mark: that one knows of what is in the
+// journals of others, and of entries that were written anew under the same number.
+//
+// What was sent and never read back is looked for by itself: a node the journal does not have was lost (lost).
 func (e *Engine) journal(ctx context.Context) (head int64, at string, changed, back bool, err error) {
 	cursor, at, first := e.cursor, e.atHead, e.atHead != ""
 	if first {
 		cursor--
+	} else if cursor > 0 { // a state that does not say what it saw: it could be of any server
+		e.back, changed, cursor = true, true, 0
 	}
-	tail := e.tailAt == "" || e.tail <= e.cursor
+	tail, mark, sent := e.tailAt == "" || e.tail <= e.cursor, e.mark, len(e.sent)
+	unread := map[string]bool{}
+	for _, id := range e.sent {
+		unread[id] = true
+	}
 	for {
-		entries, next, more, err := e.changes(ctx, cursor)
+		page, err := e.changes(ctx, cursor, mark)
 		if err != nil {
 			return 0, "", false, false, err
 		}
+		if page.WentBack {
+			e.back, changed = true, true
+		}
+		entries, next, more := page.Entries, page.Cursor, page.More
+		mark = ""
 		if first {
 			if len(entries) == 0 || entries[0].Seq != e.cursor || entries[0].NodeID != e.atHead {
 				e.back, changed = true, true
@@ -311,6 +335,11 @@ func (e *Engine) journal(ctx context.Context) (head int64, at string, changed, b
 			entries, first = entries[1:], false
 		}
 		tail = tail || slices.ContainsFunc(entries, func(c Change) bool { return c.Seq == e.tail && c.NodeID == e.tailAt })
+		for _, c := range entries {
+			if c.Seq > e.tail && !e.spot.foreign {
+				delete(unread, c.NodeID)
+			}
+		}
 		if len(entries) > 0 {
 			changed, at = true, entries[len(entries)-1].NodeID
 		}
@@ -319,28 +348,29 @@ func (e *Engine) journal(ctx context.Context) (head int64, at string, changed, b
 			if !tail {
 				e.back = true
 			}
-			e.tail, e.tailAt, e.wrote = cursor, at, false
-			return cursor, at, changed || e.back, e.back, nil
+			e.tail, e.tailAt, e.mark, e.wrote = cursor, at, page.Mark, false
+			e.lost, e.sent = unread, append(slices.Collect(maps.Keys(unread)), e.sent[sent:]...)
+			return cursor, at, changed || e.back || len(e.lost) > 0, e.back, nil
 		}
 	}
 }
 
 // changes is one part of the journal.
-func (e *Engine) changes(ctx context.Context, cursor int64) (entries []Change, next int64, more bool, err error) {
+func (e *Engine) changes(ctx context.Context, cursor int64, mark string) (page Changes, err error) {
 	err = e.unlocked(func() error {
-		entries, next, more, err = e.R.Changes(ctx, cursor)
+		page, err = e.R.Changes(ctx, cursor, mark)
 		return err
 	})
-	if err == nil && more && (len(entries) == 0 || next <= cursor) {
+	if err == nil && page.More && (len(page.Entries) == 0 || page.Cursor <= cursor) {
 		err = errors.New("the server's list of changes does not go on. The next pass tries again")
 	}
-	return entries, next, more, err
+	return page, err
 }
 
 // noteTail reads on to where the journal ends once something was sent. A server that does not have that entry later has lost what was sent;
 // from the entry before it alone, the files would look deleted there.
 func (e *Engine) noteTail(ctx context.Context) {
-	if !e.wrote {
+	if !e.wrote && len(e.sent) == 0 {
 		return
 	}
 	if ctx.Err() != nil { // the pass was stopped, and nobody waits for this long
@@ -349,19 +379,22 @@ func (e *Engine) noteTail(ctx context.Context) {
 		defer cancel()
 	}
 	e.wrote = false
+	sent := len(e.sent) // what is sent beside this meanwhile may come after what is read here
+	tail, at := e.tail, e.tailAt
 	for cursor := e.tail; ; {
-		entries, next, more, err := e.changes(ctx, cursor)
-		if len(entries) > 0 {
-			e.tail, e.tailAt = entries[len(entries)-1].Seq, entries[len(entries)-1].NodeID
-		}
+		page, err := e.changes(ctx, cursor, "")
 		if err != nil {
-			e.wrote = true
+			e.wrote = true // and the tail stays: what was sent is looked for after it
 			return
 		}
-		if !more {
+		if n := len(page.Entries); n > 0 {
+			tail, at = page.Entries[n-1].Seq, page.Entries[n-1].NodeID
+		}
+		if !page.More {
+			e.tail, e.tailAt, e.mark, e.sent = tail, at, page.Mark, slices.Clone(e.sent[sent:])
 			return
 		}
-		cursor = next
+		cursor = page.Cursor
 	}
 }
 
@@ -490,8 +523,8 @@ func (e *Engine) snapshot(own *change) state {
 		}
 	}
 	st := state{
-		Origins: maps.Clone(e.origins), Review: e.review, Pins: maps.Clone(pins),
-		Out: slices.Sorted(maps.Keys(e.wasOut)), Cursor: e.cursor, Head: e.atHead, Tail: e.tail, TailAt: e.tailAt, Back: e.back, Base: make(map[string]Entry, len(view)), Online: map[string]Entry{},
+		Origins: maps.Clone(e.origins), Locked: maps.Clone(e.lockedAway), Review: e.review, Pins: maps.Clone(pins),
+		Out: slices.Sorted(maps.Keys(e.wasOut)), Cursor: e.cursor, Head: e.atHead, Tail: e.tail, TailAt: e.tailAt, Mark: e.mark, Unread: slices.Clone(e.sent), Back: e.back, Base: make(map[string]Entry, len(view)), Online: map[string]Entry{},
 	}
 	for p, b := range view {
 		if b.Online {
@@ -789,16 +822,32 @@ func (e *Engine) hashOf(rel string, l *local) (string, error) {
 // errTwice is of a folder that is in the listing at two places: moved while it was listed, or the server is wrong about it.
 var errTwice = errors.New("a folder was moved on the server while it was listed. The next pass looks again")
 
+// maxDeep is how deep folders may lie in each other on the server: no person's do, and a list that goes on for ever ends there.
+const maxDeep = 1000
+
+var errDeep = errors.New("the folders on the server lie too deep in each other")
+
+// usable says whether a name of the server's can be a file's here.
+func usable(name string) bool {
+	clean, err := names.Clean(name)
+	return err == nil && clean == name && !ignored(name)
+}
+
 // scanRemote lists the server's folder: path to node.
 func (e *Engine) scanRemote(ctx context.Context) (map[string]Node, error) {
 	out := map[string]Node{}
 	e.mixedThere = map[string]bool{}
 	seen := map[string]bool{}
+	deep := 0
 	var walk func(id, prefix string) error
 	walk = func(id, prefix string) error {
 		if seen[id] {
 			return errTwice
 		}
+		if deep++; deep > maxDeep {
+			return errDeep
+		}
+		defer func() { deep-- }()
 		seen[id] = true
 		kids, err := e.children(ctx, id)
 		if err != nil {
@@ -823,6 +872,12 @@ func (e *Engine) scanRemote(ctx context.Context) (map[string]Node, error) {
 				continue
 			}
 			rel := path.Join(prefix, n.Name)
+			if _, dup := out[rel]; dup { // one took the other's place while the folder was listed: only one of them is this file
+				return errTwice
+			}
+			if n.Size < 0 {
+				return errors.New("the server's list of a folder is not right. The next pass looks again")
+			}
 			out[rel] = n
 			if n.IsDir() && (!e.out[n.ID] || e.knows(n.ID, rel)) { // what has left is not looked into
 				if err := walk(n.ID, rel); err != nil {
@@ -979,8 +1034,8 @@ func (e *Engine) Sync(ctx context.Context) (rep Report, err error) {
 	}
 	// Renames first, on either side (K1805): a file keeps who it is, its versions and its shares, rather
 	// than be deleted and added. Both sides are listed again after them.
-	if back {
-		e.wentBack(loc, rem)
+	if back || len(e.lost) > 0 {
+		e.wentBack(loc, rem, back)
 		e.back = false
 	}
 	for e.asWrittenThere(loc, rem) {
@@ -1140,6 +1195,7 @@ func (e *Engine) Sync(ctx context.Context) (rep Report, err error) {
 		e.Progress(len(paths), len(paths))
 	}
 	e.cleanCopies(ctx)
+	e.askLocked(ctx)
 	e.noteInodes()
 	e.cursor, e.atHead = head, at
 	e.noteTail(ctx)
@@ -1267,9 +1323,13 @@ func (e *Engine) toMove(paths []string, loc map[string]*local, rem map[string]No
 
 // wentBack makes the base forget what the server lost: files it has no more, or has older than they were
 // seen, are no change made there. They are then new here, or differ with nothing known of them, and both
-// are kept.
-func (e *Engine) wentBack(loc map[string]*local, rem map[string]Node) {
+// are kept. Without all, it is only about what was sent and is not in the server's journal.
+func (e *Engine) wentBack(loc map[string]*local, rem map[string]Node, all bool) {
+	defer e.forgetLost()
 	for p, b := range e.base {
+		if !all && !e.lost[b.NodeID] {
+			continue
+		}
 		r, there := rem[p]
 		// The number of a version can be as high again, or higher, from what was done there since. Its bytes tell.
 		other := there && !b.Dir && !b.Online && b.Hash != "" && r.Hash() != b.Hash
@@ -1277,6 +1337,12 @@ func (e *Engine) wentBack(loc map[string]*local, rem map[string]Node) {
 			delete(e.base, p)
 		}
 	}
+}
+
+// forgetLost forgets what the journal did not have, once a pass has looked for it. What was sent meanwhile stays.
+func (e *Engine) forgetLost() {
+	e.sent = slices.DeleteFunc(e.sent, func(id string) bool { return e.lost[id] })
+	e.lost = nil
 }
 
 // asWrittenThere gives what is new here the name it has on the server, when that differs only in the size of its letters and is not here
@@ -1448,6 +1514,7 @@ func (e *Engine) moves(ctx context.Context, loc map[string]*local, rem map[strin
 			e.problem(p, words(err))
 			continue
 		}
+		e.sent = append(e.sent, n.ID)
 		e.rekey(q, p)
 		nb := e.base[p]
 		nb.Rev = n.Rev
@@ -1634,6 +1701,7 @@ func (e *Engine) put(ctx context.Context, p string, l *local, parent, name strin
 	if err != nil {
 		return n, hash, err
 	}
+	e.sent = append(e.sent, id)
 	n, err = e.getNode(ctx, p, id)
 	return n, hash, err
 }
@@ -1780,6 +1848,10 @@ func (e *Engine) renamedThere(ctx context.Context, p string, l *local, n Node, h
 		_, err := os.Lstat(e.abs(q))
 		return !there && !known && errors.Is(err, fs.ErrNotExist)
 	}
+	parent := *n.ParentID
+	if !usable(n.Name) || e.plain(path.Dir(p)) != nil {
+		return errOtherThere
+	}
 	for i := 2; !free(at(n.Name)); i++ { // that name is another file's here
 		if i > 50 {
 			return errOtherThere
@@ -1790,7 +1862,7 @@ func (e *Engine) renamedThere(ctx context.Context, p string, l *local, n Node, h
 		}
 		var moved Node
 		err := e.transfer(p, func() (err error) {
-			moved, err = e.R.Move(ctx, n.ID, *n.ParentID, name, n.Rev)
+			moved, err = e.R.Move(ctx, n.ID, parent, name, n.Rev)
 			return err
 		})
 		if IsStatus(err, 409) {
@@ -1798,6 +1870,9 @@ func (e *Engine) renamedThere(ctx context.Context, p string, l *local, n Node, h
 		}
 		if err != nil {
 			return err
+		}
+		if moved.ID != n.ID || moved.ParentID == nil || *moved.ParentID != parent || !usable(moved.Name) {
+			return errOtherThere
 		}
 		n = moved
 	}
@@ -2188,9 +2263,11 @@ func (e *Engine) goneThere(ctx context.Context, p string, l *local, b Entry, rem
 			return errors.New("this folder still has local files. It stays here")
 		}
 	}
-	if err := e.trash(p); err != nil {
+	at := ""
+	if err := e.toTrash(p, func(src, dst string) error { at = dst; return renameNew(src, dst) }); err != nil {
 		return err
 	}
+	e.wentAway(at, b)
 	dir := e.base[p].Dir
 	delete(e.base, p)
 	e.report.TrashedHere++

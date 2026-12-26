@@ -6,8 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:keptbox/api.dart';
+import 'package:keptbox/camera_backup.dart' show BackupTiming;
 import 'package:keptbox/folder_backup.dart';
 import 'package:keptbox_folders/keptbox_folders.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class FakeFolders implements FolderPhone {
   FakeFolders(this.dir, this.files);
@@ -89,6 +91,7 @@ class FakeServer {
   int fail = 0;
   Map<String, String> sums = {};
   bool old = false; // from before files were compared one by one
+  String? named; // what the one sent last was called, when the server had to give it another name
 
   // In UTF-8 as the server's, names such as "odd．␠" too.
   static http.Response _utf8(String body, int status, {Map<String, String> headers = const {}}) => http.Response.bytes(utf8.encode(body), status, headers: {'content-type': 'application/json; charset=utf-8', ...headers});
@@ -108,6 +111,7 @@ class FakeServer {
     }
     if (path.contains('/nodes/') && r.method == 'GET' && !path.endsWith('/children')) {
       final id = path.split('/').last;
+      if (id == 'n' && named != null) return _utf8(jsonEncode({'id': 'n', 'name': named, 'kind': 'file', 'rev': 1, 'mtime': 0}), 200);
       return folders.containsKey(id) ? _utf8(jsonEncode({'id': id, 'name': folders[id], 'kind': 'dir', 'rev': 1, 'mtime': 0}), 200) : _utf8(jsonEncode({'error': {'code': 'not_found', 'message': 'gone'}}), 404);
     }
     if (path.endsWith('/children')) {
@@ -147,8 +151,8 @@ void main() {
 
   FolderEntry entry(String path, {int size = 3, int mtime = 1}) => FolderEntry(path.replaceAll('/', '_'), path, size, mtime);
 
-  Future<dynamic> run(FakeServer s, FakeFolders p, {List<WatchedFolder>? folders, bool wifiOnly = false, bool Function()? stop, String Function(FolderEntry)? sum}) => runFolderBackup(
-      Api('https://k', token: 't', client: s.client), p, 'root', [for (final f in folders ?? [signal]) f.copyWith(wifiOnly: wifiOnly)],
+  Future<dynamic> run(FakeServer s, FakeFolders p, {List<WatchedFolder>? folders, bool wifiOnly = false, bool Function()? stop, String Function(FolderEntry)? sum, WatchedFolder Function(WatchedFolder)? change}) => runFolderBackup(
+      Api('https://k', token: 't', client: s.client), p, 'root', [for (final f in folders ?? [signal]) (change ?? (f) => f)(f.copyWith(wifiOnly: wifiOnly))],
       stop: stop, sum: (_, e) async => (sum ?? (_) => 'mine')(e));
 
   test('Stop is heard while folders are listed, before anything goes (K1601)', () async {
@@ -283,6 +287,31 @@ void main() {
       expect(again(late.copyWith(wifiOnly: false)).from, DateTime(2026, 12, 25));
       expect(again(late.copyWith(from: () => null)).from, isNull);
       expect(again(signal).from, isNull);
+    });
+
+    test('a sub-folder left out stays with all below it, and one whose name only begins the same goes', () async {
+      final s = FakeServer(), p = FakeFolders(dir, {'signal': [entry('Telegram/a.txt'), entry('Telegram/Video/b.txt'), entry('Telegram2/c.txt'), entry('Work/Telegram/d.txt'), entry('Telegram')]});
+      await run(s, p, change: (f) => f.copyWith(without: ['Telegram']));
+      expect(p.remembered.keys.toSet(), {'signal|Telegram2/c.txt', 'signal|Work/Telegram/d.txt', 'signal|Telegram'}, reason: 'a file of that name is no folder');
+    });
+
+    test('by size and by words in the name', () async {
+      final s = FakeServer(), p = FakeFolders(dir, {'signal': [entry('small.txt', size: 5), entry('right.txt', size: 50), entry('big.txt', size: 500), entry('My DRAFT one.txt', size: 50), entry('draft/x.txt', size: 50)]});
+      await run(s, p, change: (f) => f.copyWith(least: () => 10, most: () => 100, words: ['draft']));
+      expect(p.remembered.keys.toSet(), {'signal|right.txt', 'signal|draft/x.txt'}, reason: 'words are looked for in the name of the file');
+      final edge = WatchedFolder('content://x', 'X', least: 10, most: 100);
+      expect([9, 10, 100, 101].map((n) => edge.why(entry('a', size: n), before: false)), [Stays.size, null, null, Stays.size]);
+    });
+
+    test('all of it survives being stored, and a folder of before has none of it', () {
+      final f = WatchedFolder('content://x', 'X', without: ['A/B'], least: 1, most: 2, words: ['draft'], more: [const BackupTiming(mode: 'days', days: {6, 7}, minute: 600)], fresh: true);
+      final back = WatchedFolder.fromJson(jsonDecode(jsonEncode(f.toJson())));
+      expect((back.without, back.least, back.most, back.words, back.fresh).toString(), (['A/B'], 1, 2, ['draft'], true).toString());
+      expect((back.more.single.mode, back.more.single.minute, back.more.single.days.length), ('days', 600, 2));
+      final old = WatchedFolder.fromJson({'uri': 'content://x', 'name': 'X'});
+      expect((old.without.isEmpty, old.least, old.most, old.words.isEmpty, old.more.isEmpty, old.fresh), (true, null, null, true, true, false));
+      final none = back.copyWith(least: () => null, most: () => null);
+      expect((none.least, none.most, none.words.single), (null, null, 'draft'));
     });
 
     test('what people type becomes endings', () {
@@ -438,5 +467,80 @@ void main() {
     expect(WatchedFolder.fromJson(jsonDecode(jsonEncode(f.copyWith(unfinished: true).toJson()))).unfinished, true, reason: 'kept (K1702)');
     expect(back.unfinished, false);
     expect(WatchedFolder.fromJson(jsonDecode(jsonEncode(back.copyWith(chargerOnly: false).toJson()))).chargerOnly, false);
+  });
+
+  group('a look before it starts', () {
+    test('says what goes and why the rest stays, and the run does just that', () async {
+      final s = FakeServer(), p = FakeFolders(dir, {'signal': [entry('old.txt', size: 10), entry('sent.txt', size: 10)]});
+      await run(s, p);
+      p.files['signal'] = [entry('sent.txt', size: 10), entry('new.txt', size: 20), entry('Sub/new2.txt', size: 30), entry('Telegram/x.txt', size: 99), entry('.hidden', size: 1), entry('a.tmp', size: 1), entry('huge.txt', size: 9000), entry('draft.txt', size: 5)];
+      final f = WatchedFolder('signal', 'Signal', wifiOnly: false, without: ['Telegram'], skip: ['tmp'], most: 1000, words: ['draft']);
+      final before = {...p.remembered}, uploads = s.uploads.length;
+      final look = await lookOver(p, f);
+      expect((look.goes, look.bytes, look.sent), (2, 50, 1));
+      expect(look.stays, {Stays.folder: 1, Stays.hidden: 1, Stays.type: 1, Stays.size: 1, Stays.word: 1});
+      expect(look.into, {'': (1, 20), 'Sub': (1, 30)}, reason: 'by the first folder it lies in');
+      expect(p.remembered, before, reason: 'nothing is touched');
+      expect((s.uploads.length, p.open_), (uploads, 0));
+      final res = await runFolderBackup(Api('https://k', token: 't', client: s.client), p, 'root', [f]);
+      expect(res.sent, look.goes);
+    });
+
+    test('of a folder in the vault it goes by what went there', () async {
+      final p = FakeFolders(dir, {'signal': [entry('a.txt'), entry('b.txt')]});
+      p.remembered = {'signal|a.txt': '10:1', 'vault|signal|b.txt': '${entry('b.txt').size}:${entry('b.txt').mtime}'};
+      final look = await lookOver(p, WatchedFolder('signal', 'Signal', toVault: true));
+      expect((look.goes, look.sent), (1, 1));
+    });
+  });
+
+  group('compared from the start', () {
+    test('what the server lost goes again, what it has does not, and a normal run would not have seen it', () async {
+      final s = FakeServer(), p = FakeFolders(dir, {'signal': [entry('kept.txt'), entry('lost.txt')]});
+      await run(s, p);
+      s.holds['Backups/Signal'] = [
+        {'id': 'n1', 'name': 'kept.txt', 'kind': 'file', 'size': entry('kept.txt').size, 'mtime': entry('kept.txt').mtime, 'rev': 1},
+      ];
+      s.uploads.clear();
+      expect((await run(s, p)).sent, 0, reason: 'by what was written down, all is there');
+      expect((await run(s, p, change: (f) => f.copyWith(fresh: true))).sent, 1);
+      expect(s.uploads.single, contains('lost.txt'));
+    });
+
+    test('is over when a run went to its end, not when one was cut off', () async {
+      SharedPreferences.setMockInitialValues({'camera-folders': [jsonEncode(WatchedFolder('a', 'A', fresh: true))]});
+      await foldersCut(await watchedFolders(), goOn: true);
+      expect((await watchedFolders()).single.fresh, true);
+      await foldersRan(await watchedFolders(), DateTime(2026, 12, 26));
+      expect((await watchedFolders()).single.fresh, false);
+    });
+  });
+
+  group('several times', () {
+    // Weekdays at 23:00, at the weekend at 10:00. 2026-12-25 is a Friday.
+    final f = WatchedFolder('content://x', 'X', timing: const BackupTiming(mode: 'days', days: {1, 2, 3, 4, 5}, minute: 23 * 60), more: [const BackupTiming(mode: 'days', days: {6, 7}, minute: 10 * 60)]);
+    test('it is due at each of them, once', () {
+      final friday = f.copyWith(lastRun: DateTime(2026, 12, 24, 23, 1));
+      expect(friday.due(DateTime(2026, 12, 25, 22, 59)), false);
+      expect(friday.due(DateTime(2026, 12, 25, 23)), true);
+      final went = f.copyWith(lastRun: DateTime(2026, 12, 25, 23, 1));
+      expect(went.due(DateTime(2026, 12, 26, 9, 59)), false);
+      expect(went.due(DateTime(2026, 12, 26, 10)), true);
+      expect(f.copyWith(lastRun: DateTime(2026, 12, 26, 10, 1)).due(DateTime(2026, 12, 26, 23, 30)), false, reason: 'not at the weekday time on a Saturday');
+    });
+
+    test('the alarm is for the next of them', () {
+      expect(f.copyWith(lastRun: DateTime(2026, 12, 25, 23, 1)).next(DateTime(2026, 12, 25, 23, 5)), DateTime(2026, 12, 26, 10));
+      expect(f.copyWith(lastRun: DateTime(2026, 12, 27, 10, 1)).next(DateTime(2026, 12, 27, 11)), DateTime(2026, 12, 28, 23));
+    });
+  });
+
+  test('held while one chooses: not due, and next at its end; a clock set back does not hold it for days', () {
+    final now = DateTime(2026, 12, 26, 12), f = WatchedFolder('u', 'U', heldUntil: now.add(const Duration(minutes: 15)));
+    expect((f.due(now), f.next(now)), (false, f.heldUntil));
+    expect(f.due(f.heldUntil!), true);
+    expect(f.due(now.subtract(const Duration(days: 3))), true);
+    expect(WatchedFolder.fromJson(jsonDecode(jsonEncode(f))).heldUntil, f.heldUntil);
+    expect(f.copyWith(heldUntil: () => null).heldUntil, null);
   });
 }

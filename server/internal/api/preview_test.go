@@ -11,11 +11,17 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"log/slog"
+	"net/http"
+	"net/http/cookiejar"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/keptbox/keptbox/server/internal/api"
+	"github.com/keptbox/keptbox/server/internal/preview"
 )
 
 func pngBytes(w, h int) string {
@@ -97,6 +103,25 @@ func TestThumbnailOfNonImageAndBomb(t *testing.T) {
 	r.json(&be)
 	if be.Error.Code != "too_large_to_preview" {
 		t.Fatalf("code %q", be.Error.Code)
+	}
+}
+
+// Refused already, it is not handed on to the program for films because its name says it is one.
+func TestATooLargePictureNamedAFilmIsNotGivenToFFmpeg(t *testing.T) {
+	dir := t.TempDir()
+	started, program := filepath.Join(dir, "started"), filepath.Join(dir, "ffmpeg")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\ntouch '"+started+"'\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	made := preview.New(filepath.Join(dir, "thumbs"), 2, slog.New(slog.DiscardHandler))
+	made.UseHelpers(program, "", "")
+	srv, _ := newServerDeps(t, nil, func(d *api.Deps) { d.Preview = made })
+	jar, _ := cookiejar.New(nil)
+	c := &client{t: t, url: srv.URL, c: &http.Client{Jar: jar}}
+	id := c.tusUpload(c.setup(), "bomb.mp4", bombPNG(60000, 60000))
+	c.expect(c.do("GET", "/api/v1/nodes/"+id+"/thumbnail", ""), 413)
+	if _, err := os.Stat(started); err == nil {
+		t.Error("the program was started for it")
 	}
 }
 
@@ -504,12 +529,41 @@ func TestThumbnailFromTheBrowser(t *testing.T) {
 	c.expect(c.do("PUT", url, jpegBytes(50, 50)), 401)
 }
 
-// The photos of an iPhone: its app reads them, the server cannot (ADR 0088). By the name's ending alone, so that a
+// A Blender file has the small picture that Blender put into it, through a link as well; one without says so (ADR 0111).
+func TestABlenderFileHasThePictureInIt(t *testing.T) {
+	c := newClient(t)
+	root := c.setup()
+	le := binary.LittleEndian
+	block := func(code string, body []byte) string {
+		b := append([]byte(code), make([]byte, 20)...)
+		le.PutUint32(b[4:], uint32(len(body)))
+		return string(b) + string(body)
+	}
+	pic := le.AppendUint32(le.AppendUint32(nil, 128), 64)
+	pic = append(pic, bytes.Repeat([]byte{200, 0, 0, 255}, 128*64)...)
+	id := c.tusUpload(root, "Scene.BLEND", "BLENDER-v405"+block("REND", make([]byte, 72))+block("TEST", pic)+block("GLOB", make([]byte, 50)))
+	for _, size := range []int{256, 768} { // the second is made with the first one there
+		r := c.expect(c.do("GET", fmt.Sprintf("/api/v1/nodes/%s/thumbnail?size=%d", id, size), ""), 200)
+		img, err := jpeg.Decode(bytes.NewReader(r.body))
+		if err != nil || img.Bounds().Dx() != 128 || img.Bounds().Dy() != 64 {
+			t.Fatalf("%d: %v", size, err)
+		}
+		if r, g, _, _ := img.At(60, 30).RGBA(); r>>8 < 180 || g>>8 > 20 {
+			t.Fatalf("%d: not its colour: %d %d", size, r>>8, g>>8)
+		}
+	}
+	none := c.tusUpload(root, "none.blend", "BLENDER-v405"+block("REND", make([]byte, 72))+block("GLOB", make([]byte, 50)))
+	c.expect(c.do("GET", "/api/v1/nodes/"+none+"/thumbnail", ""), 415)
+	other := c.tusUpload(root, "scene.bin", "BLENDER-v405"+block("REND", make([]byte, 72))+block("TEST", pic))
+	c.expect(c.do("GET", "/api/v1/nodes/"+other+"/thumbnail", ""), 415)
+}
+
+// The photos of an iPhone: its app reads them, the server cannot (ADR 0088). 3D models: the browser draws them (ADR 0111). By the name's ending alone, so that a
 // picture the server reads itself is never replaced under another type.
 func TestAPhoneGivesAHeicItsPicture(t *testing.T) {
 	c := newClient(t)
 	root := c.setup()
-	for name, want := range map[string]int{"IMG_1.HEIC": 204, "b.heif": 204, "c.avif": 204, "d.jpg": 415, "heic": 415, "e.heic.txt": 415} {
+	for name, want := range map[string]int{"IMG_1.HEIC": 204, "b.heif": 204, "c.avif": 204, "cube.glb": 204, "cube.GLTF": 204, "cube.obj": 204, "cube.stl": 204, "scene.blend": 415, "d.jpg": 415, "heic": 415, "e.heic.txt": 415} {
 		id := c.tusUpload(root, name, "\x00\x00\x00\x18ftypheic")
 		var n node
 		c.expect(c.do("GET", "/api/v1/nodes/"+id, ""), 200).json(&n)

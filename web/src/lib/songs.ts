@@ -1,5 +1,5 @@
 // Songs, albums, artists and folders out of the list of all music files (ADR 0077), the same way as in the app.
-import type { Node } from './api.ts';
+import type { Node, SongSound } from './api.ts';
 
 export type SongInfo = { title?: string; artist?: string; album?: string; album_artist?: string; track?: number; disc?: number; year?: number; cover?: boolean; folder?: string; duration_ms?: number };
 export type SongSort = 'title' | 'artist' | 'album' | 'new';
@@ -74,6 +74,18 @@ export function artistsOf(songs: Node[], words: Words): SongGroup[] {
 	return gather(songs, (n) => plain(name(n))).map(([key, list]) => group(key, name(list[0]) || words.unknownArtist, words.count(list.length), sorted(list, order.album)));
 }
 
+const withIt = (songs: Node[], song: Node) => (songs.some((n) => n.id === song.id) ? songs : [...songs, song]);
+
+/** The album a song is in; one that is not among [songs] comes along. */
+export const albumOf = (songs: Node[], song: Node, words: Words) => albumsOf(withIt(songs, song), words).find((g) => g.songs.some((n) => n.id === song.id))!;
+
+/** Everything by whoever sings a song: also what lies in an album of many, and what they sing with others. */
+export function byArtist(songs: Node[], song: Node, words: Words): SongGroup {
+	const by = song.song?.album_artist ?? '', name = by && plain(songArtist(song)).startsWith(plain(by)) ? by : songArtist(song), key = plain(name);
+	const list = withIt(songs, song).filter((n) => plain(songArtist(n)) === key || plain(n.song?.album_artist ?? '') === key);
+	return group(key, name || words.unknownArtist, words.count(list.length), sorted(list, order.album));
+}
+
 export function foldersOf(songs: Node[], words: Words): SongGroup[] {
 	return gather(songs, (n) => n.parent_id ?? '').map(([key, list]) => group(key, list[0].song?.folder ?? '', words.count(list.length), sorted(list, (n) => plain(n.name))));
 }
@@ -86,6 +98,10 @@ export function arranged(groups: SongGroup[], sort: SongSort): SongGroup[] {
 	}
 	return sorted(groups, (g) => `${g.key ? '' : last}${sort === 'artist' ? `${plain(g.line)}\0` : ''}${plain(g.name)}`);
 }
+
+const endings: Record<string, string> = { mp3: 'MP3', flac: 'FLAC', wav: 'WAV', aif: 'AIFF', aiff: 'AIFF', opus: 'Opus', ogg: 'OGG', oga: 'OGG', m4a: 'M4A', aac: 'AAC', wma: 'WMA', amr: 'AMR', mid: 'MIDI', midi: 'MIDI' };
+/** As far as the name goes, where the server did not say. */
+export const soundByName = (n: Node): SongSound | undefined => ((format) => (format ? { format } : undefined))(endings[/\.([^.]+)$/.exec(n.name)?.[1].toLowerCase() ?? '']);
 
 const colours = ['#e0607a', '#4a86e8', '#3aa889', '#e59a3f', '#8a6be0', '#c464bd', '#3f9fc4', '#93a63c'];
 /** The colour of a song, an album or an artist with no picture: from its name, so always the same one. */

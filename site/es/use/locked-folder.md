@@ -70,4 +70,6 @@ está en este teléfono vuelve a la galería del teléfono.
 - Las copias de seguridad de tu servidor también tienen estos archivos, en una carpeta llamada «Locked folder». Lo que solo está en
 tu teléfono no está en ellas.
 - Los archivos en [discos conectados](/run/disks) y los archivos que otras personas compartieron contigo no se pueden bloquear.
+- Si un ordenador guarda la carpeta en la que estaban, sus copias allí van a la papelera de ese ordenador (`.keptbox/trash` dentro de la carpeta). El
+  programa pregunta si quieres eliminarlas. No se borran solas, y cada una solo si tu servidor sigue teniendo exactamente el mismo archivo.
 - El resumen de almacenamiento dice cuánto espacio ocupa la carpeta bloqueada.

@@ -6,6 +6,7 @@
 	import FileIcon from './FileIcon.svelte';
 	import { formatSize } from './FileList.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { freeName, offered } from '#lib/names.ts';
 	import { noFilters } from '#lib/searchFilters.ts';
 	import { session } from '#lib/session.svelte.ts';
 
@@ -196,12 +197,12 @@
 								{/if}
 							{/each}
 						</nav>
-						<button type="button" class="grid size-8 shrink-0 place-items-center rounded-md text-muted hover:bg-hover" aria-label={t('New folder')} title={t('New folder')} onclick={() => (naming = !naming)}><FolderPlus size={18} /></button>
+						<button type="button" class="grid size-8 shrink-0 place-items-center rounded-md text-muted hover:bg-hover" aria-label={t('New folder')} title={t('New folder')} onclick={() => ((naming = !naming), (newName = freeName(t('New folder'), (folders ?? []).map((f) => f.name))))}><FolderPlus size={18} /></button>
 					</div>
 					{#if naming}
 						<form class="flex gap-2" onsubmit={(e) => (e.preventDefault(), make())}>
 							<!-- svelte-ignore a11y_autofocus -->
-							<input class="h-10 min-w-0 flex-1 rounded-md border border-line bg-bg px-3" aria-label={t('Folder name')} placeholder={t('Folder name')} bind:value={newName} autofocus />
+							<input class="h-10 min-w-0 flex-1 rounded-md border border-line bg-bg px-3" aria-label={t('Folder name')} placeholder={t('Folder name')} bind:value={newName} autofocus use:offered />
 							<button type="submit" class="h-10 rounded-md border border-line px-3 hover:bg-hover">{t('Create')}</button>
 						</form>
 					{/if}

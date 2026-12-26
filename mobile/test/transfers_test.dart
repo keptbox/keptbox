@@ -970,7 +970,7 @@ void main() {
     testWidgets('a folder stopped before it was through stays, with the way on (K1702)', (tester) async {
       SharedPreferences.setMockInitialValues({});
       await addFolder(PickedFolder('wa', 'WhatsApp'));
-      await updateFolder((await watchedFolders()).single.copyWith(unfinished: true));
+      await updateFolder((await watchedFolders()).single.uri, (now) => now.copyWith(unfinished: true));
       await show(tester);
       await tester.runAsync(() => BackupMonitor.instance.refresh());
       await tester.pump();

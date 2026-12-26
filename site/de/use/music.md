@@ -30,6 +30,9 @@ Ein Album verweist nur auf deine Lieder. Nimmst du eines heraus oder löschst da
 
 **Abspielen** startet eine Liste von ihrem Anfang, **Zufallswiedergabe** in beliebiger Reihenfolge. Die Leiste unten bleibt, während du dir andere Seiten ansiehst; in der App öffnet ein Tippen darauf das Lied, und ein Wischen zur Seite führt zum nächsten.
 
+- Zwischen den beiden Zeitangaben siehst du, in welchem Format das Lied gespeichert ist, etwa *FLAC · 24 Bit / 96 kHz* oder *MP3 · 320 kbit/s*.
+  Im Browser findest du diese Angaben am Ende der Leiste.
+- Tippe auf das Album oder den Interpreten, um die jeweilige Seite zu öffnen.
 - **Warteschlange** zeigt, was als Nächstes kommt. Tippe auf ein Lied, um dorthin zu springen, nimm es heraus oder ziehe es in der App an seinem Griff an eine andere Stelle.
 - **Sleep-Timer** stoppt die Musik nach einer Weile oder am Ende des Liedes. **Eigene Zeit** in der App nimmt eine beliebige Anzahl von Minuten oder Stunden.
 - **Offline**, in der App, behält das Lied auf dem Telefon, um es ohne Verbindung abzuspielen.

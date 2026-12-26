@@ -4,7 +4,7 @@
 	export type FileKind =
 		| 'folder' | 'pdf' | 'image' | 'video' | 'audio' | 'archive' | 'doc' | 'word' | 'sheet' | 'slides' | 'book'
 		| 'code' | 'script' | 'app' | 'package' | 'disk' | 'font' | 'data' | 'key' | 'mail' | 'calendar' | 'contact'
-		| 'subtitle' | 'torrent' | 'map' | 'other';
+		| 'subtitle' | 'torrent' | 'map' | 'model' | 'other';
 
 	const byExt: Record<string, FileKind> = {
 		pdf: 'pdf',
@@ -30,6 +30,7 @@
 		eml: 'mail', msg: 'mail', mbox: 'mail', ics: 'calendar', vcs: 'calendar', vcf: 'contact',
 		srt: 'subtitle', vtt: 'subtitle', ass: 'subtitle', ssa: 'subtitle', sub: 'subtitle', torrent: 'torrent',
 		gpx: 'map', kml: 'map', kmz: 'map', geojson: 'map',
+		glb: 'model', gltf: 'model', obj: 'model', stl: 'model', blend: 'model', fbx: 'model', dae: 'model', '3ds': 'model', '3mf': 'model', ply: 'model', usdz: 'model',
 		js: 'code', mjs: 'code', jsx: 'code', tsx: 'code', go: 'code', rs: 'code', py: 'code', rb: 'code', php: 'code', java: 'code', kt: 'code',
 		swift: 'code', c: 'code', h: 'code', cpp: 'code', hpp: 'code', cs: 'code', dart: 'code', lua: 'code', svelte: 'code', vue: 'code',
 		json: 'code', xml: 'code', html: 'code', htm: 'code', css: 'code', scss: 'code', yaml: 'code', yml: 'code', toml: 'code', ini: 'code', conf: 'code'
@@ -51,7 +52,7 @@
 		app: ['#3aa757', 'APP'], package: ['#8d6e63', 'PKG'], disk: ['#607d8b', 'ISO'], font: ['#b4532a', 'Aa'],
 		data: ['#5c6bc0', 'DB'], key: ['#b8860b', 'KEY'], mail: ['#0e8fd6', 'MAIL'], calendar: ['#d9480f', 'CAL'],
 		contact: ['#00897b', 'VCF'], subtitle: ['#78909c', 'SUB'], torrent: ['#43a047', 'TOR'], map: ['#2e7d32', 'MAP'],
-		other: ['#8e959e', '']
+		model: ['#7d8f1d', '3D'], other: ['#8e959e', '']
 	};
 </script>
 

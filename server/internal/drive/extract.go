@@ -45,7 +45,7 @@ var ErrExtractIntoVault = errors.New("a zip cannot be unpacked into the vault; u
 //     unpacking every file is counted, so one that holds more than it says stops it (a zip bomb);
 //   - a path that is absolute or climbs out with "..", a link or a device is refused or left out;
 //   - nothing is overwritten: it goes into a new folder, "name (2)" if "name" is taken;
-//   - if anything fails, the new folder goes to the trash, so nothing half unpacked is left.
+//   - if anything fails, the new folder is taken back, so nothing half unpacked is left.
 func (d *Drive) Extract(ctx context.Context, userID, id, into string) (Node, error) {
 	return d.extract(ctx, userID, id, into, false, nil)
 }
@@ -157,7 +157,7 @@ func (d *Drive) extract(ctx context.Context, userID, id, into string, takeout bo
 	if err != nil {
 		return Node{}, err
 	}
-	dirs := map[string]string{"": folder.ID}
+	dirs, made := map[string]string{"": folder.ID}, map[string]madeOf{folder.ID: {rev: folder.Rev}}
 	// The folder at a path inside the zip ("a/b"), made with those above it when missing.
 	var dir func(p string) (string, error)
 	dir = func(p string) (string, error) {
@@ -179,19 +179,16 @@ func (d *Drive) extract(ctx context.Context, userID, id, into string, takeout bo
 		if len(dirs) > MaxExtractEntries {
 			return "", ErrZipTooDeep // all the folders the paths name, not only those listed
 		}
-		made, err := d.Mkdir(ctx, userID, parent, clean, true)
+		n, err := d.Mkdir(ctx, userID, parent, clean, true)
 		if err != nil {
 			return "", err
 		}
-		dirs[p] = made.ID
-		return made.ID, nil
+		dirs[p], made[n.ID] = n.ID, madeOf{rev: n.Rev}
+		return n.ID, nil
 	}
 	var written uint64
 	fail := func(err error) (Node, error) {
-		ctx := context.WithoutCancel(ctx) // given up: the folder begun still goes to the trash
-		if fresh, gerr := d.Get(ctx, userID, folder.ID); gerr == nil {
-			_ = d.Trash(ctx, userID, folder.ID, fresh.Rev)
-		}
+		d.takeBack(ctx, userID, folder.ID, made)
 		return Node{}, err
 	}
 	for _, it := range items {
@@ -208,10 +205,11 @@ func (d *Drive) extract(ctx context.Context, userID, id, into string, takeout bo
 		if err != nil {
 			return fail(err)
 		}
-		size, err := d.extractOne(ctx, userID, parent, path.Base(it.path), it.f, taken[it.path])
+		n, size, err := d.extractOne(ctx, userID, parent, path.Base(it.path), it.f, taken[it.path])
 		if err != nil {
 			return fail(err)
 		}
+		made[n.ID] = madeOf{rev: n.Rev}
 		if progress != nil {
 			progress(1, size)
 		}
@@ -227,19 +225,19 @@ func (d *Drive) extract(ctx context.Context, userID, id, into string, takeout bo
 const maxExtractBytes = 1 << 50
 
 // extractOne writes one file of the zip, refusing more bytes than the zip says it has.
-func (d *Drive) extractOne(ctx context.Context, userID, parentID, name string, zf *zip.File, mtime int64) (int64, error) {
+func (d *Drive) extractOne(ctx context.Context, userID, parentID, name string, zf *zip.File, mtime int64) (Node, int64, error) {
 	clean, err := names.Clean(name)
 	if err != nil {
-		return 0, ErrZipBadPath
+		return Node{}, 0, ErrZipBadPath
 	}
 	rc, err := zf.Open()
 	if err != nil {
-		return 0, ErrNotZip
+		return Node{}, 0, ErrNotZip
 	}
 	defer rc.Close()
 	tmp, err := d.tempFor(ctx, userID, parentID)
 	if err != nil {
-		return 0, err
+		return Node{}, 0, err
 	}
 	defer d.remove(tmp.Name()) // does nothing once the file is in place
 	var in io.Reader = rc
@@ -258,19 +256,17 @@ func (d *Drive) extractOne(ctx context.Context, userID, parentID, name string, z
 	}
 	if err != nil {
 		if errors.Is(err, zip.ErrChecksum) || errors.Is(err, zip.ErrFormat) {
-			return 0, ErrZipDishonest
+			return Node{}, 0, ErrZipDishonest
 		}
-		return 0, err
+		return Node{}, 0, err
 	}
 	sum, err := d.hashFile(tmp.Name())
 	if err != nil {
-		return 0, err
+		return Node{}, 0, err
 	}
 	u := Upload{ID: ids.New(), UserID: userID, ParentID: parentID, Name: clean, Size: n, OnConflict: "rename", Mtime: mtime}
-	if _, err := d.commitFile(ctx, u, tmp.Name(), sum, d.detectMime(tmp.Name(), clean)); err != nil {
-		return 0, err
-	}
-	return n, nil
+	made, err := d.commitFile(ctx, u, tmp.Name(), sum, d.detectMime(tmp.Name(), clean))
+	return made, n, err
 }
 
 // zipPath cleans a path from a zip: forward slashes, no leading slash, nothing climbing out.
@@ -302,7 +298,7 @@ func (d *Drive) newFolder(ctx context.Context, userID, parentID, name string) (N
 	for i := 1; i <= 100; i++ {
 		try := name
 		if i > 1 {
-			try = fmt.Sprintf("%s (%d)", name, i)
+			try = names.Numbered(name, i, true)
 		}
 		if reserved, err := d.reservedVaultName(ctx, d.db, parentID, try); err != nil {
 			return Node{}, err

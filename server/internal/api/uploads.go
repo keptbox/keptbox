@@ -205,14 +205,15 @@ func (s *server) ownUpload(r *http.Request) (drive.Upload, error) {
 
 // mayGoOn says whether a member may still send what they started (K1783, audit A6): the rights asked for
 // when it began, as they are now. The owner taking them away stops it; cancelling stays possible.
-func mayGoOn(r *http.Request, u drive.Upload) error {
-	if scopeFrom(r.Context()) == nil {
-		return nil
+func (s *server) mayGoOn(ctx context.Context, u drive.Upload) error {
+	now, err := s.rightsNow(ctx)
+	if err != nil {
+		return err
 	}
-	if !may(r, canAdd) {
+	if !now.Add {
 		return errMayNotAdd
 	}
-	if u.OnConflict == "replace" && !may(r, canChange) {
+	if u.OnConflict == "replace" && !now.Change {
 		return errMayNotReplace
 	}
 	return nil
@@ -254,13 +255,14 @@ func (s *server) writeUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	own, err := s.ownUpload(r)
 	if err == nil {
-		err = mayGoOn(r, own)
+		err = s.mayGoOn(r.Context(), own)
 	}
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	u, n, err := s.Drive.WriteUpload(r.Context(), userFrom(r.Context()).ID, r.PathValue("id"), offset, uploadBody{r.Body, w})
+	ctx := drive.WhileAllowed(r.Context(), func(ctx context.Context) error { return s.mayGoOn(ctx, own) })
+	u, n, err := s.Drive.WriteUpload(ctx, userFrom(r.Context()).ID, r.PathValue("id"), offset, uploadBody{r.Body, w})
 	if u.ID != "" {
 		w.Header().Set("Upload-Offset", strconv.FormatInt(u.Received, 10))
 	}

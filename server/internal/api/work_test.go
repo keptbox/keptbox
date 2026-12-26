@@ -155,7 +155,7 @@ func TestACopySaysHowFarItIsAndCanBeStopped(t *testing.T) {
 	}
 }
 
-// A folder that could not be copied whole does not stay as if it were: it goes to the trash, and why is said.
+// A folder that could not be copied whole does not stay as if it were, nor takes room in the trash, and why is said.
 func TestAHalfCopyIsNotLeftBehind(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root reads everything")
@@ -178,7 +178,7 @@ func TestAHalfCopyIsNotLeftBehind(t *testing.T) {
 	if names := c.namesIn(to.ID); len(names) != 0 {
 		t.Fatalf("left behind: %v", names)
 	}
-	if body := string(c.expect(c.do("GET", "/api/v1/trash", ""), 200).body); !strings.Contains(body, `"Box"`) {
+	if body := string(c.expect(c.do("GET", "/api/v1/trash", ""), 200).body); strings.Contains(body, `"Box"`) {
 		t.Fatalf("the trash: %s", body)
 	}
 }

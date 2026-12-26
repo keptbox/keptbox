@@ -39,6 +39,9 @@ Bir kopyalama veya başka bir diske taşıma işlemi biraz zaman alabilir. Bir �
 Resimler, videolar, müzikler, PDF, metin, zip dosyaları ile Word, Excel ve PowerPoint dosyaları tarayıcıda açılır. Yalnızca
 görüntülenirler, düzenlenmezler: bir belgede değişiklik yapmak için onu indirin veya [WebDAV](/use/webdav) üzerinden açın.
 
+3B modeller de açılır (`.glb`, `.gltf`, `.obj`, `.stl`): fareyle ya da parmakla çevirin, yakınlaştırın ve animasyonlarını oynatın. Bunları tarayıcınız çizer, bu yüzden
+sunucunuza yük olmazlar. Bir modelin resimlerini, modelin onları aradığı klasörde tutun. `.blend` dosyası, Blender'ın içine kaydettiği küçük resmi gösterir.
+
 Bir Markdown notu (`.md`), Obsidian'da yazılmış olanlar da dahil, biçimlendirilmiş olarak gösterilir: diğer notlara bağlantıları, resimleri, tabloları ve çağrı kutuları çalışır.
 
 ## Dosya arama {#finding-them}

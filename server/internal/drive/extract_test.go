@@ -170,6 +170,9 @@ func TestExtractStopsAZipThatLiesAboutItsSize(t *testing.T) {
 	if got := e.namesIn(e.root.ID); len(got) != 1 {
 		t.Fatalf("a half made folder stays: %v", got)
 	}
+	if trash, err := e.d.ListTrash(e.ctx, e.user.ID); err != nil || len(trash) != 0 {
+		t.Fatalf("it takes room in the trash: %v %v", trash, err)
+	}
 }
 
 func TestExtractChecksSpaceFirst(t *testing.T) {

@@ -27,6 +27,7 @@ const (
 	mirrorFiles    = "files"
 	mirrorDeleted  = ".deleted"
 	mirrorMark     = ".keptbox-copy"
+	mirrorPart     = ".keptbox-part" // the file being written
 	mirrorStamp    = "20060102-150405"
 )
 
@@ -77,7 +78,7 @@ func Mirror(ctx context.Context, dir, name string, src Source, newHash func() ha
 			return res, err
 		}
 		rel := filepath.FromSlash(e.Path)
-		if !filepath.IsLocal(rel) {
+		if !filepath.IsLocal(rel) || path.Clean(e.Path) != e.Path || e.Path == "." {
 			return res, fmt.Errorf("unsafe path %q", e.Path)
 		}
 		wanted[e.Path] = true
@@ -102,21 +103,12 @@ func Mirror(ctx context.Context, dir, name string, src Source, newHash func() ha
 			res.Skipped++ // not hashed yet: keep what the copy has
 			continue
 		}
-		if err := copyIn(ctx, root, target, e, src, newHash); err != nil {
+		if err := copyIn(ctx, root, target, e, src, newHash, stamp); err != nil {
 			if isDiskError(err) || errors.Is(fullError(err), ErrTargetFull) {
 				return res, fullError(err)
 			}
 			res.Skipped++
 			continue
-		}
-		if fi != nil {
-			// The old contents were moved aside by copyIn.
-			if err := root.MkdirAll(filepath.Dir(filepath.Join(mirrorDeleted, stamp, rel)), 0o750); err != nil {
-				return res, err
-			}
-			if err := root.Rename(target+".old", filepath.Join(mirrorDeleted, stamp, rel)); err != nil {
-				return res, err
-			}
 		}
 		res.Files++
 		res.Uploaded++
@@ -163,9 +155,10 @@ func isDiskError(err error) bool {
 	return errors.As(err, &d)
 }
 
-// copyIn writes a file next to its place, checks it against its hash, and only
-// then puts it in place. The file it replaces is left as <target>.old.
-func copyIn(ctx context.Context, root *os.Root, target string, e Entry, src Source, newHash func() hash.Hash) error {
+// copyIn writes a file on the same disk, checks it against its hash, and only
+// then puts it in place. The file it replaces goes among the deleted ones first: under a name beside its own it
+// could take the place of a file that is called so.
+func copyIn(ctx context.Context, root *os.Root, target string, e Entry, src Source, newHash func() hash.Hash, stamp string) error {
 	in, err := src.Open(ctx, e)
 	if err != nil {
 		return err
@@ -174,7 +167,7 @@ func copyIn(ctx context.Context, root *os.Root, target string, e Entry, src Sour
 	if err := root.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 		return diskError{err}
 	}
-	tmp := target + ".kept-partial"
+	tmp := mirrorPart // not beside the file: whatever name it had there, one of the person's own could have it too
 	out, err := root.Create(tmp)
 	if err != nil {
 		return diskError{err}
@@ -199,7 +192,7 @@ func copyIn(ctx context.Context, root *os.Root, target string, e Entry, src Sour
 		return diskError{err}
 	}
 	if _, err := root.Lstat(target); err == nil {
-		if err := root.Rename(target, target+".old"); err != nil {
+		if err := keepDeleted(root, e.Path, stamp); err != nil {
 			return diskError{err}
 		}
 	}
@@ -239,7 +232,7 @@ func pruneDeleted(root *os.Root, now time.Time) error {
 }
 
 // copyPlain brings a plain copy back: its files, not what was set aside in .deleted.
-func copyPlain(ctx context.Context, from, to string, report func(Progress)) error {
+func copyPlain(ctx context.Context, from, to string, room func(need int64) error, report func(Progress)) error {
 	var p Progress
 	p.Phase = "restoring"
 	src, err := os.OpenRoot(from)
@@ -252,6 +245,29 @@ func copyPlain(ctx context.Context, from, to string, report func(Progress)) erro
 		return err
 	}
 	defer dst.Close()
+	// How much it is, first: it must fit, and the person sees how far it is.
+	err = fs.WalkDir(src.FS(), ".", func(_ string, d fs.DirEntry, err error) error {
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		info, err := d.Info()
+		if err == nil {
+			p.FilesTotal++
+			p.BytesTotal += info.Size()
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if err := room(p.BytesTotal); err != nil {
+		return err
+	}
+	report(p)
+	left := p.BytesTotal
 	return fs.WalkDir(src.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -281,7 +297,10 @@ func copyPlain(ctx context.Context, from, to string, report func(Progress)) erro
 		if err != nil {
 			return err
 		}
-		n, err := io.Copy(out, in)
+		n, err := io.Copy(out, io.LimitReader(in, left+1))
+		if left -= n; err == nil && left < 0 { // there was asked for room for what it held at the beginning
+			err = fmt.Errorf("%s: %w", rel, errChanged)
+		}
 		if cerr := out.Close(); err == nil {
 			err = cerr
 		}

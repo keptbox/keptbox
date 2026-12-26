@@ -10,9 +10,11 @@ import (
 	"math"
 	"strings"
 	"unicode"
+
+	"github.com/keptbox/keptbox/server/internal/tags"
 )
 
-// PhotoDetails is what a photo or video says about itself, for its info panel. Every field may be missing:
+// PhotoDetails is what a photo, a video or a song says about itself, for its info panel. Every field may be missing:
 // anyone can upload anything, and what makes no sense is left out.
 type PhotoDetails struct {
 	TakenAt       *int64   `json:"taken_at,omitempty"` // Unix milliseconds; a photo's camera clock read as UTC
@@ -30,6 +32,8 @@ type PhotoDetails struct {
 	Lon           *float64 `json:"lon,omitempty"`
 	DurationMs    int64    `json:"duration_ms,omitempty"`
 	Text          string   `json:"text,omitempty"` // read in the picture (ADR 0071)
+
+	Sound *tags.Sound `json:"sound,omitempty"` // of a song: how it is written down
 }
 
 // detailsLimit is how far into a file its details are looked for: EXIF and a JPEG's size come before the
@@ -40,9 +44,16 @@ const detailsLimit = 16 << 20
 // a name, a HEIC's date) fills what the file itself does not say here.
 func (d *Drive) Details(ctx context.Context, f io.ReadSeeker, n Node) (PhotoDetails, error) {
 	var out PhotoDetails
-	if !n.IsDir() { // only what its first bytes say it is is read: a JPEG, a PNG, an MP4 or QuickTime video
-		out = readDetails(f, n)
+	if n.IsDir() {
+		return out, nil
 	}
+	if n.isSong() {
+		if sound := tags.SoundOf(f); sound.Format != "" {
+			out.Sound = &sound
+		}
+		return out, nil
+	}
+	out = readDetails(f, n) // only what its first bytes say it is is read: a JPEG, a PNG, an MP4 or QuickTime video
 	var taken, dur sql.NullInt64
 	var lat, lon sql.NullFloat64
 	err := d.db.QueryRowContext(ctx, `SELECT taken_at, lat, lon, duration_ms FROM photo_facts WHERE node_id = ? AND rev = ?`,

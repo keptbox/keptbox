@@ -40,6 +40,9 @@ where it was. It goes on if you close the page or the app.
 Pictures, video, music, PDF, text, zip files, and Word, Excel and PowerPoint files open in the browser. They are shown,
 not edited: to change a document, download it, or open it through [WebDAV](/use/webdav).
 
+3D models open too (`.glb`, `.gltf`, `.obj`, `.stl`): turn them with the mouse or a finger, zoom in, and play their animations. Your browser draws them, so they are no
+load for your server. Keep a model's pictures in the folder where it looks for them. A `.blend` shows the small picture that Blender saved in it.
+
 A Markdown note (`.md`) is shown laid out, one written in Obsidian too: its links to other notes, pictures, tables and callouts work.
 
 ## Finding them

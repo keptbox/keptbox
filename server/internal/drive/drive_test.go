@@ -493,6 +493,12 @@ func TestUploadsKeepDiskSpaceFree(t *testing.T) {
 	_, err := e.d.CreateUpload(e.ctx, e.user.ID, e.root.ID, "toomuch.bin", 600, "")
 	mustErr(t, err, drive.ErrDiskFull)
 
+	if err := e.d.Full(); err != nil {
+		t.Errorf("there is room beside the reserve: %v", err)
+	}
+	free = drive.DiskReserve - 1
+	mustErr(t, e.d.Full(), drive.ErrDiskFull)
+
 	// Unknown free space (e.g. unsupported platform) does not block uploads.
 	e.d.SetStatfs(func(string) (int64, int64, bool) { return 0, 0, false })
 	if _, err := e.d.CreateUpload(e.ctx, e.user.ID, e.root.ID, "unknown.bin", 600, ""); err != nil {

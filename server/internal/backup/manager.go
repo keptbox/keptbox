@@ -170,8 +170,8 @@ type Manager struct {
 	// RestoreFolder makes the folder a restore goes into, and Restored says it is done.
 	RestoreFolder func(ctx context.Context, userID, name string) (path, shown string, err error)
 	Restored      func(userID string)
-	// Room says whether a restore of that size fits.
-	Room func(need int64) error
+	// Room says whether a restore of that size fits into the person's files.
+	Room func(ctx context.Context, userID string, need int64) error
 
 	placesMu sync.RWMutex // Specs and Names change when a place is added in the web app
 
@@ -749,6 +749,8 @@ func (m *Manager) Restore(userID, target, snapshot, passphrase string) error {
 		switch {
 		case errors.Is(err, context.Canceled):
 			note("Stopped. What came back so far is in “" + shown + "”.")
+		case errors.As(err, &noRoom{}):
+			note(err.Error())
 		case err != nil:
 			m.Log.Error("restore failed", "user", userID, "target", target, "err", err)
 			note(fullError(err).Error())
@@ -759,8 +761,20 @@ func (m *Manager) Restore(userID, target, snapshot, passphrase string) error {
 	return nil
 }
 
+// noRoom is a restore that does not fit where it goes. Without it the words would be those for a full backup place.
+type noRoom struct{ error }
+
 func (m *Manager) restore(ctx context.Context, userID, target, snapshot, passphrase string, t *task) (string, error) {
 	m.report(t)(Progress{Phase: "restoring"})
+	room := func(need int64) error {
+		if m.Room == nil {
+			return nil
+		}
+		if err := m.Room(ctx, userID, need); err != nil {
+			return noRoom{err}
+		}
+		return nil
+	}
 	label := "Restored " + m.Now().Format("2006-01-02 15-04")
 	e, err := m.engineFor(ctx, userID, target, passphrase)
 	if errors.Is(err, errPlainCopy) {
@@ -772,7 +786,8 @@ func (m *Manager) restore(ctx context.Context, userID, target, snapshot, passphr
 		dir, _ := folderOf(spec)
 		var repo string
 		m.DB.QueryRowContext(ctx, `SELECT repo FROM backup_jobs WHERE user_id = ? AND target = ?`, userID, target).Scan(&repo)
-		return shown, copyPlain(ctx, filepath.Join(dir, strings.TrimPrefix(repo, plainPrefix), mirrorFiles), dest, m.report(t))
+		err = copyPlain(ctx, filepath.Join(dir, strings.TrimPrefix(repo, plainPrefix), mirrorFiles), dest, room, m.report(t))
+		return unlessNoRoom(dest, shown, err), err
 	}
 	if err != nil {
 		return "", err
@@ -782,9 +797,17 @@ func (m *Manager) restore(ctx context.Context, userID, target, snapshot, passphr
 		return "", err
 	}
 	e.Report = m.report(t)
-	e.Room = m.Room
+	e.Room = room
 	_, err = e.Restore(ctx, snapshot, dest)
-	return shown, err
+	return unlessNoRoom(dest, shown, err), err
+}
+
+// unlessNoRoom takes the empty folder away again when nothing can come into it.
+func unlessNoRoom(dest, shown string, err error) string {
+	if errors.As(err, &noRoom{}) && os.Remove(dest) == nil {
+		return ""
+	}
+	return shown
 }
 
 // Loop starts backups that are due, until ctx ends. A run that failed comes back within the hour:

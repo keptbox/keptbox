@@ -68,4 +68,6 @@ celular volta para a galeria do celular.
 - Os backups do seu servidor também têm esses arquivos, em uma pasta chamada “Locked folder”. O que está só no seu celular não está
   neles.
 - Arquivos em [discos conectados](/run/disks) e arquivos que outras pessoas compartilharam com você não podem ser bloqueados.
+- Se um computador mantém a pasta em que estavam, as cópias lá vão para a lixeira desse computador (`.keptbox/trash` na pasta). O
+  programa pergunta se deve excluí-las. Elas não são excluídas sozinhas, e cada uma só sai se o seu servidor ainda tiver exatamente o mesmo arquivo.
 - A visão geral do armazenamento diz quanto espaço a pasta bloqueada ocupa.

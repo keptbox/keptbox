@@ -221,6 +221,10 @@ Run this again with --restore-database to put back the database from before the 
 accounts, shares and settings changed since then go back too. Files added since stay on disk
 and come back with the next scan. The database of now is kept next to it`, r.Version)
 			}
+			// Before the database, which only the older build can open afterwards.
+			if err := update.CanRestore(ctx, exe, r); err != nil {
+				return fmt.Errorf("%w; nothing was changed", err)
+			}
 			if err := restoreDatabase(ctx, cfg, backup, r.Schema); err != nil {
 				return err
 			}
@@ -277,17 +281,59 @@ func restoreDatabase(ctx context.Context, cfg config.Config, backup string, sche
 	}
 	path := cfg.DBPath()
 	tmp := path + ".restoring"
-	if err := copyPlain(backup, tmp); err != nil {
+	err := copyPlain(backup, tmp)
+	if err == nil {
+		err = readyAs(ctx, tmp, schema)
+	}
+	if err != nil {
 		os.Remove(tmp)
-		return err
+		return fmt.Errorf("%s: %w; nothing was changed", backup, err)
 	}
 	stamp := time.Now().UTC().Format("20060102T150405")
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if err := os.Rename(path+suffix, path+suffix+".before-rollback-"+stamp); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+	// The database of now gets a second name and stays where it is until the other one takes its place: were it moved away first, a power
+	// cut in between would leave none, and the server would begin a new one.
+	aside := path + ".before-rollback-" + stamp
+	from, to := sqliteFiles(path), sqliteFiles(aside)
+	linked := os.Link(path, aside) == nil
+	if linked {
+		from, to = from[1:], to[1:]
+	} // else a file system without second names
+	back, err := moveAll(from, to)
+	if err == nil {
+		if err = os.Rename(tmp, path); err != nil {
+			back()
 		}
 	}
-	return os.Rename(tmp, path)
+	if err != nil {
+		if linked {
+			os.Remove(aside)
+		}
+		os.Remove(tmp)
+		return fmt.Errorf("put the database back: %w; nothing was changed", err)
+	}
+	return nil
+}
+
+// readyAs looks into a copy of the database before it takes the place of one that works: that it is whole, and of the schema that the
+// older build opens.
+func readyAs(ctx context.Context, path string, schema int) error {
+	d, err := db.Open(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		d.Close()
+		os.Remove(path + "-wal") // empty once it is closed; beside another name it would be taken for that one's
+		os.Remove(path + "-shm")
+	}()
+	if err := db.Check(ctx, d); err != nil && !errors.Is(err, db.ErrSearchIndexDamaged) {
+		return err
+	}
+	v, err := migrate.CurrentVersion(ctx, d)
+	if err == nil && v != schema {
+		err = fmt.Errorf("it is of schema %d, not %d", v, schema)
+	}
+	return err
 }
 
 func copyPlain(from, to string) error {

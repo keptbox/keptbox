@@ -89,3 +89,35 @@ func TestPuttingPhotosInOrderIsOnesOwnAlone(t *testing.T) {
 	bad := "filename " + base64.StdEncoding.EncodeToString([]byte("x.jpg")) + ",parent_id " + base64.StdEncoding.EncodeToString([]byte(root)) + ",album " + base64.StdEncoding.EncodeToString([]byte("../x"))
 	c.expect(c.do("POST", "/api/v1/uploads", "", "Tus-Resumable", "1.0.0", "Upload-Length", "1", "Upload-Metadata", bad), 400)
 }
+
+// What was on the server before the phone came to send it: the phone says which album it is of, and only of one's own.
+func TestAPhoneSaysWhichAlbumPhotosAreOf(t *testing.T) {
+	c := newClient(t)
+	root := c.setup()
+	photos := c.mkdir(root, "Photos")
+	id := c.photo(photos.ID, "a.jpg", "", "a", time.Now())
+	_, bob, _ := c.addUser("bob", "")
+	say := func(c *client, body string, want int) (noted int) {
+		var got struct {
+			Noted int `json:"noted"`
+		}
+		if r := c.expect(c.do("POST", "/api/v1/photos/phone-albums", body), want); want == 200 {
+			r.json(&got)
+		}
+		return got.Noted
+	}
+	body := fmt.Sprintf(`{"albums":{"Camera":[%q]}}`, id)
+	say(c.anon(), body, 401)
+	say(c, `{"albums":{"a/b":[]}}`, 400)
+	say(c, `{"albums":{"Camera":[`+strings.Repeat(`"x",`, drive.MaxPhoneAlbums)+`"x"]}}`, 400)
+	if n := say(bob, body, 200); n != 0 {
+		t.Fatalf("bob said it of %d", n)
+	}
+	if n := say(c, body, 200); n != 1 {
+		t.Fatalf("said of %d", n)
+	}
+	c.expect(c.do("POST", "/api/v1/photos/arrange", fmt.Sprintf(`{"from":[{"id":%q,"into":%q}],"album":true}`, photos.ID, photos.ID)), 200)
+	if got := c.namesIn(photos.ID); len(got) != 1 || got[0] != "Camera" {
+		t.Fatalf("now: %v", got)
+	}
+}

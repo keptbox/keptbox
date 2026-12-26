@@ -33,7 +33,7 @@ import '../put_where.dart' show shotName;
 import '../vault.dart';
 import '../vault_key.dart';
 import 'file_sheet.dart' show SheetAction, SheetGroup;
-import 'files.dart' show FileCard, FileTile, PathBar, ViewChoice, ViewMenu, endingOf, fileGrid, fileGridPadding, listHandle, showSortMenu, sorted;
+import 'files.dart' show FileCard, FileTile, PathBar, ViewChoice, ViewMenu, endingOf, freeFolderName, fileGrid, fileGridPadding, listHandle, showSortMenu, sorted;
 import 'gallery.dart' show ImageScreen;
 import 'sections.dart' show deviceName;
 import 'share_sheet.dart' show linkPage;
@@ -336,6 +336,8 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
       await vault!.setPhonePlaces(base64.encode(await mine.public()), await _myPlaces());
     } on ApiError catch (e) {
       await noteError('vault phone places: ${e.status} ${e.code}');
+    } on VaultError {
+      await noteError('vault phone places: the server offers an older vault');
     }
   }
 
@@ -735,7 +737,8 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
       );
 
   Future<void> _newFolder() async {
-    final name = await askText(context, title: t('New folder'), label: t('Folder name'), confirm: t('Create'), value: '', private: true);
+    final free = freeFolderName([for (final f in files) if (f.folder == path) f.name]);
+    final name = await askText(context, title: t('New folder'), label: t('Folder name'), confirm: t('Create'), value: free, selected: true, private: true);
     if (name != null && name.trim().isNotEmpty) await _work(() => vault!.addFolder(name.trim(), path));
   }
 
@@ -1672,7 +1675,8 @@ class _VaultFoldersState extends State<_VaultFolders> {
 
   // As in My files' picker: a new folder where one is, and straight into it.
   Future<void> _newFolder() async {
-    final name = (await askText(context, title: t('New folder'), label: t('Folder name'), confirm: t('Create'), value: '', private: true))?.trim();
+    final free = freeFolderName([for (final f in folders) if (_parent(f) == at) f.split('/').last]);
+    final name = (await askText(context, title: t('New folder'), label: t('Folder name'), confirm: t('Create'), value: free, selected: true, private: true))?.trim();
     if (name == null || name.isEmpty || name.contains('/') || !mounted) return;
     final made = at.isEmpty ? name : '$at/$name';
     setState(() => making = true);

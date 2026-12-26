@@ -34,6 +34,8 @@ const fileTypes = <String, String>{
   'h': 'code', 'cpp': 'code', 'hpp': 'code', 'cs': 'code', 'dart': 'code', 'lua': 'code', 'svelte': 'code',
   'vue': 'code', 'json': 'code', 'xml': 'code', 'html': 'code', 'htm': 'code', 'css': 'code', 'scss': 'code',
   'yaml': 'code', 'yml': 'code', 'toml': 'code', 'ini': 'code', 'conf': 'code',
+  'glb': 'model', 'gltf': 'model', 'obj': 'model', 'stl': 'model', 'blend': 'model', 'fbx': 'model', 'dae': 'model',
+  '3ds': 'model', '3mf': 'model', 'ply': 'model', 'usdz': 'model',
 };
 
 /// The type of a file by its name; without a known ending, by what the app took it for.
@@ -61,7 +63,7 @@ const fileBadges = <String, (int, String)>{
   'app': (0xFF3AA757, 'APP'), 'package': (0xFF8D6E63, 'PKG'), 'disk': (0xFF607D8B, 'ISO'), 'font': (0xFFB4532A, 'Aa'),
   'data': (0xFF5C6BC0, 'DB'), 'key': (0xFFB8860B, 'KEY'), 'mail': (0xFF0E8FD6, 'MAIL'), 'calendar': (0xFFD9480F, 'CAL'),
   'contact': (0xFF00897B, 'VCF'), 'subtitle': (0xFF78909C, 'SUB'), 'torrent': (0xFF43A047, 'TOR'), 'map': (0xFF2E7D32, 'MAP'),
-  'other': (0xFF8E959E, ''),
+  'model': (0xFF7D8F1D, '3D'), 'other': (0xFF8E959E, ''),
 };
 
 /// A file as a coloured page with a folded corner and its type on it, [size] square (the page is a little

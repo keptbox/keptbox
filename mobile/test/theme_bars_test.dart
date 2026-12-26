@@ -38,4 +38,13 @@ void main() {
     now = SystemChrome.latestStyle!;
     expect((now.statusBarIconBrightness, now.systemNavigationBarColor), (Brightness.dark, KB.light.bg));
   });
+
+  // Android 15 draws the app under the three buttons, and laid a strip of its own over it: grey on a dark page, and dark
+  // with dark buttons once the theme changed while the app was open (the trial on Android 15, 2026-12-26).
+  testWidgets('the phone lays no strip of its own under its buttons', (tester) async {
+    for (final (kb, b) in [(KB.light, Brightness.light), (KB.dark, Brightness.dark)]) {
+      expect(phoneBars(kb, b).systemNavigationBarContrastEnforced, isFalse);
+    }
+    expect(OnBlack.bars.systemNavigationBarContrastEnforced, isFalse);
+  });
 }

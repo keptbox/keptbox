@@ -490,7 +490,10 @@ func (u *ui) refresh() {
 // said is an error in words for the person.
 func said(err error) string {
 	var a *desktop.APIError
+	var on *desktop.SentOnError
 	switch {
+	case errors.As(err, &on):
+		return T("The server sends on to another address. If it is yours, sign in with that one:") + " " + on.Address // desktop.SentOnWords
 	case desktop.BadCode(err):
 		return T("That code is not right. Codes change every 30 seconds: try the one shown now.")
 	case desktop.NeedsCode(err):
@@ -519,6 +522,9 @@ func said(err error) string {
 func reason(s string) string {
 	if at := serverSaid.FindStringIndex(s); at != nil {
 		s = s[at[1]:]
+	}
+	if at, on := strings.CutPrefix(s, desktop.SentOnWords); on {
+		return T(desktop.SentOnWords) + at
 	}
 	if t := T(s); t != s {
 		return t
@@ -687,10 +693,23 @@ func (u *ui) manageFiles(root string) {
 type copyBox struct {
 	row   *fyne.Container
 	shown *desktop.SafetyCopies
+	away  *desktop.LockedAway
 }
 
-func (u *ui) copyRow(paths []string, size int64, remove func()) *fyne.Container {
-	summary := widget.NewLabel(fmt.Sprintf(T(copyCount), len(paths), float64(size)/1e6))
+// copyWords is what is said of copies that lie in the trash of this computer.
+type copyWords struct{ one, count, title, ask, warning string } // one: when it is a single file
+
+var (
+	safetyWords = copyWords{copyCount, copyCount, copiesTitle, removeTitle, removeWarning}
+	lockedWords = copyWords{lockedOne, lockedCount, lockedTitle, lockedAsk, lockedWarning}
+)
+
+func (u *ui) copyRow(says copyWords, paths []string, size int64, remove func()) *fyne.Container {
+	count := fmt.Sprintf(T(says.count), len(paths), float64(size)/1e6)
+	if len(paths) == 1 && says.one != says.count {
+		count = fmt.Sprintf(T(says.one), float64(size)/1e6)
+	}
+	summary := widget.NewLabel(count)
 	summary.Wrapping = fyne.TextWrapWord
 	list := func() fyne.CanvasObject {
 		names := widget.NewLabel(strings.Join(paths, "\n"))
@@ -698,15 +717,15 @@ func (u *ui) copyRow(paths []string, size int64, remove func()) *fyne.Container 
 		return container.NewVScroll(names)
 	}
 	show := widget.NewButton(T(showCopies), func() {
-		d := dialog.NewCustom(T(copiesTitle), T("Cancel"), list(), u.w)
+		d := dialog.NewCustom(T(says.title), T("Cancel"), list(), u.w)
 		d.Resize(fyne.NewSize(400, 360))
 		d.Show()
 	})
 	del := widget.NewButton(T(removeCopies), func() {
-		warning := widget.NewLabel(T(removeWarning))
+		warning := widget.NewLabel(T(says.warning))
 		warning.Wrapping = fyne.TextWrapWord
 		content := container.NewBorder(warning, nil, nil, nil, list())
-		d := dialog.NewCustomConfirm(T(removeTitle), T(removeCopies), T("Cancel"), content, func(ok bool) {
+		d := dialog.NewCustomConfirm(T(says.ask), T(removeCopies), T("Cancel"), content, func(ok bool) {
 			if ok {
 				remove()
 			}

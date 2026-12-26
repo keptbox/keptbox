@@ -5,6 +5,7 @@
 	import { page } from '$app/state';
 	import CopyButton from '#lib/components/CopyButton.svelte';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { freeName } from '#lib/names.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { api, type Node } from '#lib/api.ts';
 	import { player } from '#lib/player.svelte.ts';
@@ -118,7 +119,7 @@
 	}
 
 	async function newFolder() {
-		const name = await prompt({ title: t('New folder'), label: t('Folder name'), value: t('Untitled folder'), confirm: t('Create') });
+		const name = await prompt({ title: t('New folder'), label: t('Folder name'), value: freeName(t('New folder'), vault.files.filter((f) => f.folder === path).map((f) => f.name)), confirm: t('Create') });
 		if (name?.trim()) vault.addFolder(name.trim(), path).catch((e) => toasts.error(e));
 	}
 

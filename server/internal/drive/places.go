@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/keptbox/keptbox/server/internal/config"
 	"github.com/keptbox/keptbox/server/internal/disks"
 	"github.com/keptbox/keptbox/server/internal/names"
 )
@@ -217,6 +218,9 @@ func (d *Drive) dataChild(real string) string {
 	return first
 }
 
+// stateFolder is where a server keeps its database and what else is its own, in its data folder.
+const stateFolder = ".kept"
+
 // holdsData reports whether p, below files/ and on a disk, is the data folder, in it, or holds it: KeptBox's
 // own, never listed, read or changed through the disk. The disk itself, which may hold it, is not.
 func (d *Drive) holdsData(p string) bool {
@@ -236,6 +240,12 @@ func (d *Drive) holdsData(p string) bool {
 	data := d.realDataDir()
 	if inside(real, data) || inside(data, real) {
 		return true
+	}
+	// Another server's, or this one's from before: its files are there to be had, its database is not.
+	for dir := real; len(dir) > len(m.Path); dir = filepath.Dir(dir) {
+		if filepath.Base(dir) == stateFolder && config.HasData(filepath.Dir(dir)) {
+			return true
+		}
 	}
 	// Its name in another case: the same folder where case does not count, and a twin where it does.
 	own := d.dataChild(filepath.Dir(real))

@@ -38,12 +38,12 @@ func (c *clock) settled(ctx context.Context, now time.Time, steady time.Duration
 	now = now.Round(0)
 	if c.last.IsZero() {
 		c.began = now
-		var text string
-		if err := c.db.QueryRowContext(ctx, `SELECT value FROM server_settings WHERE key = 'last_round'`).Scan(&text); err == nil {
-			if at, err := strconv.ParseInt(text, 10, 64); err == nil {
-				if gap := now.Sub(time.UnixMilli(at)); gap > longOff || gap < -clockWrong {
-					c.hold(steady, "the server was off, or its clock is wrong", gap)
-				}
+		if left, ok := c.number(ctx, "round_hold"); ok && left > 0 { // the day was not over when the server went off
+			c.holdUntil, c.held = steady+min(time.Duration(left)*time.Millisecond, clockHold), true
+		}
+		if at, ok := c.number(ctx, "last_round"); ok {
+			if gap := now.Sub(time.UnixMilli(at)); gap > longOff || gap < -clockWrong {
+				c.hold(steady, "the server was off, or its clock is wrong", gap)
 			}
 		}
 	} else {
@@ -61,10 +61,11 @@ func (c *clock) settled(ctx context.Context, now time.Time, steady time.Duration
 		}
 	}
 	c.last, c.lastSteady = now, steady
-	if _, err := c.db.ExecContext(ctx, `INSERT INTO server_settings (key, value) VALUES ('last_round', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-		strconv.FormatInt(now.UnixMilli(), 10)); err != nil && ctx.Err() == nil {
-		c.log.Warn("maintenance: time of this round", "err", err)
+	// The hold first: with only the time of this round written, the next start would know of no reason to wait.
+	if c.held {
+		c.write(ctx, "round_hold", max((c.holdUntil-steady).Milliseconds(), 1))
 	}
+	c.write(ctx, "last_round", now.UnixMilli())
 	if steady < c.holdUntil {
 		return false
 	}
@@ -74,8 +75,26 @@ func (c *clock) settled(ctx context.Context, now time.Time, steady time.Duration
 			return false
 		}
 		c.held = false
+		c.write(ctx, "round_hold", 0)
 	}
 	return true
+}
+
+// number and write keep a number for the next start.
+func (c *clock) number(ctx context.Context, key string) (n int64, ok bool) {
+	var text string
+	if err := c.db.QueryRowContext(ctx, `SELECT value FROM server_settings WHERE key = ?`, key).Scan(&text); err != nil {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(text, 10, 64)
+	return n, err == nil
+}
+
+func (c *clock) write(ctx context.Context, key string, n int64) {
+	if _, err := c.db.ExecContext(ctx, `INSERT INTO server_settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+		key, strconv.FormatInt(n, 10)); err != nil && ctx.Err() == nil {
+		c.log.Warn("maintenance: time of this round", "err", err)
+	}
 }
 
 func (c *clock) hold(steady time.Duration, why string, by time.Duration) {

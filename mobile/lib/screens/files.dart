@@ -105,6 +105,16 @@ final justMade = ValueNotifier<String?>(null);
 /// The one of those that took a while to make, as a zip's folder: marked for longer, since one looked away.
 String? markedLong;
 
+/// "New folder", or "New folder (2)" and on when one of [taken] has it: what a box for a folder's name begins with.
+String freeFolderName(Iterable<String> taken) {
+  final base = t('New folder'), all = {for (final n in taken) n.toLowerCase()};
+  var name = base;
+  for (var i = 2; all.contains(name.toLowerCase()); i++) {
+    name = '$base ($i)';
+  }
+  return name;
+}
+
 /// Makes "New folder", or "New folder (2)" and on when taken, at once; then its name is asked, with that
 /// name ready to type over. The list shows where it went meanwhile (K1030).
 Future<void> newFolderIn(BuildContext context, Api api, String parent) async {
@@ -124,7 +134,7 @@ Future<void> newFolderIn(BuildContext context, Api api, String parent) async {
   justMade.value = made.id;
   Transfers.instance.arrived.value++;
   if (!context.mounted) return;
-  final name = (await askText(context, title: t('Folder name'), label: t('Folder name'), confirm: t('Save'), value: made.name))?.trim();
+  final name = (await askText(context, title: t('Folder name'), label: t('Folder name'), confirm: t('Save'), value: made.name, selected: true))?.trim();
   if (name == null || name.isEmpty || name == made.name || !context.mounted) return;
   if (await guard(context, () => api.rename(made!, name))) {
     justMade.value = made.id;

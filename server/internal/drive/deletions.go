@@ -222,6 +222,9 @@ func (d *Drive) deleteRound(ctx context.Context) (bool, error) {
 		}
 		d.count(jobs[i].owner, jobs[i].files, 0)
 	}
+	if err := d.leavePeople(ctx, rows); err != nil {
+		return false, err
+	}
 	if err := d.deleteRows(ctx, rows); err != nil {
 		return false, err
 	}
@@ -351,6 +354,73 @@ func (d *Drive) keepTrashed(ctx context.Context, j deletion, kept []string) erro
 		_, err = tx.ExecContext(ctx, `UPDATE nodes SET parent_id = ? WHERE id = ? AND trashed_at IS NOT NULL`, top.ID, kept[i])
 		return err
 	}, nil)
+}
+
+// leavePeople takes the faces of files about to go out of the people they are of, and forgets who has none left: a person carries the sum of
+// their faces and a name, and both stayed after the last photo of them was deleted or put into the vault.
+func (d *Drive) leavePeople(ctx context.Context, rows []doomed) error {
+	const part = 200
+	files := []string{}
+	for _, r := range rows {
+		if !r.dir {
+			files = append(files, r.id)
+		}
+	}
+	for ids := range slices.Chunk(files, part) {
+		in, args := `(?`+strings.Repeat(`,?`, len(ids)-1)+`)`, make([]any, len(ids))
+		for i, id := range ids {
+			args[i] = id
+		}
+		var some bool // most files are of nobody: only looked at, that holds nobody up
+		if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM faces WHERE node_id IN `+in+` AND person_id IS NOT NULL)`, args...).Scan(&some); err != nil {
+			return err
+		}
+		if !some {
+			continue
+		}
+		if err := d.takeFacesOut(ctx, in, args); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *Drive) takeFacesOut(ctx context.Context, in string, args []any) error {
+	d.faceMu.Lock()
+	defer d.faceMu.Unlock()
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT person_id, embedding FROM faces WHERE node_id IN `+in+` AND person_id IS NOT NULL`, args...)
+		if err != nil {
+			return err
+		}
+		of := map[string][][]float32{}
+		for rows.Next() {
+			var person string
+			var raw []byte
+			if err := rows.Scan(&person, &raw); err != nil {
+				rows.Close()
+				return err
+			}
+			of[person] = append(of[person], decodeFace(raw))
+		}
+		if err := cmpErr(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM faces WHERE node_id IN `+in, args...); err != nil {
+			return err
+		}
+		for person, faces := range of {
+			for _, f := range faces {
+				if err := addToPerson(ctx, tx, person, f, -1); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM people WHERE id = ? AND NOT EXISTS (SELECT 1 FROM faces WHERE person_id = ?)`, person, person); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // deleteRows deletes these, each after what is in it, and what the files' old versions held.

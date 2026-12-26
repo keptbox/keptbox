@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
 func TestSongsSayWhatTheyAre(t *testing.T) {
@@ -49,6 +50,29 @@ func TestSongsSayWhatTheyAre(t *testing.T) {
 	if got := Read(bytes.NewReader(old)); got != (Song{Title: "Eski", Artist: "Deniz Kaya", Year: 1999, Track: 3}) {
 		t.Errorf("the old way: %+v", got)
 	}
+}
+
+// Much is written with a zero after each text, as ffmpeg does. The numbers were lost by it, and an album stood in the order
+// of its titles (the trial on Android 13, 2026-12-26).
+func TestNumbersWithAZeroBehindThem(t *testing.T) {
+	want := Song{Title: "Yaz", Track: 7, Disc: 2, Year: 2024}
+	for kind, in := range map[byte]func(string) []byte{
+		0: func(s string) []byte { return append([]byte(s), 0) },
+		1: func(s string) []byte { return append(utf16le("\ufeff"+s), 0, 0) },
+		3: func(s string) []byte { return append([]byte(s), 0) },
+	} {
+		text := func(name, s string) []byte { return frame3(name, append([]byte{kind}, in(s)...)...) }
+		if got := Read(bytes.NewReader(append(id3(4, text("TIT2", "Yaz"), text("TRCK", "7"), text("TPOS", "2"), text("TDRC", "2024")), make([]byte, 64)...))); got != want {
+			t.Errorf("written as %d: %+v", kind, got)
+		}
+	}
+}
+
+func utf16le(s string) (b []byte) {
+	for _, u := range utf16.Encode([]rune(s)) {
+		b = binary.LittleEndian.AppendUint16(b, u)
+	}
+	return b
 }
 
 func id3(version byte, frames ...[]byte) []byte {
@@ -171,6 +195,54 @@ func TestHowLongItPlays(t *testing.T) {
 	}
 }
 
+// What stands on the page of the song that plays. The numbers are those ffprobe gives for the same files.
+func TestHowTheSoundIsWritten(t *testing.T) {
+	file := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	for name, want := range map[string]Sound{
+		"song.flac": {Format: "FLAC", Rate: 44100, Bits: 16},
+		"fine.flac": {Format: "FLAC", Rate: 96000, Bits: 24},
+		"flac.oga":  {Format: "FLAC", Rate: 8000, Bits: 16},
+		"fine.m4a":  {Format: "ALAC", Rate: 96000, Bits: 24},
+		"fine.wav":  {Format: "WAV", Rate: 48000, Bits: 24},
+		"fine.aiff": {Format: "AIFF", Rate: 44100, Bits: 24},
+		"plain.mp3": {Format: "MP3", Rate: 8000, Bitrate: 8000},
+		"v23.mp3":   {Format: "MP3", Rate: 44100, Bitrate: 32000}, // its table lies in a larger piece than the sound's
+		"v24.mp3":   {Format: "MP3", Rate: 44100, Bitrate: 32000},
+		"vbr.mp3":   {Format: "MP3", Rate: 44100, Bitrate: 36525},
+		"song.m4a":  {Format: "AAC", Rate: 44100}, // too short to say how much a second is
+		"bare.aac":  {Format: "AAC", Rate: 44100},
+		"song.ogg":  {Format: "Vorbis", Rate: 44100, Bitrate: 80000},
+		"song.opus": {Format: "Opus", Rate: 48000},
+		"cover.png": {},
+	} {
+		if got := SoundOf(bytes.NewReader(file(name))); got != want {
+			t.Errorf("%s: %+v, not %+v", name, got, want)
+		}
+	}
+	long := append(file("plain.mp3"), file("plain.mp3")...)
+	for what, c := range map[string]struct {
+		b    []byte
+		want Sound
+	}{
+		"nothing":                 {nil, Sound{}},
+		"words":                   {[]byte("This is a letter, and no song at all."), Sound{}},
+		"a tag, then the song":    {bytes.Join([][]byte{id3(3, frame3("TIT2", 0, 'O')), make([]byte, 3000), long}, nil), Sound{Format: "MP3", Rate: 8000, Bitrate: 8000}},
+		"a WAV cut off":           {file("fine.wav")[:20], Sound{Format: "WAV"}},
+		"a FLAC cut off":          {file("fine.flac")[:16], Sound{Format: "FLAC"}},
+		"a WAV of no known speed": {append(append([]byte{}, file("fine.wav")[:24]...), append([]byte{0xff, 0xff, 0xff, 0xff}, file("fine.wav")[28:]...)...), Sound{Format: "WAV", Bits: 24}},
+	} {
+		if got := SoundOf(bytes.NewReader(c.b)); got != c.want {
+			t.Errorf("%s: %+v, not %+v", what, got, c.want)
+		}
+	}
+}
+
 func FuzzRead(f *testing.F) {
 	files, _ := filepath.Glob("testdata/*.*")
 	for _, name := range files {
@@ -184,6 +256,9 @@ func FuzzRead(f *testing.F) {
 		}
 		if s.Length < 0 || s.Length > 7*24*3600*1000 {
 			t.Fatal(s.Length)
+		}
+		if d := SoundOf(bytes.NewReader(b)); d.Bits < 0 || d.Rate < 0 || d.Bitrate < 0 || d.Format == "" && d != (Sound{}) {
+			t.Fatalf("%+v", d)
 		}
 		if p := Picture(bytes.NewReader(b)); len(p) > len(b) {
 			t.Fatal("more than there is")

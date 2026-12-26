@@ -148,10 +148,13 @@ func (d *Drive) OnDisk(username, p string) bool {
 
 // DiskRefuses says why nothing may change at a path as a user sees it (/Photos/a.jpg), or nil: a
 // disk they only read, or one that is away. For WebDAV, which must refuse before the body is sent.
-func (d *Drive) DiskRefuses(username, p string) error {
+func (d *Drive) DiskRefuses(ctx context.Context, userID, username, p string) error {
 	first, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
 	if first == "" {
 		return nil
+	}
+	if n, err := d.ResolvePath(ctx, userID, first); err == nil {
+		first = n.Name // in capitals or not, it is the same disk
 	}
 	return d.checkWrite(filepath.Join(d.filesDir, username, first))
 }

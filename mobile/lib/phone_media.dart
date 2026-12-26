@@ -191,9 +191,7 @@ class PhoneLibrary {
     if (!Platform.isAndroid && !onIOS) return false;
     try {
       if (ask) {
-        await PhotoManager.requestPermissionExtend(
-          requestOption: const PermissionRequestOption(),
-        );
+        await askForPhotos(const PermissionRequestOption());
       }
       return await _phone.invokeMethod<bool>('mediaAccess') ?? false;
     } on Exception {
@@ -237,6 +235,16 @@ class PhoneLibrary {
   Future<(PhotoDetails, String?)> details(PhonePhoto photo) async {
     final info = await said(photo);
     return (PhotoDetails.fromJson(info), info['folder'] as String?);
+  }
+
+  /// The photos and videos in each album, by the album's id, all in one question. Null where the phone cannot say it so:
+  /// on an iPhone one can be in several albums.
+  Future<Map<String, List<int>>?> inAlbums() async {
+    try {
+      return onIOS ? null : await _phone.invokeMapMethod<String, List<int>>('mediaAlbums');
+    } on Exception {
+      return null;
+    }
   }
 
   Future<Map<String, int>> present(List<String> ids) async {

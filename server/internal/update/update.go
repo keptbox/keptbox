@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,11 +56,24 @@ func Check(ctx context.Context, client *http.Client, address string, keys []ed25
 	}
 	r := Release{Version: m.Version, URL: m.URL, Important: m.Important}
 	if f, err := m.Verified(AppPlatform, keys); err == nil {
-		if u, err := url.Parse(f.URL); err == nil && u.Scheme == "https" && u.Host != "" {
+		if u, err := url.Parse(f.URL); err == nil && u.Scheme == "https" && u.Host != "" && beside(f.URL, m.URL) {
 			r.App = f.URL
 		}
 	}
 	return r, nil
+}
+
+// beside says whether a file is offered where the release's notes are: on the same site and, on one that belongs to many, in the same
+// project. The signature covers the address of the notes and what is in a file, not where the file lies; a phone opens that address in its
+// browser, where nothing looks at the file's signature before the person does.
+func beside(file, notes string) bool {
+	f, ferr := url.Parse(file)
+	n, nerr := url.Parse(notes)
+	if ferr != nil || nerr != nil || notes == "" || !strings.EqualFold(f.Host, n.Host) || f.User != nil {
+		return false
+	}
+	project, _, many := strings.Cut(n.Path, "/releases/")
+	return !many || strings.HasPrefix(path.Clean(f.Path), project+"/releases/")
 }
 
 func parse(v string) ([3]int, bool) {
@@ -70,7 +84,7 @@ func parse(v string) ([3]int, bool) {
 	}
 	for i, p := range parts {
 		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
+		if err != nil || strings.Trim(p, "0123456789") != "" { // Atoi takes +1 and -0 too
 			return out, false
 		}
 		out[i] = n
@@ -158,6 +172,9 @@ func (w *Watcher) CheckNow(ctx context.Context) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.known != nil && Newer(w.known.Version, r.Version) {
+		return // an older release handed out again takes back nothing that is known
+	}
 	w.latest, w.known = nil, &r
 	if Newer(r.Version, w.Current) {
 		w.latest = &r

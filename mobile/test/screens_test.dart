@@ -3330,15 +3330,22 @@ void main() {
     expect(find.text('Trip 2026'), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp(r'Can view$')), findsNWidgets(2), reason: 'the link, and the album cem only looks at');
     expect(find.bySemanticsLabel(RegExp('cem · Can view')), findsNothing, reason: 'no name on a row of one person\'s list');
+    // A tap leads to who has it, where what they may do changes: it led to the links.
+    await tester.tap(find.text('notes.txt'));
+    await tester.pumpAndSettle();
+    expect(find.text('Share with people'), findsOneWidget);
+    expect(find.text('Share link'), findsNothing);
   });
 
   group('my shared links (K602)', () {
     testWidgets('a link\'s name and what it allows change, and only what changed is sent', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(420, 1200));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
       final sent = <String, dynamic>{};
       final api = Api('https://k', token: 't', client: MockClient((r) async {
         if (r.method == 'GET' && r.url.path == '/api/v1/links') {
           return http.Response(jsonEncode({'items': [
-            {'id': 'l1', 'url': '/s/abc', 'name': null, 'has_password': false, 'allow_download': true, 'allow_upload': false, 'expires_at': null, 'node': {'name': 'Holiday', 'kind': 'dir'}},
+            {'id': 'l1', 'url': '/s/abc', 'name': null, 'has_password': false, 'allow_download': true, 'allow_upload': false, 'expires_at': null, 'node': {'id': 'h', 'name': 'Holiday', 'kind': 'dir', 'size': 0, 'rev': 1, 'mtime': 0}},
             {'id': 'l2', 'url': '/s/def', 'name': null, 'has_password': false, 'allow_download': true, 'allow_upload': false, 'expires_at': null, 'node': {'name': 'x.kbv', 'kind': 'file'}},
           ]}), 200);
         }
@@ -3357,16 +3364,25 @@ void main() {
 
       await tester.tap(find.text('Holiday'));
       await tester.pumpAndSettle();
+      // The page that Share opens, with this link alone (the owner, 2026-12-26).
+      expect(find.text('Share link'), findsOneWidget);
+      expect(find.text('Another link'), findsNothing);
+      await tester.ensureVisible(find.text('Only you see it.'));
+      await tester.tap(find.text('Only you see it.'));
+      await tester.pumpAndSettle();
       await tester.enterText(find.widgetWithText(TextField, 'Name'), 'For Ayşe');
-      await tester.tap(find.text('People can add files'));
-      await tester.pump();
-      await tester.ensureVisible(find.text('Save'));
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
-      expect(sent, {'name': 'For Ayşe', 'allow_upload': true});
-      await tester.pump(const Duration(seconds: 5)); // the notice goes, and the fields with the panel
+      expect(sent, {'name': 'For Ayşe'});
+      sent.clear();
+      await tester.ensureVisible(find.text('View and upload'));
+      await tester.tap(find.text('View and upload'));
+      await tester.pumpAndSettle();
+      expect(sent, {'allow_upload': true, 'max_upload_bytes': 1 << 30});
+      await tester.tap(find.byType(CloseButton));
+      await tester.pumpAndSettle();
 
-      // Copy link hands the link out as a just-made one is: the address, Copy that says it copied (K804).
+      // The address is there to be seen, with a Copy that says it copied (K804).
       final copied = <String>[];
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
         if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
@@ -3375,10 +3391,6 @@ void main() {
       addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
       await tester.tap(find.text('Holiday'));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Copy link'));
-      await tester.tap(find.text('Copy link'));
-      await tester.pumpAndSettle();
-      expect(find.text('Link'), findsOneWidget);
       expect(copied, isEmpty, reason: 'nothing copied before the address is seen');
       await tester.tap(find.widgetWithText(CopyButton, 'Copy'));
       await tester.pump();
@@ -3395,9 +3407,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('A file in the vault'));
       await tester.pumpAndSettle();
-      expect(find.text('Turn off this link'), findsOneWidget);
-      expect(find.text('Save'), findsNothing);
-      expect(find.text('Copy link'), findsNothing);
+      expect(find.text('Turn off link'), findsOneWidget);
+      expect(find.byType(CopyButton), findsNothing, reason: 'without its key the address opens nothing');
+      expect(find.text('Require password'), findsNothing);
     });
   });
 
@@ -3747,6 +3759,11 @@ void main() {
     }
   });
 
+  test('a new folder is offered a name none beside it has', () {
+    expect(freeFolderName([]), 'New folder');
+    expect(freeFolderName(['Trips', 'new FOLDER', 'New folder (2)', 'New folder (4)']), 'New folder (3)');
+  });
+
   testWidgets('a new folder is made at once, numbered when the name is taken, then named (K1030)', (tester) async {
     final asked = <String>[];
     final client = MockClient((r) async {
@@ -3768,7 +3785,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(asked, ['mkdir New folder', 'mkdir New folder (2)'], reason: 'made at once, numbered when taken');
     expect(justMade.value, 'nf', reason: 'the list is told, to bring it into view');
-    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'New folder (2)');
+    final offered = tester.widget<TextField>(find.byType(TextField)).controller!;
+    expect(offered.text, 'New folder (2)');
+    expect(offered.selection, const TextSelection(baseOffset: 0, extentOffset: 14), reason: 'typing puts another in its place');
     await tester.enterText(find.byType(TextField), 'Trips');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();

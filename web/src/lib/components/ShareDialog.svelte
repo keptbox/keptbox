@@ -6,6 +6,8 @@
 	import { onMount } from 'svelte';
 	import PeopleField from './PeopleField.svelte';
 	import EndsField from './EndsField.svelte';
+	import FileKindsField from './FileKindsField.svelte';
+	import { sayKinds, type FileKinds } from '#lib/fileKinds.ts';
 	import { api, linkUrl, type LinkChange, type Member, type Node, type Rights, type ShareLink } from '#lib/api.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { formatDate, formatSize } from './FileList.svelte';
@@ -28,7 +30,9 @@
 	let password = $state('');
 	let useLimit = $state(false);
 	let limit = $state(10);
-	let uploadCap = $state<string>(String(1024 ** 3)); // 1 GB by default: a link cannot fill the disk
+	const firstCap = String(1024 ** 3); // 1 GB by default: a link cannot fill the disk
+	let uploadCap = $state<string>(firstCap);
+	let kinds = $state<FileKinds>(null); // of files it takes (ADR 0112)
 
 	const isDir = $derived(node.kind === 'dir');
 
@@ -53,7 +57,8 @@
 				password: usePassword ? password : undefined,
 				expires_at: ends,
 				max_downloads: mode === 'view' && useLimit ? limit : null,
-				max_upload_bytes: mode === 'upload' && uploadCap !== 'none' ? Number(uploadCap) : null
+				max_upload_bytes: mode === 'upload' && uploadCap !== 'none' ? Number(uploadCap) : null,
+				upload_types: mode === 'upload' ? kinds : null
 			});
 			links = [l, ...links];
 			password = '';
@@ -79,13 +84,13 @@
 		}
 	}
 
-	let editing = $state<{ id: string; name: string; view: boolean; add: boolean; ends: number | null; limit: number | null; cap: string; password: string; removePassword: boolean } | null>(null);
+	let editing = $state<{ id: string; name: string; view: boolean; add: boolean; ends: number | null; limit: number | null; cap: string; kinds: FileKinds; password: string; removePassword: boolean } | null>(null);
 
 	function startEdit(l: ShareLink) {
 		editing =
 			editing?.id === l.id
 				? null
-				: { id: l.id, name: l.name ?? '', view: l.allow_download, add: l.allow_upload, ends: l.expires_at, limit: l.max_downloads, cap: l.max_upload_bytes ? 'keep' : 'none', password: '', removePassword: false };
+				: { id: l.id, name: l.name ?? '', view: l.allow_download, add: l.allow_upload, ends: l.expires_at, limit: l.max_downloads, cap: !l.allow_upload ? firstCap : l.max_upload_bytes ? 'keep' : 'none', kinds: l.upload_types, password: '', removePassword: false };
 	}
 
 	async function saveEdit(e: SubmitEvent) {
@@ -100,7 +105,9 @@
 		if (ed.add !== l.allow_upload) change.allow_upload = ed.add;
 		if (ed.ends !== (l.expires_at ?? null)) change.expires_at = ed.ends; // only a changed end is sent
 		if (l.allow_download) change.max_downloads = ed.limit || null;
-		if (l.allow_upload && ed.cap !== 'keep') change.max_upload_bytes = ed.cap === 'none' ? null : Number(ed.cap);
+		// Also as uploads are turned on: they came without any limit then.
+		if (ed.add && isDir && ed.cap !== 'keep') change.max_upload_bytes = ed.cap === 'none' ? null : Number(ed.cap);
+		if (ed.add && isDir && String(ed.kinds ?? '') !== String(l.upload_types ?? '')) change.upload_types = ed.kinds;
 		if (ed.removePassword) change.password = '';
 		else if (ed.password) change.password = ed.password;
 		busy = true;
@@ -197,6 +204,7 @@
 		const parts = [l.allow_upload ? t('Anyone with the link can upload, without seeing what is inside') : t('Anyone with the link can view and download')];
 		if (l.has_password) parts.push('password');
 		if (l.allow_upload) parts.push(l.max_upload_bytes ? t('{size} of {size2} received', { size: formatSize(l.uploaded_bytes), size2: formatSize(l.max_upload_bytes) }) : t('{size} received', { size: formatSize(l.uploaded_bytes) }));
+		if (l.upload_types?.length) parts.push(t('Takes only: {kinds}', { kinds: sayKinds(l.upload_types) }));
 		if (l.expires_at) parts.push(t('until {date}', { date: formatDate(l.expires_at) }));
 		if (l.max_downloads) parts.push(t('{used} of {max} downloads used', { used: l.download_count, max: l.max_downloads }));
 		else if (l.allow_download && l.download_count) parts.push(t('{n} downloads', { n: l.download_count }));
@@ -289,7 +297,7 @@
 										<input type="number" min="1" max="1000000" bind:value={editing.limit} aria-label={t('Download limit')} class="h-9 rounded-md border border-line-strong bg-bg px-2.5" />
 									</label>
 								{/if}
-								{#if l.allow_upload}
+								{#if editing.add && isDir && !l.recipient}
 									<label class="flex flex-col gap-1">
 										<span class="font-medium">{t('Total upload limit')}</span>
 										<select bind:value={editing.cap} class="h-9 rounded-md border border-line-strong bg-bg px-2">
@@ -301,6 +309,7 @@
 											<option value="none">{t('No limit')}</option>
 										</select>
 									</label>
+									<FileKindsField bind:kinds={editing.kinds} />
 								{/if}
 								<!-- For one person there is none to set: they sign in. One from before can be taken away. -->
 								{#if !l.recipient || l.has_password}
@@ -352,7 +361,7 @@
 					<label class="flex items-center gap-1.5"><input type="checkbox" bind:checked={rights.can_delete} class="accent-[var(--kc-accent)]" /> {t('Can delete')}</label>
 				</fieldset>
 			{/if}
-			<p class="mt-1 text-xs text-muted">{isDir ? t('They find it under Shared with me. What they delete goes to your trash.') : t('They can view and download it, signed in, under Shared with me. Nobody else can use that link.')}</p>
+			<p class="mt-1 text-xs text-muted">{isDir ? `${t('They find it under Shared with me. What they delete goes to your trash.')} ${t('What they add takes room in your storage, not in theirs.')}` : t('They can view and download it, signed in, under Shared with me. Nobody else can use that link.')}</p>
 			{#if members.length}
 				<h4 class="mt-3 mb-1 text-xs font-medium text-muted">{t('People in this folder')}</h4>
 				<ul class="divide-y divide-line rounded-lg border border-line">
@@ -404,7 +413,9 @@
 							<option value={String(100 * 1024 ** 3)}>{t('100 GB')}</option>
 							<option value="none">{t('No limit')}</option>
 						</select>
+						<span class="text-xs text-muted">{t('What they add takes room in your storage.')}</span>
 					</label>
+					<FileKindsField bind:kinds />
 				{/if}
 				{#if mode === 'view'}
 					<div class="flex flex-col gap-1.5">

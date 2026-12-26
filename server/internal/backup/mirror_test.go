@@ -142,8 +142,14 @@ func TestBadFileKeepsTheCopyThatWasGood(t *testing.T) {
 func TestPlainCopyStaysInItsFolder(t *testing.T) {
 	dir := t.TempDir()
 	PrepareMirror(dir, "alice")
-	if _, err := Mirror(context.Background(), dir, "alice", &memSource{files: map[string]string{"../../outside.txt": "x"}}, newSHA, at); err == nil {
-		t.Fatal("a path out of the folder was accepted")
+	mirror(t, dir, &memSource{files: map[string]string{"a.txt": "good"}}, at)
+	for _, p := range []string{"../../outside.txt", ".", "", "a.txt/..", "/a.txt"} {
+		if _, err := Mirror(context.Background(), dir, "alice", &memSource{files: map[string]string{p: "x"}}, newSHA, at.Add(time.Hour)); err == nil {
+			t.Fatalf("%q was accepted", p)
+		}
+		if got := read(t, dir, "alice", "files", "a.txt"); got != "good" {
+			t.Fatalf("%q: the copy holds %q", p, got)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(dir, "outside.txt")); err == nil {
 		t.Fatal("wrote outside")
@@ -215,5 +221,23 @@ func TestFullCloudIsReportedAsFull(t *testing.T) {
 	}
 	if errors.Is(fullError(errors.New("connection reset")), ErrTargetFull) {
 		t.Fatal("any error is not a full disk")
+	}
+}
+
+// There was asked for room for what the copy held then. What came into it since does not fill the disk.
+func TestAPlainCopyThatGrowsMeanwhileIsNotBroughtBackPastItsRoom(t *testing.T) {
+	big := strings.Repeat("x", 1<<20)
+	for name, grow := range map[string]string{"a file grew": "a.txt", "another came": "b.txt"} {
+		from, to := t.TempDir(), t.TempDir()
+		if err := os.WriteFile(filepath.Join(from, "a.txt"), []byte("a"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := copyPlain(t.Context(), from, to, func(int64) error { return os.WriteFile(filepath.Join(from, grow), []byte(big), 0o600) }, func(Progress) {})
+		if !errors.Is(err, errChanged) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if fi, err := os.Stat(filepath.Join(to, grow)); err == nil && fi.Size() > 1 {
+			t.Errorf("%s: %d bytes", name, fi.Size())
+		}
 	}
 }

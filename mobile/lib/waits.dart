@@ -102,7 +102,7 @@ Wait? photosWait({required PhotoState? state, BackupTiming? timing, DateTime? ra
 Wait? folderWait(WatchedFolder f, {required PhoneNow phone, required DateTime now}) {
   if (f.paused) return null;
   if (f.overAt != null && !phone.wifi) return const Wait(Why.data);
-  if (!f.due(now, wifi: phone.wifi)) return Wait(Why.time, at: f.timing.next(now, f.overAt ?? f.lastRun));
+  if (!f.due(now, wifi: phone.wifi)) return Wait(Why.time, at: f.next(now));
   if (f.wifiOnly && !phone.wifi) return const Wait(Why.wifi);
   if (f.chargerOnly && !phone.charging) return const Wait(Why.charger);
   if (_rests(phone) case final why?) return Wait(why);

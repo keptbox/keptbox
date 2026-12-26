@@ -135,9 +135,15 @@ func (s *Service) UpdatePasskeyUse(ctx context.Context, userID string, c *webaut
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE passkeys SET credential = ?, last_used_at = ? WHERE credential_id = ? AND user_id = ?`,
+	res, err := s.db.ExecContext(ctx, `UPDATE passkeys SET credential = ?, last_used_at = ? WHERE credential_id = ? AND user_id = ?`,
 		string(raw), s.now().UnixMilli(), c.ID, userID)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrBadCredentials // deleted since it was looked up
+	}
+	return nil
 }
 
 func (s *Service) Passkeys(ctx context.Context, userID string) ([]Passkey, error) {

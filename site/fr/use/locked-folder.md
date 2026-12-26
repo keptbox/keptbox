@@ -74,4 +74,5 @@ trouvait, et ce qui n'est que sur ce téléphone retourne dans la galerie du té
   votre téléphone n'y est pas.
 - Les fichiers sur [des disques connectés](/run/disks) et les fichiers que d'autres personnes ont partagés avec vous ne peuvent pas
   être verrouillés.
+- Si un ordinateur garde le dossier où ils étaient, leurs copies là-bas vont dans la corbeille de cet ordinateur (`.keptbox/trash` dans le dossier). Le programme demande s'il faut les supprimer. Elles ne sont pas supprimées toutes seules, et chacune seulement si votre serveur a encore exactement le même fichier.
 - La vue d'ensemble du stockage indique la place que prend le dossier verrouillé.

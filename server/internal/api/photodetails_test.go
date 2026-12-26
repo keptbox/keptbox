@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -76,6 +78,35 @@ func TestPhotoDetailsFollowAccess(t *testing.T) {
 	o.trash(photo)
 	o.expect(o.do("GET", "/api/v1/nodes/"+photo+"/details", ""), 404)
 	m.expect(m.do("GET", a+photo+"/details", ""), 404)
+}
+
+// How a song is written down stands on the page of the one that plays (issue #4), also for who has it through an album.
+func TestASongSaysHowItIsWritten(t *testing.T) {
+	c := newClient(t)
+	root := c.setup()
+	_, member, _ := c.addUser("member", "")
+	raw, err := os.ReadFile("../tags/testdata/fine.flac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	song := c.tusUpload(root, "fine.flac", string(raw))
+	false1 := c.tusUpload(root, "letter.mp3", "Dear all, this is no song.")
+	var made struct{ ID string }
+	c.expect(c.do("POST", "/api/v1/albums", fmt.Sprintf(`{"name":"Road","kind":"music","items":[%q]}`, song)), 201).json(&made)
+	c.expect(c.do("POST", "/api/v1/albums/"+made.ID+"/members", `{"username":"member"}`), 204)
+	const want = `{"sound":{"format":"FLAC","sample_rate":96000,"bits":24}}`
+	for who, body := range map[string][]byte{
+		"the owner":              c.expect(c.do("GET", "/api/v1/nodes/"+song+"/details", ""), 200).body,
+		"a member, by the album": member.expect(member.do("GET", "/api/v1/albums/"+made.ID+"/items/"+song+"/details", ""), 200).body,
+	} {
+		if got := strings.TrimSpace(string(body)); got != want {
+			t.Errorf("%s: %s", who, got)
+		}
+	}
+	if got := strings.TrimSpace(string(c.expect(c.do("GET", "/api/v1/nodes/"+false1+"/details", ""), 200).body)); got != "{}" {
+		t.Errorf("a letter called a song: %s", got)
+	}
+	member.expect(member.do("GET", "/api/v1/nodes/"+song+"/details", ""), 404)
 }
 
 // An album shows up to four of its items, the chosen cover first; an empty one none, as a list.

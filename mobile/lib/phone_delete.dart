@@ -17,6 +17,7 @@ import 'phone_media.dart' show PhoneLibrary, PhotoStatus;
 import 'phone.dart' show forgetPhoneFiles, phoneFile;
 import 'phone_words.dart';
 import 'pool.dart';
+import 'share_in.dart' show platform;
 import 'screens/shell.dart' show Notice, say, saidTrashed;
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
@@ -399,7 +400,17 @@ class PhoneDelete {
   /// Takes these phone files away: to the phone's trash, or for good. How many went; the phone asks first.
   /// On iOS a delete from the library always goes to its "Recently Deleted", after iOS's own question.
   Future<int> Function(List<String> assets, bool toTrash) remove = (assets, toTrash) async {
-    if (!toTrash || Platform.isIOS) return (await PhotoManager.editor.deleteWithIds(assets)).length;
+    if (!toTrash || Platform.isIOS) {
+      final version = await PhoneDelete.instance.sdk();
+      // Up to Android 10 the app does it itself, and looks whether the file is gone: 10 only took it off its list.
+      if (!Platform.isIOS && version > 0 && version < 30) {
+        final gone = assets.isEmpty ? 0 : await platform.invokeMethod<int>('deleteMedia', {'ids': assets});
+        if (gone == null) throw PhoneKept(t('Allow access to photos in the phone settings.'));
+        if (gone == 0 && assets.isNotEmpty) throw PhoneKept(t('Something went wrong'));
+        return gone;
+      }
+      return (await PhotoManager.editor.deleteWithIds(assets)).length;
+    }
     final entities = <AssetEntity>[];
     for (final id in assets) {
       if (await AssetEntity.fromId(id) case final e?) entities.add(e);
@@ -590,6 +601,14 @@ Future<HowFar?> beforeDelete(BuildContext context, List<Node> nodes, {required A
   if (far == PhotoDelete.both) return how;
   if ((await afterDelete(context, how, go, alone: true)).went > 0) onPhone?.call();
   return null;
+}
+
+/// The phone did not let them go: [why], in words for the person.
+class PhoneKept implements Exception {
+  const PhoneKept(this.why);
+  final String why;
+  @override
+  String toString() => why;
 }
 
 /// How many went from this phone, and how many that were to go are still there.

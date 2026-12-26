@@ -1413,7 +1413,9 @@ test('both list sizes use the grid picture radius', async () => {
 	const gridRadius = await card.evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius) - parseFloat(getComputedStyle(el).borderTopWidth));
 	for (const view of ['Large list', 'List view']) {
 		await page.getByRole('button', { name: view }).click();
-		await expect(row.locator('img')).toHaveCSS('border-top-left-radius', `${gridRadius}px`);
+		await expect(row.locator('img:not([data-thumbhash])')).toHaveCSS('border-top-left-radius', `${gridRadius}px`);
+		// The blurred one that stands there while the picture comes, too: it is there or not, as fast as the server is.
+		for (const r of await row.locator('img').evaluateAll((all) => all.map((el) => getComputedStyle(el).borderTopLeftRadius))) expect(r).toBe(`${gridRadius}px`);
 	}
 });
 
@@ -2386,6 +2388,25 @@ test('people: a card among the albums, the people, a person named and their phot
 	await page.unrouteAll();
 });
 
+// The row of memories lies above the photos: coming after them, it pushed them from under the pointer.
+test('the photos do not move when the row of memories comes', async () => {
+	const now = new Date();
+	const n = await put('stays-put.jpg', 'x', root);
+	const old = { node: (await (await page.request.get(`/api/v1/nodes/${n}`)).json()), taken_at: Date.UTC(now.getFullYear() - 2, now.getMonth(), now.getDate(), 10) };
+	await page.route('**/api/v1/me/on-this-day*', async (r) => {
+		await new Promise((done) => setTimeout(done, 300));
+		await r.fulfill({ json: { items: [old] } });
+	});
+	await page.goto('/type/images');
+	const tile = page.locator(`[data-node="${n}"]`);
+	await tile.waitFor();
+	const before = await tile.boundingBox();
+	await expect(page.getByRole('region', { name: 'On this day' })).toBeVisible();
+	expect((await tile.boundingBox())!.y).toBe(before!.y);
+	await page.unrouteAll();
+	await page.request.delete(`/api/v1/nodes/${n}`, { headers: { 'If-Match': '"1"' } });
+});
+
 // The owner's list of 2026-12-12, later: albums chosen get a person in the bar (K7201); photos chosen are shared
 // as several files in My files are (K7202).
 test('albums chosen are shared from the bar, and photos chosen like files (K7201, K7202)', async () => {
@@ -2422,15 +2443,17 @@ test('albums chosen are shared from the bar, and photos chosen like files (K7201
 
 	// Photos chosen: Share, with people or one link.
 	await page.goto('/type/images');
-	// One at a time: the bar coming up moves the page, and a forced click does not wait for it to settle.
+	// One at a time and not forced: the bar coming up moves the page, and so does the row of memories, and a forced click goes to where the photo was.
 	for (const [i, id] of [p1, p2].entries()) {
-		await page.locator(`[data-node="${id}"]`).getByRole('checkbox').click({ force: true });
+		await page.locator(`[data-node="${id}"]`).hover();
+		await page.locator(`[data-node="${id}"]`).getByRole('checkbox').click();
 		await expect(bar).toContainText(`${i + 1} selected`);
 	}
 	await bar.getByRole('button', { name: 'Share' }).click();
 	await page.getByRole('menuitem', { name: 'Share with people…' }).click();
 	const people = page.getByRole('dialog', { name: 'Share 2 items with people' });
 	await expect(people).toBeVisible();
+	await expect(people.getByText(/takes room/)).toHaveCount(0); // photos: nobody adds to them
 	await people.getByRole('button', { name: 'Close' }).first().click();
 	await bar.getByRole('button', { name: 'Share' }).click();
 	await page.getByRole('menuitem', { name: 'Share link…' }).click();

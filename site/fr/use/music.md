@@ -29,6 +29,9 @@ Un album ne fait que pointer vers vos chansons. En retirer une, ou supprimer l'a
 
 **Lire** lance une liste depuis le début, **Aléatoire** dans n'importe quel ordre. La barre en bas reste pendant que vous consultez d'autres pages ; dans l'application, un appui dessus ouvre la chanson, et un glissement sur le côté passe à la suivante.
 
+- Le format audio de la chanson s'affiche entre les deux durées, par exemple *FLAC · 24 bits / 96 kHz* ou *MP3 · 320 kbit/s*.
+  Dans le navigateur, il s'affiche au bout de la barre.
+- Touchez l'album ou l'artiste pour ouvrir sa page.
 - **File d'attente** montre ce qui vient ensuite. Touchez une chanson pour y aller, retirez-la ou, dans l'application, faites-la glisser par sa poignée vers un autre endroit.
 - **Minuteur de sommeil** arrête la musique au bout d'un moment, ou à la fin de la chanson. **Votre propre durée**, dans l'application, accepte n'importe quel nombre de minutes ou d'heures.
 - **Hors ligne**, dans l'application, garde la chanson sur le téléphone pour l'écouter sans connexion.

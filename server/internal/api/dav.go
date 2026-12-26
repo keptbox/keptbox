@@ -1,15 +1,19 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/net/webdav"
 
@@ -33,25 +37,34 @@ type davLocks struct {
 }
 
 // userLocks is a person's lock table, with an end: a client that locks and never unlocks would fill the memory.
+// The package compares paths letter by letter; here a file is the same in capitals too, so it is locked by its key.
 type userLocks struct {
 	webdav.LockSystem
 	mu   sync.Mutex
-	held map[string]time.Time // token: until when
+	held map[string]heldLock // by token
+}
+
+type heldLock struct {
+	until time.Time
+	root  string // as the client wrote it
 }
 
 const (
 	mostLocks   = 512
 	longestLock = 24 * time.Hour
+	mostXML     = 16 << 10 // a few lines. Each property that is asked for, however often, is answered for each file.
 )
 
 func (l *userLocks) Create(now time.Time, d webdav.LockDetails) (string, error) {
+	root := d.Root
+	d.Root = names.Key(root)
 	if d.Duration < 0 { // the package's own, around one request: a client's always ends (shorterLock)
 		return l.LockSystem.Create(now, d)
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for token, until := range l.held {
-		if now.After(until) {
+	for token, lock := range l.held {
+		if now.After(lock.until) {
 			delete(l.held, token)
 		}
 	}
@@ -60,7 +73,7 @@ func (l *userLocks) Create(now time.Time, d webdav.LockDetails) (string, error) 
 	}
 	token, err := l.LockSystem.Create(now, d)
 	if err == nil {
-		l.held[token] = now.Add(d.Duration)
+		l.held[token] = heldLock{now.Add(d.Duration), root}
 	}
 	return token, err
 }
@@ -70,9 +83,50 @@ func (l *userLocks) Refresh(now time.Time, token string, d time.Duration) (webda
 	defer l.mu.Unlock()
 	got, err := l.LockSystem.Refresh(now, token, d)
 	if err == nil {
-		l.held[token] = now.Add(d)
+		got.Root = l.held[token].root
+		l.held[token] = heldLock{now.Add(d), got.Root}
 	}
 	return got, err
+}
+
+func (l *userLocks) Confirm(now time.Time, name0, name1 string, conditions ...webdav.Condition) (func(), error) {
+	return l.LockSystem.Confirm(now, names.Key(name0), names.Key(name1), conditions...)
+}
+
+// requestLocks is the table for one request. The If header may name the file its token is for, and the package
+// then looks at that file only: the token of one's own lock on any file opened every other one.
+type requestLocks struct {
+	*userLocks
+	changes string // what the request changes besides its Destination, "" for a COPY
+}
+
+// Create is given both ends of a MOVE, which are the same file when only the capitals of its name change.
+func (l requestLocks) Create(now time.Time, d webdav.LockDetails) (string, error) {
+	if d.Duration < 0 && d.Root != l.changes && names.Key(d.Root) == names.Key(l.changes) {
+		return "", nil // the package has it already, and lets go only of what has a token
+	}
+	return l.userLocks.Create(now, d)
+}
+
+func (l requestLocks) Confirm(now time.Time, name0, name1 string, conditions ...webdav.Condition) (func(), error) {
+	release, err := l.userLocks.Confirm(now, l.changes, name1, conditions...)
+	if err == nil || names.Key(name0) == names.Key(l.changes) {
+		return release, err
+	}
+	// The token is for something else. That is fine as long as nobody has a lock on what is changed.
+	release, err = l.userLocks.Confirm(now, name0, name1, conditions...)
+	if err != nil || l.changes == "" {
+		return release, err
+	}
+	token, err := l.Create(now, webdav.LockDetails{Root: l.changes, Duration: -1, ZeroDepth: true})
+	if err != nil {
+		release()
+		return nil, webdav.ErrConfirmationFailed
+	}
+	return func() {
+		_ = l.LockSystem.Unlock(now, token)
+		release()
+	}, nil
 }
 
 func (l *userLocks) Unlock(now time.Time, token string) error {
@@ -102,7 +156,7 @@ func (l *davLocks) drop(userID string) {
 	delete(l.m, userID)
 }
 
-func (l *davLocks) get(userID string) webdav.LockSystem {
+func (l *davLocks) get(userID string) *userLocks {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.m == nil {
@@ -110,7 +164,7 @@ func (l *davLocks) get(userID string) webdav.LockSystem {
 	}
 	ls, ok := l.m[userID]
 	if !ok {
-		ls = &userLocks{LockSystem: webdav.NewMemLS(), held: map[string]time.Time{}}
+		ls = &userLocks{LockSystem: webdav.NewMemLS(), held: map[string]heldLock{}}
 		l.m[userID] = ls
 	}
 	return ls
@@ -124,8 +178,8 @@ func (s *server) davUnauthorized(w http.ResponseWriter) {
 func (s *server) dav(w http.ResponseWriter, r *http.Request) {
 	// Browsers send cached Basic credentials automatically. WebDAV methods
 	// other than GET need a CORS preflight, which is never granted, but
-	// refuse anything that announces another origin anyway.
-	if origin := r.Header.Get("Origin"); origin != "" && !sameOrigin(r) {
+	// refuse anything that comes from another site anyway. Only a link may.
+	if reads := r.Method == http.MethodGet || r.Method == http.MethodHead; !sameOrigin(r) && (!reads || r.Header.Get("Origin") != "") {
 		http.Error(w, "cross-site request refused", http.StatusForbidden)
 		return
 	}
@@ -154,22 +208,37 @@ func (s *server) dav(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.Drive.Used()
-	r = r.WithContext(drive.Through(r.Context(), "webdav")) // a program, not a hand (ADR 0070)
+	r = r.WithContext(drive.WhileAllowed(drive.Through(r.Context(), "webdav"), func(ctx context.Context) error { // a program, not a hand (ADR 0070)
+		_, err := s.Auth.AuthenticateApp(ctx, login, secret)
+		return err
+	}))
+
+	// One spelling of every path from here on, for the checks, the package, its locks and the files. Each of
+	// them cleaned "/dav/../dav/x" or "docs/" in a way of its own, and a check looked at another file.
+	from, status := davPaths(r)
+	if status != 0 {
+		http.Error(w, http.StatusText(status), status)
+		return
+	}
 
 	// Check the name of what is being created first: the webdav package would
 	// answer a bad name with a misleading 404 or 405.
-	if target := davTarget(r); target != "" {
-		if base := path.Base(target); base != "/" && !drive.Clutter(base) {
-			if _, err := names.Clean(base); err != nil {
-				http.Error(w, err.Error(), http.StatusForbidden)
-				return
-			}
+	target := davTarget(r)
+	if base := path.Base(target); target != "" && base != "/" {
+		if _, err := names.Clean(base); err != nil && !drive.Clutter(base) {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		// Written, such a file is taken and dropped (dav.FS). A folder, or what is moved there, would be out of sight.
+		if drive.Clutter(base) && r.Method != http.MethodPut && r.Method != "LOCK" {
+			http.Error(w, "KeptBox does not keep files with this name", http.StatusForbidden)
+			return
 		}
 	}
 
 	// A disk that is only read, or is away (ADR 0014, ADR 0044): say so up front, in the words of
 	// WebDAV. The package would only answer with a generic failure, after the upload.
-	if err := s.davDiskRefuses(r, u.Username); err != nil {
+	if err := s.davDiskRefuses(r, u); err != nil {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
@@ -179,7 +248,26 @@ func (s *server) dav(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fsys := &dav.FS{D: s.Drive, UserID: u.ID, Method: r.Method, From: strings.TrimPrefix(path.Clean(r.URL.Path), davPrefix)}
+	fsys := &dav.FS{D: s.Drive, UserID: u.ID, Method: r.Method, From: from}
+	switch r.Method {
+	case http.MethodPost: // the package answers it like GET, without what is set for GET below
+		w.Header().Set("Allow", "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, LOCK, UNLOCK")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	case "MOVE": // the package removes what is at the destination, and only then finds nothing to put there
+		if _, err := fsys.Stat(r.Context(), from); errors.Is(err, os.ErrNotExist) {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+	case "LOCK": // makes an empty file where there is none, and says it did when it could not
+		if err := fsys.CanHold(r.Context(), from); errors.Is(err, os.ErrPermission) {
+			http.Error(w, "nothing can be put here", http.StatusForbidden)
+			return
+		} else if errors.Is(err, os.ErrNotExist) {
+			http.Error(w, "the folder does not exist", http.StatusConflict)
+			return
+		}
+	}
 	// What does not fit is refused where it would be written, which is before the client sends it when it says
 	// how much is coming; the answer then says why.
 	switch r.Method {
@@ -189,12 +277,12 @@ func (s *server) dav(w http.ResponseWriter, r *http.Request) {
 		w = &davResponse{ResponseWriter: w, fs: fsys, full: s.Drive.ReleaseBallast}
 	case "LOCK": // who holds it is kept with it
 		shorterLock(r)
-		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+		r.Body = http.MaxBytesReader(w, r.Body, mostXML)
 	case "COPY", "MOVE", "MKCOL", http.MethodDelete:
 		w = &davResponse{ResponseWriter: w, fs: fsys, full: s.Drive.ReleaseBallast}
 		fallthrough
 	default:
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // a few lines of XML, or nothing
+		r.Body = http.MaxBytesReader(w, r.Body, mostXML) // or nothing
 	}
 	// ownCloud's extension, used by rclone (vendor "owncloud" or "nextcloud")
 	// and other sync tools: keep the file's own modification time.
@@ -212,16 +300,26 @@ func (s *server) dav(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		w.Header().Set("Content-Disposition", attachment(path.Base(r.URL.Path)))
 		w.Header().Set("Content-Security-Policy", sandboxCSP)
+		if strings.Contains(mime.TypeByExtension(path.Ext(from)), "script") { // a page of ours could be made to load it
+			w.Header().Set("Content-Type", "application/octet-stream")
+		}
+	}
+	locks := requestLocks{userLocks: s.davLocks.get(u.ID), changes: from}
+	if r.Method == "COPY" {
+		locks.changes = ""
 	}
 	h := &webdav.Handler{
 		Prefix:     davPrefix,
 		FileSystem: fsys,
-		LockSystem: s.davLocks.get(u.ID),
+		LockSystem: locks,
 		Logger: func(r *http.Request, err error) {
 			if err != nil {
 				s.Log.Debug("webdav", "method", r.Method, "path", r.URL.Path, "err", err)
 			}
 		},
+	}
+	if r.Method == http.MethodGet {
+		defer watched(w, r)()
 	}
 	h.ServeHTTP(w, r)
 }
@@ -340,15 +438,15 @@ func (s *server) deleteAppPassword(w http.ResponseWriter, r *http.Request) {
 
 // davDiskRefuses says why a request may not change a disk (read only, or away): as
 // what it changes, or as where a MOVE or COPY goes. COPY only reads its source.
-func (s *server) davDiskRefuses(r *http.Request, username string) error {
+func (s *server) davDiskRefuses(r *http.Request, u auth.User) error {
 	switch r.Method {
 	case http.MethodPut, http.MethodDelete, "MKCOL", "MOVE", "PROPPATCH", "LOCK":
-		if err := s.Drive.DiskRefuses(username, strings.TrimPrefix(path.Clean(r.URL.Path), davPrefix)); err != nil {
+		if err := s.Drive.DiskRefuses(r.Context(), u.ID, u.Username, strings.TrimPrefix(r.URL.Path, davPrefix)); err != nil {
 			return err
 		}
 	}
 	if target := davTarget(r); target != "" {
-		return s.Drive.DiskRefuses(username, target)
+		return s.Drive.DiskRefuses(r.Context(), u.ID, u.Username, target)
 	}
 	return nil
 }
@@ -360,7 +458,7 @@ func davOntoItself(r *http.Request) bool {
 	if r.Method != "MOVE" && r.Method != "COPY" {
 		return false
 	}
-	from, to := names.Key(strings.TrimPrefix(path.Clean(r.URL.Path), davPrefix)), names.Key(davTarget(r))
+	from, to := names.Key(strings.TrimPrefix(r.URL.Path, davPrefix)), names.Key(davTarget(r))
 	if from == to {
 		return r.Method == "COPY"
 	}
@@ -368,25 +466,50 @@ func davOntoItself(r *http.Request) bool {
 	return inside(from, to) || inside(to, from)
 }
 
-// davTarget is the path a request creates: the URL for PUT and MKCOL, the
-// Destination for MOVE and COPY. Empty for other methods.
+// davPaths writes the path of a request, and its Destination, in the one way they are read everywhere after it, and
+// returns the first without the prefix. The status says what is wrong with them, or is 0.
+func davPaths(r *http.Request) (string, int) {
+	from, ok := davClean(r.URL.Path)
+	if !ok {
+		return "", http.StatusBadRequest
+	}
+	u := *r.URL
+	u.Path, u.RawPath = davPrefix+from, ""
+	r.URL = &u
+	if r.Method != "MOVE" && r.Method != "COPY" {
+		return from, 0
+	}
+	to, err := url.Parse(r.Header.Get("Destination"))
+	if err != nil || to.Path == "" {
+		return "", http.StatusBadRequest
+	}
+	clean, ok := davClean(to.Path)
+	if !ok {
+		return "", http.StatusBadGateway // somewhere else, as another host is
+	}
+	to.Path, to.RawPath = davPrefix+clean, ""
+	r.Header.Set("Destination", to.String())
+	return from, 0
+}
+
+func davClean(p string) (string, bool) {
+	rest, ok := strings.CutPrefix(path.Clean(p), davPrefix)
+	if !ok || (rest != "" && rest[0] != '/') || strings.ContainsRune(rest, 0) || !utf8.ValidString(rest) {
+		return "", false
+	}
+	return "/" + strings.TrimPrefix(rest, "/"), true
+}
+
+// davTarget is the path a request creates: the URL for PUT, MKCOL and LOCK, the
+// Destination for MOVE and COPY. Empty for other methods. After davPaths.
 func davTarget(r *http.Request) string {
-	var p string
 	switch r.Method {
-	case http.MethodPut, "MKCOL":
-		p = r.URL.Path
+	case http.MethodPut, "MKCOL", "LOCK":
+		return strings.TrimPrefix(r.URL.Path, davPrefix)
 	case "MOVE", "COPY":
-		u, err := url.Parse(r.Header.Get("Destination"))
-		if err != nil {
-			return ""
+		if u, err := url.Parse(r.Header.Get("Destination")); err == nil {
+			return strings.TrimPrefix(u.Path, davPrefix)
 		}
-		p = u.Path
-	default:
-		return ""
 	}
-	p = strings.TrimPrefix(path.Clean(p), davPrefix)
-	if p == "" {
-		return "/"
-	}
-	return p
+	return ""
 }

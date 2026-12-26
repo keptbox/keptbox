@@ -385,6 +385,10 @@ Zwei Server können nicht auf demselben Datenordner laufen: Der zweite verweiger
 Alle Einstellungen haben sinnvolle Standardwerte. Du setzt sie über Umgebungsvariablen (oder mit `kept serve -h`
 für Kommandozeilen-Optionen).
 
+Ein Schalter akzeptiert `on` und `off` oder `true`, `false`, `yes`, `no`, `1` und `0`. Beim Start sagt der Server, welche Einstellung er nicht
+lesen konnte und was er stattdessen verwendet. Nur die beiden, die entscheiden, wann etwas gelöscht wird (`KEPT_TRASH_DAYS` und `KEPT_VERSION_DAYS`),
+halten den Start an, bis sie eine Zahl sind.
+
 | Variable | Standard | Bedeutung |
 |---|---|---|
 | `KEPT_DATA_DIR` | `./data` (`/data` in Docker) | Wo Dateien und Zustandsdaten liegen |
@@ -394,8 +398,8 @@ für Kommandozeilen-Optionen).
 | `KEPT_SCAN_INTERVAL` | `auto` | Alles nach Änderungen außerhalb von KeptBox durchsuchen. `auto`: einmal am Tag, und alle 15 Minuten nur, was sich nicht überwachen lässt, wie Netzwerkfreigaben. Oder eine Zeit, z. B. `12h` (`0` = nie) |
 | `KEPT_WATCH` | `true` | Änderungen im Datenordner und auf eingebundenen Festplatten innerhalb weniger Sekunden erkennen |
 | `KEPT_PREVIEW_WORKERS` | bis zu 4, so viele wie CPU-Kerne; bei unter 4 GB RAM die Hälfte der Kerne, 2 bis 4 | Gleichzeitige Erstellung von Vorschaubildern und Archivinhalten |
-| `KEPT_VERSION_DAYS` | `90` | So lange werden ältere Dateiversionen aufbewahrt (die 3 neuesten pro Datei bleiben immer erhalten; `0` = für immer) |
-| `KEPT_TRASH_DAYS` | `30` | Elemente im Papierkorb nach dieser Zeit löschen (`0` = nie) |
+| `KEPT_VERSION_DAYS` | `90` | So viele Tage werden ältere Dateiversionen aufbewahrt (die 3 neuesten pro Datei bleiben immer erhalten; `0` = für immer) |
+| `KEPT_TRASH_DAYS` | `30` | Elemente im Papierkorb nach so vielen Tagen löschen (`0` = nie) |
 | `KEPT_DISKS` | — | Weitere Ordner auf dem Server, schreibgeschützt für ein Konto eingeblendet, z. B. `alice:Photos=/mnt/hdd/Photos;bob:Backup=/mnt/usb` (siehe [Weitere Festplatten](#other-disks)) |
 | `KEPT_DISK_ROOTS` | `/mnt:/media:/run/media:/srv:~` | Wo in der Web-App Festplatten und Sicherungsordner ausgewählt werden können |
 | `KEPT_BACKUP_TARGETS` | — | Wohin Benutzer verschlüsselte Sicherungen senden können, z. B. `disk=/mnt/usb/backup;cloud=rclone:mycloud:KeptBox` (siehe [Sicherung](#backup)) |

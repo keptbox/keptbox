@@ -54,7 +54,7 @@ sudo apt install keptbox-desktop
 **Fedora, RHEL**
 
 ```sh
-sudo curl -o /etc/yum.repos.d/keptbox.repo https://keptbox.github.io/keptbox/rpm/keptbox.repo
+sudo curl -fo /etc/yum.repos.d/keptbox.repo https://keptbox.github.io/keptbox/rpm/keptbox.repo
 sudo dnf install keptbox-desktop
 ```
 

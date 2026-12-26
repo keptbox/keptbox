@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -154,10 +155,8 @@ func moveDatabase(ctx context.Context, cfg config.Config, to string) (config.Con
 		if err := setAside(cfg, "db-before-sqlite-"+stamp+".sqlite"); err != nil {
 			return cfg, 0, err
 		}
-		for i, p := range sqliteFiles(target) {
-			if err := os.Rename(p, sqliteFiles(cfg.DBPath())[i]); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return cfg, 0, err
-			}
+		if _, err := moveAll(sqliteFiles(target), sqliteFiles(cfg.DBPath())); err != nil {
+			return cfg, 0, err
 		}
 		if err := config.SaveDatabase(cfg, ""); err != nil {
 			return cfg, 0, err
@@ -189,11 +188,34 @@ func setAside(cfg config.Config, name string) error {
 	if err := os.MkdirAll(cfg.BackupDir(), 0o750); err != nil {
 		return err
 	}
-	to := filepath.Join(cfg.BackupDir(), name)
-	for i, p := range sqliteFiles(cfg.DBPath()) {
-		if err := os.Rename(p, sqliteFiles(to)[i]); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("put the old database aside: %w", err)
-		}
+	if _, err := moveAll(sqliteFiles(cfg.DBPath()), sqliteFiles(filepath.Join(cfg.BackupDir(), name))); err != nil {
+		return fmt.Errorf("put the old database aside: %w", err)
 	}
 	return nil
+}
+
+// moveAll gives the files of a database other names, all that are there or none: one without the others is not the same database. Nor do
+// they take the place of others, or stand beside one's that are left. back undoes it.
+func moveAll(from, to []string) (back func(), err error) {
+	for _, p := range to {
+		if _, err := os.Lstat(p); err == nil {
+			return nil, fmt.Errorf("%s: %w", p, fs.ErrExist)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	}
+	moved := 0
+	back = func() {
+		for i := moved - 1; i >= 0; i-- {
+			os.Rename(to[i], from[i]) // one that was not there is not there now
+		}
+	}
+	for i := range from {
+		if err := os.Rename(from[i], to[i]); err != nil && !errors.Is(err, os.ErrNotExist) {
+			back()
+			return nil, err
+		}
+		moved++
+	}
+	return back, nil
 }

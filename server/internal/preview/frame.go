@@ -9,8 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/keptbox/keptbox/server/internal/config"
+	"github.com/keptbox/keptbox/server/internal/machine"
 )
 
 // Pictures of what Go cannot decode, from programs installed beside the server (K115): ffmpeg for a frame
@@ -20,7 +24,7 @@ import (
 //
 // They read untrusted files, so: only the file protocol and only real video containers for ffmpeg (a
 // "video" that is an HLS playlist would otherwise make it read other files or addresses and draw them into
-// the picture); a time limit; and what they answer is decoded and encoded again like a picture from a
+// the picture); a time limit and a bound on their memory; and what they answer is decoded and encoded again like a picture from a
 // client, so nothing but pixels is kept.
 
 type framers struct {
@@ -35,7 +39,7 @@ func (f *framers) pdf() bool { return f.pdftoppm != "" || f.pdfPython != "" }
 // of an installed one; their PDF drawing where pdftoppm is not installed. KEPT_FRAMES=off still keeps them
 // off.
 func (s *Service) UseHelpers(ffmpeg, python, pdfScript string) {
-	if os.Getenv("KEPT_FRAMES") == "off" {
+	if config.SwitchedOff(os.Getenv("KEPT_FRAMES")) {
 		return
 	}
 	f := *s.framers.Load()
@@ -55,7 +59,7 @@ func (s *Service) UseHelpers(ffmpeg, python, pdfScript string) {
 // (the browser tests do, to keep testing the browser's way).
 func findFramers() framers {
 	var f framers
-	if os.Getenv("KEPT_FRAMES") == "off" {
+	if config.SwitchedOff(os.Getenv("KEPT_FRAMES")) {
 		return f
 	}
 	f.ffmpeg, _ = exec.LookPath("ffmpeg")
@@ -97,19 +101,34 @@ func (s *Service) Frame(ctx context.Context, key, name, mime string, f *os.File)
 	parent := ctx
 	// A few at a time, as every decode: a grid of films must not start a program for each at once.
 	// Wait using parent so queuing never eats into frameTimeout or marks a film as having no frame.
-	release, err := s.Limit(parent)
-	if err != nil {
-		return err
-	}
-	// Somebody else may have had it tried while we waited.
-	if s.HasThumbnail(key) {
+	var release func()
+	for {
+		var err error
+		if release, err = s.Limit(parent); err != nil {
+			return err
+		}
+		// Somebody else may have had it tried while we waited.
+		if s.HasThumbnail(key) {
+			release()
+			return nil
+		}
+		if s.hadNoFrame(key) {
+			release()
+			return ErrNoFrame
+		}
+		// Or is at it now: that one picture does for all who ask. The place goes to another file meanwhile.
+		busy := s.claim(key)
+		if busy == nil {
+			break
+		}
 		release()
-		return nil
+		select {
+		case <-busy:
+		case <-parent.Done():
+			return parent.Err()
+		}
 	}
-	if s.hadNoFrame(key) {
-		release()
-		return ErrNoFrame
-	}
+	defer s.unclaim(key) // once the picture is kept, or it is noted that there is none
 	runCtx, cancel := context.WithTimeout(parent, frameTimeout)
 	defer cancel()
 	var data []byte
@@ -147,6 +166,27 @@ const (
 	noFrameMost = 10_000
 )
 
+// claim takes the drawing of this file's picture on, and answers nil; or, when somebody is at it, what is closed at its end.
+func (s *Service) claim(key string) <-chan struct{} {
+	s.noFrameMu.Lock()
+	defer s.noFrameMu.Unlock()
+	if busy, ok := s.framing[key]; ok {
+		return busy
+	}
+	if s.framing == nil {
+		s.framing = map[string]chan struct{}{}
+	}
+	s.framing[key] = make(chan struct{})
+	return nil
+}
+
+func (s *Service) unclaim(key string) {
+	s.noFrameMu.Lock()
+	defer s.noFrameMu.Unlock()
+	close(s.framing[key])
+	delete(s.framing, key)
+}
+
 func (s *Service) hadNoFrame(key string) bool {
 	s.noFrameMu.Lock()
 	defer s.noFrameMu.Unlock()
@@ -166,12 +206,16 @@ func (s *Service) noteNoFrame(key string) {
 // ffmpegArgs asks for one frame of the file at path, [at] seconds in. The two whitelists are what keeps
 // an older ffmpeg (4.x, 6.x, as distributions ship) from following a playlist or a concat list to other
 // files or addresses: ffmpeg 9 refuses those by itself, so the tests check that they are always asked.
+//
+// It would start as many threads as there are cores for each of its parts, and each holds pictures of its own: for one frame that is
+// three times the memory and no time won. And no film has more pixels than a photo may have here, as an 8K one has 33 million.
 func ffmpegArgs(at, path string) []string {
-	return []string{"-nostdin", "-hide_banner", "-loglevel", "error",
+	return []string{"-nostdin", "-hide_banner", "-loglevel", "error", "-filter_threads", "1",
+		"-threads", "2", "-max_pixels", strconv.Itoa(MaxPixels),
 		"-protocol_whitelist", "file", "-format_whitelist", videoFormats,
 		"-ss", at, "-i", "file:" + path,
 		"-frames:v", "1", "-vf", "scale='min(2048,iw)':'min(2048,ih)':force_original_aspect_ratio=decrease",
-		"-f", "mjpeg", "-q:v", "3", "pipe:1"}
+		"-threads", "1", "-f", "mjpeg", "-q:v", "3", "pipe:1"}
 }
 
 // firstPage has pdftoppm draw the first page into a folder of its own, and reads it: it does not write a
@@ -220,7 +264,15 @@ func (s *Service) run(ctx context.Context, f *os.File, program string, args ...s
 	if runtime.GOOS == "linux" {
 		cmd.ExtraFiles = []*os.File{f} // its third, after the usual three
 	}
-	if err := cmd.Run(); err != nil {
+	cmd.WaitDelay = 2 * time.Second // what it may have started itself does not hold the place
+	err := cmd.Start()
+	if err == nil {
+		if err := machine.Bound(cmd.Process.Pid, s.programMemory); err != nil && s.log != nil {
+			s.log.Debug("no bound on its memory", "program", filepath.Base(program), "err", err)
+		}
+		err = cmd.Wait()
+	}
+	if err != nil {
 		if s.log != nil && ctx.Err() == nil {
 			s.log.Debug("no frame", "program", filepath.Base(program), "err", err)
 		}

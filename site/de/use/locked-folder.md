@@ -70,4 +70,6 @@ und was nur auf diesem Telefon ist, geht zurück in die Galerie des Telefons.
 - Sicherungen deines Servers enthalten diese Dateien auch, in einem Ordner namens „Locked folder“. Was nur auf deinem Telefon
   ist, ist nicht darin.
 - Dateien auf [angeschlossenen Festplatten](/run/disks) und Dateien, die andere mit dir geteilt haben, können nicht gesperrt werden.
+- Wenn ein Computer den Ordner behält, in dem sie lagen, landen ihre Kopien dort im Papierkorb dieses Computers (`.keptbox/trash` im Ordner).
+  Das Programm fragt, ob sie gelöscht werden sollen. Sie werden nicht von selbst gelöscht, und jede nur, wenn dein Server noch genau dieselbe Datei hat.
 - Die Speicherübersicht sagt, wie viel Platz der gesperrte Ordner belegt.

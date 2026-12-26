@@ -272,6 +272,7 @@ void main() {
     late Map<String, String?> revisions; // what the trash was asked for
     String? bent, brokenRead, refused; // a stored file that comes back changed, or not at all; one the trash refuses
     late String? vaultHeader;
+    (String, int)? offered; // what the server says the vault is, in place of what it was given
     final inTrash = <String>{};
     var headerWrites = <String>[];
     var failMeta = 0;
@@ -284,7 +285,7 @@ void main() {
             vaultHeader = jsonDecode(r.body)['header'];
             headerWrites.add(vaultHeader!);
           }
-          if (path.endsWith('/me/vault')) return http.Response(jsonEncode({'header': vaultHeader, 'revision': 1}), 200);
+          if (path.endsWith('/me/vault')) return http.Response(jsonEncode({'header': offered?.$1 ?? vaultHeader, 'revision': offered?.$2 ?? 1}), 200);
           if (path.endsWith('/me/vault/items')) {
             return http.Response(jsonEncode({'items': [for (final e in metas.entries) {'id': e.key, 'rev': 1, 'size': stored[e.key]?.length ?? 0, 'meta': e.value}]}), 200);
           }
@@ -536,6 +537,58 @@ void main() {
         await drop(await phoneOnList(v));
         final again = await opened();
         expect((await again.list()).where((f) => f.name == 'same.txt').map((f) => f.folder), unorderedEquals(['Backups/Signal/here', 'Backups/Signal/there']));
+      });
+
+      test('an open vault never goes back to an older header: a phone taken off the list stays off it', () async {
+        final before = vaultHeader; // the tests after this one start from it
+        addTearDown(() {
+          vaultHeader = before;
+          offered = null;
+          metas.clear();
+          stored.clear();
+        });
+        final v = await opened();
+        final stolen = await phoneOnList(v), other = await phoneOnList(v, 'Second');
+        final withStolen = vaultHeader!;
+        await drop(stolen);
+        offered = (vaultHeader!, 5);
+        await v.load();
+        offered = null;
+        await v.removePhone(base64.encode(await stolen.public()));
+        final without = vaultHeader!;
+        offered = (without, 6);
+        await v.load();
+
+        for (final revision in [4, 7]) { // as it was, or with a higher number on it
+          offered = (withStolen, revision);
+          final dropped = {...metas};
+          await v.list();
+          expect(v.unreadable, 2, reason: 'what it drops is refused still');
+          expect(metas, dropped, reason: 'not adopted');
+          expect((await v.phones()).map((p) => p['name']), ['Second']);
+          expect(v.older, isNotNull);
+          headerWrites = [];
+          await expectLater(v.removePhone(base64.encode(await other.public())), throwsA(isA<VaultError>()));
+          await expectLater(v.addPhone('Third'), throwsA(isA<VaultError>()));
+          await expectLater(v.setPhonePlaces(base64.encode(await other.public()), ['Private']), throwsA(isA<VaultError>()));
+          expect(headerWrites, isEmpty, reason: 'nothing old is written back as new');
+        }
+
+        // Locked, the person is told; saying why takes what the server has.
+        await v.lock();
+        await v.acceptOlder();
+        expect(v.older, isNull);
+        await v.recover(recovery);
+        expect((await v.phones()).map((p) => p['name']), ['Pixel', 'Second']);
+      });
+
+      test('a dropped name with an impossible size is refused', () async {
+        final v = await opened(), d = await newDropper(v.key!);
+        for (final (size, good) in [(-1, false), (-(1 << 40), false), (1 << 53, false), ((1 << 53) - 1, true), (0, true)]) {
+          final meta = await sealDropped(d, {'file_id': base64.encode(List.filled(16, 1)), 'file_key': base64.encode(List.filled(32, 1)), 'name': 'a', 'type': '', 'size': size, 'mtime': 1});
+          final got = openDropped(v.key!, [base64.encode(await d.public())], meta);
+          good ? expect((await got)['size'], size) : await expectLater(got, throwsA(isA<VaultError>()));
+        }
       });
 
       test('a phone drops only into the vault\'s folders it was given; one added before that, anywhere (review F5)', () async {

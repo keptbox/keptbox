@@ -36,6 +36,7 @@ func (s *server) sendZipOf(w http.ResponseWriter, r *http.Request, owner string,
 		return
 	}
 	headers()
+	defer watched(w, r)()
 	if err := s.Drive.WriteZip(r.Context(), entries, w, ""); err != nil {
 		s.Log.Warn("zip stream failed", "err", err)
 		panic(http.ErrAbortHandler)
@@ -90,10 +91,6 @@ func (s *server) compress(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "give the zip a name and between 1 and 1000 items")
 		return
 	}
-	if !s.inScope(r, in.IDs...) {
-		s.fail(w, r, drive.ErrNotFound)
-		return
-	}
 	if in.Password != "" && (len([]rune(in.Password)) < 4 || len(in.Password) > auth.MaxPasswordLen) {
 		writeError(w, http.StatusBadRequest, "bad_request", "the password must be at least 4 characters")
 		return
@@ -103,6 +100,13 @@ func (s *server) compress(w http.ResponseWriter, r *http.Request) {
 		return // the client went away while waiting
 	}
 	defer release()
+	if !allowedStill(w, r) { // its turn can have taken a while
+		return
+	}
+	if !s.inScope(r, in.IDs...) {
+		s.fail(w, r, drive.ErrNotFound)
+		return
+	}
 	n, err := s.Drive.Compress(r.Context(), userFrom(r.Context()).ID, r.PathValue("id"), in.Name, in.IDs, in.Password)
 	if err != nil {
 		s.fail(w, r, err)

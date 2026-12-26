@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -288,7 +289,7 @@ func AskAbout(sock, op, p, see string) error {
 	if err := json.NewEncoder(conn).Encode(message{Op: op, Path: p, See: see}); err != nil {
 		return err
 	}
-	dec := json.NewDecoder(conn)
+	dec := json.NewDecoder(io.LimitReader(conn, maxLine))
 	for {
 		var m message
 		if err := dec.Decode(&m); err != nil {

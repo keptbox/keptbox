@@ -105,8 +105,62 @@ func NewRemote(base, token string, hc *http.Client) *Remote {
 	if hc == nil {
 		hc = &http.Client{Timeout: 0} // big files take long: each request has its context instead
 	}
-	return &Remote{base: strings.TrimRight(base, "/"), token: token, http: hc}
+	own := *hc
+	own.CheckRedirect = sameServer
+	return &Remote{base: strings.TrimRight(base, "/"), token: token, http: &own}
 }
+
+// sameServer follows a server to its own https address, as a proxy before it sends everybody on, and nowhere else, also to no name below
+// its own: the session, and in signing in the password, would go along.
+func sameServer(r *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("sent on too often")
+	}
+	was, to := via[len(via)-1].URL, r.URL
+	if to.Scheme == was.Scheme && strings.EqualFold(to.Host, was.Host) {
+		return nil
+	}
+	same := strings.EqualFold(was.Hostname(), to.Hostname())
+	if same && to.Scheme == was.Scheme && port(to) == port(was) || same && to.Scheme == "https" && was.Scheme == "http" {
+		return nil
+	}
+	return &SentOnError{Address: to.Scheme + "://" + to.Host}
+}
+
+// port is the port of an address, also of one that does not name it.
+func port(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	return map[string]string{"https": "443", "http": "80"}[u.Scheme]
+}
+
+// SentOnError is of a server that sends on to another one.
+type SentOnError struct{ Address string }
+
+func (e *SentOnError) Error() string { return SentOnWords + " " + e.Address }
+
+// SentOnWords is what is said then, before the address.
+const SentOnWords = "The server sends on to another address. If it is yours, sign in with that one:"
+
+// uploadAt is the place of an upload as the server gave it, on this server: nothing but an upload is written to, whatever it says.
+func uploadAt(loc string) (string, error) {
+	u, err := url.Parse(loc)
+	if err != nil {
+		return "", errNoPlace
+	}
+	if u.IsAbs() {
+		loc = u.RequestURI()
+	}
+	if !strings.HasPrefix(loc, uploadsAt) || strings.Contains(u.Path, "..") || strings.ContainsAny(loc, "\\#") { // Path is without its escapes
+		return "", errNoPlace
+	}
+	return loc, nil
+}
+
+const uploadsAt = "/api/v1/uploads/"
+
+var errNoPlace = errors.New("the server gave no place for the upload")
 
 // Token is the session, to be kept for the next start (in the system's keyring, by the program).
 func (r *Remote) Token() string { return r.token }
@@ -178,6 +232,9 @@ func (r *Remote) do(ctx context.Context, method, path string, body io.Reader, he
 	return res, nil
 }
 
+// maxAnswer is far above the longest part of a list a server gives at once.
+const maxAnswer = 64 << 20
+
 func (r *Remote) json(ctx context.Context, method, path string, in, out any, headers map[string]string) error {
 	ctx, cancel := context.WithTimeout(ctx, answerWithin)
 	defer cancel()
@@ -200,21 +257,39 @@ func (r *Remote) json(ctx context.Context, method, path string, in, out any, hea
 	}
 	defer res.Body.Close()
 	if out == nil {
-		io.Copy(io.Discard, res.Body)
+		io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
 		return nil
 	}
-	return json.NewDecoder(res.Body).Decode(out)
+	return json.NewDecoder(io.LimitReader(res.Body, maxAnswer)).Decode(out)
 }
 
 // Root is the top of the person's files.
 func (r *Remote) Root(ctx context.Context) (string, error) {
-	var me struct {
-		RootID string `json:"root_id"`
-	}
+	me, err := r.me(ctx)
+	return me.RootID, err
+}
+
+// account is whose session it is.
+type account struct {
+	RootID string `json:"root_id"`
+	User   struct {
+		Username string `json:"username"`
+		Email    string `json:"email"`
+	} `json:"user"`
+}
+
+// is says whether login is one of the names the person signs in with.
+func (a account) is(login string) bool {
+	login = strings.TrimSpace(login)
+	return login != "" && (strings.EqualFold(login, a.User.Username) || strings.EqualFold(login, a.User.Email))
+}
+
+func (r *Remote) me(ctx context.Context) (account, error) {
+	var me account
 	if err := r.json(ctx, http.MethodGet, "/api/v1/me", nil, &me, nil); err != nil {
-		return "", err
+		return account{}, err
 	}
-	return me.RootID, nil
+	return me, nil
 }
 
 // Get is one node, as it is now.
@@ -239,6 +314,8 @@ func (r *Remote) Children(ctx context.Context, id string) ([]Node, error) {
 		}
 	}
 }
+
+const maxListed = 5_000_000
 
 func (r *Remote) listOnce(ctx context.Context, id string) (all []Node, whole bool, err error) {
 	const part = 5000
@@ -266,6 +343,9 @@ func (r *Remote) listOnce(ctx context.Context, id string) (all []Node, whole boo
 			seen[n.ID] = true
 		}
 		all = append(all, got...)
+		if len(all) > maxListed {
+			return nil, false, errors.New("the server's list of a folder has no end")
+		}
 		switch {
 		case page.Total != nil && len(all) >= *page.Total:
 			return all, true, nil
@@ -356,12 +436,8 @@ func (r *Remote) upload(ctx context.Context, parent, name string, content io.Rea
 			return "", err
 		}
 		res.Body.Close()
-		loc = res.Header.Get("Location")
-		if loc == "" {
-			return "", errors.New("the server gave no place for the upload")
-		}
-		if u, err := url.Parse(loc); err == nil && u.IsAbs() {
-			loc = u.RequestURI()
+		if loc, err = uploadAt(res.Header.Get("Location")); err != nil {
+			return "", err
 		}
 		if id := res.Header.Get("Kept-Node-Id"); id != "" && size == 0 {
 			return id, nil // an empty file is there at once
@@ -442,16 +518,25 @@ type Change struct {
 	Op     string `json:"op"`
 }
 
-// Changes are the journal's entries after cursor, a part at a time: the entries, the cursor after them,
-// and whether more follow.
-func (r *Remote) Changes(ctx context.Context, cursor int64) ([]Change, int64, bool, error) {
-	var page struct {
-		Changes []Change `json:"changes"`
-		Cursor  int64    `json:"cursor"`
-		HasMore bool     `json:"has_more"`
+// Changes is one part of the journal.
+type Changes struct {
+	Entries []Change `json:"changes"`
+	Cursor  int64    `json:"cursor"` // after them
+	More    bool     `json:"has_more"`
+	// Mark stands for all the server had when it answered, of everybody. WentBack says that it does not have any more what the mark that
+	// was asked with stood for. A server before 0.10.5 says neither.
+	Mark     string `json:"mark"`
+	WentBack bool   `json:"went_back"`
+}
+
+// Changes are the journal's entries after cursor, a part at a time. mark, if any, is one the server gave before.
+func (r *Remote) Changes(ctx context.Context, cursor int64, mark string) (page Changes, err error) {
+	q := fmt.Sprintf("/api/v1/changes?cursor=%d&limit=10000", cursor)
+	if mark != "" {
+		q += "&mark=" + url.QueryEscape(mark)
 	}
-	err := r.json(ctx, http.MethodGet, fmt.Sprintf("/api/v1/changes?cursor=%d&limit=10000", cursor), nil, &page, nil)
-	return page.Changes, page.Cursor, page.HasMore, err
+	err = r.json(ctx, http.MethodGet, q, nil, &page, nil)
+	return page, err
 }
 
 // Move gives a node a new name and folder, at the revision last seen (412 when it changed since).

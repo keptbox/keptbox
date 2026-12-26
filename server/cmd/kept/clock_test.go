@@ -177,3 +177,27 @@ func TestAClockPutRightLeavesWhatIsBeingDeleted(t *testing.T) {
 		t.Errorf("dated %s", time.UnixMilli(got).UTC())
 	}
 }
+
+// A backup of long ago was put back, and the server is started again within the day it waits: it still waits, and for no longer.
+func TestTheDayIsWaitedForAcrossARestart(t *testing.T) {
+	e := newClockTest(t)
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	e.new().settled(e.ctx, now.Add(-40*day), 0)
+	c := e.new()
+	if c.settled(e.ctx, now, 0) || c.settled(e.ctx, now.Add(10*time.Hour), 10*time.Hour) {
+		t.Fatal("does not wait")
+	}
+	c = e.new()
+	if c.settled(e.ctx, now.Add(11*time.Hour), 0) {
+		t.Error("a restart ended the wait")
+	}
+	if c.settled(e.ctx, now.Add(24*time.Hour), 13*time.Hour) {
+		t.Error("the wait was shorter")
+	}
+	if !c.settled(e.ctx, now.Add(26*time.Hour), 15*time.Hour) {
+		t.Error("the wait began anew")
+	}
+	if !e.new().settled(e.ctx, now.Add(27*time.Hour), 0) {
+		t.Error("waits again after it was over")
+	}
+}

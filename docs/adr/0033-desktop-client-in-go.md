@@ -50,3 +50,9 @@ settings as a small local page or window. It is built for Windows, macOS and Lin
   systems are the weak parts, and they are the whole job here.
 
 *The client keeps away from names, links, empty mount points and servers that went back in time, since 2026-12-13: [ADR 0062](0062-what-the-review-before-the-release-changed.md).*
+
+Later (2026-12-26): what the program believes of a server. The session goes to the server signed in to and to its own https address, never
+on to another one. The place of an upload is only taken when it is one, on this server. A name the server gives a file is a name, not a
+path. A folder made there has to be the one asked for, and a list with two entries of one name is not used. The kept folders belong to the
+person whose top folder was noted down at sign-in (`root` in the settings): when a session ended and somebody else signs in, or on
+another server, they are forgotten here, as in signing out, and nothing is deleted on either side.

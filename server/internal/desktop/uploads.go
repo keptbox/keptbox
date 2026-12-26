@@ -57,7 +57,7 @@ func (s *places) load() {
 		}
 	}
 	for p, at := range s.all {
-		if !strings.HasPrefix(at.Location, "/api/v1/uploads/") {
+		if !strings.HasPrefix(at.Location, uploadsAt) {
 			delete(s.all, p) // asked about and deleted: nothing but an upload
 		}
 	}

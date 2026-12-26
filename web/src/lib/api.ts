@@ -1,4 +1,5 @@
 import { asks } from '#lib/opening.svelte.ts';
+import { isBlend, lookBeside, modelKind, type FindBeside } from '#lib/model-files.ts';
 import { t } from '#lib/i18n/index.svelte.ts';
 import type { SongInfo } from '#lib/songs.ts';
 import { noFilters, searchQuery, type SearchFilters } from '#lib/searchFilters.ts';
@@ -25,7 +26,10 @@ export type User = {
 };
 
 export type PhotoPlace = { id: string; rev: number; lat: number; lon: number };
+/** How a song is written down (issue #4); what the file does not say is missing. */
+export type SongSound = { format: string; sample_rate?: number; bits?: number; bitrate?: number };
 export type PhotoDetails = {
+	sound?: SongSound; // of a song, and then nothing else
 	text?: string; // read in the picture (ADR 0071)
 	taken_at?: number;
 	width?: number;
@@ -324,6 +328,7 @@ export type ShareLink = {
 	download_count: number;
 	max_upload_bytes: number | null;
 	uploaded_bytes: number;
+	upload_types: string[] | null; // the kinds of files it takes (ADR 0112); null for every kind
 	open_count?: number; // by others; never by whom
 	opened_at?: number | null;
 	created_at: number;
@@ -357,6 +362,7 @@ export type LinkOptions = {
 	expires_at?: number | null;
 	max_downloads?: number | null;
 	max_upload_bytes?: number | null;
+	upload_types?: string[] | null;
 };
 
 export type ArchiveEntry = { path: string; size: number; dir: boolean; modified: number; encrypted?: boolean };
@@ -730,7 +736,7 @@ export const api = {
 	}
 };
 
-export type PreviewKind = 'image' | 'video' | 'audio' | 'pdf' | 'archive' | 'office' | 'text';
+export type PreviewKind = 'image' | 'video' | 'audio' | 'pdf' | 'archive' | 'office' | 'model' | 'blend' | 'text';
 
 /** How the viewer shows a file. Anything else is tried as text and otherwise offered for download. */
 export function previewKind(n: Node): PreviewKind {
@@ -741,10 +747,12 @@ export function previewKind(n: Node): PreviewKind {
 	if (m === 'application/pdf') return 'pdf';
 	if (/\.(zip|tar|tar\.gz|tgz|7z|rar)$/i.test(n.name)) return 'archive';
 	if (/\.(docx|xlsx|xlsm|xls|ods|pptx)$/i.test(n.name)) return 'office'; // read in the browser (K1743)
+	if (modelKind(n.name)) return 'model'; // drawn in the browser (ADR 0111)
+	if (isBlend(n.name)) return 'blend';
 	return 'text';
 }
 
-export type LinkChange = { expires_at?: number | null; max_downloads?: number | null; max_upload_bytes?: number | null; password?: string; name?: string; allow_download?: boolean; allow_upload?: boolean };
+export type LinkChange = { expires_at?: number | null; max_downloads?: number | null; max_upload_bytes?: number | null; upload_types?: string[] | null; password?: string; name?: string; allow_download?: boolean; allow_upload?: boolean };
 
 export type StorageReport = {
 	categories: { category: string; files: number; bytes: number }[];
@@ -840,6 +848,8 @@ export type FileSource = {
 	bytes?(id: string): Promise<ArrayBuffer>;
 	/** A small picture, made on request. Takes the place of thumbnailUrl. */
 	thumbnail?(n: Node): Promise<string | null>;
+	/** Finds the files that a 3D model names, where one may look among those beside it. */
+	beside?(n: Node): FindBeside | undefined;
 	/** Downloads the file, where contentUrl cannot. */
 	save?(n: Node): Promise<void>;
 };
@@ -850,8 +860,16 @@ export const ownerSource: FileSource = {
 	photoDetails: (id, signal) => request<PhotoDetails>('GET', `/nodes/${id}/details`, { signal }),
 	text: (id, signal) => api.text(id, signal),
 	archive: api.archive,
-	archiveEntryUrl: api.archiveEntryUrl
+	archiveEntryUrl: api.archiveEntryUrl,
+	beside: (n) => (n.parent_id ? lookBeside(n.parent_id, api.children, (id) => wholeFile(api.contentUrl(id))) : undefined)
 };
+
+/** A file's bytes, from its address. */
+export async function wholeFile(url: string): Promise<ArrayBuffer> {
+	const res = await fetch(url, { credentials: 'same-origin' });
+	if (!res.ok) throw new Error(res.statusText);
+	return res.arrayBuffer();
+}
 
 /** What is in the locked folder, through its own routes (ADR 0064): nothing else gives it out. */
 export const lockedSource: FileSource = {
@@ -864,7 +882,7 @@ export const lockedSource: FileSource = {
 };
 
 /** Where a song's file and picture come from: the album it was opened in, as it may be someone else's (ADR 0094). */
-export const songSource = (n: Node): Pick<FileSource, 'contentUrl' | 'thumbnailUrl'> => (n.album ? albumSource(n.album) : api);
+export const songSource = (n: Node): FileSource => (n.album ? albumSource(n.album) : ownerSource);
 
 /** An album's photos, through its own routes (ADR 0034): someone else's is never reached as a node. */
 export function albumSource(album: string): FileSource {
@@ -890,6 +908,7 @@ export type PublicLinkInfo = {
 	expires_at: number | null;
 	downloads_left: number | null;
 	items?: number; // a link for several (K813): how many; its root has no name of its own
+	upload_types: string[] | null; // the kinds of files it takes (ADR 0112); null for every kind
 };
 
 /** Gives a public node the shape the shared components expect. */

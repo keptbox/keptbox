@@ -151,6 +151,7 @@ func (s *server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
 	if u.Disabled {
 		s.dupClean.stop(u.ID)
 		s.works.shut(u.ID)
+		s.imports.Stop(u.ID)
 	} else {
 		s.works.open(u.ID)
 	}

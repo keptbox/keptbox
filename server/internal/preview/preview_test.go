@@ -1011,6 +1011,28 @@ func TestPrepareOfWhatTheServerCannotRead(t *testing.T) {
 	}
 }
 
+// No quota counts previews, so a picture somebody sends stops at what is left on the disk.
+func TestAPictureSentIsRefusedOnAFullDisk(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir, 1, slog.Default())
+	full := errors.New("full")
+	s.Full = func() error { return full }
+	var b bytes.Buffer
+	if err := jpeg.Encode(&b, image.NewRGBA(image.Rect(0, 0, 640, 360)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.StoreThumbnail(t.Context(), "v1-1", b.Bytes()); !errors.Is(err, full) {
+		t.Errorf("%v", err)
+	}
+	if in, _ := os.ReadDir(dir); len(in) != 0 {
+		t.Errorf("kept: %v", in)
+	}
+	full = nil
+	if err := s.StoreThumbnail(t.Context(), "v1-1", b.Bytes()); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestPrepareRefusesBadKeys(t *testing.T) {
 	s := New(t.TempDir(), 1, slog.Default())
 	for _, key := range []string{"", "../x", "a/b", `a\b`, "a.b"} {

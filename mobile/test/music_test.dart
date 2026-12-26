@@ -134,6 +134,7 @@ void main() {
   late List<Map<String, dynamic>> songs;
   late List<http.Request> seen;
   late List<Map<String, dynamic>> albums; // of songs: their items under 'songs'
+  late Map<String, Map<String, dynamic>> sounds; // how the songs are written down, by id
 
   App account() {
     final client = MockClient((r) async {
@@ -177,6 +178,7 @@ void main() {
         }
       }
       if (r.url.path.contains('/favorite')) return http.Response('{}', 200);
+      if (RegExp(r'^/api/v1/nodes/(\w+)/details$').firstMatch(r.url.path) case final m?) return http.Response(jsonEncode({'sound': ?sounds[m[1]]}), 200);
       return http.Response('{"error":{"code":"not_found","message":"none"}}', 404);
     });
     final api = Api('https://k', token: 't', client: client);
@@ -188,10 +190,12 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({'player-hint': 3});
     SongLibrary.instance = SongLibrary();
+    SongSounds.forget();
     SongPlays.instance = SongPlays();
     Music.instance = music = _Player();
     seen = [];
     albums = [];
+    sounds = {};
     songs = [
       _song('c', title: 'Harbour', artist: 'Deniz Kaya', album: 'Shore', track: 2, year: 2019, at: 5),
       _song('a', title: 'Summer Evening', artist: 'Deniz Kaya', album: 'Shore', track: 1, year: 2019, cover: true, at: 4),
@@ -841,6 +845,97 @@ void main() {
       final page = find.byType(NowPlaying);
       expect(find.descendant(of: page, matching: find.byType(Vinyl)), findsNothing);
       expect(find.descendant(of: page, matching: find.byType(NoteTile)), findsWidgets);
+    });
+
+    // What people asked for in issue #4.
+    testWidgets('how it is written down stands small between the two times, in the middle', (tester) async {
+      sounds = {
+        'c': {'format': 'FLAC', 'sample_rate': 96000, 'bits': 24},
+        'a': {'format': 'MP3', 'sample_rate': 44100, 'bitrate': 319800},
+        'b': {'format': 'AAC', 'sample_rate': 44100},
+      };
+      await open(tester);
+      await tester.tap(find.text('Harbour'));
+      await tester.pumpAndSettle();
+      final said = find.text('FLAC · 24-bit / 96 kHz'), page = find.byType(NowPlaying);
+      expect(said, findsOneWidget);
+      final at = tester.getRect(find.descendant(of: page, matching: find.text('1:04'))), all = tester.getRect(find.descendant(of: page, matching: find.text('4:12'))), it = tester.getRect(said);
+      expect(it.center.dx, closeTo(200, .5));
+      expect(it.center.dy, closeTo(at.center.dy, 1.5));
+      expect(it.left, greaterThanOrEqualTo(at.right));
+      expect(it.right, lessThanOrEqualTo(all.left));
+      await music.jump(1);
+      await tester.pumpAndSettle();
+      expect(find.text('MP3 · 320 kbps'), findsOneWidget);
+      await music.jump(2);
+      await tester.pumpAndSettle();
+      expect(find.text('AAC · 44.1 kHz'), findsOneWidget);
+      await music.jump(0);
+      await tester.pumpAndSettle();
+      expect(seen.where((r) => r.url.path == '/api/v1/nodes/c/details'), hasLength(1), reason: 'asked once, and known from then on');
+    });
+
+    testWidgets('a server that does not say, or none at all: what the ending says', (tester) async {
+      await open(tester);
+      await tester.tap(find.text('Harbour'));
+      await tester.pumpAndSettle();
+      final play = tester.getRect(find.byKey(const ValueKey('cover-0')));
+      expect(find.text('MP3'), findsOneWidget);
+      music.api = null;
+      music.queue = [Node.fromJson(_song('x', title: 'Alone', name: 'alone.flac')), Node.fromJson(_song('y', title: 'Odd', name: 'odd'))];
+      await music.jump(0);
+      await tester.pumpAndSettle();
+      expect(find.text('FLAC'), findsOneWidget);
+      await music.jump(1);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('song-sound')), findsNothing);
+      expect(tester.getRect(find.byKey(const ValueKey('cover-0'))), play, reason: 'nothing moves for it');
+    });
+
+    testWidgets('its album and its artist are pages to go to', (tester) async {
+      songs.add(_song('d', title: 'Duet', artist: 'Deniz Kaya', album: 'Hits', by: 'Various Artists', parent: 'f9', at: 1));
+      await open(tester);
+      final app = App.current!, opened = <WidgetBuilder>[];
+      app.show = (page, _) => opened.add(page);
+      await tester.tap(find.text('Harbour'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('From Shore'));
+      await tester.pumpAndSettle();
+      expect(find.byType(NowPlaying), findsNothing, reason: 'the player makes room');
+      expect(opened, hasLength(1));
+      expect(music.asked, isEmpty, reason: 'it plays on');
+      await tester.pumpWidget(page(Builder(builder: opened.last)));
+      await tester.pumpAndSettle();
+      // The whole album in its order, though Music was never opened before.
+      expect(find.byType(SongGroupScreen), findsOneWidget);
+      expect(tester.getTopLeft(find.text('Summer Evening')).dy, lessThan(tester.getTopLeft(find.text('Harbour').first).dy)); // the other is on the bar at the bottom
+      for (final other in ['Long Road', 'Duet']) {
+        expect(find.text(other), findsNothing);
+      }
+
+      await tester.pumpWidget(page(const Scaffold(body: Align(alignment: Alignment.bottomCenter, child: MiniPlayer()))));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Harbour'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: find.byType(NowPlaying), matching: find.text('Deniz Kaya')));
+      await tester.pumpAndSettle();
+      expect(opened, hasLength(2));
+      await tester.pumpWidget(page(Builder(builder: opened.last)));
+      await tester.pumpAndSettle();
+      expect(find.text('Summer Evening'), findsOneWidget);
+      expect(find.text('Harbour'), findsNWidgets(2));
+      expect(find.text('Duet'), findsOneWidget, reason: 'also the one in an album of many');
+      expect(find.text('Long Road'), findsNothing);
+    });
+
+    testWidgets('someone else\'s song, or one with nowhere to go, is only named', (tester) async {
+      await open(tester);
+      App.current!.show = null;
+      await tester.tap(find.text('Harbour'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('From Shore'));
+      await tester.pumpAndSettle();
+      expect(find.byType(NowPlaying), findsOneWidget);
     });
 
     testWidgets('the page is evenly spaced, on a tall phone and on a short one', (tester) async {

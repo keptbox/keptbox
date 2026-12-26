@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keptbox/keptbox/server/internal/db/dbtest"
 	"github.com/keptbox/keptbox/server/internal/desktop"
 	"github.com/keptbox/keptbox/server/internal/drive"
 )
@@ -63,6 +64,19 @@ func (w *world) backTo(mark int64, content string, old ...drive.Node) {
 			n.Rev, *n.ContentHash, n.Size, n.Mtime, then.UnixNano(), int64(desktop.FileID(p)), n.ID)
 	}
 	do(`DELETE FROM change_log WHERE seq > ?`, mark)
+	w.numbersFrom(mark)
+}
+
+// numbersFrom makes the journal give the numbers after mark again, as a backup that is put back does.
+func (w *world) numbersFrom(mark int64) {
+	w.t.Helper()
+	q := `UPDATE sqlite_sequence SET seq = ? WHERE name = 'change_log'`
+	if dbtest.OnPostgres() {
+		q = `SELECT setval(pg_get_serial_sequence('change_log', 'seq'), ?)`
+	}
+	if _, err := w.db.Exec(q, mark); err != nil {
+		w.t.Fatal(err)
+	}
 }
 
 func (w *world) mark() (seq int64) {

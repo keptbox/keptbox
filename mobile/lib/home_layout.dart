@@ -14,11 +14,11 @@ class HomeLayout extends ChangeNotifier {
 
   /// Home's parts, in their first order, and whether each shows at first.
   static const defaultParts = [
-    ('search', true), // the search bar (the owner, 2026-12-22: where one wants it, as the rest)
     ('space', true), // the space used, and the backup's line under it
     ('photos', true), // photos on KeptBox
     ('latest', true), // added to KeptBox
     ('mine', true),
+    ('search', true), // the search bar: where one wants it, as the rest, and here to start with (the owner, 2026-12-26)
     ('server', true), // on your server, by kind
     ('memories', false), // on this day
     ('albums', false),
@@ -73,7 +73,11 @@ class HomeLayout extends ChangeNotifier {
     // For one build the search bar had a choice of its own: at the top, with Mine (at the top without it), or hidden. That is where it starts.
     if (p.getString('home-search') case final was?) {
       final at = parts.indexWhere((x) => x.$1 == 'search'), mine = parts.indexWhere((x) => x.$1 == 'mine');
-      if (was == 'mine' && shows('mine')) parts = movedPart(parts, at, at < mine ? mine - 1 : mine);
+      if (was == 'mine' && shows('mine')) {
+        parts = movedPart(parts, at, at < mine ? mine - 1 : mine);
+      } else if (was != 'hidden') {
+        parts = movedPart(parts, at, 0);
+      }
       if (was == 'hidden') parts = [for (final x in parts) x.$1 == 'search' ? ('search', false) : x];
       await _save();
       await p.remove('home-search');

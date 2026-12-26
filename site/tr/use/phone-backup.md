@@ -24,9 +24,13 @@ Telefonda düzenlediğiniz bir fotoğraf yeniden gönderilir. Önce gönderilen 
 yıl, ay veya güne göre klasörler oluşturabilirsiniz. Hangisinin önce geleceğini de seçersiniz: *Photos/Camera/2026* ya da *Photos/2026/Camera*.
 Sayfa nasıl görüneceğini gösterir. Bir albümün yine başka bir yerde kendi klasörü olabilir.
 
-Daha sonra değiştirirseniz uygulama, sunucunuzda zaten bulunan fotoğrafların da taşınıp taşınmayacağını sorar ve içlerinden birini gösterir:
-şu an nerede olduğunu ve nereye gideceğini. Hiçbir şey silinmez ya da yeniden gönderilmez; albümlerinizde ve favorilerinizde olanlar orada
-kalır. Hayır derseniz bunu daha sonra aynı sayfadan yine yapabilirsiniz.
+Daha sonra değiştirirseniz uygulama, sunucunuzda zaten bulunan fotoğrafların da taşınıp taşınmayacağını sorar ve klasörleri
+olacakları hâliyle, her birinde kaç fotoğraf olacağını da belirterek gösterir. Hiçbir şey silinmez ya da yeniden gönderilmez;
+albümlerinizde ve favorilerinizde olanlar orada kalır. Hayır derseniz bunu daha sonra aynı sayfadan yine yapabilirsiniz.
+
+Bu, Immich'ten gelen fotoğraflar için de geçerlidir. Bir fotoğrafın hangi albüme ait olduğu, fotoğraf telefonunuzda varsa telefonun
+söylediği, yoksa KeptBox'ta içinde bulunduğu albümdür. Hiçbir albümde olmayan bir fotoğraf yılının klasöründe kalır ve uygulama
+bunların kaç tane olduğunu söyler.
 
 **Fotoğraf albümleri** her albümün ne kadarının yedeklendiğini de belirtir. Oradaki **Tümünü tekrar kontrol et**, her fotoğrafı sunucunuzda arar ve eksik olanı ve orada sildiklerinizi de gönderir.
 
@@ -35,7 +39,41 @@ kalır. Hayır derseniz bunu daha sonra aynı sayfadan yine yapabilirsiniz.
 Yedekleme sayfasındaki **Klasör ekle**, WhatsApp resimlerinin bulunduğu klasör gibi telefondaki herhangi bir klasörü alır. Her klasörün
 kendi kartı ve arkasında kendi seçenekleri vardır: nereye gideceği (**Dosyalarım** veya [kasa](/use/vault)), ne zaman, mobil veride de
 olup olmayacağı ve kaç eski kopyanın saklanacağı.
-**Hangi tarihten itibaren** altında bir tarih seçersen, son değişikliği ondan önce olan dosyalar yalnızca telefonda kalır.
+
+**Neler gider** size bağlı. Yeni bir klasör siz sayfasından çıkana kadar bekler, böylece seçmek için zamanınız olur:
+
+- **Hangi tarihten itibaren**: son değişikliği bu tarihten önce olan dosyalar yalnızca telefonda kalır.
+- **Alt klasörler**: telefonda kalmasını istediklerinizi kapatın; örneğin *Download/Telegram* olmadan *Download*. Yeni bir alt klasör siz kapatana kadar gider.
+- **Hariç tutulanlar**: gizli dosyalar, dosya türleri, addaki sözcükler ve belirli bir boyuttan büyük ya da küçük dosyalar.
+
+Bir şeyi hariç tutmak, sunucunuzda zaten bulunanları asla silmez.
+
+**Başka saat**, bir klasöre ikinci bir saat ya da daha fazlasını verir: hafta içi 23:00 ve hafta sonu 10:00 gibi.
+
+**Nelerin gideceğini gör**, klasöre bakar ve hiçbir şeyi değiştirmez. Kaç dosyanın gideceğini ve bunun ne kadar yer tutacağını,
+hangi alt klasörlerden geleceğini ve geri kalanların neden kalacağını söyler.
+
+**Baştan karşılaştır**, sunucunuzda bir şey eksik göründüğünde içindir. Her dosya orada aranır ve eksik olan yeniden gönderilir;
+orada sildikleriniz de. Orada zaten bulunanlar iki kez gönderilmez.
+
+### Gönderdikten sonra telefondan kaldırma {#remove-from-the-phone-after-sending}
+
+Ekran kayıtları, ses kayıtları ya da indirilenler için bir klasör kendi kendini boşaltabilir: **Gönderdikten sonra sil**, bir gün,
+bir hafta ya da belirlediğiniz bir süre sonra. Siz açana kadar kapalıdır ve Android o klasör için sizden izin ister.
+
+Bir dosya silinmeden önce sunucunuz kendi kopyasını yeniden okur ve telefondakiyle karşılaştırır. Yalnızca birebir aynı olan ve
+yakın zamanda ne değiştirilen ne de gönderilenler telefondan silinir. Bundan sonra tek kopya sunucunuzda olur; bu yüzden
+[sunucuyu da yedekleyin](/run/backups). Daha sonra yeni bir dosya silinenle aynı adı taşırsa onun yerine değil, yanına
+*Recording 1 (2)* olarak konur.
+
+Kasaya ya da birinin sizinle paylaştığı bir klasöre giden bir klasör için bunu açamazsınız.
+
+### Yeni bir telefon {#a-new-phone}
+
+Sunucunuz bu klasörlerin ayarlarını saklar. Yeni bir telefonda ya da uygulamayı yeniden kurduğunuzda Yedekleme sayfası bunları
+eskisi gibi kurmayı önerir. Android hiçbir uygulamayı kendiliğinden bir klasöre sokmadığı için her birini bir kez açarsınız;
+uygulama doğru yerden başlar. Bu seçenek **Klasör ekle** altında da bulunur. Kasaya giden klasörler bunların arasında değildir:
+sunucuya onlar hakkında hiçbir şey söylenmez.
 
 Bir albüm veya klasör, sunucunuzdaki birinin sizinle paylaştığı bir klasöre de gidebilir: nereye gideceğine dokunun ve **Benimle paylaşılanlar** seçeneğini seçin. Artık sizinle paylaşılmıyorsa o kısım bekler ve bunu bildirir.
 
@@ -50,6 +88,8 @@ Bunlar Yedekleme sayfasında, klasörlerin altındadır ve fotoğraflar ile klas
   Şarjdayken ya da kendiniz başlattığınızda yine de çalışır.
 - **Gece yedeği**: ilk büyük yedekleme için. Ekran kararır ve açık kalır, birkaç dosya birden gönderilir, sabah da neyin gittiğini neyin gitmediğini söyler. Telefonu şarj aletine koyun.
 - **Haftalık özet**, **Hız ve bildirimler** altında: haftada bir, bir bildirim neyin yedeklendiğini ve neyin yedeklenmediğini belirtir.
+
+- **Hızlı Ayarlar'da düğme**, **Hız ve bildirimler** altında: ekranı aşağı çektiğinizde Wi-Fi'ın yanında *Şimdi yedekle*. Uygulamayı açmadan başlar.
 
 Klasörlerinin altındaki **Her şeyi şimdi yedekle** zamanını beklemez. Sayfanın en altındaki **Son gönderilenler**,
 en son nelerin gönderildiğini listeler.

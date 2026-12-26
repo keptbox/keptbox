@@ -1046,11 +1046,11 @@ func (u *ui) pairCard(s desktop.Settings, p desktop.Pair) fyne.CanvasObject {
 	in.Add(widget.NewSeparator())
 	in.Add(sides(12, icon_("cloud-download", cMuted, 20), column(2, text(T("Files on demand"), cText, 14, true), words(said, cMuted, 13)), demand))
 	if p.OnDemand {
-		box := &copyBox{row: container.NewVBox()}
-		u.copies[p.Local] = box
 		in.Add(words(T("Deleted and replaced files can still take up space. Quit KeptBox and show hidden files to find them in .keptbox/trash."), cFaint, 12.5))
-		in.Add(box.row)
 	}
+	box := &copyBox{row: container.NewVBox()}
+	u.copies[p.Local] = box
+	in.Add(box.row)
 	return card(cCard, cLine, 18, in)
 }
 
@@ -1104,14 +1104,19 @@ func (u *ui) forget(p desktop.Pair) {
 
 func (u *ui) showFolders(st desktop.Status, s desktop.Settings) {
 	for root, box := range u.copies {
-		shown := u.c.SafetyCopies(root)
-		if shown == box.shown {
+		shown, away := u.c.SafetyCopies(root), u.c.LockedAway(root)
+		if shown == box.shown && away == box.away {
 			continue
 		}
-		box.shown = shown
+		box.shown, box.away = shown, away
 		box.row.RemoveAll()
+		if away != nil {
+			box.row.Add(u.copyRow(lockedWords, away.Paths(), away.Bytes(), func() {
+				u.run(func() error { return u.c.RemoveLockedAway(context.Background(), away) })
+			}))
+		}
 		if shown != nil {
-			box.row.Add(u.copyRow(shown.Paths(), shown.Bytes(), func() {
+			box.row.Add(u.copyRow(safetyWords, shown.Paths(), shown.Bytes(), func() {
 				u.run(func() error { return u.c.RemoveCopies(shown) })
 			}))
 		}

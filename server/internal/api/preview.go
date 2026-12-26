@@ -132,12 +132,22 @@ func (s *server) serveThumbnail(w http.ResponseWriter, r *http.Request, open ope
 	thumb, err := s.Preview.Thumbnail(r.Context(), key, size, f)
 	// A video or a PDF that nobody made a picture of yet: the server makes one where it has ffmpeg or
 	// pdftoppm (K115), whichever way the file came.
-	if mime := mimeOf(n); err != nil && s.Preview.CanFrame(n.Name, mime) && s.Preview.Frame(r.Context(), key, n.Name, mime, f) == nil {
+	// Not of a picture that says it is a film and is too large to open: that is known already.
+	if mime := mimeOf(n); err != nil && !errors.Is(err, preview.ErrTooLarge) && s.Preview.CanFrame(n.Name, mime) && s.Preview.Frame(r.Context(), key, n.Name, mime, f) == nil {
 		thumb, err = s.Preview.Thumbnail(r.Context(), key, size, f)
 	}
 	// A song: the picture inside the file (ADR 0077).
 	if err != nil && drive.Category(mimeOf(n), n.Name) == drive.CategoryAudio {
 		thumb, err = s.Preview.Inside(r.Context(), key, size, func() []byte { return tags.Picture(f) })
+	}
+	// A Blender file: the small picture that Blender saved in it (ADR 0111).
+	if err != nil && strings.EqualFold(path.Ext(n.Name), ".blend") {
+		thumb, err = s.Preview.Inside(r.Context(), key, size, func() []byte {
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				return nil
+			}
+			return preview.BlendPicture(f)
+		})
 	}
 	if err != nil {
 		s.fail(w, r, err)
@@ -177,14 +187,14 @@ func (s *server) sendThumbnail(w http.ResponseWriter, r *http.Request, n drive.N
 
 // madeByBrowser reports whether thumbnails of this file come from the owner's
 // browser or phone: the server has no video or PDF decoders (ADR 0006), and none
-// for the photos of an iPhone, which its own app reads (ADR 0088).
+// for the photos of an iPhone, which its own app reads (ADR 0088). 3D models are drawn by the browser alone (ADR 0111).
 func madeByBrowser(n drive.Node) bool {
 	mime := ""
 	if n.Mime != nil {
 		mime = *n.Mime
 	}
 	return drive.Category(mime, n.Name) == drive.CategoryVideos || mime == "application/pdf" ||
-		strings.EqualFold(path.Ext(n.Name), ".pdf") || slices.Contains([]string{".heic", ".heif", ".avif"}, strings.ToLower(path.Ext(n.Name)))
+		strings.EqualFold(path.Ext(n.Name), ".pdf") || slices.Contains([]string{".heic", ".heif", ".avif", ".glb", ".gltf", ".obj", ".stl"}, strings.ToLower(path.Ext(n.Name)))
 }
 
 // putThumbnail stores a picture the owner's browser or phone made of what the server cannot read.
@@ -208,15 +218,24 @@ func (s *server) storeThumbnail(w http.ResponseWriter, r *http.Request, open ope
 		writeError(w, http.StatusConflict, "conflict", "the file has changed")
 		return
 	}
-	// A member gives a picture to what has none (their own new upload) with the right to add; replacing
-	// one the others see takes the right to change (review S1, K712).
-	if has := s.Preview.HasThumbnail(fmt.Sprintf("%s-%d", n.ID, n.Rev)); (has && !may(r, canChange)) || (!has && !may(r, canAdd)) {
-		notAllowed(w, "change previews")
-		return
-	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, preview.MaxBrowserThumbnail))
 	if err != nil {
 		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "thumbnail too large")
+		return
+	}
+	if !allowedStill(w, r) {
+		return
+	}
+	// A member gives a picture to what has none (their own new upload) with the right to add; replacing
+	// one the others see takes the right to change (review S1, K712). Asked now that the picture is here:
+	// however slowly it came, another's may have come before it.
+	rights, err := s.rightsNow(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if has := s.Preview.HasThumbnail(fmt.Sprintf("%s-%d", n.ID, n.Rev)); (has && !rights.Change) || (!has && !rights.Add) {
+		notAllowed(w, "change previews")
 		return
 	}
 	if err := s.Preview.StoreThumbnail(r.Context(), fmt.Sprintf("%s-%d", n.ID, n.Rev), data); err != nil {
@@ -458,10 +477,12 @@ func (s *server) serveArchiveEntry(w http.ResponseWriter, r *http.Request, open 
 			r.Header.Del("Range")
 		}
 		// A body that ends early is cut off: less than Content-Length arrives.
+		defer watched(w, r)()
 		http.ServeContent(w, r, "", time.Time{}, &entrySeeker{ctx: r.Context(), r: rc, size: size, takeSlot: s.Preview.Limit})
 		return
 	}
 	h.Set("Content-Length", strconv.FormatInt(size, 10))
+	defer watched(w, r)()
 	if _, err := io.Copy(w, rc); err != nil {
 		s.Log.Warn("archive entry stream failed", "path", entry, "err", err)
 		// Headers are sent: end the connection abnormally so the client sees a

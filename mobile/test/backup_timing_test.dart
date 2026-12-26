@@ -92,7 +92,7 @@ void main() {
       await addFolder(PickedFolder('a', 'WhatsApp'));
       await addFolder(PickedFolder('b', 'Signal'));
       for (final f in await watchedFolders()) {
-        await updateFolder(f.copyWith(wifiOnly: false));
+        await updateFolder(f.uri, (now) => now.copyWith(wifiOnly: false));
       }
     });
     tearDown(() => dir.delete(recursive: true));
@@ -565,7 +565,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       await addFolder(PickedFolder('uri', 'Signal'));
       final all = await watchedFolders();
-      await updateFolder(all.single.copyWith(toVault: true, wifiOnly: false));
+      await updateFolder(all.single.uri, (now) => now.copyWith(toVault: true, wifiOnly: false));
     });
     tearDown(() => dir.delete(recursive: true));
 

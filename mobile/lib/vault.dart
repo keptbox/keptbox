@@ -265,7 +265,7 @@ Future<Map<String, dynamic>> openDropped(List<int> vaultKey, Iterable<String> dr
   if (meta is! Map<String, dynamic> || meta['file_id'] is! String || meta['name'] is! String || meta['size'] is! int || meta['mtime'] is! int || meta['file_key'] is! String) throw VaultError('not a dropped name');
   // Every field of the kind it must be: a folder of 1 would break the vault's list (review F5).
   final String name = meta['name'];
-  if (name.isEmpty || name.contains('/') || (meta['folder'] != null && meta['folder'] is! String) || (meta['type'] != null && meta['type'] is! String)) throw VaultError('not a dropped name');
+  if ((meta['size'] as int) < 0 || (meta['size'] as int) > _most || name.isEmpty || name.contains('/') || (meta['folder'] != null && meta['folder'] is! String) || (meta['type'] != null && meta['type'] is! String)) throw VaultError('not a dropped name');
   if (base64.decode(meta['file_key']).length != 32 || meta['type'] == vaultFolderType || meta['type'] == vaultThumbType) throw VaultError('not a dropped name');
   // Only into the folders it was given: a stolen phone cannot put files anywhere else in the vault.
   final mine = places[base64.encode(signer)];
@@ -274,6 +274,8 @@ Future<Map<String, dynamic>> openDropped(List<int> vaultKey, Iterable<String> dr
 }
 
 // --- Files -------------------------------------------------------------------
+
+const _most = (1 << 53) - 1; // the largest whole number a browser counts to
 
 int _chunksOf(int size) => max(1, (size + chunkSize - 1) ~/ chunkSize);
 
@@ -290,6 +292,7 @@ int paddedSize(int real) {
 /// How many plain bytes a sealed file of [total] bytes holds, for a file of [size]: the size itself for
 /// one sealed before padding, the padded size after. Null when it is neither: not this file.
 int? plainIn(int total, int size) {
+  if (size < 0) return null;
   if (total == sealedSize(size)) return size;
   if (total == sealedSize(paddedSize(size))) return paddedSize(size);
   return null;
@@ -662,12 +665,13 @@ class Vault {
   /// The server's header is older than one this phone has seen, or another at the same revision
   /// (review F10): the revision seen here and the one offered now. Said, never taken silently.
   ({int seen, int now})? older;
-  String? _stored; // the header as the server keeps it, the text that is hashed
+  ({String text, int revision})? _offered; // the header as the server gave it last: the text that is hashed
+  String? _taken; // the one gone by here
 
   String get _seenKey => 'vault-seen-$rootId';
 
   Future<void> _note(String stored, int rev) async {
-    _stored = stored;
+    _offered = (text: stored, revision: rev);
     final hash = base64.encode((await Sha256().hash(utf8.encode(stored))).bytes);
     final p = await SharedPreferences.getInstance();
     final raw = p.getString(_seenKey);
@@ -690,7 +694,10 @@ class Vault {
   /// on another device, or the server restored from a backup they know of).
   Future<void> acceptOlder() async {
     await forgetSeen();
-    if (_stored != null) await _note(_stored!, revision);
+    if (_offered case final o?) {
+      await _note(o.text, o.revision);
+      _take(o.text, o.revision);
+    }
   }
 
   /// This phone starts over with the vault: what it saw of the old one means nothing now.
@@ -699,17 +706,29 @@ class Vault {
     older = null;
   }
 
-  /// Whether this account has a vault.
+  static String get _unsafe => t('This vault looks changed on the server and is not safe to open.');
+
+  void _take(String text, int rev) {
+    _taken = text;
+    header = jsonDecode(text);
+    revision = rev;
+  }
+
+  /// Whether this account has a vault. One that is open never goes back to an older header: a phone
+  /// taken off the list would be on it again, and an old password would open the vault once this is saved.
   Future<bool> load() async {
     final v = await api.vault();
-    revision = v['revision'] ?? 0;
+    final int rev = v['revision'] ?? 0;
     appOnly = v['app_only'] == true;
     final stored = v['header'];
-    if (stored == null || stored == '') return false;
-    final Map<String, dynamic> parsed = jsonDecode(stored);
-    if (!headerIsSafe(parsed)) throw VaultError('unsafe');
-    header = parsed;
-    await _note(stored, revision);
+    if (stored == null || stored == '') {
+      revision = rev;
+      return false;
+    }
+    if (!headerIsSafe(jsonDecode(stored))) throw VaultError(_unsafe);
+    await _note(stored, rev);
+    if (isOpen && older != null && stored != _taken) throw VaultError(_unsafe);
+    _take(stored, rev);
     return true;
   }
 
@@ -736,8 +755,7 @@ class Vault {
     final made = await createVault(password);
     final text = jsonEncode(made.header);
     await forgetSeen(); // a new vault: nothing seen of it yet
-    revision = await api.setVault(text, revision);
-    header = made.header;
+    _take(text, await api.setVault(text, revision));
     await _note(text, revision);
     await _enter(made.key);
     return made.recovery;
@@ -754,8 +772,7 @@ class Vault {
 
   Future<void> _replaceHeader(Map<String, dynamic> next) async {
     final text = jsonEncode(next);
-    revision = await api.setVault(text, revision);
-    header = next;
+    _take(text, await api.setVault(text, revision));
     // The server keeps the header before the last as a safety copy, which would still open with the
     // old password or recovery key. Written once more, that copy is the new one too (review F2).
     revision = await api.setVault(text, revision);
@@ -821,6 +838,8 @@ class Vault {
       await load();
     } on ApiError {
       // What was read when it opened will do: at worst a dropped file waits for the next look.
+    } on VaultError {
+      // An older one, or one that is not safe: likewise.
     }
     return phones();
   }
@@ -874,8 +893,7 @@ class Vault {
   Future<void> _savePhones(List<Map<String, dynamic>> list) async {
     final next = {...header!, 'droppers': base64.encode(await _seal(_keys!.meta, utf8.encode(jsonEncode(list)), 'KBV1 droppers'))};
     final text = jsonEncode(next);
-    revision = await api.setVault(text, revision);
-    header = next;
+    _take(text, await api.setVault(text, revision));
     await _note(text, revision);
   }
 

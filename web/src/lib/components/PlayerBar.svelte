@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { t } from '#lib/i18n/index.svelte.ts';
+	import { locale, t } from '#lib/i18n/index.svelte.ts';
 	import { ListMusic, Moon, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, X } from '@lucide/svelte';
-	import { songSource } from '#lib/api.ts';
+	import { songSource, type SongSound } from '#lib/api.ts';
 	import { player } from '#lib/player.svelte.ts';
-	import { songAlbum, songArtist, songLine, songTitle } from '#lib/songs.ts';
+	import { songAlbum, songArtist, songLine, songTitle, soundByName } from '#lib/songs.ts';
 	import Menu, { type MenuItem } from './Menu.svelte';
 	import SongCover from './SongCover.svelte';
 
@@ -34,6 +34,35 @@
 
 	$effect(() => {
 		player.element = audio ?? null;
+	});
+
+	// Its album, and everything by whoever sings it: only of what is one's own.
+	const toPage = $derived(current && !current.shared_by && (!current.album || (current as { mine?: boolean }).mine) ? (part: 'albums' | 'artists') => `/type/audio?part=${part}&song=${current.id}` : undefined);
+
+	// How it is written down, asked of the server once for each (issue #4).
+	const known = new Map<string, SongSound>();
+	let sound = $state.raw<SongSound>();
+	$effect(() => {
+		const n = current;
+		if (!n) return;
+		const key = `${n.id} ${n.rev}`;
+		const had = known.get(key);
+		sound = had;
+		if (had) return;
+		const stop = new AbortController();
+		songSource(n)
+			.photoDetails?.(n.id, stop.signal)
+			.then((d) => d.sound && known.set(key, d.sound), () => {})
+			.finally(() => {
+				if (!stop.signal.aborted) sound = known.get(key) ?? soundByName(n);
+			});
+		return () => stop.abort();
+	});
+	const fine = $derived.by(() => {
+		if (!sound) return '';
+		if (sound.bitrate) return t('{n} kbps', { n: Math.round(sound.bitrate / 1000) });
+		const often = sound.sample_rate && t('{n} kHz', { n: (sound.sample_rate / 1000).toLocaleString(locale.current, { maximumFractionDigits: 3 }) });
+		return [sound.bits && t('{n}-bit', { n: sound.bits }), often].filter(Boolean).join(' / ');
 	});
 
 	// A new song: start it, and tell the system what is playing.
@@ -107,7 +136,12 @@
 		<SongCover node={current} class="size-10 rounded-md" />
 		<div class="min-w-0 flex-1" title={current.name}>
 			<p class="truncate font-medium">{songTitle(current)}</p>
-			{#if songArtist(current)}<p class="truncate text-sm text-muted">{songArtist(current)}</p>{/if}
+			{#snippet way(name: string, part: 'albums' | 'artists')}{#if toPage}<a href={toPage(part)} class="hover:text-fg hover:underline">{name}</a>{:else}{name}{/if}{/snippet}
+			{#if songLine(current)}
+				<p class="truncate text-sm text-muted">
+					{#if songArtist(current)}{@render way(songArtist(current), 'artists')}{/if}{#if songArtist(current) && songAlbum(current)}{' · '}{/if}{#if songAlbum(current)}{@render way(songAlbum(current), 'albums')}{/if}
+				</p>
+			{/if}
 		</div>
 		<div class="flex items-center max-md:order-2 max-md:w-full max-md:justify-center max-md:gap-5">
 			<button type="button" aria-label={t('Shuffle')} aria-pressed={player.shuffle} class={['grid size-10 place-items-center rounded-md hover:bg-hover max-md:size-14', player.shuffle ? 'text-accent' : 'text-muted']} onclick={() => player.toggleShuffle()}>
@@ -148,6 +182,8 @@
 				oninput={(e) => player.seek(Number(e.currentTarget.value))}
 			/>
 			<span>{time(player.duration)}</span>
+			<!-- Its room is kept, so nothing moves when it is known; a phone has room for the name alone. -->
+			<span data-testid="song-sound" class="w-11 truncate text-end md:w-40" title={sound ? [sound.format, fine].filter(Boolean).join(' · ') : undefined}>{sound?.format ?? ''}{#if fine}<span class="max-md:hidden">{` · ${fine}`}</span>{/if}</span>
 		</div>
 	</section>
 {/if}

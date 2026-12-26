@@ -377,7 +377,7 @@ func (s *Service) stillIn(ctx context.Context, tx *sql.Tx, userID, token string)
 	return nil
 }
 
-// whileIn runs f, which makes a way in that outlives the session, only while that session is there.
+// whileIn runs f, which makes a way in that outlives the session or takes a lock off one, only while that session is there.
 func (s *Service) whileIn(ctx context.Context, userID, session string, f func(*sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -767,6 +767,16 @@ func (s *Service) ChangePassword(ctx context.Context, userID, current, next, kee
 		return err
 	}
 	defer tx.Rollback()
+	// Hashing takes a moment, in which the account may have been disabled or the session signed out: it would come back
+	// to end every other session, the one that signed it out too.
+	if err := holdAccount(ctx, tx, userID); err != nil {
+		return err
+	}
+	if keepToken != "" {
+		if err := s.stillIn(ctx, tx, userID, keepToken); err != nil {
+			return err
+		}
+	}
 	// Only over the password that was checked: an administrator may have set another while this one was hashed.
 	res, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ? AND password_hash = ?`,
 		newHash, s.now().UnixMilli(), userID, hash.String)

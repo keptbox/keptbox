@@ -32,7 +32,15 @@ desktop program (tests written to break it) found four pictures that were wrong:
   the very same name. Neither could go to the other side before, and the program said so in every pass.
 - A state file that says nothing of any file is damaged, not a first one.
 
+- The server says itself that it went back (2026-12-26). Each answer of `/changes` has a `mark`: the number of the newest entry in the journal of all accounts, and a short sum over what that entry says. The
+  program sends the last one along, and gets `went_back` when the journal never got that far or has another entry under that number. This also sees what one account's journal does not show: a journal that has
+  grown to the same number again, and a folder on somebody else's disk, whose entries are in the owner's journal. An account that is deleted takes its entries along, so a missing one says nothing;
+  whether the journal ever got that far is asked of the counter of the database, which stays. A copy of the database (`kept database copy`) carries that counter too.
+- What was sent and could not be read back in the journal is written down by its id (`unread`). The next pass looks for each: one without an entry was lost, and goes again. So a dead line at the end
+  of a pass costs nothing any more, with an older server too.
+- A state that says how far it read and not what was there is taken as one of a server that went back.
+
 ## Not done
 
-A pass that is stopped waits one second at most for the end of the journal. When the line is dead then, a server restored to just before that pass is not noticed by this. The files are in the trash
-on the computer (`.keptbox/trash`) in that case.
+With a server before 0.10.5 a folder on somebody else's disk is not covered: neither the mark nor the own journal says anything of it. The files are in the trash on the computer (`.keptbox/trash`) in that
+case. The endpoint does not answer 410 for a cursor it does not know, as the first description of the API said: programs that are out there would stop for good.

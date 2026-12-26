@@ -17,7 +17,8 @@ void main() {
   });
 
   // The owner, 2026-12-22: the search bar is a part like the others, to be dragged above or below any of them.
-  test('the search bar is a part of Home, first to start with, and what was chosen for it before stays', () async {
+  // Its first place is between Mine and On your server (the owner, 2026-12-26).
+  test('the search bar is a part of Home, below Mine to start with, and what was chosen for it before stays', () async {
     final layout = HomeLayout.instance;
     Future<List<String>> after(Map<String, Object> saved) async {
       SharedPreferences.setMockInitialValues(saved);
@@ -25,7 +26,10 @@ void main() {
       return layout.shownParts.toList();
     }
 
-    expect((await after({})).first, 'search');
+    expect(await after({}), ['space', 'photos', 'latest', 'mine', 'search', 'server']);
+    const arranged = '[{"id":"search","on":true},{"id":"space","on":true},{"id":"mine","on":true}]';
+    expect((await after({'home-parts': arranged})).first, 'search', reason: 'who arranged Home finds it as it was');
+    expect((await after({'home-search': 'top'})).first, 'search');
     expect((await after({'home-search': 'top', 'home-parts': '[{"id":"mine","on":true},{"id":"space","on":true}]'})).first, 'search');
     var shown = await after({'home-search': 'mine'});
     expect(shown[shown.indexOf('search') + 1], 'mine');
@@ -40,14 +44,14 @@ void main() {
     await layout.load();
     expect(layout.parts.last, ('search', true));
     await layout.reset();
-    expect(layout.parts.first, ('search', true));
+    expect(layout.shownParts, ['space', 'photos', 'latest', 'mine', 'search', 'server']);
   });
 
   test('moved, turned, kept and reset', () async {
     SharedPreferences.setMockInitialValues({});
     final l = HomeLayout.instance;
     await l.load();
-    expect(l.shownParts.take(2), ['search', 'space']);
+    expect(l.shownParts.take(2), ['space', 'photos']);
     await l.movePart(l.parts.indexWhere((p) => p.$1 == 'server'), 0);
     await l.turnPart('photos', false);
     await l.turnTile('map', true);

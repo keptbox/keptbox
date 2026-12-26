@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { appendNew } from '#lib/pages.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { freeName } from '#lib/names.ts';
 	import Loading from '#lib/components/Loading.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -329,11 +330,7 @@
 	let editingId = $state<string | null>(null);
 	let revealId = $state<string | null>(null);
 	async function newFolder() {
-		const base = t('New folder');
-		const taken = new Set(entries.map((e) => e.name.toLowerCase()));
-		let name = base;
-		for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${base} (${i})`;
-		const n = await run(() => api.mkdir(folderId, name));
+		const n = await run(() => api.mkdir(folderId, freeName(t('New folder'), entries.map((e) => e.name))));
 		if (!n) return;
 		await load();
 		// Marked, not chosen: chosen, the selection bar would cover the very button that made it.

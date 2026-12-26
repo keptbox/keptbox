@@ -110,9 +110,9 @@ docker compose up -d
 |---|---|
 | **Веб** | Всё доступно в любом браузере. Идёт вместе с сервером. |
 | **Android** | APK доступен на странице [Релизы](https://github.com/keptbox/keptbox/releases/latest), а Obtainium автоматически обновляет приложение. Скоро в F-Droid и Google Play. |
-| **Linux** | Держит папки на вашем компьютере такими же, с файлами по требованию: AppImage, .deb, .rpm и Arch на странице [Релизы](https://github.com/keptbox/keptbox/releases/latest). [Как установить](https://keptbox.github.io/keptbox/ru/use/computer) |
-| **Windows** | Программа синхронизации для Windows 10 и новее со значками состояния на файлах: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
-| **macOS** | Программа синхронизации для macOS 13 и новее, Apple и Intel: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
+| **Linux** | Держит папки на вашем компьютере такими же или только делает их резервную копию, с файлами по требованию: AppImage, .deb, .rpm и Arch на странице [Релизы](https://github.com/keptbox/keptbox/releases/latest). [Как установить](https://keptbox.github.io/keptbox/ru/use/computer) |
+| **Windows** | Программа синхронизации и резервного копирования для Windows 10 и новее со значками состояния на файлах: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
+| **macOS** | Программа синхронизации и резервного копирования для macOS 13 и новее, Apple и Intel: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
 | **iOS** | В разработке. Пока можно пользоваться веб-приложением. |
 
 <p>

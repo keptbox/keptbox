@@ -80,3 +80,8 @@ manifest, and a running 0.0.0 server shows it as important with Update now.
 Not tested here: a real GitHub release (none is published yet), Update now replacing a real installed binary
 and coming back (the install itself is ADR 0024's, tested there; the restart is the disk move's), the app's
 card on a phone.
+
+Later (2026-12-26): one update at a time (a lock on the binary's folder); from the web app a second one is refused until the server has
+started again. A redirect is followed to https only. The app's address is not covered by its signature, so it is only handed out when it
+lies beside the signed address of the notes: the same site and, on GitHub, the same project. Going back tries the older build before
+the database goes back.

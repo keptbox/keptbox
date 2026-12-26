@@ -6,6 +6,7 @@
 	import ShareDialog from '#lib/components/ShareDialog.svelte';
 	import AlbumCover from '#lib/components/AlbumCover.svelte';
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
 	import { api, linkUrl, type Album, type AlbumMember, type Member, type Node, type ShareLink } from '#lib/api.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import EmptyState from '#lib/components/EmptyState.svelte';
@@ -30,7 +31,7 @@
 	let copied = $state<string | null>(null);
 	let changing = $state<Node | null>(null); // its links open to change: name, what they allow, password, days (K602)
 	// Two tabs (K715): links anyone with them can use, and what is shared with people on this server.
-	let tab = $state<'links' | 'people'>('links');
+	let tab = $state<'links' | 'people'>(page.url.searchParams.get('tab') === 'people' ? 'people' : 'links');
 	let folders = $state<{ node: Node; members: Member[] }[]>([]);
 	// My albums others see, with whom and what each may do (the owner, 2026-12-12).
 	let albums = $state<{ album: Album; members: AlbumMember[] }[]>([]);

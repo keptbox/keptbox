@@ -17,6 +17,7 @@
 	import FileIcon, { kindOf } from './FileIcon.svelte';
 	import PdfView from './PdfView.svelte';
 	import OfficeView from './OfficeView.svelte';
+	import ModelView from './ModelView.svelte';
 	import ZoomPicture from './ZoomPicture.svelte';
 	import PhotoInfo from './PhotoInfo.svelte';
 	import EditPhoto from './EditPhoto.svelte';
@@ -45,7 +46,7 @@
 
 	type View =
 		| { type: 'loading' }
-		| { type: 'image' | 'video' | 'audio' | 'pdf' | 'office' }
+		| { type: 'image' | 'video' | 'audio' | 'pdf' | 'office' | 'model' | 'blend' }
 		| ({ type: 'text' } & TextPreview)
 		| { type: 'archive'; listing: ArchiveListing }
 		| { type: 'none'; reason?: string };
@@ -58,6 +59,7 @@
 	// applied to it (an image view would try to load a text file as an image).
 	let loaded = $state<{ id: string; rev: number; view: View } | null>(null);
 	let failedId = $state<string | null>(null);
+	let blendless = $state<string | null>(null); // the Blender file with no small picture in it
 	let refreshText = $state(0);
 
 	const index = $derived(files.findIndex((f) => f.id === id));
@@ -679,6 +681,19 @@
 					{#key node.id}
 						<div class="h-full w-full max-w-5xl"><OfficeView url={source.contentUrl(node.id)} name={node.name} size={node.size} bytes={source.bytes && (() => source.bytes!(node.id))} /></div>
 					{/key}
+				{:else if view.type === 'model'}
+					{#key node.id}
+						<ModelView url={source.contentUrl(node.id)} name={node.name} size={node.size} bytes={source.bytes && (() => source.bytes!(node.id))} find={source.beside?.(node)} />
+					{/key}
+				{:else if view.type === 'blend'}
+					{#if source.thumbnailUrl(node) && blendless !== node.id}
+						<figure class="flex flex-col items-center gap-4 px-6 text-center">
+							<img src={source.thumbnailUrl(node)} alt={node.name} class="size-64 rounded-lg bg-white/10 object-contain" onerror={() => (blendless = node.id)} />
+							<figcaption class="max-w-sm text-white/70">{t('This is the small picture that Blender saved in the file. Open it in Blender to see the whole scene.')}</figcaption>
+						</figure>
+					{:else}
+						{@render none(t('There is no small picture in this file. Open it in Blender to see the scene.'))}
+					{/if}
 				{:else if view.type === 'text'}
 					<div class={['h-full w-full overflow-auto px-5 py-5 md:px-14', markdownName(node.name) && 'bg-bg text-fg']}>
 						<div class="mx-auto max-w-[68ch] break-words leading-relaxed">

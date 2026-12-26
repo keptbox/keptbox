@@ -30,6 +30,9 @@ Um álbum apenas aponta para as suas músicas. Tirar uma música dele, ou exclui
 
 **Reproduzir** inicia uma lista desde o começo, **Aleatório** em qualquer ordem. A barra na parte de baixo permanece enquanto você olha outras páginas; no aplicativo, tocar nela abre a música, e deslizar para o lado vai para a próxima.
 
+- Entre os dois tempos aparece o formato da música, como *FLAC · 24 bits / 96 kHz* ou *MP3 · 320 kbps*. No navegador, essa informação fica
+  no fim da barra.
+- Toque no álbum ou no artista para abrir a página dele.
 - **Fila** mostra o que vem a seguir. Toque em uma música para ir até ela, remova-a ou, no aplicativo, arraste-a pela alça para outro lugar.
 - **Timer de sono** para a música depois de um tempo ou no fim da música. **Tempo personalizado**, no aplicativo, aceita qualquer número de minutos ou horas.
 - **Offline**, no aplicativo, mantém a música no celular para reproduzi-la sem conexão.

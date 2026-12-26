@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/keptbox/keptbox/server/internal/config"
 	"github.com/keptbox/keptbox/server/internal/drive"
 	"github.com/keptbox/keptbox/server/internal/names"
 )
@@ -43,7 +44,7 @@ func (s *server) passwordAgain(w http.ResponseWriter, r *http.Request, password 
 		s.fail(w, r, err)
 		return false
 	}
-	return true
+	return allowedStill(w, r)
 }
 
 func (s *server) adminStorage(w http.ResponseWriter, r *http.Request) {
@@ -193,6 +194,31 @@ func (s *server) notABackupPlace(path string) error {
 	return nil
 }
 
+// notADisk refuses a backup place that a disk is in, or that is in one: whoever writes to the disk could change the backups.
+func (s *server) notADisk(ctx context.Context, real string) error {
+	attached, err := s.Drive.ListDisks(ctx)
+	if err != nil {
+		return err
+	}
+	managed, err := s.Drive.ManagedDisks(ctx)
+	if err != nil {
+		return err
+	}
+	paths := []string{}
+	for _, a := range attached {
+		paths = append(paths, a.Path)
+	}
+	for _, m := range managed {
+		paths = append(paths, m.Path)
+	}
+	for _, p := range paths {
+		if disk := config.Real(p); within(real, disk) || within(disk, real) {
+			return errOverlapsBackup
+		}
+	}
+	return nil
+}
+
 func within(path, parent string) bool {
 	rel, err := filepath.Rel(parent, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
@@ -230,6 +256,9 @@ func (s *server) adminAddPlace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	spec, err := s.placeSpec(path, in.Remote)
+	if err == nil && in.Remote == "" {
+		err = s.notADisk(r.Context(), spec)
+	}
 	if err == nil {
 		err = s.addPlace(r.Context(), in.Name, spec)
 	}

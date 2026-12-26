@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -240,10 +241,14 @@ func backup(ctx context.Context, db *sql.DB, dir string, version int) (string, e
 	return path, nil
 }
 
+// ownBackup is a name that backup gives. Another file here is somebody's, and stays.
+var ownBackup = regexp.MustCompile(`^db-v\d{4,}-\d{8}T\d{6}\.\d{3}Z(\.sqlite|\.keptdump\.gz)$`)
+
 // pruneBackups deletes the oldest pre-migration backups beyond keep.
 // Names sort chronologically because they embed a UTC timestamp.
 func pruneBackups(dir string, keep int) {
 	matches, err := filepath.Glob(filepath.Join(dir, "db-v*-*"))
+	matches = slices.DeleteFunc(matches, func(p string) bool { return !ownBackup.MatchString(filepath.Base(p)) })
 	if err != nil || len(matches) <= keep {
 		return
 	}

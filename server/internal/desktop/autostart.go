@@ -70,10 +70,15 @@ func xmlEscape(s string) string {
 
 // desktopQuote quotes a path for an Exec line of a .desktop file.
 func desktopQuote(s string) string {
-	if !strings.ContainsAny(s, " \t\"\\$`") {
-		return s
+	quoted := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`", "%", "%%").Replace(s)
+	if strings.ContainsAny(s, " \t\n\r\"'\\><~|&;$*?#()`") {
+		quoted = `"` + quoted + `"`
 	}
-	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`").Replace(s) + `"`
+	if strings.Contains(s, "%") {
+		quoted = "env " + quoted // GNOME looks for the first word as it is written, with both of the signs
+	}
+	// Every value of such a file is read once for its own escapes before the command in it is.
+	return strings.NewReplacer(`\`, `\\`, "\n", `\n`, "\r", `\r`, "\t", `\t`).Replace(quoted)
 }
 
 // StartsWithTheComputer says whether the entry is there.

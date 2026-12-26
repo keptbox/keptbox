@@ -46,6 +46,9 @@ func (d *Drive) LockMany(ctx context.Context, userID string, ids []string) ([]st
 	done, refused, err := d.inParts(ctx, len(ids), func(tx *sql.Tx, i int) (func(), string, error) {
 		return d.lockTx(ctx, tx, userID, ids[i])
 	})
+	d.cleanMu.Lock() // found before, with these in it
+	delete(d.cleanFound, userID)
+	d.cleanMu.Unlock()
 	return idsAt(ids, done), refusals(ids, refused), err
 }
 
@@ -183,11 +186,9 @@ func (d *Drive) lockTx(ctx context.Context, tx *sql.Tx, userID, id string) (func
 	if n.IsDir() {
 		return nil, "", ErrIsDir
 	}
-	var sealed int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM vault_items WHERE node_id = ?`, n.ID).Scan(&sealed); err != nil {
+	if sealed, err := inVault(ctx, tx, n.ID, anc); err != nil {
 		return nil, "", err
-	}
-	if sealed > 0 {
+	} else if sealed { // also one on its way in, that the app has not told of yet
 		return nil, "", ErrLockVault
 	}
 	from, err := d.diskPath(ctx, tx, anc)

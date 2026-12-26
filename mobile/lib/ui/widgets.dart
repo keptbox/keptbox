@@ -615,6 +615,7 @@ final _byExt = <String, (IconData, Color)>{
   'ics': (LucideIcons.calendarDays, Color(0xFFD9806B)), 'vcf': (LucideIcons.contact, Color(0xFF7FB58E)),
   'srt': (LucideIcons.captions, Color(0xFF9298A0)), 'vtt': (LucideIcons.captions, Color(0xFF9298A0)), 'ass': (LucideIcons.captions, Color(0xFF9298A0)),
   'torrent': (LucideIcons.magnet, Color(0xFFB08FC7)),
+  for (final e in const ['glb', 'gltf', 'obj', 'stl', 'blend', 'fbx', 'dae', '3ds', '3mf', 'ply', 'usdz']) e: (LucideIcons.box, Color(0xFFA9B665)),
   'gpx': (LucideIcons.mapPinned, Color(0xFF7FB58E)), 'kml': (LucideIcons.mapPinned, Color(0xFF7FB58E)), 'kmz': (LucideIcons.mapPinned, Color(0xFF7FB58E)), 'geojson': (LucideIcons.mapPinned, Color(0xFF7FB58E)),
   'py': (LucideIcons.fileCode, Color(0xFF86A6C4)), 'js': (LucideIcons.fileCode, Color(0xFF86A6C4)), 'ts': (LucideIcons.fileCode, Color(0xFF86A6C4)), 'go': (LucideIcons.fileCode, Color(0xFF86A6C4)),
   'dart': (LucideIcons.fileCode, Color(0xFF86A6C4)), 'java': (LucideIcons.fileCode, Color(0xFF86A6C4)), 'kt': (LucideIcons.fileCode, Color(0xFF86A6C4)), 'c': (LucideIcons.fileCode, Color(0xFF86A6C4)),
@@ -827,7 +828,12 @@ void picturesAhead(BuildContext context, Api api, List<Node> nodes, double width
 bool hasPicture(Node n) => n is LockedCopy || n.isImage || kindOf(n) == Kind.video;
 
 /// A small picture can be had of these too, but they do not open among the pictures.
-bool hasThumbnail(Node n) => hasPicture(n) || kindOf(n) == Kind.pdf || (n.song?.cover ?? false);
+bool hasThumbnail(Node n) => hasPicture(n) || kindOf(n) == Kind.pdf || (n.song?.cover ?? false) || isModel(n);
+
+/// A 3D model (ADR 0111): the web app drew its picture when somebody saw it there, or Blender saved one in the file.
+/// Many have none yet, and nothing here can draw one.
+bool isModel(Node n) => !n.isDir && _model.hasMatch(n.name);
+final _model = RegExp(r'\.(glb|gltf|obj|stl|blend)$', caseSensitive: false);
 
 /// The one size of the grids, whatever the number of columns: changing them fetches nothing. It is the one
 /// the server has ready (ADR 0052); any other would have to be made while one looks.
@@ -923,7 +929,8 @@ class Preview extends StatelessWidget {
       image: gridImage(api, node, context, width),
       fit: BoxFit.cover,
       gaplessPlayback: true,
-      frameBuilder: (_, child, frame, sync) => sync ? child : AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: const Duration(milliseconds: 220), child: child),
+      // Of a model there may be none: its icon stays until there is, and does not come and go.
+      frameBuilder: (_, child, frame, sync) => sync ? child : frame == null && isModel(node) ? fallback : AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: const Duration(milliseconds: 220), child: child),
       errorBuilder: (_, _, _) {
         forgetThumbnail(api, node, gridPixels);
         if ((kind == Kind.video || kind == Kind.pdf || unreadThere(node.name)) && node.trashedAt == null && node is! LockedCopy) Posters.instance.want(api, node);
@@ -944,7 +951,7 @@ class Preview extends StatelessWidget {
         height: fill ? double.infinity : size,
         child: Stack(fit: StackFit.expand, children: [
           if (thumbhashImage(node.thumbhash) case final hint?) Image(image: hint, fit: BoxFit.cover, gaplessPlayback: true, excludeFromSemantics: true, errorBuilder: (_, _, _) => const SizedBox()),
-          ColoredBox(color: thumbhashImage(node.thumbhash) == null ? context.kb.raised : Colors.transparent, child: kind == Kind.video || unreadThere(node.name) ? ValueListenableBuilder(valueListenable: Posters.instance.made, builder: (_, tries, _) => sized(tries)) : sized(0)),
+          ColoredBox(color: thumbhashImage(node.thumbhash) == null && !isModel(node) ? context.kb.raised : Colors.transparent, child: kind == Kind.video || unreadThere(node.name) ? ValueListenableBuilder(valueListenable: Posters.instance.made, builder: (_, tries, _) => sized(tries)) : sized(0)),
           // A tile: top right, out of the way of the picture. A small row picture: in the middle.
           // Five or more to a row leaves no room for the time: the mark alone then.
           if (kind == Kind.video && fill)
@@ -1443,8 +1450,10 @@ class Choices<T> extends StatelessWidget {
 }
 
 /// Asks for a line of text.
-Future<String?> askText(BuildContext context, {required String title, String? body, required String label, required String confirm, String value = '', bool secret = false, bool number = false, bool private = false}) {
-  final field = TextEditingController(text: value);
+Future<String?> askText(BuildContext context, {required String title, String? body, required String label, required String confirm, String value = '', bool selected = false, bool secret = false, bool number = false, bool private = false}) {
+  // [selected]: a name that is offered. Create takes it as it is, and typing puts another in its place.
+  final field = TextEditingController.fromValue(
+      TextEditingValue(text: value, selection: TextSelection(baseOffset: selected ? 0 : value.length, extentOffset: value.length)));
   var hidden = secret;
   return showDialog<String>(
     context: context,
@@ -1949,7 +1958,7 @@ class _CopyButtonState extends State<CopyButton> {
   @override
   Widget build(BuildContext context) {
     final icon = Icon(done ? LucideIcons.check : LucideIcons.copy, size: 18);
-    final label = Text(done ? t('Copied') : t('Copy'));
+    final label = FittedBox(fit: BoxFit.scaleDown, child: Text(done ? t('Copied') : t('Copy'), maxLines: 1)); // one line, in every language
     return widget.filled ? FilledButton.icon(onPressed: _copy, icon: icon, label: label) : OutlinedButton.icon(onPressed: _copy, icon: icon, label: label);
   }
 }

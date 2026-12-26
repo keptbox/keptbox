@@ -17,6 +17,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/keptbox/keptbox/server/internal/ids"
 )
 
 // A Target stores objects by name. Names are made here, from a narrow alphabet.
@@ -53,7 +55,7 @@ func Open(spec string) (Target, error) {
 	return &Folder{Dir: filepath.Clean(spec)}, nil
 }
 
-// Folder is a target on a mounted disk.
+// Folder is a target on a mounted disk. Somebody else may be able to write there, so no link in it leads out of it.
 type Folder struct{ Dir string }
 
 func (f *Folder) List(ctx context.Context, prefix string) (map[string]int64, error) {
@@ -86,15 +88,24 @@ func (f *Folder) Put(ctx context.Context, name string, r io.Reader) error {
 	if err := checkName(name); err != nil {
 		return err
 	}
-	p := filepath.Join(f.Dir, filepath.FromSlash(name))
-	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+	if err := os.MkdirAll(f.Dir, 0o750); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(p), ".tmp-*")
+	root, err := os.OpenRoot(f.Dir)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
+	defer root.Close()
+	p := filepath.FromSlash(name)
+	if err := root.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+		return err
+	}
+	part := filepath.Join(filepath.Dir(p), ".tmp-"+ids.New())
+	tmp, err := root.OpenFile(part, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer root.Remove(part)
 	_, err = io.Copy(tmp, r)
 	if err == nil {
 		err = tmp.Sync()
@@ -105,21 +116,31 @@ func (f *Folder) Put(ctx context.Context, name string, r io.Reader) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), p)
+	return root.Rename(part, p)
 }
 
 func (f *Folder) Get(ctx context.Context, name string) (io.ReadCloser, error) {
 	if err := checkName(name); err != nil {
 		return nil, err
 	}
-	return os.Open(filepath.Join(f.Dir, filepath.FromSlash(name)))
+	root, err := os.OpenRoot(f.Dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.Open(filepath.FromSlash(name))
 }
 
 func (f *Folder) Delete(ctx context.Context, name string) error {
 	if err := checkName(name); err != nil {
 		return err
 	}
-	return os.Remove(filepath.Join(f.Dir, filepath.FromSlash(name)))
+	root, err := os.OpenRoot(f.Dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return root.Remove(filepath.FromSlash(name))
 }
 
 // Rclone is a target reached through the rclone program, which follows the

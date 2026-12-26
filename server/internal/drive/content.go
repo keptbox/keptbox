@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/xml"
 	"errors"
+	"github.com/keptbox/keptbox/server/internal/machine"
 	"golang.org/x/text/runes"
 	"golang.org/x/text/transform"
 	"golang.org/x/text/unicode/norm"
@@ -275,6 +276,7 @@ func pdfText(ctx context.Context, program string, f io.Reader) (string, error) {
 	if err := cmd.Start(); err != nil {
 		return "", err
 	}
+	machine.Bound(cmd.Process.Pid, machine.Share(1))
 	text, readErr := plainText(out)
 	io.Copy(io.Discard, io.LimitReader(out, 1)) // more than wanted: the program is stopped below
 	cancel()

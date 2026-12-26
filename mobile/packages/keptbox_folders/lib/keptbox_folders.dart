@@ -47,9 +47,9 @@ class Folders {
   /// The plugin itself, for the photo library an iPhone has here (PhotoLibrary.swift).
   static MethodChannel get channel => _channel;
 
-  /// Null if the person went back.
-  static Future<PickedFolder?> pick() async {
-    final Map<dynamic, dynamic>? got = await _call('pick', null, () => null);
+  /// Null if the person went back. [at]: where to begin, the address of a folder as another phone may have had it.
+  static Future<PickedFolder?> pick({String? at}) async {
+    final Map<dynamic, dynamic>? got = await _call('pick', at == null ? null : {'at': at}, () => null);
     return got == null ? null : PickedFolder(got['uri'], got['name']);
   }
 
@@ -86,6 +86,20 @@ class Folders {
     }
   }
 
+  /// The folders right in this one, or in the one of this [id] below it. One level at a time: quick, however much is in them.
+  static Future<List<({String id, String name})>> inside(String uri, [String? id]) async {
+    try {
+      final got = await _call<List<dynamic>>('inside', {'uri': uri, 'id': id});
+      return [for (final f in got ?? const []) (id: f['id'] as String, name: f['name'] as String)];
+    } on PlatformException catch (e) {
+      if (e.code != notHere) rethrow;
+    }
+    // iOS: from the whole list, where a folder is known by its path.
+    final above = id == null ? '' : '$id/';
+    final names = {for (final f in await list(uri)) if (f.path.startsWith(above) && f.path.indexOf('/', above.length) > 0) f.path.substring(above.length, f.path.indexOf('/', above.length))};
+    return [for (final name in names) (id: '$above$name', name: name)];
+  }
+
   static Future<OpenedEntry> open(String uri, String id) async {
     final Map<dynamic, dynamic> got = (await _call<Map<dynamic, dynamic>>('open', {'uri': uri, 'id': id}))!;
     return OpenedEntry(got['key'], got['size']);
@@ -106,6 +120,9 @@ class Folders {
   static Future<bool> allowDelete(String uri) async => await _call<bool>('allowDelete', {'uri': uri}, () => false) ?? false;
   static Future<bool> delete(String uri, String id) async => await _call<bool>('delete', {'uri': uri, 'id': id}, () => false) ?? false;
 
+
+  /// Deletes it only if it is still as long, and was last changed when, as it was listed. False: it is another now.
+  static Future<bool> deleteAs(String uri, FolderEntry e) async => await _call<bool>('deleteAs', {'uri': uri, 'id': e.id, 'size': e.size, 'mtime': e.mtime}, () => false) ?? false;
 
   /// How hot the phone is. Level 0: fine. 1: too hot for what starts by itself. 2: too hot for anything.
   static Future<({int level, double celsius})> heat() async {
@@ -205,6 +222,10 @@ class Folders {
 
   /// What decides how freely the phone lets the app run.
   static Future<Map<dynamic, dynamic>> phoneState() async => await _call<Map<dynamic, dynamic>>('phoneState', null, () => null) ?? const {};
+
+  /// Asks whether "Back up now" may stand among the phone's quick settings. True: it is there now, or was already. False: no.
+  /// Null: this phone lets no app ask (before Android 13, iOS), and the person puts it there by hand.
+  static Future<bool?> addTile() => _call<bool>('addTile', null, () => null);
 
   /// Android's page for the quiet notification: below Android 13 it cannot be swiped away.
   static Future<void> hideReadyNotification() => _call('hideReadyNotification', null, () {});

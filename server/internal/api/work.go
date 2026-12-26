@@ -381,7 +381,7 @@ func (s *server) copyThese(r *http.Request, me, to string, items []string, paren
 					_, why[i] = s.copySide(r, me, parentID, true)
 				}
 				if why[i] == nil {
-					made[i], why[i] = s.copyWhole(ctx, from[i], to, items[i], parentID)
+					made[i], why[i] = s.Drive.CopyAcross(s.whileReached(ctx, me, from[i], items[i], to, parentID), from[i], to, items[i], parentID)
 				}
 			}
 		})
@@ -405,22 +405,4 @@ func (s *server) copyThese(r *http.Request, me, to string, items []string, paren
 		}
 	}
 	return nodes, s.said(r, refused), ctx.Err()
-}
-
-// copyWhole copies one item, or nothing of it: a folder that could not be finished looks like the whole one, so
-// it goes to the trash.
-func (s *server) copyWhole(ctx context.Context, from, to, id, parentID string) (drive.Node, error) {
-	n, err := s.Drive.CopyAcross(ctx, from, to, id, parentID)
-	if err == nil || n.ID == "" {
-		return n, err
-	}
-	after := context.WithoutCancel(ctx)
-	half, gerr := s.Drive.Get(after, to, n.ID)
-	if gerr == nil {
-		gerr = s.Drive.Trash(after, to, half.ID, half.Rev)
-	}
-	if gerr != nil {
-		s.Log.Warn("a folder half copied could not go to the trash", "node", n.ID, "err", gerr)
-	}
-	return drive.Node{}, err
 }

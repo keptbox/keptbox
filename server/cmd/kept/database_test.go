@@ -258,3 +258,37 @@ func TestTheFolderAndItsDatabaseBelongTogether(t *testing.T) {
 		t.Fatalf("the folder it was taken from: %v", err)
 	}
 }
+
+// A copy that is cut off leaves no database behind that looks like one, and would be in the way of the next try.
+func TestACopyThatIsCutOffLeavesNoDatabase(t *testing.T) {
+	cfg := sqliteServer(t)
+	t.Setenv("KEPT_DATA_DIR", "")
+	t.Setenv("KEPT_DATABASE", "")
+	d, err := db.Open(context.Background(), cfg.DBPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var whole bytes.Buffer
+	err = dbcopy.Dump(context.Background(), d, &whole)
+	d.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	from, to := filepath.Join(dir, "copy.keptdump.gz"), filepath.Join(dir, "new.sqlite")
+	var out bytes.Buffer
+	for _, n := range []int{whole.Len() - 4, whole.Len()} {
+		if err := os.WriteFile(from, whole.Bytes()[:n], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := databaseCommand([]string{"copy", "--data-dir", cfg.DataDir, "--from", from, "--to", to}, &out, &out)
+		left, _ := filepath.Glob(to + "*")
+		if n == whole.Len() {
+			if err != nil || len(left) == 0 {
+				t.Errorf("the whole one: %v, %v", err, left)
+			}
+		} else if err == nil || len(left) > 0 {
+			t.Errorf("the one cut off: %v, left %v", err, left)
+		}
+	}
+}

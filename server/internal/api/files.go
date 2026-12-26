@@ -290,6 +290,30 @@ func (s *server) copySide(r *http.Request, me, id string, adding bool) (string, 
 	return owner, nil
 }
 
+// whileReached has a copy of id, which is from's, into to's folder parentID end once me may not see the one or add to the other any more.
+func (s *server) whileReached(ctx context.Context, me, from, id, to, parentID string) context.Context {
+	return drive.CopyWhile(ctx, func(ctx context.Context) error {
+		if from != me {
+			if err := s.stillMember(me, from, id)(ctx); err != nil {
+				return err
+			}
+		}
+		if to != me {
+			owner, _, rights, ok, err := s.Drive.SharedScopeRole(ctx, me, parentID)
+			if err != nil {
+				return err
+			}
+			if !ok || owner != to {
+				return drive.ErrNotFound
+			}
+			if !rights.Add {
+				return errNotAllowed
+			}
+		}
+		return nil
+	})
+}
+
 func (s *server) listTrash(w http.ResponseWriter, r *http.Request) {
 	items, err := s.Drive.ListTrash(r.Context(), userFrom(r.Context()).ID)
 	if err != nil {
@@ -385,7 +409,8 @@ func (s *server) copyNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// As the person asking: on a disk with a limit for each, the copy counts towards theirs (ADR 0044).
-	n, err := s.Drive.CopyAcross(drive.WithActor(r.Context(), me), from, to, r.PathValue("id"), in.ParentID)
+	ctx := s.whileReached(drive.WithActor(r.Context(), me), me, from, r.PathValue("id"), to, in.ParentID)
+	n, err := s.Drive.CopyAcross(ctx, from, to, r.PathValue("id"), in.ParentID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -462,7 +487,13 @@ func (s *server) changes(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"changes": items, "cursor": next, "has_more": more})
+	// After the entries: what the mark stands for is all of them, and what the client did before it asked.
+	mark, wentBack, err := s.Drive.Mark(r.Context(), r.URL.Query().Get("mark"), cursor)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"changes": items, "cursor": next, "has_more": more, "mark": mark, "went_back": wentBack})
 }
 
 // Types a browser may display inline. Everything else is downloaded, so a
@@ -527,6 +558,7 @@ func (s *server) serveMotion(w http.ResponseWriter, r *http.Request, f *os.File,
 		h.Set("Cache-Control", "no-store")
 	}
 	h.Set("ETag", fmt.Sprintf(`"%s-%d-motion"`, n.ID, n.Rev))
+	defer watched(w, r)()
 	http.ServeContent(w, r, "", time.UnixMilli(n.Mtime), io.NewSectionReader(f, at, size))
 }
 
@@ -566,6 +598,7 @@ func (s *server) serveContent(w http.ResponseWriter, r *http.Request, f *os.File
 	case n.ContentHash != nil:
 		h.Set("ETag", `"`+*n.ContentHash+`"`)
 	}
+	defer watched(w, r)()
 	http.ServeContent(w, r, "", time.UnixMilli(n.Mtime), f)
 }
 
@@ -683,6 +716,7 @@ func (s *server) versionContent(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", sandboxCSP)
 	h.Set("ETag", `"`+v.ContentHash+`"`)
 	h.Set("Cache-Control", "private, no-cache")
+	defer watched(w, r)()
 	http.ServeContent(w, r, "", time.UnixMilli(v.CreatedAt), f)
 }
 

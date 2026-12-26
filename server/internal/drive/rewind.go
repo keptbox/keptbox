@@ -94,7 +94,7 @@ func (d *Drive) RewindRange(ctx context.Context, userID, dirID string, keep time
 		}
 	}
 	var first sql.NullInt64
-	err := d.db.QueryRowContext(ctx, with+`SELECT MIN(created_at) FROM nodes WHERE owner_id = ? AND parent_id IS NOT NULL`+notVault("")+in, append(args, userID)...).Scan(&first)
+	err := d.db.QueryRowContext(ctx, with+`SELECT MIN(created_at) FROM nodes WHERE owner_id = ? AND parent_id IS NOT NULL AND (trashed_at IS NULL OR trashed_at > 0)`+notVault("")+in, append(args, userID)...).Scan(&first)
 	if err != nil {
 		return out, err
 	}
@@ -107,7 +107,7 @@ func (d *Drive) RewindRange(ctx context.Context, userID, dirID string, keep time
 		out.From = max(out.From, now-keep.Milliseconds())
 	}
 	const hour = int64(time.Hour / time.Millisecond)
-	rows, err := d.db.QueryContext(ctx, with+`SELECT (at / ?) * ?, count(*) FROM change_log WHERE owner_id = ? AND at >= ?`+inLog+` GROUP BY 1 ORDER BY 1`,
+	rows, err := d.db.QueryContext(ctx, with+`SELECT (at / ?) * ?, count(*) FROM change_log WHERE owner_id = ? AND at >= ? AND quiet = 0`+inLog+` GROUP BY 1 ORDER BY 1`,
 		append(args, hour, hour, userID, out.From-out.From%hour)...)
 	if err != nil {
 		return out, err

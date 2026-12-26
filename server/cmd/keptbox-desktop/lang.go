@@ -114,9 +114,21 @@ var catalogs = map[string]map[string]string{
 		"Loading…":                    "Yükleniyor…",
 		"Save":                        "Kaydet",
 		"There are no folders in it.": "İçinde klasör yok.",
-		"This folder has files on demand. All of it is shown, and nothing takes space until it is opened.":                         "Bu klasörde isteğe bağlı dosyalar var. Tamamı gösterilir ve açılana kadar hiçbiri yer kaplamaz.",
-		"This folder has files that are not on the server, such as links or temporary files. It stays here.":                       "Bu klasörde bağlantılar veya geçici dosyalar gibi sunucuda olmayan dosyalar var. Burada kalır.",
-		"This folder is not kept on this computer, so what is here under its name is not synced. Give it another name to sync it.": "Bu klasör bu bilgisayarda tutulmuyor, bu yüzden burada onun adı altındakiler eşitlenmiyor. Eşitlemek için ona başka bir ad verin.",
+		"1 file went into the locked folder. Its copy is still on this computer (%.1f MB).":                                   "1 dosya kilitli klasöre gitti. Kopyası hâlâ bu bilgisayarda (%.1f MB).",
+		"%d files went into the locked folder. Their copies are still on this computer (%.1f MB).":                            "%d dosya kilitli klasöre gitti. Kopyaları hâlâ bu bilgisayarda (%.1f MB).",
+		"Copies of files in the locked folder":                                                                                "Kilitli klasördeki dosyaların kopyaları",
+		"Delete these copies from this computer?":                                                                             "Bu kopyalar bu bilgisayardan silinsin mi?",
+		"They stay in the locked folder on your server. Each goes from here only if the server still has the very same file.": "Sunucunuzdaki kilitli klasörde kalırlar. Buradan yalnızca sunucuda hâlâ birebir aynı dosya varsa silinirler.",
+		"%d files, %.1f MB only on this computer":                                                                             "%d dosya, %.1f MB yalnızca bu bilgisayarda",
+		"Show":                "Göster",
+		"Remove":              "Kaldır",
+		"Local safety copies": "Yerel güvenlik kopyaları",
+		"Permanently remove these safety copies?":              "Bu güvenlik kopyaları kalıcı olarak kaldırılsın mı?",
+		"These may be your only copies. You cannot undo this.": "Bunlar elinizdeki tek kopyalar olabilir. Bu işlemi geri alamazsınız.",
+		"Free up space keeps the file here if the server cannot verify it in 2 minutes or among the first 16 files of the same size. If it finds a duplicate, KeptBox downloads this file too, to check it.": "Yer aç, sunucu dosyayı 2 dakika içinde veya aynı boyuttaki ilk 16 dosya arasında doğrulayamazsa dosyayı burada tutar. Bir kopyasını bulursa KeptBox kontrol etmek için bu dosyayı da indirir.",
+		"This folder has files on demand. All of it is shown, and nothing takes space until it is opened.":                                                                                                   "Bu klasörde isteğe bağlı dosyalar var. Tamamı gösterilir ve açılana kadar hiçbiri yer kaplamaz.",
+		"This folder has files that are not on the server, such as links or temporary files. It stays here.":                                                                                                 "Bu klasörde bağlantılar veya geçici dosyalar gibi sunucuda olmayan dosyalar var. Burada kalır.",
+		"This folder is not kept on this computer, so what is here under its name is not synced. Give it another name to sync it.":                                                                           "Bu klasör bu bilgisayarda tutulmuyor, bu yüzden burada onun adı altındakiler eşitlenmiyor. Eşitlemek için ona başka bir ad verin.",
 		"“%s” is only on the server": "“%s” yalnızca sunucuda",
 		"%d files, %s":               "%d dosya, %s",
 		"%d min ago":                 "%d dk önce",
@@ -276,8 +288,10 @@ var catalogs = map[string]map[string]string{
 		"Syncing":                 "Eşitleniyor",
 		"Syncing…":                "Eşitleniyor…",
 		"Sync now":                "Şimdi eşitle",
-		"The server cannot be reached. Check its address.": "Sunucuya ulaşılamıyor. Adresini kontrol edin.",
-		"Too many tries. Wait a minute and try again.":     "Çok fazla deneme. Bir dakika bekleyip yeniden deneyin.",
+		"This folder was deleted on the server. Bring it back from the trash there, or stop keeping it here and add it again. Nothing is deleted on this computer.": "Bu klasör sunucuda silindi. Oradaki çöp kutusundan geri getirin ya da eşitlemeyi durdurup yeniden ekleyin. Bu bilgisayarda hiçbir şey silinmez.",
+		"The server sends on to another address. If it is yours, sign in with that one:":                                                                            "Sunucu başka bir adrese yönlendiriyor. Size aitse o adresle giriş yapın:",
+		"The server cannot be reached. Check its address.":                                                                                                          "Sunucuya ulaşılamıyor. Adresini kontrol edin.",
+		"Too many tries. Wait a minute and try again.":                                                                                                              "Çok fazla deneme. Bir dakika bekleyip yeniden deneyin.",
 		"Up to date":                                              "Güncel",
 		"Username or email":                                       "Kullanıcı adı veya e-posta",
 		"Wrong name or password.":                                 "Ad veya parola yanlış.",
@@ -336,7 +350,7 @@ func TS(s string) string {
 	return s
 }
 
-// English keys for the next translation pass.
+// Texts said from more than one place, or with their numbers put in.
 const (
 	freeHelp      = "Free up space keeps the file here if the server cannot verify it in 2 minutes or among the first 16 files of the same size. If it finds a duplicate, KeptBox downloads this file too, to check it."
 	copyCount     = "%d files, %.1f MB only on this computer"
@@ -345,4 +359,9 @@ const (
 	copiesTitle   = "Local safety copies"
 	removeTitle   = "Permanently remove these safety copies?"
 	removeWarning = "These may be your only copies. You cannot undo this."
+	lockedCount   = "%d files went into the locked folder. Their copies are still on this computer (%.1f MB)."
+	lockedOne     = "1 file went into the locked folder. Its copy is still on this computer (%.1f MB)."
+	lockedTitle   = "Copies of files in the locked folder"
+	lockedAsk     = "Delete these copies from this computer?"
+	lockedWarning = "They stay in the locked folder on your server. Each goes from here only if the server still has the very same file."
 )

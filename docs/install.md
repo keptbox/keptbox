@@ -385,6 +385,10 @@ Two servers cannot run on one data folder: the second one refuses to start.
 All settings have working defaults. Set them as environment variables (or `kept serve -h`
 for flags).
 
+A switch takes `on` and `off`, or `true`, `false`, `yes`, `no`, `1` and `0`. The server says at the start which setting it could not
+read and what it uses instead. Only the two that decide when something is deleted, `KEPT_TRASH_DAYS` and `KEPT_VERSION_DAYS`, stop the
+start until they are a number.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `KEPT_DATA_DIR` | `./data` (`/data` in Docker) | Where files and state live |
@@ -394,8 +398,8 @@ for flags).
 | `KEPT_SCAN_INTERVAL` | `auto` | Look through everything for changes made outside KeptBox. `auto`: once a day, and every 15 minutes only what cannot be watched, like network shares. Or a time, like `12h` (`0` = never) |
 | `KEPT_WATCH` | `true` | See changes in the data folder and on added disks within seconds |
 | `KEPT_PREVIEW_WORKERS` | up to 4, as many as there are CPUs; with under 4 GB of memory half the CPUs, 2 to 4 | Thumbnails and archive listings at once |
-| `KEPT_VERSION_DAYS` | `90` | Keep old file versions this long (the 3 newest per file are always kept; `0` = for ever) |
-| `KEPT_TRASH_DAYS` | `30` | Delete items in the trash after this long (`0` = never) |
+| `KEPT_VERSION_DAYS` | `90` | Keep old file versions this many days (the 3 newest per file are always kept; `0` = for ever) |
+| `KEPT_TRASH_DAYS` | `30` | Delete items in the trash after this many days (`0` = never) |
 | `KEPT_DISKS` | — | Other folders on the server, shown read-only to one account, e.g. `alice:Photos=/mnt/hdd/Photos;bob:Backup=/mnt/usb` (see [Other disks](#other-disks)) |
 | `KEPT_DISK_ROOTS` | `/mnt:/media:/run/media:/srv:~` | Where disks and backup folders can be chosen in the web app. `~`: the home folder of the user KeptBox runs as |
 | `KEPT_BACKUP_TARGETS` | — | Where users can send encrypted backups, e.g. `disk=/mnt/usb/backup;cloud=rclone:mycloud:KeptBox` (see [Backup](#backup)) |

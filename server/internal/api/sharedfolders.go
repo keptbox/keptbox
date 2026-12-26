@@ -19,6 +19,7 @@ type memberKey struct{}
 
 type memberScope struct {
 	root   string
+	node   string       // what they asked for, by which they were let in
 	person string       // the member really asking: a heart is theirs, not the owner's
 	rights drive.Rights // what the member may do there besides looking (K712)
 }
@@ -31,7 +32,8 @@ func scopeFrom(ctx context.Context) *memberScope {
 // asMember returns the request as the folder's owner if the user is a member of
 // a shared folder holding nodeID, and unchanged otherwise.
 func (s *server) asMember(r *http.Request, nodeID string) *http.Request {
-	owner, root, rights, ok, err := s.Drive.SharedScopeRole(r.Context(), userFrom(r.Context()).ID, nodeID)
+	person := userFrom(r.Context()).ID
+	owner, root, rights, ok, err := s.Drive.SharedScopeRole(r.Context(), person, nodeID)
 	if err != nil || !ok {
 		return r
 	}
@@ -40,9 +42,10 @@ func (s *server) asMember(r *http.Request, nodeID string) *http.Request {
 		return r
 	}
 	ctx := context.WithValue(r.Context(), ctxKey{}, u)
-	ctx = drive.WithActor(ctx, userFrom(r.Context()).ID) // who it really is: their limit on a disk (ADR 0044)
-	ctx = drive.WithinFolder(ctx, root)                  // what they bring back from the trash stays in it
-	return r.WithContext(context.WithValue(ctx, memberKey{}, &memberScope{root: root, person: userFrom(r.Context()).ID, rights: rights}))
+	ctx = drive.WithActor(ctx, person)  // who it really is: their limit on a disk (ADR 0044)
+	ctx = drive.WithinFolder(ctx, root) // what they move or bring back from the trash stays in it
+	ctx = drive.WhileAllowed(ctx, s.stillMember(person, owner, nodeID))
+	return r.WithContext(context.WithValue(ctx, memberKey{}, &memberScope{root: root, node: nodeID, person: person, rights: rights}))
 }
 
 // may says whether the request may do what right picks: anyone acting for themselves may; a member as
@@ -76,6 +79,15 @@ func (s *server) sharedWith(right func(drive.Rights) bool, what string, h http.H
 		if !may(r, right) {
 			notAllowed(w, what)
 			return
+		}
+		if scopeFrom(r.Context()) != nil {
+			r = r.WithContext(drive.WhileAllowed(r.Context(), func(ctx context.Context) error {
+				now, err := s.rightsNow(ctx)
+				if err == nil && !right(now) {
+					err = errNotAllowed
+				}
+				return err
+			}))
 		}
 		h(w, r)
 	})

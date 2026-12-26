@@ -17,6 +17,7 @@ import 'by_hand.dart';
 import 'camera_backup.dart';
 import 'data_limit.dart';
 import 'folder_backup.dart';
+import 'folder_clear.dart';
 import 'going_up.dart';
 import 'long_lists.dart';
 import 'i18n.dart';
@@ -25,6 +26,7 @@ import 'network_wait.dart';
 import 'notify.dart';
 import 'phone_albums.dart';
 import 'phone_copies.dart';
+import 'phone_folders.dart';
 import 'patience.dart';
 import 'phone.dart';
 import 'photo_news.dart';
@@ -675,7 +677,7 @@ class BackupMonitor extends ChangeNotifier {
 
   /// Does a run and writes down how it goes, for the app and for the notification.
   /// [since]: when the background task that wants it began. Stopped by the person after that, it does not begin.
-  static Future<BackupResult> runHere(Api api, Phone phone, String rootId, {bool photos = true, bool allFolders = false, Set<String>? only, bool Function()? stop, void Function(LiveBackup)? onLive, FolderPhone? folderPhone, Future<Dropper?> Function(String rootId)? dropperFor, bool onScreen = false, DateTime? since}) async {
+  static Future<BackupResult> runHere(Api api, Phone phone, String rootId, {bool photos = true, bool allFolders = false, Set<String>? only, bool Function()? stop, void Function(LiveBackup)? onLive, FolderPhone? folderPhone, ClearingPhone? clearing, Future<Dropper?> Function(String rootId)? dropperFor, bool onScreen = false, DateTime? since}) async {
     final file = await lockFile();
     final lock = RunLock(file);
     if (!lock.take()) return BackupResult()..elsewhere = true;
@@ -934,6 +936,7 @@ class BackupMonitor extends ChangeNotifier {
         if (result.stopped == null || result.stopped == 'permission' || waitsForWifi(result.stopped) || result.stopped == 'unreadable' || result.stopped == 'unshared') {
           final at = DateTime.now(), wifi = await phone.onWifi();
           final charging = allFolders || only != null || await chargingNow();
+          await knowCleared(api);
           // [only]: a folder's own Back up now, those folders and no other (K1701).
           final folders = (await watchedFolders()).where((f) => !f.paused && (only != null ? only.contains(f.uri) : allFolders || f.dueNow(at, charging: charging, wifi: wifi))).toList();
           await foldersOpen(folders.where((f) => wifi || !f.wifiOnly));
@@ -957,6 +960,18 @@ class BackupMonitor extends ChangeNotifier {
             await foldersRan(folders.where((f) => (wifi || !f.wifiOnly) && !over.contains(f.uri) && !other.endedIn.contains(f.uri)), at);
             await foldersCut(folders.where((f) => other.endedIn.contains(f.uri)), goOn: false);
             await foldersCut(folders.where((f) => over.contains(f.uri)), goOn: true, overAt: at);
+            // What was sent long enough ago leaves the phone where that was chosen; as it is chosen now, not when this began.
+            final through = {for (final f in folders) if ((wifi || !f.wifiOnly) && !other.endedIn.contains(f.uri)) f.uri};
+            final leaving = clearing ?? (folderPhone == null ? const RealClearing() : null);
+            for (final f in leaving == null ? const <WatchedFolder>[] : await watchedFolders()) {
+              if (!through.contains(f.uri) || !f.clears || (stop?.call() ?? false) || !holds()) continue;
+              try {
+                final left = await clearSent(api, fromPhone, leaving!, rootId, f, stop: stop, gone: (files, bytes) => foldersCleared(f.uri, files, bytes));
+                if (left.files > 0) await BackupLog.add('${left.files} files of ${f.name} left the phone, ${left.bytes >> 20} MB');
+              } on Exception catch (e) {
+                await BackupLog.error('removing after sending', e); // they stay, and are looked at after the next run
+              }
+            }
           } else {
             // Not through: they say so until a run goes to the end (K1702). Cut off by the line, Wi-Fi or the
             // heat they go on by themselves; stopped by the person, or refused by the server, at their time.
@@ -973,6 +988,7 @@ class BackupMonitor extends ChangeNotifier {
           if (result.over > 0 && result.stopped == 'wifi') result.stopped = 'data'; // the one the person can do something about
           if (result.stopped == 'paused') result.stopped = hot ? 'hot' : rests ?? 'paused';
         }
+        await sayFolders(api, rootId);
         await saveLast(result);
         await BackupWeek.add(result.sent, bytes);
         await noteWaitsWifi(result);

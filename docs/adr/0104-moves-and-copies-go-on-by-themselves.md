@@ -19,7 +19,8 @@ over, and `DELETE /me/work/{id}` stops it. Without the word the request is answe
 **A moved item says which one it was.** `was` is its number before, when it has a new one.
 
 **Stopping leaves everything whole.** What went stays where it went, the rest is where it was. A file is copied, compared and only then taken from its old place, so a stop in the middle loses
-nothing. A folder copied by half goes to the trash.
+nothing. A folder copied by half is deleted for good, as is one unpacked by half: all of it is still where it came from, and in the trash it would only take room (since 2026-12-26; it went to the trash
+before). It goes to the trash only when there is anything else in it, put there or changed by a person meanwhile.
 
 **What happens in a folder while it is copied to another disk.** Before the original goes to the trash, what it holds is compared, under the lock, with what was copied. What came into it since is copied
 too, up to twenty times, as a phone may be sending its photos there. When something that was copied has changed, or more keeps coming, the original stays beside the copy, and the item is

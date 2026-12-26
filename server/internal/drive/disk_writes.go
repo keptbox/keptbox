@@ -25,7 +25,7 @@ func WithActor(ctx context.Context, userID string) context.Context {
 
 type withinKey struct{}
 
-// WithinFolder says that what is brought back from the trash must land inside this folder, the one shared
+// WithinFolder says that what is moved, or brought back from the trash, must land inside this folder, the one shared
 // with whoever asks: the way back for a file whose own folder is gone is the top of the owner's files, and
 // that would be a move out of it.
 func WithinFolder(ctx context.Context, rootID string) context.Context {

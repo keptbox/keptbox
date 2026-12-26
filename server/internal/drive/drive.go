@@ -17,22 +17,24 @@ package drive
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
-	dbpkg "github.com/keptbox/keptbox/server/internal/db"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/keptbox/keptbox/server/internal/config"
+	dbpkg "github.com/keptbox/keptbox/server/internal/db"
 	"github.com/keptbox/keptbox/server/internal/ids"
 	"github.com/keptbox/keptbox/server/internal/names"
 )
@@ -114,6 +116,7 @@ type Drive struct {
 	beforeScan     func(user string, leave map[string]bool) // tests: whose folder is scanned, and which disks are left
 	beforeApply    func()                                   // tests: runs between a scan's look at the disk and what it does about it
 	beforeAlbumAdd func()                                   // tests: runs between what may go in an album and its going in
+	beforeVaultEnd func()                                   // tests: runs after the vault's files went, before its folder does
 	beforePutBack  func()
 	beforeCopyList func()     // tests: runs before a copy lists each folder
 	memberSync     sync.Mutex // the disks' memberships made to match their access, one at a time (K1787)
@@ -210,6 +213,14 @@ const DiskReserve = 512 << 20
 
 // DiskSpace reports free and total bytes on the disk holding the files.
 func (d *Drive) DiskSpace() (free, total int64, ok bool) { return d.statfs(d.filesDir) }
+
+// Full is ErrDiskFull once only the reserve is left on the data disk.
+func (d *Drive) Full() error {
+	if free, _, ok := d.DiskSpace(); ok && free < DiskReserve {
+		return ErrDiskFull
+	}
+	return nil
+}
 
 // Usage is the storage a user's files take, including the trash, and not
 // counting attached disks.
@@ -1000,6 +1011,9 @@ func (d *Drive) updateTx(ctx context.Context, tx *sql.Tx, userID, id string, bas
 		if _, newParentAnc, err = d.liveDir(ctx, tx, userID, parentID); err != nil {
 			return Node{}, nil, "", err
 		}
+		if mayLand(ctx, newParentAnc) != nil { // a member's: the owner took that folder out of the shared one just now
+			return Node{}, nil, "", ErrNotFound
+		}
 		for _, a := range newParentAnc {
 			if a.ID == n.ID {
 				return Node{}, nil, "", ErrCycle
@@ -1409,6 +1423,47 @@ func (d *Drive) Changes(ctx context.Context, userID string, cursor int64, limit 
 		next = out[len(out)-1].Seq
 	}
 	return out, next, more, nil
+}
+
+// Mark stands for the newest entry of the journal, whoever's it is. known is one given before, and cursor how far somebody read: when
+// the journal never got there, or has another entry in the place of known, the server is as it was some time ago (a backup put back),
+// and has lost what came after. Entries go with their account, so one that is missing says nothing, and the numbers that were given
+// are counted by the database, not by what is left of them.
+func (d *Drive) Mark(ctx context.Context, known string, cursor int64) (now string, wentBack bool, err error) {
+	entry := func(where string, args ...any) (mark string, err error) {
+		var node, op string
+		var seq, rev, at int64
+		err = d.db.QueryRowContext(ctx, `SELECT seq, node_id, op, rev, at FROM change_log `+where, args...).Scan(&seq, &node, &op, &rev, &at)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		sum := sha256.Sum256(fmt.Appendf(nil, "%s %s %d %d", node, op, rev, at)) // not whose it is, nor what
+		return fmt.Sprintf("%d-%x", seq, sum[:8]), err
+	}
+	if now, err = entry(`ORDER BY seq DESC LIMIT 1`); err != nil {
+		return "", false, err
+	}
+	n, _, _ := strings.Cut(known, "-")
+	seq, err := strconv.ParseInt(n, 10, 64)
+	if err != nil {
+		seq = 0 // none, or not one of ours
+	}
+	given := `SELECT COALESCE(max(seq), 0) FROM sqlite_sequence WHERE name = 'change_log'`
+	if dbpkg.DialectOf(d.db) == dbpkg.Postgres {
+		given = `SELECT COALESCE(pg_sequence_last_value(pg_get_serial_sequence('change_log', 'seq')::regclass), 0)`
+	}
+	var last int64
+	if err := d.db.QueryRowContext(ctx, given).Scan(&last); err != nil {
+		return "", false, err
+	}
+	if max(seq, cursor) > last {
+		return now, true, nil
+	}
+	if seq == 0 {
+		return now, false, nil
+	}
+	there, err := entry(`WHERE seq = ?`, seq)
+	return now, there != "" && there != known, err
 }
 
 type nullableNode struct {

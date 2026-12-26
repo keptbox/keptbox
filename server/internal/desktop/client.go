@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,7 +58,9 @@ type Settings struct {
 	// InKeyring says the session is in the system's keyring, not in the file.
 	InKeyring bool   `json:"token_in_keyring,omitempty"`
 	Username  string `json:"username,omitempty"`
-	Folders   []Pair `json:"folders,omitempty"` // each kept the same as its folder on the server (K1806)
+	// Root is the top folder of the person signed in, which no other person and no other server has: the kept folders are theirs.
+	Root    string `json:"root,omitempty"`
+	Folders []Pair `json:"folders,omitempty"` // each kept the same as its folder on the server (K1806)
 	// LeftOut are folders of the server's not kept on this computer, by the kept folder they are in.
 	LeftOut map[string][]Out `json:"left_out,omitempty"`
 	// Files say which files of a kept folder are synced, for those where it is not all of them (ADR 0105).
@@ -334,23 +337,67 @@ func (c *Client) SignIn(ctx context.Context, server, login, password, code strin
 	if err != nil {
 		return err
 	}
+	me, err := r.me(ctx)
+	if err != nil {
+		return err
+	}
+	root := me.RootID
 	c.work.Lock()
 	defer c.work.Unlock()
 	if err := c.stopFolders(); err != nil {
 		return err
 	}
+	another, err := c.anothers(ctx, r, me, server)
+	if err != nil {
+		return err
+	}
 	c.mu.Lock()
+	if another { // the folders here are of who was signed in before: they stay as they are, on both sides
+		c.engines, c.s = map[string]*Engine{}, c.ofComputer()
+		os.Remove(c.activityPath())
+		c.status = Status{}
+	}
 	if c.stored != "" { // a session kept before, under its name
 		keyring.Delete(c.account())
 		c.stored = ""
 	}
 	c.status.Storage = nil
-	c.remote, c.s.Server, c.s.Token, c.s.Username = r, server, r.Token(), login
+	c.remote, c.s.Server, c.s.Token, c.s.Username, c.s.Root = r, server, r.Token(), login, root
 	c.applyLimits()
 	err = c.save()
 	c.mu.Unlock()
 	c.set(func(s *Status) { s.State = c.stateNow(); s.Err = "" })
 	return err
+}
+
+// anothers says whether the folders kept here belong to somebody else than who signed in now, on this server or another one. The session
+// may have ended by itself, and the next one at this computer is not always the same person.
+func (c *Client) anothers(ctx context.Context, r *Remote, me account, server string) (bool, error) {
+	s := c.Settings()
+	if s.Root != "" {
+		return s.Root != me.RootID, nil
+	}
+	// Kept before it was written down whose they are. The name says it on the same server, also when the folder is no more there or is
+	// another's who shares it.
+	if len(s.Folders) == 0 || s.Server == server && me.is(s.Username) {
+		return false, nil
+	}
+	for _, f := range s.Folders { // the same person by another name or address: one of the folders is in their own files
+		chain, err := r.above(ctx, f.RemoteID)
+		if err != nil && !IsStatus(err, http.StatusNotFound) && !IsStatus(err, http.StatusForbidden) {
+			return false, err
+		}
+		if slices.Contains(chain, me.RootID) || len(chain) > 0 && me.is(s.Username) { // or it is there for one of that name
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// ofComputer are the settings that stay whoever is signed in. c.mu is held.
+func (c *Client) ofComputer() Settings {
+	return Settings{Server: c.s.Server, Device: c.s.Device, UpLimit: c.s.UpLimit, DownLimit: c.s.DownLimit, NoUpdates: c.s.NoUpdates, RestOnBattery: c.s.RestOnBattery,
+		InFileManager: c.s.InFileManager && marksWhenAsked.Load(), InSidebar: c.s.InSidebar, Sidebar: c.s.Sidebar, StartSet: c.s.StartSet}
 }
 
 // SignOut forgets the session and the folders; nothing is deleted on either side.
@@ -364,9 +411,7 @@ func (c *Client) SignOut() error {
 	c.remote, c.engines = nil, map[string]*Engine{}
 	c.s.Token = ""
 	err := c.save() // out of the keyring, under the name it was kept by
-	server := c.s.Server
-	c.s = Settings{Server: server, Device: c.s.Device, UpLimit: c.s.UpLimit, DownLimit: c.s.DownLimit, NoUpdates: c.s.NoUpdates, RestOnBattery: c.s.RestOnBattery,
-		InFileManager: c.s.InFileManager && marksWhenAsked.Load(), InSidebar: c.s.InSidebar, Sidebar: c.s.Sidebar, StartSet: c.s.StartSet}
+	c.s = c.ofComputer()
 	os.Remove(c.activityPath())
 	if e := c.save(); err == nil {
 		err = e
@@ -632,8 +677,16 @@ func (c *Client) pass(ctx context.Context) {
 		c.cancelPass = nil
 		c.mu.Unlock()
 	}()
-	pairs, remote, paused := append([]Pair{}, c.s.Folders...), c.remote, c.held()
+	pairs, remote, paused, unknown := append([]Pair{}, c.s.Folders...), c.remote, c.held(), c.s.Root == ""
 	c.mu.Unlock()
+	if unknown { // signed in before it was written down
+		if root, err := remote.Root(ctx); err == nil && root != "" {
+			c.mu.Lock()
+			c.s.Root = root
+			c.save()
+			c.mu.Unlock()
+		}
+	}
 	if !paused {
 		c.set(func(s *Status) { s.State = Syncing })
 	}
@@ -668,6 +721,7 @@ func (c *Client) pass(ctx context.Context) {
 		rep, err := e.Sync(ctx)
 		f := FolderStatus{Pair: p, Report: rep, Review: e.review, ManyGone: e.review != nil}
 		if err != nil {
+			err = remote.ofFolder(ctx, p.RemoteID, err)
 			f.Err = words(err)
 			if firstErr == nil || errors.Is(firstErr, ErrManyGone) && !errors.Is(err, ErrManyGone) {
 				firstErr = err // trouble said before a question

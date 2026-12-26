@@ -28,6 +28,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/keptbox/keptbox/server/internal/config"
 )
 
 //go:embed pdfpage.py
@@ -54,7 +56,7 @@ const sitePackages = "python/lib/python3.12/site-packages"
 
 // Supported reports whether helpers can be fetched for this machine at all.
 func Supported() bool {
-	return runtime.GOOS == "linux" && runtime.GOARCH == "amd64" && os.Getenv("KEPT_HELPERS") != "off"
+	return runtime.GOOS == "linux" && runtime.GOARCH == "amd64" && !config.SwitchedOff(os.Getenv("KEPT_HELPERS"))
 }
 
 // Kit is the set in a folder.

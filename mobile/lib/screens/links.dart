@@ -5,12 +5,11 @@ import '../api.dart';
 import '../i18n.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'actions.dart' show linkReady;
 import 'people_filter.dart';
-import 'share_sheet.dart' show linkPage;
+import 'share_sheet.dart' show oneLinkPage, peoplePage;
 import 'albums.dart' show AlbumCover, AlbumScreen;
 import 'song_albums.dart';
-import 'shell.dart' show App, guard, say, Notice;
+import 'shell.dart' show App, guard;
 
 /// The links this account has given out (K602): what each opens, and, per link, its name, what it
 /// allows, its password and how long it lives. The web has the same in Shared links.
@@ -81,14 +80,14 @@ class _LinksScreenState extends State<LinksScreen> {
 
   // What a row shows on its left: the picture of what is shared, as in the lists (K812); a vault file, one in
   // the trash, or a link for several, an icon that says so.
-  Widget _picture(Map<String, dynamic>? node, {int several = 0}) {
+  Widget _picture(Map<String, dynamic>? node, {int several = 0, double size = 44}) {
     // The app's own pictures, not icons in frames of their own (K1016).
-    Widget box(IconData icon) => SizedBox(width: 44, height: 44, child: Icon(icon, size: 26, color: context.kb.icon));
+    Widget box(IconData icon) => SizedBox(width: size, height: size, child: Icon(icon, size: 26, color: context.kb.icon));
     if (several > 1) return box(LucideIcons.layers);
     if (node == null) return box(LucideIcons.fileQuestion);
     if ((node['name'] as String? ?? '').endsWith('.kbv')) return box(LucideIcons.lock);
     try {
-      return Preview(api: widget.api, node: Node.fromJson(node), size: 44);
+      return Preview(api: widget.api, node: Node.fromJson(node), size: size);
     } on Object {
       return box(node['kind'] == 'dir' ? LucideIcons.folder : LucideIcons.file); // a node from an older server, in part
     }
@@ -115,7 +114,7 @@ class _LinksScreenState extends State<LinksScreen> {
       );
 
   // By person (K812), as the owner's D5 (K1016): people along the top, a tap shows one's things; what
-  // each may do as icons. A tap on a thing opens its Share, where that changes.
+  // each may do as icons. A tap on a thing opens its People page, where that changes.
   Widget _people(List<Map<String, dynamic>> forPeople) {
     final names = <String, String>{};
     final things = <SharedThing>[];
@@ -133,7 +132,7 @@ class _LinksScreenState extends State<LinksScreen> {
           onTap: node == null
               ? null
               : () async {
-                  await linkPage(context, widget.api, [Node.fromJson(node)]);
+                  await peoplePage(context, widget.api, [Node.fromJson(node)]);
                   await _load();
                 },
         ),
@@ -214,87 +213,13 @@ class _LinksScreenState extends State<LinksScreen> {
 
   bool _found(Map<String, dynamic> l) => matches(query, [l['name'] as String? ?? '', l['node']?['name'] as String? ?? '']);
 
-  String _url(Map<String, dynamic> l) {
-    final String url = l['url'] ?? '';
-    return url.startsWith('/') ? '${widget.api.base}$url' : url;
-  }
-
+  // The page that Share opens, with this link alone (the owner, 2026-12-26: one place for a link's settings).
   Future<void> _edit(Map<String, dynamic> l) async {
-    final sealed = _sealed(l), folder = l['node']?['kind'] == 'dir';
-    final name = TextEditingController(text: l['name'] ?? ''), password = TextEditingController();
-    var view = l['allow_download'] == true, add = l['allow_upload'] == true, removePassword = false;
-    final was = l['expires_at'] == null ? null : DateTime.fromMillisecondsSinceEpoch(l['expires_at']);
-    DateTime? ends = was; // as it is, until changed (K717)
-    final changed = await showPanel<bool>(context, (c) => StatefulBuilder(builder: (c, set) {
-          // A whole row turns it, as in the app's settings (a ListTile here would hide its own ink).
-          Widget toggle(String label, bool value, void Function(bool) change) => GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => set(() => change(!value)),
-                child: Row(children: [Expanded(child: Text(label, style: c.type.bodyLarge)), Switch(value: value, onChanged: (v) => set(() => change(v)))]),
-              );
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 16), // showPanel keeps it above the keyboard (K803)
-            child: SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Text(sealed ? t('A file in the vault') : (l['node']?['name'] ?? t('In the trash')), maxLines: 2, overflow: TextOverflow.ellipsis, style: c.type.titleMedium),
-                const SizedBox(height: 12),
-                if (!sealed) ...[
-                  TextField(controller: name, maxLength: 120, decoration: InputDecoration(labelText: t('Name'), helperText: t('Only you see it.'))),
-                  if (l['recipient'] == null) toggle(t('People can view and download'), view, (v) => view = v),
-                  if (folder && l['recipient'] == null) toggle(t('People can add files'), add, (v) => add = v),
-                  const SizedBox(height: 8),
-                  Text(t('Expires'), style: c.type.labelLarge),
-                  const SizedBox(height: 6),
-                  EndsPicker(value: ends, onChange: (v) => set(() => ends = v)),
-                  const SizedBox(height: 12),
-                  // For one person there is none to set: they sign in. One from before can be taken away.
-                  if (l['recipient'] == null) TextField(controller: password, obscureText: true, enabled: !removePassword, decoration: InputDecoration(labelText: t('New password'), helperText: l['has_password'] == true ? t('Leave empty to keep it') : t('None'))),
-                  if (l['has_password'] == true) toggle(t('Remove the password'), removePassword, (v) => removePassword = v),
-                  const SizedBox(height: 12),
-                  FilledButton(
-                    onPressed: () async {
-                      final change = <String, dynamic>{
-                        if (name.text.trim() != (l['name'] ?? '')) 'name': name.text,
-                        if (view != (l['allow_download'] == true)) 'allow_download': view,
-                        if (add != (l['allow_upload'] == true)) 'allow_upload': add,
-                        if (ends != was) 'expires_at': ends?.millisecondsSinceEpoch,
-                        if (removePassword) 'password': '' else if (password.text.isNotEmpty) 'password': password.text,
-                      };
-                      if (change.isEmpty) return Navigator.pop(c, false);
-                      if (await guard(c, () => widget.api.updateLink(l['id'], change)) && c.mounted) Navigator.pop(c, true);
-                    },
-                    child: Text(t('Save')),
-                  ),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    icon: const Icon(LucideIcons.copy, size: 18),
-                    label: Text(t('Copy link')),
-                    // The address to give, home or remote, then Copy (which says it copied) or Share (K804).
-                    onPressed: () => linkReady(c, _url(l), made: false),
-                  ),
-                ],
-                const SizedBox(height: 8),
-                TextButton.icon(
-                  style: TextButton.styleFrom(foregroundColor: c.kb.danger),
-                  icon: const Icon(LucideIcons.trash2, size: 18),
-                  label: Text(t('Turn off this link')),
-                  onPressed: () async {
-                    final sure = await askSure(c, title: t('Turn off this link?'), body: t('People who have it will no longer be able to open it. This cannot be undone; you can make a new link later.'), confirm: t('Turn off'), danger: true);
-                    if (sure && c.mounted && await guard(c, () => widget.api.revokeLink(l['id'])) && c.mounted) Navigator.pop(c, true);
-                  },
-                ),
-              ]),
-            ),
-          );
-        }));
-    // After the panel has gone: it still builds while it slides away.
-    WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(milliseconds: 400), () {
-          name.dispose();
-          password.dispose();
-        }));
-    if (changed == true) {
-      if (mounted) say(context, t('Link changed. Its address stays the same.'), kind: Notice.success);
-      await _load();
-    }
+    final several = (l['items'] as List?)?.length ?? 0, sealed = _sealed(l);
+    await oneLinkPage(context, widget.api, l,
+      title: several > 1 ? t('{n} items', {'n': several}) : sealed ? t('A file in the vault') : (l['node']?['name'] ?? t('In the trash')),
+      picture: _picture(l['node'], several: several, size: 56),
+      folder: several < 2 && l['node']?['kind'] == 'dir', sealed: sealed);
+    if (mounted) await _load();
   }
 }

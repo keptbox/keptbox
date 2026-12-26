@@ -28,6 +28,8 @@ because nobody expects a link they forgot to work again. Favorites and faces sta
 
 **The journal says "purge"**, so a synced computer or another phone removes its copy and offers nothing to bring back. The entry names
 no file and is marked quiet: Recent leaves it out, also when the file has been deleted for good and nothing else would say what it was.
+(2026-12-26: on a computer "removes" means into `.keptbox/trash` in the synced folder, as with everything the server takes away there. The
+program deletes nothing for good on a server's word, so the file can still be read on that computer until somebody empties that folder.)
 
 **Photos that are only on the phone stay on the phone** (changed 2026-12-21, by the owner's wish; before, they were uploaded). Locking is
 asked for to hide something now, often a big film away from home, and an upload is another decision. `LockedPhone` copies them into the
@@ -79,6 +81,11 @@ of a film in here; the general setting does not count. While it does, the folder
 
 **Backups have it,** as ordinary files in "Locked folder", whichever folders were chosen. A backup of everything that silently
 leaves something out is worse.
+
+**On a computer that keeps its folder** the file goes into the trash there (`.keptbox/trash`), as one that was deleted on the server, and
+there anybody at that computer can read it. It does not go for good on the server's word: a server that was broken into could empty a computer
+so. The program says that the copies are there and asks (`lockedaway.go`, 2026-12-26). Each one the person says yes to is read, and goes only if
+the server has the very same bytes in the locked folder at that moment.
 
 ## What it does not do
 

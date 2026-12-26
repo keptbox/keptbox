@@ -1063,6 +1063,60 @@ paths:
                         photos: { type: boolean, description: "Its photos show in your Photos: your own disk unless left out of Photos, another's when switched on" }
                         indexing: { type: integer, description: "K1777. While its first listing goes on, how many files and folders it has found so far; absent once done" }
 
+  /me/phones:
+    get:
+      operationId: phones
+      summary: What your phones back up besides photos, for a new phone to offer the same (ADR 0110)
+      description: At most 20, the one that wrote last first. Folders that go into the vault are not among them.
+      tags: [account]
+      responses:
+        "200":
+          description: The phones
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, folders, updated_at]
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        folders: { type: array, description: "As the app wrote them; the server only keeps them", items: { type: object, additionalProperties: true } }
+                        updated_at: { type: integer, format: int64 }
+
+  /me/phones/{id}:
+    parameters:
+      - { name: id, in: path, required: true, description: "Made by the app when it was installed", schema: { type: string, pattern: "^[0-9A-Za-z-]{8,64}$" } }
+    put:
+      operationId: keepPhone
+      summary: Write down what this phone backs up
+      tags: [account]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, folders]
+              properties:
+                name: { type: string, maxLength: 100 }
+                folders: { type: array, maxItems: 200, items: { type: object, additionalProperties: true } }
+      responses:
+        "204": { description: Kept }
+        "400": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: forgetPhone
+      summary: Forget what a phone backed up
+      tags: [account]
+      responses:
+        "204": { description: Forgotten }
+        "404": { $ref: "#/components/responses/Error" }
+
   /me/devices:
     get:
       operationId: devices
@@ -1447,7 +1501,9 @@ paths:
     post:
       operationId: copyNodes
       summary: Copy many into one folder at once, each under a free name
-      description: Each as with POST /nodes/{id}/copy. A folder copied by half when it is stopped goes to the trash (ADR 0104).
+      description: |
+        Each as with POST /nodes/{id}/copy. A folder copied by half when it is stopped is deleted for good, unless something else
+        came into it meanwhile: then it goes to the trash (ADR 0104).
       tags: [files]
       requestBody:
         required: true
@@ -1512,6 +1568,10 @@ paths:
                 date: { type: string, description: "Names the folders by date: `yyyy`, `yyyy/MM`, `yyyy/yyyy-MM-dd` and the like. Empty: none", example: yyyy/MM }
                 date_first: { type: boolean, description: "Those by date first, and in them those of the albums" }
                 offset: { type: integer, description: "How many minutes your clock is ahead of UTC: a film says when it was taken in UTC" }
+                apart:
+                  type: object
+                  additionalProperties: { type: string }
+                  description: "Albums that have a folder of their own, by name: the folder. Photos known to be of one go there"
       responses:
         "200":
           description: With "plan" what would go, else how many went and what did not
@@ -1525,23 +1585,62 @@ paths:
                     description: As many as in "from", in that order
                     items:
                       type: object
-                      required: [id, files, there, unknown, shared, across]
+                      required: [id, files, there, unknown, unsaid, shared, across]
                       properties:
                         id: { type: string }
                         files: { type: integer, description: That would go }
                         there: { type: integer, description: That are where they belong }
                         unknown: { type: integer, description: "That stay, for nothing says which album they are of" }
+                        unsaid: { type: integer, description: "Of which no phone has said which album they are of. Say it with POST /photos/phone-albums and plan again" }
                         shared: { type: boolean, description: "Others reach this folder, or a link does: they would lose sight of what goes" }
                         across: { type: integer, format: int64, description: Bytes that go to another disk and are copied }
                   examples:
                     type: array
                     maxItems: 3
                     items: { type: object, properties: { from: { type: string }, to: { type: string } } }
+                  then:
+                    type: array
+                    description: The folders as they would be afterwards, with the photos looked at
+                    items:
+                      type: object
+                      required: [into, path, files, stay, now]
+                      properties:
+                        into: { type: string, description: The folder they go to }
+                        path: { type: string, description: "Below that one, such as `Camera/2026`. Empty for the folder itself" }
+                        files: { type: integer, description: That would lie in it. 0 where all go away }
+                        stay: { type: integer, description: "Of these, how many stay for nothing says which album they are of" }
+                        now: { type: integer, description: "How many of those looked at lie in it now. Since 0.10.5." }
                   went: { type: integer }
                   refused: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/Refused" } }
         "202":
           description: Asked for in the background, and it goes on
           content: { application/json: { schema: { type: object, required: [work], properties: { work: { $ref: "#/components/schemas/Work" } } } } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /photos/phone-albums:
+    post:
+      operationId: sayPhoneAlbums
+      summary: Say which albums of the phone photos on the server are of
+      description: |
+        ADR 0107. For photos the phone did not send itself, such as those brought over from Immich. Only your own live photos and
+        videos are noted. What is already known of one stays: the first word stands.
+      tags: [files]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [albums]
+              properties:
+                albums:
+                  type: object
+                  description: "By the album's name, the IDs of its photos here; at most 10,000 photos in one request"
+                  additionalProperties: { type: array, items: { type: string } }
+      responses:
+        "200":
+          description: How many were noted
+          content: { application/json: { schema: { type: object, required: [noted], properties: { noted: { type: integer } } } } }
         default: { $ref: "#/components/responses/Error" }
 
   /me/work:
@@ -1980,12 +2079,12 @@ paths:
   /nodes/{id}/details:
     get:
       operationId: photoDetails
-      summary: What a photo or video says about itself, for its info panel
+      summary: What a photo, a video or a song says about itself, for its info panel
       description: |
         Read from the file each time: a JPEG's EXIF and frame, a PNG's header, an MP4 or QuickTime video's
         track header. What the background work found (a date in the name, a HEIC's date and place) fills what
-        the file does not say here. Every field may be missing; what makes no sense is left out. Any other
-        file gives `{}`.
+        the file does not say here. Of a song it is `sound` alone: how it is written down. Every field may be
+        missing; what makes no sense is left out. Any other file gives `{}`.
       tags: [files]
       parameters:
         - { $ref: "#/components/parameters/NodeId" }
@@ -2002,7 +2101,8 @@ paths:
       operationId: thumbnail
       summary: JPEG thumbnail of an image (JPEG, PNG, GIF, BMP, WebP), upright
       description: |
-        Of a music file, the picture inside it, if it has one (ADR 0077).
+        Of a music file, the picture inside it, if it has one (ADR 0077); of a `.blend`, the small picture that Blender saved
+        in it (ADR 0111, since 0.10.5).
         `size` is 256 (default) or 1024, the longest side; images are never upscaled. Pass
         `v=<rev>` to get a response that can be cached for a year. 415 `no_preview` for other
         types, 413 `too_large_to_preview` above 40 megapixels (a JPEG up to 120 megapixels is
@@ -2019,9 +2119,10 @@ paths:
         "415": { $ref: "#/components/responses/Error" }
     put:
       operationId: putThumbnail
-      summary: Store a picture of a video, a PDF or an iPhone's photo, made by the owner's browser or phone
+      summary: Store a picture of a video, a PDF, a 3D model or an iPhone's photo, made by the owner's browser or phone
       description: |
-        The server has no decoders for videos, PDFs, HEIC and AVIF, so the web app or the phone makes the picture. Only
+        The server has no decoders for videos, PDFs, HEIC and AVIF, and draws no 3D models (`.glb`, `.gltf`, `.obj`, `.stl`;
+        since 0.10.5), so the web app or the phone makes the picture. Only
         JPEG, at most 2 MiB and 2048 pixels on the longest side. It is decoded and encoded
         again, so only its pixels are kept. Refused for other file types (415).
       tags: [files]
@@ -2199,6 +2300,7 @@ paths:
                 expires_at: { type: [integer, "null"], format: int64 }
                 max_downloads: { type: [integer, "null"], minimum: 1 }
                 max_upload_bytes: { type: [integer, "null"], minimum: 1, description: Upload links only }
+                upload_types: { $ref: "#/components/schemas/UploadTypes" }
       responses:
         "201":
           description: Created
@@ -2536,6 +2638,7 @@ paths:
                 expires_at: { type: [integer, "null"] }
                 max_downloads: { type: [integer, "null"] }
                 max_upload_bytes: { type: [integer, "null"] }
+                upload_types: { $ref: "#/components/schemas/UploadTypes" }
                 password: { type: string }
                 name: { type: string, maxLength: 120 }
                 allow_download: { type: boolean }
@@ -2624,12 +2727,17 @@ paths:
         the same link only. A link can have at most 50 unfinished uploads at a time (429,
         `too_many_uploads`). Unfinished uploads of a link that is revoked or expires are
         discarded and stop counting against quotas and disk space.
+
+        A link with `upload_types` takes files of those kinds only: another name is refused at the
+        start (415, `file_kind`), and a file whose content is not what its name says as soon as its
+        beginning has arrived, or at its end (415, `file_false`). Both end the upload.
       tags: [public]
       security: []
       responses:
         "201": { description: Created }
         "403": { $ref: "#/components/responses/Error" }
         "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
         "507": { $ref: "#/components/responses/Error" }
 
@@ -4610,10 +4718,18 @@ paths:
     get:
       operationId: listChanges
       summary: Changes since a cursor (see docs/adr/0002-sync-protocol.md)
+      description: |
+        An entry is about the item itself. A folder that goes to the trash or comes back from it has one, and what is in it
+        none: list the folder when it is back.
+
+        A server that a backup was put back on is as it was some time ago: files are missing that nobody deleted, and the
+        journal's numbers are given again. Keep `mark` from the last answer and send it with the next question. When `went_back`
+        is true, list everything again, and take nothing that is missing for deleted.
       tags: [sync]
       parameters:
         - { name: cursor, in: query, required: true, schema: { type: integer, format: int64, minimum: 0 } }
         - { name: limit, in: query, schema: { type: integer, default: 1000, maximum: 10000 } }
+        - { name: mark, in: query, schema: { type: string }, description: "`mark` of an answer before" }
       responses:
         "200":
           description: OK
@@ -4626,11 +4742,8 @@ paths:
                   changes: { type: array, items: { $ref: "#/components/schemas/Change" } }
                   cursor: { type: integer, format: int64 }
                   has_more: { type: boolean }
-        "410":
-          description: Cursor too old; the client must do a full resync
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
+                  mark: { type: string, description: Stands for all the server had when it answered. Since 0.10.5. }
+                  went_back: { type: boolean, description: "The server does not have any more what the `mark` in the question stood for, or never got as far as `cursor`." }
 
   /events:
     get:
@@ -4912,9 +5025,19 @@ components:
         download_count: { type: integer }
         max_upload_bytes: { type: [integer, "null"], format: int64, description: "Upload links: the most it takes in all; null for no cap" }
         uploaded_bytes: { type: integer, format: int64, description: "Upload links: what it has taken so far" }
+        upload_types: { $ref: "#/components/schemas/UploadTypes" }
         open_count: { type: integer, description: "How often others opened it, a visit counting once an hour in one browser. Never by whom" }
         opened_at: { type: [integer, "null"], format: int64, description: "When it was opened last; null if never" }
         created_at: { type: integer, format: int64 }
+
+    UploadTypes:
+      type: [array, "null"]
+      description: |
+        The kinds of files an upload link takes (docs/adr/0112-the-kinds-of-files-a-link-takes.md): `media` (photos and
+        videos), `audio` (music and recordings), `documents`, or the ending of a name, such as `.pdf`. Null or empty for every kind. They go when the link
+        stops taking uploads.
+      maxItems: 30
+      items: { type: string, pattern: '^(media|audio|documents|\.[a-z0-9][a-z0-9_+-]{0,15})$' }
 
     PublicLinkInfo:
       type: object
@@ -4935,6 +5058,7 @@ components:
         allow_upload: { type: boolean }
         expires_at: { type: [integer, "null"], format: int64 }
         downloads_left: { type: [integer, "null"] }
+        upload_types: { $ref: "#/components/schemas/UploadTypes" }
         items: { type: integer, description: "A link for several (K813): how many of its items are there; its root is a folder whose id is the link's" }
 
     ArchiveListing:
@@ -5100,6 +5224,15 @@ components:
         lon: { type: number }
         duration_ms: { type: integer, description: Videos }
         text: { type: string, description: "What is written in the picture, a line a line, where the server reads that (`/admin/photo-text`)" }
+        sound:
+          type: object
+          description: Of a song. What the file does not say is left out
+          required: [format]
+          properties:
+            format: { type: string, description: "FLAC, ALAC, WAV, AIFF, MP3, AAC, Vorbis, Opus, AC-3, E-AC-3, WMA, AMR or MIDI" }
+            sample_rate: { type: integer, description: Samples a second }
+            bits: { type: integer, description: "Of a sample, where all of the sound was kept" }
+            bitrate: { type: integer, description: "Bits a second, where some of it was left out to be small" }
     Person:
       type: object
       required: [id, name, hidden, faces, photos, cover_face_id]

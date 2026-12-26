@@ -74,6 +74,7 @@ var (
 	ErrNoKey     = errors.New("this build has no update key: replace the binary by hand")
 	ErrSignature = errors.New("the update's signature is not valid: nothing was changed")
 	ErrUpToDate  = errors.New("already up to date")
+	ErrBusy      = errors.New("another update is being installed: nothing was changed")
 	ErrNoVersion = errors.New("this build has no version number, so it cannot tell what is newer")
 )
 
@@ -187,20 +188,69 @@ func get(ctx context.Context, client *http.Client, address string) (io.ReadClose
 	if err := httpsOnly(address); err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	b := &body{ctx: ctx, cancel: cancel, timer: time.AfterFunc(silence, func() { cancel(errSilent) })}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
+		b.Close()
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "KeptBox")
-	res, err := client.Do(req)
-	if err != nil {
-		return nil, err
+	safe := *client
+	safe.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("too many redirects")
+		}
+		return httpsOnly(r.URL.String())
 	}
+	res, err := safe.Do(req)
+	if err != nil {
+		b.Close()
+		return nil, b.why(err)
+	}
+	b.r = res.Body
 	if res.StatusCode != http.StatusOK {
-		res.Body.Close()
+		b.Close()
 		return nil, fmt.Errorf("%s: status %d", address, res.StatusCode)
 	}
-	return res.Body, nil
+	return b, nil
+}
+
+// silence is how long a server may say nothing. The whole may take as long as it takes on a slow line. A variable for the tests.
+var silence = time.Minute
+
+var errSilent = errors.New("the server stopped answering")
+
+// body is an answer that ends when nothing more of it comes.
+type body struct {
+	r      io.ReadCloser
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+	timer  *time.Timer
+}
+
+func (b *body) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if n > 0 {
+		b.timer.Reset(silence)
+	}
+	return n, b.why(err)
+}
+
+func (b *body) why(err error) error {
+	if err != nil && context.Cause(b.ctx) == errSilent {
+		return errSilent
+	}
+	return err
+}
+
+func (b *body) Close() error {
+	b.timer.Stop()
+	defer b.cancel(nil)
+	if b.r == nil {
+		return nil
+	}
+	return b.r.Close()
 }
 
 // Installer puts a new build in place of the running one.
@@ -241,6 +291,11 @@ func (in Installer) Install(ctx context.Context, m Manifest) error {
 		return err
 	}
 	dir := filepath.Dir(in.Exe)
+	unlock, err := alone(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	// Next to the binary: the final rename must not cross file systems.
 	tmp, err := os.CreateTemp(dir, ".kept-update-*")
 	if err != nil {
@@ -352,11 +407,29 @@ func Previous(exe string) (Record, error) {
 	return r, nil
 }
 
+// CanRestore says why the previous binary cannot be put back, before anything else goes back with it.
+func CanRestore(ctx context.Context, exe string, r Record) error {
+	if err := runs(ctx, exe+previousExt, r.Version); err != nil {
+		return fmt.Errorf("the previous build does not run: %w", err)
+	}
+	probe, err := os.CreateTemp(filepath.Dir(exe), ".kept-update-*")
+	if err != nil {
+		return fmt.Errorf("cannot write next to the binary: %w", err)
+	}
+	probe.Close()
+	return os.Remove(probe.Name())
+}
+
 // Restore puts the previous binary back, after trying that it runs. The newer one stays
 // next to it, as .rolled-back.
 func Restore(ctx context.Context, exe string, r Record) error {
-	if err := runs(ctx, exe+previousExt, r.Version); err != nil {
-		return fmt.Errorf("the previous build does not run: %w", err)
+	unlock, err := alone(filepath.Dir(exe))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := CanRestore(ctx, exe, r); err != nil {
+		return err
 	}
 	newerOne := exe + ".rolled-back"
 	os.Remove(newerOne)
@@ -386,7 +459,7 @@ func copyFile(from, to string) error {
 		return err
 	}
 	defer src.Close()
-	dst, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	dst, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o755) // never over what is there: it may be another name of from
 	if err != nil {
 		return err
 	}

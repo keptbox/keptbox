@@ -225,3 +225,86 @@ func TestAForgedCopyIsRefused(t *testing.T) {
 		})
 	}
 }
+
+// Numbers of the journal that were given to rows since deleted (an account that is gone) are not given again in the copy: the programs on
+// people's computers would take the new entries for ones they know.
+func TestNumbersAreNotGivenAgain(t *testing.T) {
+	src, version := sqlite(t)
+	fill(t, src)
+	numbersStay(t, src, version, func() *sql.DB { d, _ := sqlite(t); return d })
+}
+
+func TestNumbersAreNotGivenAgainOnPostgres(t *testing.T) {
+	on, _ := postgres(t) // skipped without one
+	src, version := sqlite(t)
+	fill(t, src)
+	numbersStay(t, src, version, func() *sql.DB { return on })
+	numbersStay(t, on, version, func() *sql.DB { d, _ := sqlite(t); return d })
+}
+
+func numbersStay(t *testing.T, src *sql.DB, version int, into func() *sql.DB) {
+	t.Helper()
+	ctx := context.Background()
+	next := func(d *sql.DB, owner string) (n int64) {
+		t.Helper()
+		if err := d.QueryRow(`INSERT INTO change_log (owner_id, node_id, op, rev, at) VALUES (?, 'a3', 'update', 3, 12) RETURNING seq`, owner).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	var last int64
+	for range 20 {
+		last = next(src, "u2")
+	}
+	if _, err := src.Exec(`DELETE FROM change_log WHERE owner_id = 'u2'`); err != nil {
+		t.Fatal(err)
+	}
+	var dump bytes.Buffer
+	if err := dbcopy.Dump(ctx, src, &dump); err != nil {
+		t.Fatal(err)
+	}
+	dst := into()
+	if _, err := dbcopy.Load(ctx, dst, version, &dump); err != nil {
+		t.Fatal(err)
+	}
+	if n := next(dst, "u1"); n != last+1 {
+		t.Errorf("the next number is %d, after %d", n, last)
+	}
+}
+
+// A copy says how many rows of each table it holds, and has a sum over all of it at the very end. Both are looked at before any of it stays.
+func TestADamagedEndIsSeen(t *testing.T) {
+	ctx := context.Background()
+	d, version := sqlite(t)
+	pack := func(end string) []byte {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		fmt.Fprintf(gz, `{"kept_dump":1,"schema":%d,"from":"sqlite"}`+"\n", version)
+		fmt.Fprintln(gz, `{"table":"server_settings","columns":["key","value"]}`)
+		fmt.Fprintln(gz, `["k1","v1"]`)
+		fmt.Fprintln(gz, end)
+		gz.Close()
+		return buf.Bytes()
+	}
+	good := pack(`{"end":true,"rows":{"server_settings":1}}`)
+	flipped := bytes.Clone(good)
+	flipped[len(flipped)-5] ^= 0xff
+	for name, raw := range map[string][]byte{
+		"a table that is not counted": pack(`{"end":true,"rows":{}}`),
+		"a table that is missing":     pack(`{"end":true,"rows":{"server_settings":1,"users":1}}`),
+		"the sum is wrong":            flipped,
+		"the sum is cut off":          good[:len(good)-6],
+		"more after the end":          pack(`{"end":true,"rows":{"server_settings":1}}` + "\n" + `["k2","v2"]`),
+	} {
+		if _, err := dbcopy.Load(ctx, d, version, bytes.NewReader(raw)); err == nil {
+			t.Errorf("%s: loaded", name)
+		}
+		var n int
+		if d.QueryRow(`SELECT count(*) FROM server_settings WHERE key = 'k1'`).Scan(&n); n != 0 {
+			t.Fatalf("%s: some of it stayed", name)
+		}
+	}
+	if _, err := dbcopy.Load(ctx, d, version, bytes.NewReader(good)); err != nil {
+		t.Errorf("a whole one: %v", err)
+	}
+}

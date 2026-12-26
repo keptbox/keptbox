@@ -592,7 +592,7 @@ class _NoPreview extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.fromLTRB(22, 12, 22, 16),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Center(child: Glyph(kindOf(node), name: node.name, size: 58)),
+          Center(child: hasThumbnail(node) ? SizedBox.square(dimension: 200, child: Preview(api: api, node: node, radius: 14, fill: true)) : Glyph(kindOf(node), name: node.name, size: 58)),
           const SizedBox(height: 12),
           Text(node.name, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.type.titleMedium),
           const SizedBox(height: 4),

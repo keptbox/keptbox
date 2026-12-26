@@ -39,6 +39,9 @@ Una copia, o un movimiento a otro disco, puede tardar un poco. Una barra muestra
 Las imágenes, los vídeos, la música, los archivos PDF, de texto y zip, así como los de Word, Excel y PowerPoint, se abren en el navegador. Se muestran,
 pero no se editan: para cambiar un documento, descárgalo o ábrelo por [WebDAV](/use/webdav).
 
+También se abren modelos 3D (`.glb`, `.gltf`, `.obj`, `.stl`): gíralos con el ratón o el dedo, acércalos y reproduce sus animaciones. Los dibuja tu navegador, así que no suponen
+carga para el servidor. Guarda las imágenes de un modelo en la carpeta donde las busca. Un `.blend` muestra la imagen pequeña que Blender guardó en él.
+
 Una nota de Markdown (`.md`) se muestra con su formato, incluso una escrita en Obsidian: funcionan sus imágenes, tablas, recuadros de aviso y enlaces a otras notas.
 
 ## Encontrarlos {#finding-them}

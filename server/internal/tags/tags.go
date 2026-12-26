@@ -129,6 +129,7 @@ func clean(text string) string {
 
 // number reads "3" of "3", "03/12".
 func number(text string) int {
+	text, _, _ = strings.Cut(text, "\x00") // a zero behind it, or several values: the first
 	text, _, _ = strings.Cut(strings.TrimSpace(text), "/")
 	n, err := strconv.Atoi(strings.TrimSpace(text))
 	if err != nil || n < 0 || n > 9999 {

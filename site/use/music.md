@@ -35,6 +35,9 @@ An album only points to your songs. Taking one out, or deleting the album, delet
 **Play** starts a list from its beginning, **Shuffle** in any order. The bar at the bottom stays while you look at other pages; in the app a tap
 on it opens the song, and a swipe to the side goes to the next one.
 
+- Between the two times stands how the song is written down, such as *FLAC · 24-bit / 96 kHz* or *MP3 · 320 kbps*. In the browser it is at the
+  end of the bar.
+- Tap the album or the artist to open its page.
 - **Queue** shows what comes next. Tap a song to jump to it, take it out, or, in the app, draw it by its handle to another place.
 - **Sleep timer** stops the music after a while, or at the end of the song. **Your own time** in the app takes any number of minutes or hours.
 - **Offline**, in the app, keeps the song on the phone, to play without a connection.

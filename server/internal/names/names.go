@@ -105,3 +105,38 @@ func Fit(stem, tail string) string {
 	}
 	return stem + tail
 }
+
+var lookalike = strings.NewReplacer("<", "＜", ">", "＞", ":", "：", `"`, "＂", "/", "／", `\`, "＼", "|", "｜", "?", "？", "*", "＊")
+
+// Folder is a name for a folder made of what a person called something else, an album say. What Clean would refuse becomes
+// what looks the same, as the app has it (serverName in mobile/lib/names.dart).
+func Folder(name string) string {
+	name = lookalike.Replace(norm.NFC.String(strings.ToValidUTF8(name, "\ufffd")))
+	name = strings.Map(func(r rune) rune {
+		switch {
+		case r < 0x20:
+			return 0x2400 + r
+		case r == 0x7f:
+			return 0x2421
+		case unicode.Is(unicode.Cc, r), r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069, r == 0x200b, r == 0xfeff:
+			return 0xfffd
+		}
+		return r
+	}, name)
+	name = Fit(name, "")
+	if rest := strings.TrimLeft(name, " "); rest != name {
+		name = strings.Repeat("␠", len(name)-len(rest)) + rest
+	}
+	if rest := strings.TrimRight(name, " ."); rest != name {
+		name = rest + strings.NewReplacer(" ", "␠", ".", "．").Replace(name[len(rest):])
+	}
+	if base, tail, dot := strings.Cut(name, "."); reserved[strings.ToUpper(strings.TrimRight(base, " "))] {
+		if name = base + "＿"; dot {
+			name += "." + tail
+		}
+	}
+	if clean, err := Clean(Fit(name, "")); err == nil { // it may be longer now, by what was put in
+		return clean
+	}
+	return "＿"
+}

@@ -139,10 +139,13 @@ func (d *Drive) RestoreFolder(ctx context.Context, userID, name string) (path, s
 // Rescan brings what appeared in the folders into the list.
 func (d *Drive) Rescan(userID string) { d.rescan(userID) }
 
-// RoomFor says whether that many bytes fit, keeping the disk's reserve free.
-func (d *Drive) RoomFor(need int64) error {
-	if free, _, ok := d.statfs(d.filesDir); ok && need > free-DiskReserve {
-		return ErrDiskFull
+// RoomFor says whether that many bytes more fit into a person's files: under their limit, and on the disk with its reserve kept free.
+func (d *Drive) RoomFor(ctx context.Context, userID string, need int64) error {
+	root, err := d.Root(ctx, userID)
+	if err != nil {
+		return err
 	}
-	return nil
+	h, err := d.HoldIn(ctx, userID, root.ID, need)
+	h.Release()
+	return err
 }

@@ -92,9 +92,9 @@ func (s *server) adminInstallUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "busy", "an update is being installed")
 		return
 	}
-	defer s.updating.Unlock()
 	v, err := s.InstallUpdate(r.Context())
 	if err != nil {
+		s.updating.Unlock() // else it stays: the server starts again, and a second one until then would take the new build for the one before
 		if errors.Is(err, update.ErrUpToDate) {
 			writeError(w, http.StatusConflict, "up_to_date", "this is the newest version")
 			return

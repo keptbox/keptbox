@@ -4,7 +4,8 @@ import { t } from '#lib/i18n/index.svelte.ts';
 import { session } from '#lib/session.svelte.ts';
 import { makeFragment } from './link.ts';
 import { uploads as myUploads } from '#lib/uploads.svelte.ts';
-import { isPdf, limited, pdfPage, videoFrame } from '#lib/thumbnails.ts';
+import { lookBeside } from '#lib/model-files.ts';
+import { isPdf, isSmallModel, limited, modelFrame, pdfPage, videoFrame } from '#lib/thumbnails.ts';
 import {
 	CHUNK,
 	DROPPED,
@@ -162,7 +163,8 @@ class Vault {
 	private revision = 0;
 	/** The server's header is older than one this browser saw, or another at the same revision (review F10). */
 	older = $state.raw<{ seen: number; now: number } | null>(null);
-	private stored: string | null = null; // the header as the server keeps it: the text that is hashed
+	private offered: { text: string; revision: number } | null = null; // the header as the server gave it last: the text that is hashed
+	private taken: string | null = null; // the one gone by here
 	private vaultKey: Uint8Array<ArrayBuffer> | null = null;
 	private keys: Keys | null = null;
 	private idle: ReturnType<typeof setTimeout> | undefined;
@@ -179,7 +181,7 @@ class Vault {
 
 	/** Remembers the newest header seen here, and says when the server offers an older one (review F10). */
 	private async note(stored: string, revision: number) {
-		this.stored = stored;
+		this.offered = { text: stored, revision };
 		const hash = toBase64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(stored))));
 		// What was seen before the newest is kept too: the revision is the server's word, and one that hands out
 		// an old header could put a higher number on it. No header is ever written twice with another between.
@@ -207,7 +209,16 @@ class Vault {
 	/** Takes the header as it is now, once the person said why it is older (a vault started over elsewhere). */
 	async acceptOlder() {
 		this.forgetSeen();
-		if (this.stored) await this.note(this.stored, this.revision);
+		if (!this.offered) return;
+		const { text, revision } = this.offered;
+		await this.note(text, revision);
+		this.take(text, revision);
+	}
+
+	private take(text: string, revision: number) {
+		this.taken = text;
+		this.header = JSON.parse(text);
+		this.revision = revision;
 	}
 
 	/** Starting over here: what was seen of the old vault means nothing now. */
@@ -221,11 +232,12 @@ class Vault {
 	async load() {
 		if (this.keys) return;
 		const v = await api.vault();
-		this.revision = v.revision;
 		const header: Header | null = v.header ? JSON.parse(v.header) : null;
 		if (header && !headerIsSafe(header)) throw new Error(t('This vault looks changed on the server and is not safe to open.'));
 		if (header) await this.note(v.header!, v.revision);
+		this.taken = v.header ?? null;
 		this.header = header;
+		this.revision = v.revision;
 		this.status = v.app_only ? 'app-only' : this.header ? 'locked' : 'none';
 	}
 
@@ -275,7 +287,8 @@ class Vault {
 		this.waiting.clear();
 		this.lock();
 		this.header = null;
-		this.stored = null;
+		this.offered = null;
+		this.taken = null;
 		this.revision = 0;
 		this.older = null;
 		this.uploads = [];
@@ -298,8 +311,7 @@ class Vault {
 		const text = JSON.stringify(v.header);
 		this.forgetSeen(); // a new vault: nothing seen of it yet
 		const stored = await api.setVault(text, 0);
-		this.header = v.header;
-		this.revision = stored.revision;
+		this.take(text, stored.revision);
 		await this.note(text, stored.revision);
 		await this.enter(v.vaultKey);
 		return v.recovery;
@@ -405,8 +417,7 @@ class Vault {
 	private async saveHeader(header: Header) {
 		const text = JSON.stringify(header);
 		const stored = await api.setVault(text, this.revision);
-		this.header = header;
-		this.revision = stored.revision;
+		this.take(text, stored.revision);
 		await this.note(text, stored.revision);
 	}
 
@@ -442,18 +453,27 @@ class Vault {
 		if (dropped.length) await this.adopt(files, dropped);
 	}
 
-	// Phones may have been added on another device since this one opened the vault.
-	private async readPhones(fresh: boolean) {
+	/**
+	 * Phones may have been added on another device since this one opened the vault. An open vault never
+	 * goes back to an older header, though: a phone taken off the list would be on it again, and an old
+	 * password would open the vault once this is saved. Answers whether the server's is the one gone by.
+	 */
+	private async readPhones(fresh: boolean): Promise<boolean> {
+		let good = true;
 		if (fresh) {
 			const v = await api.vault().catch(() => null);
 			const header: Header | null = v?.header ? JSON.parse(v.header) : null;
-			if (v && header && headerIsSafe(header)) {
-				await this.note(v.header!, v.revision);
-				this.header = header;
-				this.revision = v.revision;
+			if (v && header) {
+				good = headerIsSafe(header);
+				if (good) {
+					await this.note(v.header!, v.revision);
+					good = !this.older || v.header === this.taken;
+				}
+				if (good) this.take(v.header!, v.revision);
 			}
 		}
 		this.phones = await openPhones(this.keys!, this.header?.droppers).catch(() => []);
+		return good;
 	}
 
 	/**
@@ -505,7 +525,7 @@ class Vault {
 
 	/** Stops a phone dropping here. What it dropped before stays readable: its names are the vault's own by now. */
 	async removePhone(key: string) {
-		await this.readPhones(true);
+		if (!(await this.readPhones(true))) throw new Error(t('This vault looks changed on the server and is not safe to open.'));
 		const left = this.phones.filter((p) => p.key !== key);
 		await this.saveHeader({ ...this.header!, droppers: await sealPhones(this.keys!, left) });
 		this.phones = left;
@@ -958,8 +978,16 @@ class Vault {
 		return { text: new TextDecoder().decode(bytes.subarray(0, TEXT_BYTES)), truncated: f.size > TEXT_BYTES };
 	}
 
+	/** The files a 3D model names, in the vault beside it. */
+	private beside(f: VaultFile) {
+		const list = async (folder: string) =>
+			this.files.filter((x) => (x.folder ?? '') === folder).map((x) => ({ id: isFolder(x) ? pathOf(x) : x.id, name: x.name, kind: isFolder(x) ? ('dir' as const) : ('file' as const), size: x.size }));
+		return lookBeside(f.folder ?? '', list, async (id) => (await this.open(this.fileOf(id), { quiet: true })).arrayBuffer());
+	}
+
 	private async drawPicture(f: VaultFile, n: Node): Promise<HTMLCanvasElement> {
 		const blob = await this.open(f, { quiet: true });
+		if (isSmallModel(n)) return modelFrame(n, await blob.arrayBuffer(), this.beside(f));
 		if (isPdf(n)) return pdfPage({ data: await blob.arrayBuffer() });
 		if (previewKind(n) === 'video') {
 			const url = URL.createObjectURL(blob);
@@ -982,7 +1010,7 @@ class Vault {
 	/** A small picture of a file, made one at a time, the first time it is in view. */
 	private picture(n: Node): Promise<string | null> {
 		const small = this.thumbs.get(this.fileOf(n.id).file_id);
-		const limit = small ? Infinity : hasThumbnail(n) ? THUMBNAIL_BYTES.image : isPdf(n) ? THUMBNAIL_BYTES.pdf : previewKind(n) === 'video' ? THUMBNAIL_BYTES.video : 0;
+		const limit = small ? Infinity : hasThumbnail(n) ? THUMBNAIL_BYTES.image : isPdf(n) ? THUMBNAIL_BYTES.pdf : isSmallModel(n) ? Infinity : previewKind(n) === 'video' ? THUMBNAIL_BYTES.video : 0;
 		if (n.size > limit) return Promise.resolve(null);
 		const key = `${n.id}-${n.rev}`;
 		const known = this.pictures.get(key);
@@ -1019,6 +1047,7 @@ class Vault {
 		percent: () => (this.progress ? Math.round((this.progress.done / this.progress.total) * 100) : null),
 		bytes: (id) => (this.shown?.id === id ? this.shown.blob.arrayBuffer() : Promise.reject(new Error('not open'))),
 		thumbnail: (n) => this.picture(n),
+		beside: (n) => this.beside(this.fileOf(n.id)),
 		save: (n) => this.save(this.fileOf(n.id))
 	};
 

@@ -52,6 +52,7 @@ import 'player.dart';
 import 'share_targets.dart' show warmShareTargets;
 import '../on_screen_timer.dart';
 import '../works.dart';
+import '../vault.dart' show VaultError;
 
 /// Room left for the floating navigation at the bottom of every list, before the shell has measured it.
 const navSpace = 72.0;
@@ -70,7 +71,7 @@ class App {
   /// Who is signed in now, for screens opened from anywhere, such as a viewer.
   static App? current;
   final Api api;
-  final Me me;
+  Me me; // as the server said last
   final Connection connection;
   final Future<void> Function() signOut;
 
@@ -80,6 +81,10 @@ class App {
   /// A folder someone shared with me, while it is on screen, from whichever tab it was opened: what
   /// is added then goes there, not to my own files.
   String? sharedHere;
+
+  /// Opens a page in the tab that is on the screen, from what lies over all of them; not when the one on top is it
+  /// already. None while there are no tabs.
+  void Function(WidgetBuilder page, bool Function(Route<dynamic> top) already)? show;
 
   /// A photo or a film to show in its place among all of them: the Photos tab comes forward and goes to it.
   final photo = ValueNotifier<Node?>(null);
@@ -393,6 +398,8 @@ Future<bool> guard(BuildContext context, Future<void> Function() work) async {
     return false;
   } on ApiError catch (e) {
     unawaited(BackupLog.error('a request', '${e.status} ${e.code} ${e.message}'));
+    if (context.mounted) say(context, e.message, kind: Notice.error);
+  } on VaultError catch (e) {
     if (context.mounted) say(context, e.message, kind: Notice.error);
   } on FileSystemException catch (e, stack) {
     unawaited(BackupLog.error('a file on the phone', e, stack));
@@ -746,10 +753,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    widget.app.connection.addListener(_lineChanged);
+    _listen(widget.app);
     _lineChanged();
     Shell.ask = _asked;
-    widget.app.photo.addListener(_toPhoto);
     unawaited(platform.invokeMethod('launcherActions', {'upload': t('Upload'), 'search': t('Search'), 'text': t('New text document')}).catchError((_) => null));
     unawaited(warmShareTargets()); // the apps to share a photo with, before the first Share (2026-12-20)
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -814,11 +820,31 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   void dispose() {
     _asking?.cancel();
     if (Shell.ask == _asked) Shell.ask = null;
-    widget.app.connection.removeListener(_lineChanged);
-    widget.app.photo.removeListener(_toPhoto);
+    _leaveOff(widget.app);
     WidgetsBinding.instance.removeObserver(this);
     dock.dispose();
     super.dispose();
+  }
+
+  void _listen(App app) {
+    app.connection.addListener(_lineChanged);
+    app.photo.addListener(_toPhoto);
+    app.show = _show;
+  }
+
+  void _leaveOff(App app) {
+    app.connection.removeListener(_lineChanged);
+    app.photo.removeListener(_toPhoto);
+    if (app.show == _show) app.show = null;
+  }
+
+  @override
+  void didUpdateWidget(Shell old) {
+    super.didUpdateWidget(old);
+    if (identical(old.app, widget.app)) return;
+    _leaveOff(old.app);
+    _listen(widget.app);
+    _lineChanged();
   }
 
   @override
@@ -894,6 +920,19 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
     navigators[2].currentState?.popUntil((r) => r.isFirst);
     if (tab != 2) _go(2);
+  }
+
+  void _show(WidgetBuilder page, bool Function(Route<dynamic> top) already) {
+    if (!mounted) return;
+    // Over a page that hides the tabs, such as an album someone sent a link to, it opens there: back leads to it.
+    final root = Navigator.of(context, rootNavigator: true);
+    Route<dynamic>? top;
+    bool look(Route<dynamic> r) => (top = r) is! PopupRoute;
+    root.popUntil(look);
+    final to = top?.isFirst ?? true ? navigators[tab].currentState : root;
+    if (to != root) to?.popUntil(look);
+    if (to == null || top != null && already(top!)) return;
+    unawaited(to.push(MaterialPageRoute<void>(builder: page)));
   }
 
   // From a long press on the app's icon: what the plus and Home's search do.

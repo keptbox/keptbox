@@ -46,6 +46,8 @@ export const serverMessages = [
 	message('a file not managed by KeptBox is in the way on disk'),
 	message('there is not enough space left in your storage quota'),
 	message('this upload link has no space left; ask the person who shared it'),
+	message('this link does not take files of this kind'),
+	message('this file is not what its name says, so this link does not take it'),
 	message('too many unfinished uploads through this link; finish or cancel some first'),
 	message('this file could not be read from the archive; it may be password protected or damaged'),
 	message('that file is too large to download from inside the archive'),
@@ -115,4 +117,7 @@ export const serverMessages = [
 	message('unknown kind of file'),
 	message('this is not the same as the one kept, byte for byte; it was not moved'),
 	message('cleaning up extra copies is already running; wait for it or stop it'),
+	message('an update is being installed'),
+	message('another update is being installed: nothing was changed'),
+	message('the other service sent less than the file it named'),
 ];

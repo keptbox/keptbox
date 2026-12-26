@@ -66,7 +66,8 @@ func osErr(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, drive.ErrNotFound):
-		return os.ErrNotExist
+		// A list goes on without a file that went meanwhile only when it is told in this form.
+		return &fs.PathError{Op: "find", Err: os.ErrNotExist}
 	case errors.Is(err, drive.ErrConflict), errors.Is(err, drive.ErrDiskConflict):
 		return os.ErrExist
 	case errors.Is(err, names.ErrInvalid), errors.Is(err, drive.ErrRoot), errors.Is(err, drive.ErrCycle):
@@ -123,6 +124,16 @@ func (f *FS) Mkdir(ctx context.Context, name string, _ os.FileMode) error {
 	return osErr(f.room(err))
 }
 
+// CanHold says whether there is something at a path, or could be: os.ErrNotExist without the folder it would be in,
+// os.ErrPermission where nothing is made.
+func (f *FS) CanHold(ctx context.Context, name string) error {
+	if _, err := f.resolve(ctx, name); err == nil {
+		return nil
+	}
+	_, _, err := f.parent(ctx, name)
+	return err
+}
+
 // RemoveAll moves the item to the trash: a client's delete can be undone.
 func (f *FS) RemoveAll(ctx context.Context, name string) error {
 	n, err := f.resolve(ctx, name)
@@ -132,7 +143,33 @@ func (f *FS) RemoveAll(ctx context.Context, name string) error {
 	if n.ParentID == nil {
 		return os.ErrPermission
 	}
+	if f.Method == "COPY" { // what is there makes way for the copy: not for one that has no room
+		if err := f.roomForCopy(ctx, *n.ParentID); err != nil {
+			return osErr(f.room(err))
+		}
+	}
 	return osErr(f.room(f.D.Trash(ctx, f.UserID, n.ID, n.Rev)))
+}
+
+func (f *FS) roomForCopy(ctx context.Context, parentID string) error {
+	from, err := f.resolve(ctx, f.From)
+	if err != nil {
+		return err
+	}
+	size := from.Size
+	if from.IsDir() {
+		sizes, err := f.D.FolderSizes(ctx, f.UserID, []string{from.ID})
+		if err != nil {
+			return err
+		}
+		size = sizes[from.ID]
+	}
+	hold, err := f.D.HoldIn(ctx, f.UserID, parentID, size)
+	if err != nil {
+		return err
+	}
+	hold.Release()
+	return nil
 }
 
 func (f *FS) Rename(ctx context.Context, oldName, newName string) error {

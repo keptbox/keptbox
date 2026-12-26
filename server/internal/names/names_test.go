@@ -121,3 +121,31 @@ func TestTheAppsNamesAreTaken(t *testing.T) {
 		t.Errorf("the table should hold names the server refuses as they are; only %d do", refused)
 	}
 }
+
+func TestAnAlbumsNameMakesAFolder(t *testing.T) {
+	for name, want := range map[string]string{
+		"Trip": "Trip", "Köln 2026": "Köln 2026", "Mum / Dad": "Mum ／ Dad", "../../bob": "..／..／bob", "What?": "What？", "etc.": "etc．", " in ": "␠in␠",
+		"..": "．．", "con": "con＿", "Con.2026": "Con＿.2026", "a\nb": "a␊b", "a\u202eb": "a\ufffdb", "": "＿", ".keptbox": "＿", "\xff": "\ufffd",
+		strings.Repeat("ş", 200): strings.Repeat("ş", 127), strings.Repeat("/", 200): strings.Repeat("／", 85),
+	} {
+		got := Folder(name)
+		if clean, err := Clean(got); got != want || err != nil || clean != got {
+			t.Errorf("%q: %q, wanted %q (%v)", name, got, want, err)
+		}
+	}
+}
+
+func FuzzAnAlbumsNameMakesAFolder(f *testing.F) {
+	for _, s := range []string{"Trip", " . ", "con .x", "\u0085", strings.Repeat("a ", 200), strings.Repeat(" ", 300)} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, name string) {
+		got := Folder(name)
+		if clean, err := Clean(got); err != nil || clean != got {
+			t.Fatalf("%q: %q, %v", name, got, err)
+		}
+		if clean, err := Clean(name); err == nil && clean != got {
+			t.Fatalf("%q is a name, and became %q", name, got)
+		}
+	})
+}

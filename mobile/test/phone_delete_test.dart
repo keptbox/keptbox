@@ -12,6 +12,7 @@ import 'package:keptbox/api.dart';
 import 'package:keptbox/phone_copies.dart';
 import 'package:keptbox/phone_delete.dart';
 import 'package:keptbox/phone_media.dart';
+import 'package:keptbox/share_in.dart' show platform;
 import 'package:keptbox/ui/theme.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -883,6 +884,64 @@ void main() {
 
     test('any other server answer stops the whole delete', () async {
       await expectLater(sort(serving({'gone': 500}), [photo('t-gone')]), throwsA(isA<ApiError>()));
+    });
+  });
+
+  // Android 10 took a photo off its list, said yes, and left the file on the phone; 9 and older let nothing go at all, for the
+  // permission was never asked (the trial on Android 9 and 10, 2026-12-26). There the app deletes by itself and looks after it.
+  group('Android 10 and older', () {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const library = MethodChannel('com.fluttercandies/photo_manager');
+    Object? gone;
+    late List<MethodCall> asked;
+    setUp(() {
+      asked = [];
+      PhoneDelete.instance.remove = PhoneDelete().remove;
+      messenger.setMockMethodCallHandler(platform, (c) async {
+        asked.add(c);
+        return gone;
+      });
+      messenger.setMockMethodCallHandler(library, (c) async {
+        asked.add(c);
+        return [for (final id in (c.arguments as Map)['ids'] as List) id];
+      });
+    });
+    tearDown(() {
+      messenger.setMockMethodCallHandler(platform, null);
+      messenger.setMockMethodCallHandler(library, null);
+    });
+
+    test('the app does it itself and says how many are really gone; from 11 on Android does', () async {
+      for (final version in [24, 28, 29]) {
+        sdk = version;
+        asked = [];
+        gone = 1;
+        expect(await PhoneDelete.instance.remove(['1', '2'], false), 1, reason: 'Android $version: one of them is still there');
+        expect([for (final c in asked) c.method], ['deleteMedia']);
+        expect((asked.single.arguments as Map)['ids'], ['1', '2']);
+      }
+      sdk = 30;
+      asked = [];
+      expect(await PhoneDelete.instance.remove(['1', '2'], false), 2);
+      expect([for (final c in asked) c.method], ['deleteWithIds']);
+    });
+
+    testWidgets('not let, or nothing went: said in words, and never that it is deleted', (tester) async {
+      sdk = 29;
+      for (final (answer, why) in [(null, 'Allow access to photos in the phone settings.'), (0, 'Something went wrong')]) {
+        gone = answer;
+        await tester.pumpWidget(MaterialApp(
+          key: UniqueKey(),
+          theme: themeOf(KB.dark, Brightness.dark),
+          home: Scaffold(body: Builder(builder: (context) => TextButton(onPressed: () => afterDelete(context, (phone: {'n': '1'}, toTrash: false), {'n'}, alone: true), child: const Text('go')))),
+        ));
+        await tester.tap(find.text('go'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('Not deleted from this phone: $why'), findsOneWidget);
+        expect(find.textContaining('Deleted from this phone only'), findsNothing);
+        await tester.pump(const Duration(seconds: 20));
+      }
     });
   });
 }

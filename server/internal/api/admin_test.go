@@ -224,6 +224,38 @@ func TestDisablingAnAccount(t *testing.T) {
 	stranger.expect(stranger.do("GET", pub(l.Token, ""), ""), 200)
 }
 
+// An import goes on by itself for hours: it ends with the account.
+func TestDisablingAnAccountStopsItsImport(t *testing.T) {
+	admin := newClient(t)
+	admin.setup()
+	u, bob, root := admin.addUser("bob", "")
+	files := map[string]string{}
+	for i := range 1500 {
+		files[fmt.Sprintf("Takeout/Drive/%04d.txt", i)] = "content"
+	}
+	id := bob.tusUpload(root, "takeout.zip", zipOf(t, files))
+	bob.expect(bob.do("POST", "/api/v1/me/import", fmt.Sprintf(`{"kind":"takeout","node_id":%q}`, id)), 202)
+	admin.expect(admin.do("PATCH", "/api/v1/admin/users/"+u.ID, `{"disabled":true}`), 200)
+	admin.expect(admin.do("PATCH", "/api/v1/admin/users/"+u.ID, `{"disabled":false}`), 200)
+	bob.expect(bob.do("POST", "/api/v1/auth/login", `{"login":"bob","password":"another good password"}`), 200)
+	for range 600 {
+		var got struct {
+			Job struct {
+				State string `json:"state"`
+			} `json:"job"`
+		}
+		bob.expect(bob.do("GET", "/api/v1/me/import", ""), 200).json(&got)
+		if got.Job.State != "running" {
+			if got.Job.State != "stopped" {
+				t.Errorf("%q", got.Job.State)
+			}
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Error("it goes on")
+}
+
 func TestAdminsCannotLockThemselvesOut(t *testing.T) {
 	admin := newClient(t)
 	admin.setup()
@@ -770,6 +802,37 @@ func TestAPlainCopyComesBackToo(t *testing.T) {
 	waitForNote(t, c, "first")
 	if found, _ := filepath.Glob(filepath.Join(files, "alice", "Restored *", "a.txt")); len(found) != 1 {
 		t.Fatalf("%v", found)
+	}
+}
+
+// What comes back is one more copy: it keeps to the person's limit as an upload does, and says why it did not come.
+func TestARestoreKeepsToTheLimitOfTheAccount(t *testing.T) {
+	for _, passphrase := range []string{"", "a long passphrase"} {
+		admin, _, _, files := backupServer(t)
+		u, bob, root := admin.addUser("bob", `,"quota_bytes":50000`)
+		bob.tusUpload(root, "a.txt", strings.Repeat("a", 30_000))
+		bob.expect(bob.do("PUT", "/api/v1/me/backup", `{"target":"first","passphrase":"`+passphrase+`"}`), 204)
+		bob.expect(bob.do("POST", "/api/v1/me/backup/run", `{"target":"first"}`), 202)
+		waitForBackup(t, bob, "first")
+		restore := func() string {
+			t.Helper()
+			items := snapshotsOf(t, bob, `{"target":"first"}`)
+			bob.expect(bob.do("POST", "/api/v1/me/backup/restore", `{"target":"first","snapshot":"`+items[0].Name+`"}`), 202)
+			return waitForNote(t, bob, "first")
+		}
+		if note := restore(); !strings.Contains(note, "your storage quota") || strings.Contains(note, "backup place") {
+			t.Errorf("%q", note)
+		}
+		if found, _ := filepath.Glob(filepath.Join(files, "bob", "Restored *")); len(found) != 0 {
+			t.Errorf("made: %v", found)
+		}
+		admin.expect(admin.do("PATCH", "/api/v1/admin/users/"+u.ID, `{"quota_bytes":70000}`), 200)
+		if note := restore(); !strings.Contains(note, "Brought back") {
+			t.Errorf("%q", note)
+		}
+		if found, _ := filepath.Glob(filepath.Join(files, "bob", "Restored *", "a.txt")); len(found) != 1 {
+			t.Errorf("came back: %v", found)
+		}
 	}
 }
 

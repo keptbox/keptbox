@@ -70,6 +70,7 @@
 				<label class="flex items-center gap-1.5"><input type="checkbox" bind:checked={rights.can_change} class="accent-[var(--kc-accent)]" /> {t('Can edit')}</label>
 				<label class="flex items-center gap-1.5"><input type="checkbox" bind:checked={rights.can_delete} class="accent-[var(--kc-accent)]" /> {t('Can delete')}</label>
 			</fieldset>
+			<p class="text-xs text-muted">{t('What they add takes room in your storage, not in theirs.')}</p>
 		{/if}
 		<PeopleField bind:people bind:typing />
 		{#each said as line (line)}<p class="text-sm text-accent" role="status">{line}</p>{/each}

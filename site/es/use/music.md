@@ -30,6 +30,8 @@ Un álbum solo apunta a tus canciones. Quitar una, o eliminar el álbum, no borr
 
 **Reproducir** inicia una lista desde el principio, **Aleatorio** en cualquier orden. La barra de abajo permanece mientras miras otras páginas; en la aplicación, al tocarla se abre la canción, y al deslizar hacia un lado se pasa a la siguiente.
 
+- Entre los dos tiempos aparece cómo está guardada la canción, como *FLAC · 24 bits / 96 kHz* o *MP3 · 320 kbps*. En el navegador está al final de la barra.
+- Toca el álbum o el artista para abrir su página.
 - **Cola** muestra lo que viene a continuación. Toca una canción para ir a ella, quítala o, en la aplicación, arrástrala por su tirador a otro sitio.
 - **Temporizador de sueño** detiene la música después de un rato o al final de la canción. **Tiempo personalizado**, en la aplicación, admite cualquier número de minutos u horas.
 - **Sin conexión**, en la aplicación, guarda la canción en el teléfono para escucharla aunque no tengas conexión.

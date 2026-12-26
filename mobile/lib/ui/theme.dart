@@ -243,6 +243,7 @@ class OnBlack extends StatelessWidget {
     statusBarBrightness: Brightness.dark,
     systemNavigationBarColor: Colors.black,
     systemNavigationBarIconBrightness: Brightness.light,
+    systemNavigationBarContrastEnforced: false,
   );
 
   @override
@@ -263,6 +264,7 @@ SystemUiOverlayStyle phoneBars(KB kb, Brightness brightness) {
     statusBarColor: Colors.transparent,
     systemNavigationBarColor: kb.bg,
     systemNavigationBarIconBrightness: icons,
+    systemNavigationBarContrastEnforced: false, // from Android 15 on the page itself is under the buttons
   );
 }
 

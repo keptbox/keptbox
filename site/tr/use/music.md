@@ -30,6 +30,9 @@ Bir albüm yalnızca şarkılarınıza işaret eder. Bir şarkıyı çıkarmak y
 
 **Oynat** bir listeyi başından başlatır, **Karışık çal** ise rastgele sırayla. Alt çubuk, başka sayfalara bakarken de yerinde kalır; uygulamada çubuğa dokunmak şarkıyı açar, yana kaydırmak ise sonrakine geçer.
 
+- İki süre arasında şarkının hangi biçimde kaydedildiği gösterilir. Örneğin *FLAC · 24 bit / 96 kHz* ya da *MP3 · 320 kbps*.
+  Tarayıcıda bu bilgi çubuğun sonunda yer alır.
+- Albümün ya da sanatçının sayfasını açmak için adına dokunun.
 - **Sıra** sıradaki şarkıları gösterir. Bir şarkıya dokunarak ona atlayın, listeden çıkarın ya da uygulamada tutamacından çekip başka bir yere taşıyın.
 - **Uyku zamanlayıcısı** müziği bir süre sonra ya da şarkının sonunda durdurur. Uygulamadaki **Kendin belirle**, istediğiniz dakika veya saat sayısını alır.
 - **Çevrimdışı**, uygulamada şarkıyı telefonda tutar; böylece bağlantı olmadan çalabilirsiniz.

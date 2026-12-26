@@ -16,6 +16,8 @@ func TestOnlyHereLooksInsideIPv6(t *testing.T) {
 		"2001:0:4136:e378:8000:63bf:80ff:fffe", // Teredo, client 127.0.0.1 (obfuscated)
 		"2001:0:a9fe:a9fe::1",                  // Teredo, server 169.254.169.254
 		"::7f00:1",                             // IPv4-compatible 127.0.0.1
+		"0.0.0.1", "0.1.2.3", "::ffff:0.0.0.1", // "this network": Linux goes to itself
+		"fd00:ec2::254", // Amazon's metadata over IPv6
 	}
 	allowed := []string{
 		"192.168.1.20", "10.0.0.5", "100.64.1.2", "8.8.8.8", "2606:4700::1111", "fd00::5",

@@ -141,24 +141,27 @@ var ErrNotInVaultFolder = errors.New("only a file in the vault's folder can be a
 
 // SetVaultItem stores the sealed meta of one of the user's files, which must be in the vault's folder.
 func (d *Drive) SetVaultItem(ctx context.Context, userID, nodeID, meta string) error {
-	n, _, err := d.live(ctx, d.db, userID, nodeID)
-	if err != nil {
+	// In one: a plain file moved out of the folder between the look and the mark would be taken for a sealed one.
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		n, _, err := d.live(ctx, tx, userID, nodeID)
+		if err != nil {
+			return err
+		}
+		if n.IsDir() {
+			return ErrIsDir
+		}
+		var inFolder bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM nodes p WHERE p.id = ? AND p.kind = 'dir' AND p.name_key = ?
+			AND p.parent_id = (SELECT id FROM nodes WHERE owner_id = ? AND parent_id IS NULL AND kind = 'dir'))`, n.ParentID, names.Key(VaultFolder), userID).Scan(&inFolder); err != nil {
+			return err
+		}
+		if !inFolder {
+			return ErrNotInVaultFolder
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO vault_items (node_id, meta, created_at) VALUES (?, ?, ?)
+			ON CONFLICT (node_id) DO UPDATE SET meta = excluded.meta`, nodeID, meta, d.now().UnixMilli())
 		return err
-	}
-	if n.IsDir() {
-		return ErrIsDir
-	}
-	var inFolder bool
-	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM nodes p WHERE p.id = ? AND p.kind = 'dir' AND p.name_key = ?
-		AND p.parent_id = (SELECT id FROM nodes WHERE owner_id = ? AND parent_id IS NULL AND kind = 'dir'))`, n.ParentID, names.Key(VaultFolder), userID).Scan(&inFolder); err != nil {
-		return err
-	}
-	if !inFolder {
-		return ErrNotInVaultFolder
-	}
-	_, err = d.db.ExecContext(ctx, `INSERT INTO vault_items (node_id, meta, created_at) VALUES (?, ?, ?)
-		ON CONFLICT (node_id) DO UPDATE SET meta = excluded.meta`, nodeID, meta, d.now().UnixMilli())
-	return err
+	})
 }
 
 // DeleteVault empties the vault for good and forgets its header, for someone who lost both the
@@ -177,27 +180,11 @@ func (d *Drive) DeleteVault(ctx context.Context, userID string) error {
 	if err != nil {
 		return err
 	}
-	if folder != "" {
-		// The folder goes for good only when nothing but sealed files is in it: a folder of that name that holds
-		// anything else is someone's own, and stays with what it holds (its sealed files still go).
-		var others bool
-		if err := d.db.QueryRowContext(ctx, `WITH RECURSIVE sub(id) AS (
-				SELECT id FROM nodes WHERE parent_id = ?
-				UNION ALL
-				SELECT c.id FROM nodes c JOIN sub ON c.parent_id = sub.id
-			) SELECT EXISTS (SELECT 1 FROM sub CROSS JOIN nodes n
-				WHERE n.id = sub.id AND n.kind = 'file' AND n.id NOT IN (SELECT node_id FROM vault_items))`, folder).Scan(&others); err != nil {
-			return err
-		}
-		if !others {
-			loose = append(loose, folder)
-		}
-	}
 	for _, id := range loose {
 		var rev int64
 		var trashed sql.NullInt64
 		if err := d.db.QueryRowContext(ctx, `SELECT rev, trashed_at FROM nodes WHERE id = ?`, id).Scan(&rev, &trashed); errors.Is(err, sql.ErrNoRows) {
-			continue // went with the folder
+			continue // gone meanwhile
 		} else if err != nil {
 			return err
 		}
@@ -210,8 +197,60 @@ func (d *Drive) DeleteVault(ctx context.Context, userID string) error {
 			return err
 		}
 	}
+	if folder != "" {
+		if d.beforeVaultEnd != nil {
+			d.beforeVaultEnd()
+		}
+		if err := d.endVaultFolder(ctx, userID, folder); err != nil {
+			return err
+		}
+	}
 	_, err = d.db.ExecContext(ctx, `DELETE FROM vault WHERE user_id = ?`, userID)
 	return err
+}
+
+// endVaultFolder takes the vault's folder away for good once nothing but sealed files is in it: a folder of that name that holds
+// anything else is someone's own, and stays with what it holds. That is asked as it goes to the trash, in one with it, because the
+// sealed files before it take a while, and what came in meanwhile would go for good too. Into the trash nothing comes. What was deleted for
+// good already (trashed_at 0) does not count, though its rows may still be there.
+func (d *Drive) endVaultFolder(ctx context.Context, userID, folder string) error {
+	n, err := d.Get(ctx, userID, folder)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	err = d.trashIf(ctx, userID, folder, n.Rev, func(tx *sql.Tx) (bool, error) {
+		var others bool
+		err := tx.QueryRowContext(ctx, `WITH RECURSIVE sub(id) AS (
+				SELECT id FROM nodes WHERE parent_id = ? AND COALESCE(trashed_at, 1) <> 0
+				UNION ALL
+				SELECT c.id FROM nodes c JOIN sub ON c.parent_id = sub.id WHERE COALESCE(c.trashed_at, 1) <> 0
+			) SELECT EXISTS (SELECT 1 FROM sub CROSS JOIN nodes n
+				WHERE n.id = sub.id AND n.kind = 'file' AND n.id NOT IN (SELECT node_id FROM vault_items))`, folder).Scan(&others)
+		if err != nil || others {
+			return false, err
+		}
+		anc, err := d.ancestors(ctx, tx, folder)
+		if err != nil {
+			return false, err
+		}
+		dir, err := d.diskPath(ctx, tx, anc)
+		if err != nil {
+			return false, err
+		}
+		others, err = d.strangers(ctx, tx, folder, dir) // put there from outside, and not known yet
+		return !others, err
+	})
+	if errors.Is(err, ErrStale) || errors.Is(err, ErrNotFound) {
+		return nil // it stays, or is gone
+	} else if err != nil {
+		return err
+	}
+	if err := d.Purge(ctx, userID, folder); err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrNotInTrash) {
+		return err
+	}
+	return nil
 }
 
 // Sealed reports whether a node is the vault's: in its folder, or one of its items wherever it was moved

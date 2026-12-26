@@ -37,6 +37,7 @@ import 'session.dart';
 import 'offline.dart';
 import 'phone_copies.dart';
 import 'phone_delete.dart' show PhoneDelete;
+import 'phone_folders.dart' show forgetPhoneFolders;
 import 'phone_match.dart';
 import 'phone_media.dart' show PhoneLibrary, PhonePhoto;
 import 'phone_space.dart';
@@ -126,6 +127,7 @@ Future<void> forgetPhone() async {
     // They name nothing here any more.
   }
   final prefs = await SharedPreferences.getInstance();
+  await forgetPhoneFolders(prefs); // before the folders go: having none is not to be said to the server
   // Where the albums and folders went, too: another account would have sent its photos into a folder shared with this one.
   // How much mobile data may be used is the phone's, and stays.
   for (final key in prefs.getKeys().where((k) => k.startsWith('camera-') || k.startsWith('backup-') && !k.startsWith('backup-data-') || k == albumDestKey || k == placesKey).toList()) {
@@ -192,6 +194,24 @@ Future<void> useAccount(String account) async {
 // are read, and the backup would quietly lose it.
 const _access = PermissionRequestOption(androidPermission: AndroidPermission(type: RequestType.common, mediaLocation: true));
 
+Future<PermissionState>? _asking;
+
+/// The phone's question whether KeptBox may see the photos, one at a time: who asks while it is on the screen gets the same
+/// answer. The library keeps the last asker only, and Android tells a second question "no" at once: on Android 12 and older
+/// a page that looked again just then left the backup being switched on waiting for good (the trial on Android 9, 2026-12-26).
+Future<PermissionState> askForPhotos([PermissionRequestOption option = _access]) =>
+    _asking ??= PhotoManager.requestPermissionExtend(requestOption: option).whenComplete(() => _asking = null);
+
+/// Whether the person let KeptBox see a few photos only, as Android 14 and the iPhone offer: what they take later is not
+/// among them.
+Future<bool> seesSomePhotos() async {
+  try {
+    return await PhotoManager.getPermissionState(requestOption: _access) == PermissionState.limited;
+  } catch (_) {
+    return false; // the phone did not say: nothing to warn of
+  }
+}
+
 /// A photo or video of the phone as KeptBox keeps it, to read. On Android its file. On an iPhone a photo can be several,
 /// and this is the one of them all (ADR 0088). With [whole] it is null when the phone's has more in it than this: what is
 /// asked before that one is deleted.
@@ -221,7 +241,7 @@ class RealPhone implements Phone {
   final bool ask;
 
   @override
-  Future<bool> hasPermission() async => ask ? (await PhotoManager.requestPermissionExtend(requestOption: _access)).hasAccess : await Folders.canReadPhotos();
+  Future<bool> hasPermission() async => ask ? (await askForPhotos()).hasAccess : await Folders.canReadPhotos();
 
   @override
   Future<bool> onWifi() async => (await Connectivity().checkConnectivity()).contains(ConnectivityResult.wifi);
@@ -708,7 +728,7 @@ DateTime? nextSetTime(BackupTiming? photos, DateTime? photosRan, List<WatchedFol
   }
   if (photos != null) consider(photos.next(now, photosRan));
   for (final f in folders) {
-    consider(f.timing.next(now, f.overAt ?? f.lastRun));
+    consider(f.next(now));
   }
   return first;
 }
@@ -720,7 +740,7 @@ DateTime? nextSetTime(BackupTiming? photos, DateTime? photosRan, List<WatchedFol
 ({Duration delay, bool charger})? iosRequest({required bool cameraOn, required BackupTiming? timing, required DateTime? photosRan, required PhotoState? state, required List<WatchedFolder> folders, required bool chargerPref, required DateTime now}) {
   if (!cameraOn && folders.isEmpty) return null;
   final next = nextSetTime(cameraOn ? timing : null, photosRan, folders, now);
-  final due = (cameraOn && timing != null && timing.due(now, photosRan)) || folders.any((f) => !f.paused && f.timing.due(now, f.lastRun));
+  final due = (cameraOn && timing != null && timing.due(now, photosRan)) || folders.any((f) => !f.paused && !f.held(now) && f.timings.any((t) => t.due(now, f.lastRun)));
   final soon = due || (cameraOn && timing == null) || (state != null && photosLeft(state)) || next == null || !next.isAfter(now);
   return (delay: soon ? Duration.zero : next.difference(now), charger: (!cameraOn || chargerPref) && folders.every((f) => f.chargerOnly || f.paused));
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func script(says string) []byte {
@@ -376,4 +378,111 @@ func TestABuildOfALongerVersionIsNotTheOne(t *testing.T) {
 		t.Fatal("installed")
 	}
 	s.untouched(t)
+}
+
+// Two at a time took each other's halves: the build before was the new one, and going back was gone.
+func TestTwoUpdatesAtOnceDoNotMix(t *testing.T) {
+	s := newSetup(t)
+	inside, on := make(chan struct{}), make(chan struct{})
+	slow := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(inside)
+		<-on
+		w.Write(s.binary)
+	}))
+	t.Cleanup(slow.Close)
+	first, m := s.in, s.manifest()
+	first.Client = slow.Client()
+	f := m.Files["linux-test"]
+	f.URL = slow.URL + "/kept"
+	m.Files = map[string]File{"linux-test": f}
+	done := make(chan error)
+	go func() { done <- first.Install(context.Background(), m) }()
+	<-inside
+	if err := s.in.Install(context.Background(), s.manifest()); !errors.Is(err, ErrBusy) {
+		t.Errorf("a second update beside the first: %v", err)
+	}
+	close(on)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if old, _ := os.ReadFile(s.in.Exe + previousExt); string(old) != string(s.oldExe) {
+		t.Errorf("the build before is %q", old)
+	}
+	if err := s.in.Install(context.Background(), s.manifest()); err != nil {
+		t.Errorf("the lock stayed: %v", err)
+	}
+}
+
+func TestACopyNeverEmptiesItsOwnSource(t *testing.T) {
+	dir := t.TempDir()
+	one, two := filepath.Join(dir, "one"), filepath.Join(dir, "two")
+	if err := os.WriteFile(one, []byte("the program"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(one, two); err != nil {
+		t.Skip(err)
+	}
+	if err := copyFile(one, two); err == nil {
+		t.Error("copied over a file that is there")
+	}
+	if raw, _ := os.ReadFile(one); string(raw) != "the program" {
+		t.Errorf("the program is %q now", raw)
+	}
+}
+
+func TestNoRedirectLeadsToPlainHTTP(t *testing.T) {
+	s := newSetup(t)
+	var asked atomic.Int64
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		w.Write(s.binary)
+	}))
+	t.Cleanup(plain.Close)
+	turn := httptest.NewTLSServer(http.RedirectHandler(plain.URL, http.StatusFound))
+	t.Cleanup(turn.Close)
+	in, m := s.in, s.manifest()
+	in.Client = turn.Client()
+	f := m.Files["linux-test"]
+	f.URL = turn.URL
+	m.Files = map[string]File{"linux-test": f}
+	if err := in.Install(context.Background(), m); err == nil || asked.Load() != 0 {
+		t.Errorf("followed to plain http: %v, asked %d times", err, asked.Load())
+	}
+	s.untouched(t)
+}
+
+// A server that says nothing more ends the update; one that is only slow does not.
+func TestASilentServerIsNotWaitedForWithoutEnd(t *testing.T) {
+	defer func(was time.Duration) { silence = was }(silence)
+	silence = time.Second
+	quiet := make(chan struct{})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/never":
+			<-quiet
+		case "/half":
+			w.Write([]byte("half"))
+			w.(http.Flusher).Flush()
+			<-quiet
+		default:
+			for range 5 {
+				w.Write([]byte("slow "))
+				w.(http.Flusher).Flush()
+				time.Sleep(300 * time.Millisecond)
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(quiet) })
+	for path, want := range map[string]string{"/never": "", "/half": "half", "/slow": "slow slow slow slow slow "} {
+		var got []byte
+		b, err := get(context.Background(), srv.Client(), srv.URL+path)
+		if err == nil {
+			got, err = io.ReadAll(b)
+			b.Close()
+		}
+		if string(got) != want || (path == "/slow") != (err == nil) || (err != nil && !errors.Is(err, errSilent)) {
+			t.Errorf("%s: %q, %v", path, got, err)
+		}
+	}
 }

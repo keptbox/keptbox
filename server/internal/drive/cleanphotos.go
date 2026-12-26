@@ -284,7 +284,7 @@ func series(photos []cleanPhoto, same int) [][]cleanPhoto {
 func (d *Drive) KeepPhotos(ctx context.Context, userID string, ids []string) (int, error) {
 	kept := 0
 	for _, id := range ids {
-		r, err := d.db.ExecContext(ctx, `UPDATE photo_facts SET kept_rev = rev WHERE node_id = (SELECT id FROM nodes WHERE id = ? AND owner_id = ?)`, id, userID)
+		r, err := d.db.ExecContext(ctx, `UPDATE photo_facts SET kept_rev = rev WHERE node_id = (SELECT id FROM nodes WHERE id = ? AND owner_id = ? AND trashed_at IS NULL)`, id, userID)
 		if err != nil {
 			return kept, err
 		}

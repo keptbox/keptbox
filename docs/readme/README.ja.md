@@ -110,9 +110,9 @@ Docker を使わない場合や、自宅の外からアクセスしたい場合�
 |---|---|
 | **Web** | あらゆるブラウザーですべての機能を利用可能。サーバーに同梱されています。 |
 | **Android** | APK は [Releases](https://github.com/keptbox/keptbox/releases/latest) ページにあり、Obtainium で常に最新に保てます。F-Droid と Google Play にも対応予定です。 |
-| **Linux** | ファイルのオンデマンド表示とともに、コンピューター上のフォルダーをサーバーと同じ状態に保ちます。AppImage、.deb、.rpm、Arch 版は [Releases](https://github.com/keptbox/keptbox/releases/latest) ページにあります。[インストール方法](https://keptbox.github.io/keptbox/ja/use/computer) |
-| **Windows** | Windows 10 以降向けの同期プログラム。ファイルに状態アイコンが表示されます：[KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe)。 |
-| **macOS** | macOS 13 以降（Apple・Intel）向けの同期プログラム：[KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg)。 |
+| **Linux** | ファイルのオンデマンド表示とともに、コンピューター上のフォルダーをサーバーと同じ状態に保つ（またはバックアップのみ行う）ことができます。AppImage、.deb、.rpm、Arch 版は [Releases](https://github.com/keptbox/keptbox/releases/latest) ページにあります。[インストール方法](https://keptbox.github.io/keptbox/ja/use/computer) |
+| **Windows** | Windows 10 以降向けの同期・バックアッププログラム。ファイルに状態アイコンが表示されます：[KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe)。 |
+| **macOS** | macOS 13 以降（Apple・Intel）向けの同期・バックアッププログラム：[KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg)。 |
 | **iOS** | 開発中。それまでは Web アプリをご利用いただけます。 |
 
 <p>

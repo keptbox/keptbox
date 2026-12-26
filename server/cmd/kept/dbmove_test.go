@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -253,5 +254,56 @@ func TestAFailedMoveToSQLiteLeavesNothing(t *testing.T) {
 	}
 	if saved, _ := cfg.WithSavedDatabase(); saved.Database != pgURL {
 		t.Fatal("the setting changed")
+	}
+}
+
+// The old database is put aside whole or not at all: without its file, the next start would begin a new one.
+func TestADatabaseIsPutAsideWholeOrNotAtAll(t *testing.T) {
+	cfg := sqliteServer(t)
+	now, err := os.ReadFile(cfg.DBPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.DBPath()+"-wal", []byte("changes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(cfg.BackupDir(), "old.sqlite-wal", "in the way"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := setAside(cfg, "old.sqlite"); err == nil {
+		t.Fatal("it went through")
+	}
+	if raw, _ := os.ReadFile(cfg.DBPath()); !bytes.Equal(raw, now) {
+		t.Error("the database is not in its place")
+	}
+	if raw, _ := os.ReadFile(cfg.DBPath() + "-wal"); string(raw) != "changes" {
+		t.Error("its last changes are not")
+	}
+}
+
+// Nothing takes the place of a file that is there: it can be the only copy of an older database.
+func TestADatabaseIsNotPutOverAnother(t *testing.T) {
+	for _, there := range []string{"old.sqlite", "old.sqlite-wal", "old.sqlite-shm"} {
+		cfg := sqliteServer(t)
+		now, err := os.ReadFile(cfg.DBPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(cfg.BackupDir(), there)
+		if err := os.MkdirAll(cfg.BackupDir(), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("an older one"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := setAside(cfg, "old.sqlite"); err == nil {
+			t.Errorf("%s: it went through", there)
+		}
+		if raw, _ := os.ReadFile(p); string(raw) != "an older one" {
+			t.Errorf("%s is another one now", there)
+		}
+		if raw, _ := os.ReadFile(cfg.DBPath()); !bytes.Equal(raw, now) {
+			t.Errorf("%s: the database is not in its place", there)
+		}
 	}
 }

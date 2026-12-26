@@ -67,4 +67,6 @@ telefonda olanlar telefonun galerisine döner.
 - Sunucunuzun yedeklerinde de bu dosyalar “Locked folder” adlı bir klasörde bulunur. Yalnızca telefonunuzda olanlar bunlarda
 yoktur.
 - [Takılı disklerdeki](/run/disks) dosyalar ve başka kişilerin sizinle paylaştığı dosyalar kilitlenemez.
+- Bir bilgisayar bulundukları klasörü tutuyorsa, oradaki kopyaları o bilgisayarın çöp kutusuna (klasördeki `.keptbox/trash`) gider.
+  Program bunları silmek isteyip istemediğinizi sorar. Kendiliklerinden silinmezler ve her biri yalnızca sunucunuzda birebir aynı dosya hâlâ varsa silinir.
 - Depolama özeti kilitli klasörün ne kadar yer kapladığını söyler.

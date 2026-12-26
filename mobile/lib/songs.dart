@@ -18,6 +18,42 @@ extension SongNames on Node {
   String get songLine => [songArtist, songAlbum].where((x) => x.isNotEmpty).join(' · ');
 }
 
+/// What stands small on the page of the song that plays (issue #4): "FLAC · 24-bit / 96 kHz", "MP3 · 320 kbps".
+extension SoundLine on SongSound {
+  String get line {
+    var kilo = (rate / 1000).toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
+    if (const {'tr', 'de', 'es', 'pt', 'fr', 'ru'}.contains(I18n.language)) kilo = kilo.replaceFirst('.', ',');
+    final often = rate > 0 ? t('{n} kHz', {'n': kilo}) : '';
+    final more = bitrate > 0 ? t('{n} kbps', {'n': (bitrate / 1000).round()}) : [if (bits > 0) t('{n}-bit', {'n': bits}), if (often.isNotEmpty) often].join(' / ');
+    return more.isEmpty ? format : '$format · $more';
+  }
+}
+
+/// How the songs are written down, asked of the server once for each.
+class SongSounds {
+  static final _known = <String, SongSound>{};
+  static const _endings = {'mp3': 'MP3', 'flac': 'FLAC', 'wav': 'WAV', 'aif': 'AIFF', 'aiff': 'AIFF', 'opus': 'Opus', 'ogg': 'OGG', 'oga': 'OGG', 'm4a': 'M4A', 'aac': 'AAC', 'wma': 'WMA', 'amr': 'AMR', 'mid': 'MIDI', 'midi': 'MIDI'};
+
+  static String _key(Node n) => '${n.id} ${n.rev}';
+  static SongSound? known(Node n) => _known[_key(n)];
+
+  /// As far as the name goes: with no connection, or a server from before.
+  static SongSound? byName(Node n) => switch (_endings[n.name.toLowerCase().split('.').last]) { final f? when n.name.contains('.') => SongSound(f), _ => null };
+
+  static Future<SongSound?> of(Api? api, Node n) async {
+    if (known(n) case final had?) return had;
+    try {
+      if ((await api?.photoDetails(n))?.sound case final said?) {
+        if (_known.length > 2000) _known.clear();
+        return _known[_key(n)] = said;
+      }
+    } catch (_) {} // what the name says does for now; asked again the next time
+    return byName(n);
+  }
+
+  static void forget() => _known.clear();
+}
+
 /// An album, an artist or a folder with its songs, in the order they are played.
 class SongGroup {
   SongGroup(this.key, this.name, this.line, this.songs);
@@ -195,6 +231,18 @@ class SongLibrary extends ChangeNotifier {
     }
     return [for (final MapEntry(:key, value: list) in found.entries) SongGroup(key, key.isEmpty ? t('Unknown artist') : names[key]!, songCount(list.length), _sorted(list, (s) => _order(s, 'album')))];
   }
+
+  /// The album a song is in, out of [songs]; one that is not among them comes along.
+  static SongGroup albumOf(List<Node> songs, Node song) => albumsOf(_with(songs, song)).firstWhere((g) => g.songs.any((s) => s.id == song.id));
+
+  /// Everything by whoever sings a song: also what lies in an album of many, and what they sing with others.
+  static SongGroup byArtist(List<Node> songs, Node song) {
+    final by = song.song?.by ?? '', name = by.isNotEmpty && plain(song.songArtist).startsWith(plain(by)) ? by : song.songArtist, key = plain(name);
+    final list = [for (final s in _with(songs, song)) if (plain(s.songArtist) == key || plain(s.song?.by ?? '') == key) s];
+    return SongGroup(key, name, songCount(list.length), _sorted(list, (s) => _order(s, 'album')));
+  }
+
+  static List<Node> _with(List<Node> songs, Node song) => songs.any((s) => s.id == song.id) ? songs : [...songs, song];
 
   static List<SongGroup> foldersOf(List<Node> songs) {
     final found = <String, List<Node>>{};

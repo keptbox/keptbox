@@ -15,7 +15,7 @@ void main() {
       for (final m in RegExp(r"(\w+): \['(#[0-9a-f]{6})', '([^']*)'\]").allMatches(svelte))
         m[1]!: (0xFF000000 | int.parse(m[2]!.substring(1), radix: 16), m[3]!),
     };
-    expect(web, hasLength(25));
+    expect(web, hasLength(26));
     expect(fileBadges, web);
   });
 

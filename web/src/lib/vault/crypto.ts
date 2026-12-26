@@ -271,7 +271,7 @@ export async function openDropped(keys: Keys, phones: Phone[], value: string): P
 	if (typeof meta?.file_id !== 'string' || typeof meta.name !== 'string' || typeof meta.size !== 'number' || typeof meta.mtime !== 'number' || typeof meta.file_key !== 'string') throw new Error('not a dropped name');
 	if (fromBase64(meta.file_key).length !== 32 || meta.type === 'application/x-keptbox-folder' || meta.type === 'application/x-keptbox-thumbnail') throw new Error('not a dropped name');
 	// Every field of the kind it must be: a folder of 1 would break the vault's list (review F5).
-	if (!Number.isSafeInteger(meta.size) || !Number.isSafeInteger(meta.mtime) || meta.name === '' || meta.name.includes('/') || (meta.folder !== undefined && typeof meta.folder !== 'string') || (meta.type !== undefined && typeof meta.type !== 'string')) throw new Error('not a dropped name');
+	if (!Number.isSafeInteger(meta.size) || meta.size < 0 || !Number.isSafeInteger(meta.mtime) || meta.name === '' || meta.name.includes('/') || (meta.folder !== undefined && typeof meta.folder !== 'string') || (meta.type !== undefined && typeof meta.type !== 'string')) throw new Error('not a dropped name');
 	// Only into the folders it was given: a stolen phone cannot put files anywhere else in the vault.
 	if (Array.isArray(from?.folders) && !dropAllowed(meta.folder ?? '', from.folders)) throw new Error('outside the folders this phone was given');
 	return meta;
@@ -311,6 +311,7 @@ export function paddedSize(real: number): number {
 
 /** How many plain bytes a sealed file of total bytes holds for a file of size: before padding, after, or null. */
 export function plainIn(total: number, size: number): number | null {
+	if (size < 0) return null;
 	if (total === sealedSize(size)) return size;
 	if (total === sealedSize(paddedSize(size))) return paddedSize(size);
 	return null;

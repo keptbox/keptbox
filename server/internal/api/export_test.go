@@ -22,3 +22,4 @@ func OnSingleClean(t *testing.T, fn func())                        { set(t, &onS
 func LockedClock(t *testing.T, now func() time.Time)               { set(t, &lockedNow, now) }
 func OnWork(t *testing.T, fn func(context.Context))                { set(t, &onWork, fn) }
 func Moment(t *testing.T, d time.Duration)                         { set(t, &moment, d) }
+func StillEvery(t *testing.T, d time.Duration)                     { set(t, &stillEvery, d) }

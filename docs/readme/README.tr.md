@@ -110,9 +110,9 @@ Docker kullanmıyor musunuz veya evinizin dışından erişmek mi istiyorsunuz? 
 |---|---|
 | **Web** | Her şey, herhangi bir tarayıcıda. Sunucuyla birlikte gelir. |
 | **Android** | APK dosyası [Sürümler](https://github.com/keptbox/keptbox/releases/latest) sayfasındadır ve Obtainium onu güncel tutar. F-Droid ve Google Play yakında geliyor. |
-| **Linux** | Klasörleri bilgisayarınızda aynı tutar, dosyalar istendiğinde indirilir: AppImage, .deb, .rpm ve Arch, [Sürümler](https://github.com/keptbox/keptbox/releases/latest) sayfasında. [Nasıl kurulur](https://keptbox.github.io/keptbox/use/computer) |
-| **Windows** | Windows 10 ve sonrası için eşitleme programı, dosyalarınızda durum simgeleriyle: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
-| **macOS** | macOS 13 ve sonrası, Apple ve Intel için eşitleme programı: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
+| **Linux** | Klasörleri bilgisayarınızda aynı tutar ya da yalnızca yedekler, dosyalar istendiğinde indirilir: AppImage, .deb, .rpm ve Arch, [Sürümler](https://github.com/keptbox/keptbox/releases/latest) sayfasında. [Nasıl kurulur](https://keptbox.github.io/keptbox/use/computer) |
+| **Windows** | Windows 10 ve sonrası için eşitleme ve yedekleme programı, dosyalarınızda durum simgeleriyle: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
+| **macOS** | macOS 13 ve sonrası, Apple ve Intel için eşitleme ve yedekleme programı: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
 | **iOS** | Geliştirme aşamasında. O zamana kadar: web uygulaması. |
 
 <p>

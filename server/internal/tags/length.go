@@ -47,13 +47,18 @@ func flacLength(b []byte) int64 {
 
 func flacRate(b []byte) uint64 { return uint64(b[14])<<12 | uint64(b[15])<<4 | uint64(b[16])>>4 }
 
+// oggHead gives the first page, and what is in it. What is too short to say anything has nothing in it.
+func (s *reader) oggHead(start int64) (page, body []byte) {
+	page = s.part(start, min(s.size-start, 27+255+64), 512)
+	if len(page) < 27 || len(page) < 27+int(page[26])+19 {
+		return page, nil
+	}
+	return page, page[27+int(page[26]):]
+}
+
 // oggLength: the first page says the rate, the last one of its stream how many samples have been played by then.
 func (s *reader) oggLength(start int64) int64 {
-	first := s.part(start, min(s.size-start, 27+255+64), 512)
-	if len(first) < 27 || len(first) < 27+int(first[26])+19 {
-		return 0
-	}
-	body := first[27+int(first[26]):]
+	first, body := s.oggHead(start)
 	var rate, skip uint64
 	switch {
 	case bytes.HasPrefix(body, []byte("\x01vorbis")):

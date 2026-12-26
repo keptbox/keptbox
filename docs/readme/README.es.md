@@ -110,9 +110,9 @@ Abre `http://<tu servidor>:8080` y crea tu cuenta. Eso es todo: tus archivos est
 |---|---|
 | **Web** | Todo, en cualquier navegador. Viene incluida con el servidor. |
 | **Android** | El APK está en la página de [lanzamientos](https://github.com/keptbox/keptbox/releases/latest) y Obtainium la mantiene actualizada. F-Droid y Google Play llegarán pronto. |
-| **Linux** | Mantiene las carpetas igual en tu ordenador, con archivos bajo demanda: AppImage, .deb, .rpm y Arch, en la página de [lanzamientos](https://github.com/keptbox/keptbox/releases/latest). [Cómo instalarlo](https://keptbox.github.io/keptbox/use/computer) |
-| **Windows** | El programa de sincronización para Windows 10 o posterior, con iconos de estado en tus archivos: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
-| **macOS** | El programa de sincronización para macOS 13 o posterior, Apple e Intel: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
+| **Linux** | Mantiene las carpetas igual en tu ordenador, o solo hace copia de seguridad de ellas, con archivos bajo demanda: AppImage, .deb, .rpm y Arch, en la página de [lanzamientos](https://github.com/keptbox/keptbox/releases/latest). [Cómo instalarlo](https://keptbox.github.io/keptbox/use/computer) |
+| **Windows** | El programa de sincronización y copia de seguridad para Windows 10 o posterior, con iconos de estado en tus archivos: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
+| **macOS** | El programa de sincronización y copia de seguridad para macOS 13 o posterior, Apple e Intel: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
 | **iOS** | En desarrollo. Mientras tanto: la aplicación web. |
 
 <p>

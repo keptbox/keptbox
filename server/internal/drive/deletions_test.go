@@ -489,3 +489,27 @@ func TestManyRowsGoTogether(t *testing.T) {
 		t.Fatalf("trashed by itself: %v", err)
 	}
 }
+
+// The size of one folder asked for after a change says nothing of the others: what is known of them is from before it.
+func TestAFoldersSizeIsNotTheOneFromBefore(t *testing.T) {
+	e := setup(t)
+	a, b := e.mkdir(e.root, "A"), e.mkdir(e.root, "B")
+	e.upload(a, "1.txt", strings.Repeat("a", 100), "")
+	e.upload(b, "2.txt", strings.Repeat("b", 200), "")
+	sizes := func(ids ...string) map[string]int64 {
+		t.Helper()
+		m, err := e.d.FolderSizes(e.ctx, e.user.ID, ids)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	sizes(a.ID, b.ID)
+	e.upload(a, "3.txt", strings.Repeat("c", 500), "")
+	if got := sizes(b.ID)[b.ID]; got != 200 {
+		t.Errorf("B: %d", got)
+	}
+	if got := sizes(a.ID)[a.ID]; got != 600 {
+		t.Errorf("A: %d, not 600", got)
+	}
+}

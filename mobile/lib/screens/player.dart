@@ -6,6 +6,7 @@ import 'package:just_audio/just_audio.dart' show LoopMode;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../api.dart';
 import '../film_places.dart';
 import '../audio.dart';
 import '../favorites.dart';
@@ -100,6 +101,17 @@ class _NowPlayingState extends State<NowPlaying> with SingleTickerProviderStateM
     Navigator.pop(context);
   }
 
+  /// Its album, or everything by whoever sings it: the page of it, and this one makes room.
+  VoidCallback? _toPage(Node song, {required bool artist}) {
+    final app = App.current, show = app?.show;
+    if (app == null || show == null || song.ofOthers || song.locked || !identical(app.api, Music.instance.api ?? app.api) || song.song == null) return null;
+    return () {
+      if (leaving) return;
+      _leave();
+      show((_) => SongGroupScreen.of(song, app: app, artist: artist), (top) => SongGroupScreen.isOn(top, song, artist: artist));
+    };
+  }
+
   void _let(DragEndDetails d) {
     if (down > 140 || (d.primaryVelocity ?? 0) > 500) return _leave();
     setState(() {
@@ -151,12 +163,21 @@ class _NowPlayingState extends State<NowPlaying> with SingleTickerProviderStateM
             label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
         );
+    final sound = _Sound(key: ValueKey('${song.id} ${song.rev}'), api: api, song: song);
     return Column(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
         child: Row(children: [
           IconButton(tooltip: t('Close'), icon: const Icon(LucideIcons.chevronDown, size: 26), onPressed: _leave),
-          Expanded(child: Text(song.songAlbum.isEmpty ? '' : t('From {album}', {'album': song.songAlbum}), textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodySmall)),
+          Expanded(
+            child: song.songAlbum.isEmpty
+                ? const SizedBox()
+                : Tap(
+                    onTap: _toPage(song, artist: false),
+                    borderRadius: BorderRadius.circular(12),
+                    child: SizedBox(height: 44, child: Center(child: Text(t('From {album}', {'album': song.songAlbum}), textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodySmall))),
+                  ),
+          ),
           if (api != null) IconButton(tooltip: t('More actions'), icon: const Icon(LucideIcons.ellipsisVertical, size: 21), onPressed: () => songMenu(context, api, song)) else const SizedBox(width: 48),
         ]),
       ),
@@ -179,7 +200,13 @@ class _NowPlayingState extends State<NowPlaying> with SingleTickerProviderStateM
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(song.songTitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.type.headlineSmall),
-                    if (song.songArtist.isNotEmpty) Text(song.songArtist, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodyMedium?.copyWith(color: kb.muted)),
+                    if (song.songArtist.isNotEmpty)
+                      Tap(
+                        onTap: _toPage(song, artist: true),
+                        borderRadius: BorderRadius.circular(8),
+                        // More to hit than the line is high; what it takes, the room under it gives.
+                        child: Padding(padding: const EdgeInsetsDirectional.only(top: 2, bottom: 10, end: 14), child: Text(song.songArtist, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodyMedium?.copyWith(color: kb.muted))),
+                      ),
                   ]),
                 ),
                 if (api != null)
@@ -190,7 +217,7 @@ class _NowPlayingState extends State<NowPlaying> with SingleTickerProviderStateM
                   ),
               ]),
             ),
-            const SizedBox(height: 10),
+            SizedBox(height: song.songArtist.isEmpty ? 10 : 0),
             StreamBuilder<Duration>(
               stream: music.positions,
               builder: (_, s) {
@@ -202,10 +229,13 @@ class _NowPlayingState extends State<NowPlaying> with SingleTickerProviderStateM
                     // How far it is, and how long it runs: the slider alone said neither.
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 22),
-                      child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                        Text(formatDuration(at > all && all > Duration.zero ? all : at), style: time),
-                        Text(all > Duration.zero ? formatDuration(all) : '', style: time),
-                      ]),
+                      child: LayoutBuilder(
+                        builder: (_, box) => Row(children: [
+                          Expanded(child: Text(formatDuration(at > all && all > Duration.zero ? all : at), maxLines: 1, style: time)),
+                          ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth * .56), child: sound),
+                          Expanded(child: Text(all > Duration.zero ? formatDuration(all) : '', textAlign: TextAlign.end, maxLines: 1, style: time)),
+                        ]),
+                      ),
                     ),
                   ]),
                 );
@@ -245,6 +275,34 @@ class _NowPlayingState extends State<NowPlaying> with SingleTickerProviderStateM
       ),
     ]);
   }
+}
+
+/// How the song is written down, small between the two times (issue #4). Nothing until it is known, and nothing moves then.
+class _Sound extends StatefulWidget {
+  const _Sound({super.key, required this.api, required this.song});
+  final Api? api;
+  final Node song;
+  @override
+  State<_Sound> createState() => _SoundState();
+}
+
+class _SoundState extends State<_Sound> {
+  late SongSound? sound = SongSounds.known(widget.song);
+
+  @override
+  void initState() {
+    super.initState();
+    if (sound != null) return;
+    unawaited(SongSounds.of(widget.song.locked ? null : widget.api, widget.song).then((s) => mounted ? setState(() => sound = s) : null));
+  }
+
+  @override
+  Widget build(BuildContext context) => sound == null
+      ? const SizedBox()
+      : FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(sound!.line, key: const ValueKey('song-sound'), maxLines: 1, style: context.type.labelSmall?.copyWith(color: context.kb.muted, fontFeatures: const [FontFeature.tabularFigures()])),
+        );
 }
 
 /// The picture of the song, and those of the songs beside it, which come in as they are drawn along.

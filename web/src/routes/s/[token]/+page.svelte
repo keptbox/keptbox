@@ -6,7 +6,8 @@
 	import { pushState } from '$app/navigation';
 	import { ChevronRight, CircleCheck, Download, Eye, FolderDown, Inbox, KeyRound, Upload } from '@lucide/svelte';
 	import { onMount } from 'svelte';
-	import { ApiError, api, fromPublic, publicApi, type Node, type PublicLinkInfo } from '#lib/api.ts';
+	import { lookBeside } from '#lib/model-files.ts';
+	import { ApiError, api, fromPublic, publicApi, wholeFile, type Node, type PublicLinkInfo } from '#lib/api.ts';
 	import ViewToggle from '#lib/components/ViewToggle.svelte';
 	import SelectionBar from '#lib/components/SelectionBar.svelte';
 	import Menu, { type MenuItem } from '#lib/components/Menu.svelte';
@@ -14,6 +15,7 @@
 	import { fileView } from '#lib/view.svelte.ts';
 	import type { LinkedFile } from '#lib/vault/link.ts';
 	import { Uploads } from '#lib/uploads.svelte.ts';
+	import { acceptOf, sayKinds } from '#lib/fileKinds.ts';
 	import Logo from '#lib/components/Logo.svelte';
 	import FileIcon, { kindOf } from '#lib/components/FileIcon.svelte';
 	import FileListView, { formatDate, formatSize } from '#lib/components/FileList.svelte';
@@ -21,6 +23,8 @@
 
 	const token = page.params.token!;
 	const pub = publicApi(token);
+	// What a 3D model names, in the folder that is open. Not where downloads are counted: each file would take one.
+	const besideOn = () => (folderId && view.kind === 'ready' && view.info.downloads_left === null ? lookBeside(folderId, pub.children, (id) => wholeFile(pub.source.contentUrl(id))) : undefined);
 	const box = new Uploads(pub.uploadsEndpoint, false);
 
 	type View =
@@ -97,7 +101,7 @@
 		try {
 			const { openLinked, shownType } = await import('#lib/vault/link.ts');
 			const res = await fetch(pub.source.contentUrl(root.id, true), { credentials: 'same-origin' });
-			if (!res.ok) throw new ApiError(res.status, 'http_error', ((await res.json().catch(() => null))?.error?.message as string) ?? t('Something went wrong.'));
+			if (!res.ok) throw new ApiError(res.status, 'http_error', t((await res.json().catch(() => null))?.error?.message ?? 'Something went wrong.'));
 			// Only a type the page may show goes on the blob. Saved, it is plain bytes.
 			const type = shownType(linked);
 			plain = await openLinked(await res.blob(), linked, type ?? 'application/octet-stream');
@@ -228,7 +232,8 @@
 		// Folders cannot be dropped into an upload link: only their files would arrive, flattened.
 		const items = [...(e.dataTransfer?.items ?? [])];
 		if (items.some((i) => i.webkitGetAsEntry()?.isDirectory)) {
-			alert(t('Folders cannot be uploaded here. Drop the files instead, or put them in a zip file.'));
+			const any = view.kind === 'ready' && !view.info.upload_types?.length; // else a zip may be refused too
+			alert(any ? t('Folders cannot be uploaded here. Drop the files instead, or put them in a zip file.') : t('Folders cannot be uploaded here. Drop the files instead.'));
 			return;
 		}
 		addFiles(e.dataTransfer?.files);
@@ -300,7 +305,10 @@
 					<p class="mx-auto mt-1 max-w-sm text-muted">
 						{t('The folder\'s owner receives them. You cannot see what is already in this folder, and nothing there can be replaced.')}
 					</p>
-					<input bind:this={fileInput} type="file" multiple hidden onchange={() => (addFiles(fileInput?.files), fileInput && (fileInput.value = ''))} />
+					{#if info.upload_types?.length}
+						<p class="mx-auto mt-3 max-w-sm font-medium" data-testid="takes-only">{t('Takes only: {kinds}', { kinds: sayKinds(info.upload_types) })}</p>
+					{/if}
+					<input bind:this={fileInput} type="file" multiple hidden accept={acceptOf(info.upload_types)} onchange={() => (addFiles(fileInput?.files), fileInput && (fileInput.value = ''))} />
 					<button type="button" class="mt-5 inline-flex h-10 items-center gap-2 rounded-md bg-accent px-4 font-medium text-accent-fg hover:bg-accent-hover" onclick={() => fileInput?.click()}>
 						<Upload size={16} /> {t('Choose files')}
 					</button>
@@ -320,7 +328,7 @@
 										{:else if u.status === 'error'}
 											<div class="text-xs text-danger">{u.error}</div>
 										{:else}
-											<div class="text-xs text-muted">{formatSize(u.size)} · {u.status === 'done' ? 'sent' : u.status}</div>
+											<div class="text-xs text-muted">{formatSize(u.size)} · {u.status === 'done' ? t('Sent') : t('Canceled')}</div>
 										{/if}
 									</div>
 									{#if u.status === 'done'}<CircleCheck size={18} class="text-accent" aria-label={t('Sent')} />{/if}
@@ -454,7 +462,7 @@
 	<Viewer
 		files={root.kind === 'file' ? [root] : files}
 		id={viewerId}
-		source={pub.source}
+		source={{ ...pub.source, beside: besideOn }}
 		onclose={() => (viewerId = null)}
 		onnavigate={(id) => (viewerId = id)}
 	/>

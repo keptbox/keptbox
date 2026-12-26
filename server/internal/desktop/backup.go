@@ -114,7 +114,7 @@ func (e *Engine) backUp(ctx context.Context) error {
 	}
 	// What changed there does not matter until something is to go: only what is known to be there may be old.
 	fresh := !e.behind && !e.spot.foreign || time.Since(e.listedAt) < upListsEvery
-	if !back && fresh && e.nothingNew(loc) {
+	if !back && len(e.lost) == 0 && fresh && e.nothingNew(loc) {
 		if changed {
 			if _, err := e.children(ctx, e.F.RemoteID); err != nil {
 				return err // the folder itself is gone there
@@ -136,12 +136,14 @@ func (e *Engine) backUp(ctx context.Context) error {
 	e.remoteCache = nil // until this pass ends well
 	m := mirrorOf(nodes)
 	e.whose(m)
-	if back {
-		e.problem("", "The server is as it was some time ago. Missing files will be sent again.")
+	if back || len(e.lost) > 0 {
+		if back {
+			e.problem("", "The server is as it was some time ago. Missing files will be sent again.")
+		}
 		for p, b := range e.base {
 			at, there := m.at[b.NodeID]
 			switch {
-			case b.Gone:
+			case b.Gone, !back && !e.lost[b.NodeID]:
 			case !there:
 				e.forgetOne(m, p)
 			case !b.Dir && m.nodes[at].Hash() != b.Hash: // an older version, whatever its number is by now
@@ -150,6 +152,7 @@ func (e *Engine) backUp(ctx context.Context) error {
 			}
 		}
 		e.back = false
+		e.forgetLost()
 	}
 	e.renamedHere(ctx, loc, m)
 	e.forgetMissing(loc)
@@ -231,11 +234,16 @@ func (e *Engine) nothingNew(loc map[string]*local) bool {
 // listThere is all that is in the server's folder, whatever its names: they are taken.
 func (e *Engine) listThere(ctx context.Context) (map[string]Node, error) {
 	out, seen := map[string]Node{}, map[string]bool{}
+	deep := 0
 	var walk func(id, prefix string) error
 	walk = func(id, prefix string) error {
 		if seen[id] {
 			return errTwice
 		}
+		if deep++; deep > maxDeep {
+			return errDeep
+		}
+		defer func() { deep-- }()
 		seen[id] = true
 		kids, err := e.children(ctx, id)
 		if err != nil {
@@ -243,6 +251,9 @@ func (e *Engine) listThere(ctx context.Context) (map[string]Node, error) {
 		}
 		for _, n := range kids {
 			p := path.Join(prefix, n.Name)
+			if _, dup := out[p]; dup || n.Name == "" || n.Name == "." || n.Name == ".." || strings.Contains(n.Name, "/") {
+				return errTwice // it would hide a file here that is not there yet
+			}
 			out[p] = n
 			if n.IsDir() {
 				if err := walk(n.ID, p); err != nil {
@@ -466,6 +477,7 @@ func (e *Engine) renamedHere(ctx context.Context, loc map[string]*local, m *mirr
 		if err != nil {
 			continue // it goes there as a new one
 		}
+		e.sent = append(e.sent, n.ID)
 		to = path.Join(e.where(m, path.Dir(p)), n.Name)
 		if b.Dir {
 			for old, node := range maps.Clone(m.nodes) {

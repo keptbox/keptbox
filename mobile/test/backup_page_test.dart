@@ -1,17 +1,22 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:keptbox/api.dart';
 import 'package:keptbox/backup_monitor.dart';
 import 'package:keptbox/camera_backup.dart';
 import 'package:keptbox/connection.dart';
 import 'package:keptbox/folder_backup.dart';
 import 'package:keptbox/phone.dart';
+import 'package:keptbox_folders/keptbox_folders.dart';
+import 'package:keptbox/phone_folders.dart';
 import 'package:keptbox/photo_layout.dart';
 import 'package:keptbox/screens/backup.dart';
 import 'package:keptbox/screens/photo_layout.dart';
@@ -20,9 +25,20 @@ import 'package:keptbox/ui/theme.dart';
 import 'package:keptbox/ui/widgets.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:workmanager/workmanager.dart' show Workmanager;
+// ignore: depend_on_referenced_packages
+import 'package:workmanager_platform_interface/workmanager_platform_interface.dart';
 
 // The Backup page as cards (K7601, the owner's choice from four drawings): each thing that is backed up says how it
 // goes and opens its own page; its settings are there, in the same order everywhere, and nowhere else.
+
+/// Android's scheduler, which a test has not.
+class _Scheduler extends WorkmanagerPlatform {
+  @override
+  Future<void> initialize(Function callbackDispatcher, {bool isInDebugMode = false}) async {}
+  @override
+  Future<void> cancelByUniqueName(String uniqueName) async {}
+}
 
 void main() {
   const signal = 'content://com.android.externalstorage.documents/tree/primary%3ADownload%2FSignal';
@@ -30,6 +46,8 @@ const top1 = 'content://com.android.externalstorage.documents/tree/primary%3APap
 
   // The phone around the app: no access to its photos, and nothing else to say.
   setUp(() {
+    Workmanager(); // the first one puts its own in place
+    WorkmanagerPlatform.instance = _Scheduler();
     final phone = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     phone.setMockMethodCallHandler(const MethodChannel('com.fluttercandies/photo_manager'), (c) async => c.method == 'requestPermissionExtend' ? 2 : null);
     phone.setMockMethodCallHandler(const MethodChannel('keptbox/folders'), (c) async => null);
@@ -42,14 +60,14 @@ const top1 = 'content://com.android.externalstorage.documents/tree/primary%3APap
     }
   }
 
-  Future<void> page(WidgetTester tester, Map<String, Object> saved, {Size size = const Size(390, 1500)}) async {
+  Future<void> page(WidgetTester tester, Map<String, Object> saved, {Size size = const Size(390, 1500), Future<http.Response> Function(http.Request)? answer}) async {
     tester.view
       ..physicalSize = size
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues(saved);
-    final api = Api('https://k', token: 't', client: MockClient((r) async => http.Response('{"items":[]}', 200)));
+    final api = Api('https://k', token: 't', client: MockClient(answer ?? (r) async => http.Response('{"items":[]}', 200)));
     final app = App(api: api, me: Me('robin', 'root', 1 << 30), connection: Connection(api, remote: api.base), signOut: () async {});
     await tester.pumpWidget(MaterialApp(key: UniqueKey(), theme: themeOf(KB.dark, Brightness.dark), home: BackupScreen(app: app)));
     await settle(tester);
@@ -66,6 +84,23 @@ const top1 = 'content://com.android.externalstorage.documents/tree/primary%3APap
   Finder inCard(String uri, Finder what) => find.descendant(of: card(uri), matching: what);
   SourceCard of(WidgetTester tester, String uri) => tester.widget<SourceCard>(card(uri));
   List<String> facts(WidgetTester tester, String uri) => [for (final f in of(tester, uri).facts) f.$2];
+
+  testWidgets('allowed after all: the photos go at once, and the page no longer asks for the access it has', (tester) async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const net = MethodChannel('dev.fluttercommunity.plus/connectivity');
+    messenger.setMockMethodCallHandler(net, (c) async => ['wifi']);
+    addTearDown(() => messenger.setMockMethodCallHandler(net, null));
+    messenger.setMockMethodCallHandler(const MethodChannel('com.fluttercandies/photo_manager'), (c) async => switch (c.method) { 'requestPermissionExtend' => 3, 'getAssetPathList' => {'data': []}, _ => null });
+    messenger.setMockMethodCallHandler(const MethodChannel('keptbox/folders'), (c) async => c.method == 'canReadPhotos' ? true : null);
+    final stopped = {'at': DateTime.now().millisecondsSinceEpoch, 'left': 0, 'failed': 0, 'stopped': 'permission'};
+    await page(tester, {enabledKey: true, albumsKey: <String>['cam'], 'camera-photo-state': jsonEncode(stopped)});
+    await settle(tester);
+    expect((await loadPhotoState())?.stopped, isNot('permission'));
+    expect(find.text('Allow access to photos in the phone settings.'), findsNothing);
+    unawaited(BackupMonitor.instance.end());
+    await settle(tester);
+    await end(tester);
+  });
 
   testWidgets('a card for each thing: when it goes, over what, and whether it is through', (tester) async {
     await page(tester, {
@@ -235,6 +270,218 @@ const top1 = 'content://com.android.externalstorage.documents/tree/primary%3APap
     await end(tester);
   });
 
+  Future<WatchedFolder> stored() async => (await watchedFolders()).single;
+
+  testWidgets('a folder can have several times, each changed and removed alone', (tester) async {
+    await page(tester, {'camera-folders': [jsonEncode(WatchedFolder(signal, 'Signal', timing: const BackupTiming(mode: 'days', days: {1, 2, 3, 4, 5}, minute: 23 * 60)))]}, size: const Size(390, 2200));
+    await tester.tap(card(signal));
+    await settle(tester);
+    expect(find.byTooltip('Remove this time'), findsNothing, reason: 'one time there always is');
+    await tester.tap(find.byKey(const ValueKey('folder-more-times')));
+    await settle(tester);
+    expect((await stored()).more.single.days, {6, 7});
+    await tester.tapAt(const Offset(195, 20)); // the choice of its time is open already
+    await settle(tester);
+    expect(find.byKey(const ValueKey('folder-time-1')), findsOneWidget);
+    await tester.tap(find.byTooltip('Remove this time').first);
+    await settle(tester);
+    final left = await stored();
+    expect((left.timing.minute, left.more.length), (600, 0), reason: 'the first went, the second is the first now');
+    await end(tester);
+  });
+
+  testWidgets('sub-folders: one level at a time, off stays on the phone, and on again has all of it', (tester) async {
+    final asked = <String?>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('keptbox/folders'), (c) async {
+      if (c.method != 'inside') return null;
+      final id = (c.arguments as Map)['id'] as String?;
+      asked.add(id);
+      return id == null ? [{'id': 'w', 'name': 'Work'}, {'id': 't', 'name': 'Telegram'}, {'id': 'h', 'name': '.thumbnails'}] : id == 't' ? [{'id': 'v', 'name': 'Video'}] : <Object>[];
+    });
+    await page(tester, {'camera-folders': [jsonEncode(WatchedFolder(signal, 'Signal'))]}, size: const Size(390, 2200));
+    await tester.tap(card(signal));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('folder-subs')));
+    await settle(tester);
+    expect(asked, [null], reason: 'nothing below is read before it is opened');
+    expect(find.text('.thumbnails'), findsNothing, reason: 'hidden ones stay anyway');
+    await tester.tap(find.text('Telegram'));
+    await settle(tester);
+    await tester.tap(find.descendant(of: find.byKey(const ValueKey('sub-Telegram/Video')), matching: find.byType(Switch)));
+    await settle(tester);
+    expect((await stored()).without, ['Telegram/Video']);
+    await tester.tap(find.byTooltip('Back').last);
+    await settle(tester);
+    expect(find.text('1 folder in it stays'), findsOneWidget);
+    final off = find.descendant(of: find.byKey(const ValueKey('sub-Telegram')), matching: find.byType(Switch));
+    await tester.tap(off);
+    await settle(tester);
+    expect((await stored()).without, containsAll(['Telegram']));
+    await tester.tap(off);
+    await settle(tester);
+    expect((await stored()).without, isEmpty);
+    await end(tester);
+  });
+
+  testWidgets('what would go is said before anything goes, and why the rest stays', (tester) async {
+    final asked = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('keptbox/folders'), (c) async {
+      asked.add(c.method);
+      return c.method != 'list' ? null : [
+        {'id': 'a', 'path': 'a.txt', 'size': 2 << 20, 'mtime': 5},
+        {'id': 'b', 'path': 'Sub/b.txt', 'size': 1 << 20, 'mtime': 5},
+        {'id': 'c', 'path': 'Telegram/c.txt', 'size': 9 << 20, 'mtime': 5},
+      ];
+    });
+    await page(tester, {'camera-folders': [jsonEncode(WatchedFolder(signal, 'Signal', without: ['Telegram']))]}, size: const Size(390, 2200));
+    await tester.tap(card(signal));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('folder-look')));
+    await settle(tester);
+    expect(find.text('2 files · 3.0 MB'), findsOneWidget);
+    expect(find.text('In a sub-folder you left out'), findsOneWidget);
+    expect(find.byKey(const ValueKey('look-run')), findsOneWidget);
+    expect(asked, isNot(contains('open')));
+    await end(tester);
+  });
+
+  testWidgets('removing after sending: said what it means, asked of Android, and off when that says no', (tester) async {
+    var allows = false;
+    final asked = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('keptbox/folders'), (c) async {
+      asked.add(c.method);
+      return c.method == 'allowDelete' ? allows : c.method == 'canDelete' ? false : null;
+    });
+    Future<void> choose(String what, {required bool sure}) async {
+      await tester.tap(find.byKey(const ValueKey('folder-clear')));
+      await settle(tester);
+      await tester.tap(find.text(what));
+      await settle(tester);
+      await tester.tap(find.text(sure ? 'Turn on' : 'Cancel'));
+      await settle(tester);
+    }
+
+    await page(tester, {'camera-folders': [jsonEncode(WatchedFolder(signal, 'Signal'))]}, size: const Size(390, 2400));
+    await tester.tap(card(signal));
+    await settle(tester);
+    asked.clear();
+    await choose('After 30 days', sure: false);
+    expect(((await stored()).clearAfter, asked.contains('allowDelete')), (null, false));
+    await choose('After 30 days', sure: true);
+    expect(((await stored()).clearAfter, asked.contains('allowDelete')), (null, true), reason: 'Android said no');
+    allows = true;
+    await choose('After 30 days', sure: true);
+    expect(((await stored()).clearAfter, (await stored()).cleared), (30, true));
+    await end(tester);
+  });
+
+  testWidgets('nothing can be set to leave the phone from the vault or a folder of somebody else', (tester) async {
+    for (final f in [WatchedFolder(signal, 'Signal', toVault: true), WatchedFolder(signal, 'Signal', dest: 'shared:x:Family')]) {
+      await page(tester, {'camera-folders': [jsonEncode(f)]}, size: const Size(390, 2400));
+      await tester.tap(card(signal));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('folder-clear')), findsNothing);
+      await end(tester);
+    }
+  });
+
+  // The emulator, 2026-12-26: a sub-folder turned off, and the page said "Not backed up yet" of a folder that had just gone.
+  test('the days of a time are named, a row of them as from and to', () async {
+    await initializeDateFormatting();
+    expect(daysText({6, 7}, 'en_US'), 'Sat, Sun');
+    expect(daysText({5, 1, 2, 3, 4}, 'en_US'), 'Mon – Fri');
+    expect(daysText({1, 3, 5, 6, 7}, 'en_US'), 'Mon, Wed, Fri – Sun');
+    expect(daysText({6, 7}, 'tr'), 'Cmt, Paz');
+    expect(daysText({7}, 'zh_CN'), '周日');
+  });
+
+  testWidgets('a setting is written into the folder as it is stored now, not as the page read it', (tester) async {
+    await page(tester, {'camera-folders': [jsonEncode(WatchedFolder(signal, 'Signal'))]});
+    await tester.tap(card(signal));
+    await settle(tester);
+    final at = DateTime(2026, 12, 26, 12);
+    await tester.runAsync(() async {
+      await foldersRan([WatchedFolder(signal, 'Signal')], at); // a run in the background
+      await foldersCleared(signal, 2, 10);
+    });
+    await tester.tap(find.byKey(const ValueKey('folder-on-data')));
+    await settle(tester);
+    var f = await stored();
+    expect((f.wifiOnly, f.lastRun, f.cleared, f.clearedFiles), (false, at, true, 2));
+    // And should two write at one moment after all, that files left the phone is not lost.
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList('camera-folders', [jsonEncode(WatchedFolder(signal, 'Signal'))]);
+    expect((await stored()).cleared, true);
+    await tester.runAsync(() async {
+      await removeFolder(WatchedFolder(signal, 'Signal'));
+      await addFolder(PickedFolder(signal, 'Signal'));
+    });
+    f = await stored();
+    expect((f.cleared, f.lastRun), (true, null), reason: 'nor by removing the folder and adding it again');
+    await end(tester);
+  });
+
+  testWidgets('another phone\'s folders are offered once, and set up with their settings where they are opened', (tester) async {
+    final asked = <Object?>[];
+    var gives = 'content://com.android.externalstorage.documents/tree/primary%3AOther';
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('keptbox/folders'), (c) async {
+      if (c.method != 'pick') return null;
+      asked.add((c.arguments as Map?)?['at']);
+      return {'uri': gives, 'name': 'Signal'};
+    });
+    final said = <String>[];
+    Future<http.Response> answer(http.Request r) async {
+      if (r.url.path.endsWith('/me/phones') && r.method == 'GET') {
+        return http.Response(jsonEncode({'items': [{'id': 'other-one', 'name': 'Pixel 9', 'updated_at': 1, 'folders': [folderSettings(WatchedFolder(signal, 'Signal', dest: 'Phone/Signal', without: ['Old'], clearAfter: 30))]}]}), 200);
+      }
+      if (r.url.path.contains('/me/phones/')) said.add('${r.method} ${r.body}');
+      return http.Response('{"items":[]}', 200);
+    }
+
+    await page(tester, {}, answer: answer);
+    expect(find.text('Set up the folders of Pixel 9?'), findsOneWidget);
+    await tester.tap(find.text('Set them up'));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('other-$signal')));
+    await settle(tester);
+    expect(asked, [signal], reason: 'the phone begins at the place it had');
+    expect(find.text('Use another folder?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await settle(tester);
+    expect(await watchedFolders(), isEmpty);
+    gives = signal;
+    await tester.tap(find.byKey(const ValueKey('other-$signal')));
+    await settle(tester);
+    final f = await stored();
+    expect((f.uri, f.place, f.without.single, f.clearAfter, f.cleared, f.lastRun), (signal, 'Phone/Signal', 'Old', 30, true, null));
+    await tester.tap(find.byTooltip('Back').last);
+    await settle(tester);
+    await end(tester);
+    await settle(tester);
+    expect(said.single, allOf(startsWith('PUT '), contains('Phone/Signal')), reason: 'and this phone says its own now');
+
+    // Not asked again; under "Add a folder" it stays for as long as something of it is missing here.
+    final p = await SharedPreferences.getInstance();
+    await page(tester, {'phones-not-now': p.getStringList('phones-not-now')!}, answer: answer);
+    expect(find.text('Set up the folders of Pixel 9?'), findsNothing);
+    await tester.tap(find.text('Add a folder'));
+    await settle(tester);
+    expect(find.text('As on Pixel 9'), findsOneWidget);
+    await end(tester);
+  });
+
+  testWidgets('compared from the start only when one says so', (tester) async {
+    await page(tester, {'camera-folders': [jsonEncode(WatchedFolder(signal, 'Signal'))]}, size: const Size(390, 2400));
+    await tester.tap(card(signal));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('folder-compare')));
+    await settle(tester);
+    await tester.tap(find.text('Cancel'));
+    await settle(tester);
+    expect((await stored()).fresh, false);
+    await end(tester);
+  });
+
   testWidgets('a folder\'s page: off hides its settings and keeps them, and it can be removed', (tester) async {
     await page(tester, {
       'camera-folders': [jsonEncode(WatchedFolder(signal, 'Signal', wifiOnly: false, lastRun: DateTime.now()))],
@@ -377,4 +624,83 @@ const top1 = 'content://com.android.externalstorage.documents/tree/primary%3APap
     expect(find.byType(PhotoLayoutPage), findsOneWidget);
     await end(tester);
   });
+
+  // The emulator, 2026-12-26: Android's own run went through a folder in half a second, and the page went on saying "Not backed up yet".
+  testWidgets('a run too short to be seen going moves the times on the page too', (tester) async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const net = MethodChannel('dev.fluttercommunity.plus/connectivity');
+    messenger.setMockMethodCallHandler(net, (c) async => ['wifi']);
+    addTearDown(() => messenger.setMockMethodCallHandler(net, null));
+    FlutterSecureStorage.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      'camera-folders': [jsonEncode(WatchedFolder('content://signal', 'Signal'))],
+    });
+    final api = Api('https://k', token: 't', client: MockClient((r) async => http.Response(jsonEncode({'items': []}), 200)));
+    final app = App(api: api, me: Me('robin', 'root', 1 << 30), connection: Connection(api, remote: api.base), signOut: () async {});
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: BackupScreen(app: app)));
+    await settle(tester);
+    expect(find.text('Not backed up yet'), findsOneWidget);
+    await tester.runAsync(() async {
+      await foldersRan(await watchedFolders(), DateTime.now());
+      await BackupMonitor.instance.refresh();
+    });
+    await settle(tester);
+    expect(find.text('Not backed up yet'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    BackupMonitor.instance.unwatch();
+  });
+
+  testWidgets('turned on, nothing is chosen from the first moment: what Android starts meanwhile sends nothing', (tester) async {
+    AndroidFlutterLocalNotificationsPlugin.registerWith();
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    Object? first = 'not armed';
+    messenger.setMockMethodCallHandler(const MethodChannel('keptbox/folders'), (c) async {
+      // Android is told from here on, and may start a run at once: before the questions on the screen are answered.
+      if (first == 'not armed' && c.method == 'arm') first = (await SharedPreferences.getInstance()).getStringList(albumsKey);
+      return null;
+    });
+    await page(tester, {});
+    await tester.tap(find.byKey(const ValueKey('card-photos')));
+    await settle(tester);
+    await tester.tap(find.text('Back up new photos'));
+    await settle(tester);
+    expect(first, <String>[], reason: 'null is every folder of the phone');
+    unawaited(BackupMonitor.instance.end()); // the run it started is not the next test's
+    await settle(tester);
+    await end(tester);
+  });
+
+  // Android 14 lets a person allow a few photos only. The backup then went on as if those were all, and nothing said that
+  // what is taken from then on is not sent (the trial on Android 14, 2026-12-26).
+  testWidgets('with only some photos allowed the page says so, and sends all once they are', (tester) async {
+    var some = true;
+    final opened = <String>[];
+    final phone = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    phone.setMockMethodCallHandler(const MethodChannel('com.fluttercandies/photo_manager'), (c) async => switch (c.method) {
+          'requestPermissionExtend' || 'getPermissionState' => some ? 4 : 3,
+          'getAssetPathList' => {'data': <Object>[]},
+          _ => null,
+        });
+    phone.setMockMethodCallHandler(const MethodChannel('keptbox/platform'), (c) async {
+      if (c.method.startsWith('open')) opened.add(c.method);
+      return null;
+    });
+    addTearDown(() => phone.setMockMethodCallHandler(const MethodChannel('keptbox/platform'), null));
+    await page(tester, {'camera-enabled': true, 'camera-albums': <String>[]});
+    final said = find.text('KeptBox sees only some of your photos');
+    expect(said, findsOneWidget);
+    await tester.tap(said);
+    await settle(tester);
+    expect(opened, ['openAppPage'], reason: "the phone's page of the app, where all can be allowed; openSettings is the iPhone's word");
+    some = false;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle(tester);
+    expect(said, findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    BackupMonitor.instance.unwatch();
+    await tester.pump(const Duration(seconds: 30));
+  });
+
 }

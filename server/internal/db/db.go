@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -36,6 +37,7 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	}
 	q.Set("_txlock", "immediate") // take the write lock at BEGIN, avoiding upgrade deadlocks
 
+	ownOnly(path)
 	d, err := sql.Open(readyDriver, "file:"+path+"?"+q.Encode())
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
@@ -54,11 +56,53 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	return d, nil
 }
 
+// ownOnly has the database there with nothing for others on the machine: it holds the keys of two-factor sign-in, of links and of
+// backups, and SQLite makes its files readable to everybody. The -wal and -shm get the rights of the file itself.
+func ownOnly(path string) {
+	if f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640); err == nil {
+		f.Close()
+		return
+	}
+	if real, err := filepath.EvalSymlinks(path); err == nil { // a link to where it is, and SQLite puts the other two beside it there
+		path = real
+	}
+	for _, p := range []string{path, path + "-wal", path + "-shm"} { // made by an earlier version
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o007 != 0 {
+			os.Chmod(p, fi.Mode().Perm()&^0o007) // not where the disk knows no rights
+		}
+	}
+}
+
+// ErrReadOnly: the database can be read and not written.
+var ErrReadOnly = errors.New("the database cannot be written")
+
+// CheckWritable says ErrReadOnly when nothing can be written into d. Any other trouble, a full disk among them, is not its to say.
+func CheckWritable(ctx context.Context, d *sql.DB) error {
+	if DialectOf(d) != SQLite {
+		return nil
+	}
+	tx, err := d.BeginTx(ctx, nil)
+	if err == nil {
+		defer tx.Rollback()
+		_, err = tx.ExecContext(ctx, `UPDATE server_settings SET value = value WHERE key = 'database_id'`)
+	}
+	if err != nil && strings.Contains(err.Error(), "readonly database") {
+		return fmt.Errorf("%w: %w", ErrReadOnly, err)
+	}
+	return nil
+}
+
 // BackupTo writes a consistent copy of the database to path (which must not
 // exist), without stopping writers for long.
 func BackupTo(ctx context.Context, d *sql.DB, path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640) // SQLite writes into an empty one, and its own would be everybody's to read
+	if err != nil {
+		return fmt.Errorf("back up database: %w", err)
+	}
+	f.Close()
 	quoted := strings.ReplaceAll(path, "'", "''")
 	if _, err := d.ExecContext(ctx, `VACUUM INTO '`+quoted+`'`); err != nil {
+		os.Remove(path)
 		return fmt.Errorf("back up database: %w", err)
 	}
 	return nil
@@ -151,14 +195,46 @@ func Check(ctx context.Context, d *sql.DB) error {
 		return err
 	}
 	if len(problems) == 0 {
-		return nil
+		return ownTriggers(ctx, d)
 	}
 	for _, p := range problems {
 		if !strings.Contains(p, "content_fts") {
 			return fmt.Errorf("%w: %s", ErrDamaged, strings.Join(problems, "; "))
 		}
 	}
+	if err := ownTriggers(ctx, d); err != nil { // before anything is written, and making the index again writes
+		return err
+	}
 	return fmt.Errorf("%w: %s", ErrSearchIndexDamaged, strings.Join(problems, "; "))
+}
+
+// ErrTrigger means the database would do something by itself that is not KeptBox's doing.
+var ErrTrigger = errors.New("the database has a trigger that is not KeptBox's")
+
+// ownTrigger is the only one KeptBox makes (migrations 0008 and 0041), in both its forms.
+var ownTrigger = []string{
+	`CREATE TRIGGER content_index_gone AFTER DELETE ON content_index WHEN OLD.doc IS NOT NULL BEGIN DELETE FROM content_fts WHERE rowid = OLD.doc; END`,
+	`CREATE TRIGGER content_index_gone AFTER DELETE ON content_index WHEN OLD.doc IS NOT NULL BEGIN DELETE FROM content_fts WHERE rowid = OLD.doc; UPDATE content_fts_due SET due = due + 1; END`,
+}
+
+// ownTriggers looks for triggers of others. A database that somebody else made and that was put in place as a backup could hold one that
+// makes an administrator of whom it likes at the first write, long after its accounts were looked at.
+func ownTriggers(ctx context.Context, d *sql.DB) error {
+	rows, err := d.QueryContext(ctx, `SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger'`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, table, text string
+		if err := rows.Scan(&name, &table, &text); err != nil {
+			return err
+		}
+		if !slices.Contains(ownTrigger, strings.Join(strings.Fields(text), " ")) {
+			return fmt.Errorf("%w: %q on the table %q. If you made it yourself, remove it (DROP TRIGGER) and start again. If not, do not use this database: somebody else changed it", ErrTrigger, name, table)
+		}
+	}
+	return rows.Err()
 }
 
 // RebuildSearchIndex makes the search index again, empty, as migrations 0008 and 0041 made it, and

@@ -53,10 +53,71 @@ func rollbackSetup(t *testing.T) (exe string, cfg config.Config, r update.Record
 		t.Fatal(err)
 	}
 	backup = filepath.Join(cfg.BackupDir(), fmt.Sprintf("db-v%04d-20260101T000000.000Z.sqlite", r.Schema))
-	if err := os.WriteFile(backup, []byte("the database before the upgrade"), 0o640); err != nil {
+	databaseOf(t, backup, r.Schema)
+	return exe, cfg, r, backup
+}
+
+// databaseOf makes a database of an older schema.
+func databaseOf(t *testing.T, path string, schema int) {
+	t.Helper()
+	ctx := context.Background()
+	d, err := db.Open(ctx, path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return exe, cfg, r, backup
+	defer d.Close()
+	if _, err := migrate.RunTo(ctx, d, migrate.Embedded(), t.TempDir(), schema); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A copy that is broken, or not the one of this upgrade, does not take the place of a database that works.
+func TestRollbackLooksAtTheCopyFirst(t *testing.T) {
+	for name, spoil := range map[string]func(t *testing.T, backup string, schema int){
+		"not a database": func(t *testing.T, backup string, _ int) {
+			if err := os.WriteFile(backup, []byte("not a database at all, however long this text may be"), 0o640); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"empty": func(t *testing.T, backup string, _ int) {
+			if err := os.WriteFile(backup, nil, 0o640); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"cut off": func(t *testing.T, backup string, _ int) {
+			fi, err := os.Stat(backup)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Truncate(backup, fi.Size()/2); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"of another schema": func(t *testing.T, backup string, schema int) {
+			if err := os.Remove(backup); err != nil {
+				t.Fatal(err)
+			}
+			databaseOf(t, backup, schema-1)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			exe, cfg, r, backup := rollbackSetup(t)
+			spoil(t, backup, r.Schema)
+			before, _ := os.ReadFile(cfg.DBPath())
+			if err := rollback(context.Background(), exe, cfg.DataDir, true, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+				t.Errorf("got %v", err)
+			}
+			if after, _ := os.ReadFile(cfg.DBPath()); !bytes.Equal(before, after) {
+				t.Error("the database was changed")
+			}
+			if !strings.Contains(says(t, exe), "v2.0.0") {
+				t.Error("the program went back")
+			}
+			if left, _ := filepath.Glob(cfg.DBPath() + ".*"); len(left) > 0 {
+				t.Errorf("left behind: %v", left)
+			}
+		})
+	}
 }
 
 func says(t *testing.T, exe string) string {
@@ -84,7 +145,7 @@ func TestRollbackAsksBeforeTouchingTheDatabase(t *testing.T) {
 }
 
 func TestRollbackPutsBothBackAndKeepsTheDatabaseOfNow(t *testing.T) {
-	exe, cfg, _, _ := rollbackSetup(t)
+	exe, cfg, r, _ := rollbackSetup(t)
 	now, _ := os.ReadFile(cfg.DBPath())
 	if err := rollback(context.Background(), exe, cfg.DataDir, true, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
@@ -92,8 +153,8 @@ func TestRollbackPutsBothBackAndKeepsTheDatabaseOfNow(t *testing.T) {
 	if !strings.Contains(says(t, exe), "v1.0.0") {
 		t.Error("the binary did not go back")
 	}
-	if got, _ := os.ReadFile(cfg.DBPath()); string(got) != "the database before the upgrade" {
-		t.Error("the database did not go back")
+	if got, err := schemaOf(context.Background(), cfg); err != nil || got != r.Schema {
+		t.Errorf("the database did not go back: schema %d, %v", got, err)
 	}
 	kept, _ := filepath.Glob(cfg.DBPath() + ".before-rollback-*")
 	var found bool
@@ -133,7 +194,7 @@ func TestRollbackDoesNotUseACopyFromBeforeTheUpdate(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "no copy") {
 		t.Fatalf("got %v", err)
 	}
-	if got, _ := os.ReadFile(cfg.DBPath()); string(got) == "the database before the upgrade" {
+	if got, err := schemaOf(context.Background(), cfg); err != nil || got != r.Schema+1 {
 		t.Error("it used a stale copy")
 	}
 }
@@ -269,5 +330,79 @@ func TestCanWriteIn(t *testing.T) {
 	defer os.Chmod(dir, 0o755)
 	if canWriteIn(dir) {
 		t.Error("a folder that may not be written: want false")
+	}
+}
+
+// The older build is tried before the database goes back: else the newer build would stand before a database it upgrades again, and
+// what happened since would be gone for nothing.
+func TestADatabaseDoesNotGoBackWithoutItsBuild(t *testing.T) {
+	exe, cfg, _, _ := rollbackSetup(t)
+	if err := os.WriteFile(exe+".previous", []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(cfg.DBPath())
+	if err := rollback(context.Background(), exe, cfg.DataDir, true, &bytes.Buffer{}); err == nil {
+		t.Fatal("went back to a build that does not run")
+	}
+	if after, _ := os.ReadFile(cfg.DBPath()); !bytes.Equal(before, after) {
+		t.Error("the database went back alone")
+	}
+	if !strings.Contains(says(t, exe), "v2.0.0") {
+		t.Error("the build was changed")
+	}
+}
+
+// What cannot be finished leaves the database as it is, with what stands beside it: changes can be in the -wal file alone.
+func TestARollbackThatStopsHalfWayMovesNothing(t *testing.T) {
+	_, cfg, r, backup := rollbackSetup(t)
+	path := cfg.DBPath()
+	now, _ := os.ReadFile(path)
+	beside := map[string]string{path + "-wal": "the last changes", path + "-shm": "and where they are"}
+	for p, says := range beside {
+		if err := os.WriteFile(p, []byte(says), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var inTheWay []string // a folder where the last of them should go, whichever second it is
+	for s := range 8 {
+		p := path + ".before-rollback-" + time.Now().UTC().Add(time.Duration(s-1)*time.Second).Format("20060102T150405") + "-shm"
+		if err := os.MkdirAll(filepath.Join(p, "x"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		inTheWay = append(inTheWay, p)
+	}
+	if err := restoreDatabase(context.Background(), cfg, backup, r.Schema); err == nil {
+		t.Fatal("it went through")
+	}
+	for p, says := range beside {
+		if raw, err := os.ReadFile(p); err != nil || string(raw) != says {
+			t.Errorf("%s: %q, %v", filepath.Base(p), raw, err)
+		}
+	}
+	if raw, _ := os.ReadFile(path); !bytes.Equal(raw, now) {
+		t.Error("the database is another one")
+	}
+	if left, _ := filepath.Glob(path + ".before-rollback-*"); len(left) != len(inTheWay) {
+		t.Errorf("left behind: %v", left)
+	}
+
+	// Without anything in the way, the one of now is kept with what belongs to it, by the names SQLite looks for.
+	for _, p := range inTheWay {
+		os.RemoveAll(p)
+	}
+	if err := restoreDatabase(context.Background(), cfg, backup, r.Schema); err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := filepath.Glob(path + ".before-rollback-*-wal")
+	if len(kept) != 1 {
+		t.Fatalf("kept: %v", kept)
+	}
+	if raw, _ := os.ReadFile(strings.TrimSuffix(kept[0], "-wal")); !bytes.Equal(raw, now) {
+		t.Error("the -wal file is not beside its database")
+	}
+	for p := range beside {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("%s would be taken for the older database's", filepath.Base(p))
+		}
 	}
 }

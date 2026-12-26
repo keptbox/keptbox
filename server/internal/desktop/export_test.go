@@ -159,3 +159,13 @@ func UpListsEvery(d time.Duration) (back func()) {
 
 // LeadsAway says whether what has a mode is a link to another place.
 var LeadsAway = leadsAway
+
+// LockedNow is what the window would show of e, and RemoveLockedNow what it does when the person says yes to that.
+func (e *Engine) LockedNow() *LockedAway {
+	e.lockedShown.mu.Lock()
+	defer e.lockedShown.mu.Unlock()
+	return e.lockedShown.shown
+}
+func (e *Engine) RemoveLockedNow(ctx context.Context, shown *LockedAway) error {
+	return e.removeLockedAway(ctx, shown)
+}

@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:keptbox/api.dart';
 import 'package:keptbox/backup_log.dart';
+import 'package:keptbox/connection.dart' show Connection;
 import 'package:keptbox/backup_monitor.dart';
 import 'package:keptbox/audio.dart';
 import 'package:keptbox/disks.dart';
@@ -23,10 +24,12 @@ import 'package:keptbox/phone.dart';
 import 'package:keptbox/phone_copies.dart';
 import 'package:keptbox/screens/files.dart';
 import 'package:keptbox/screens/phone_files.dart';
+import 'package:keptbox/screens/photos.dart' show PhotosScreen;
 import 'package:keptbox/screens/shell.dart';
 import 'package:keptbox/screens/transfers_screen.dart';
 import 'package:keptbox/session.dart';
 import 'package:keptbox/transfers.dart';
+import 'package:keptbox/ui/theme.dart';
 import 'package:keptbox/ui/widgets.dart' show navigator;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -51,7 +54,9 @@ void main() {
   late _Session session;
   Map<String, Object?>? shortcut, shared;
 
-  Future<void> start(WidgetTester tester, {bool lock = true, int status = 200}) async {
+  Completer<void>? slow; // the server answers who this is only then
+
+  Future<void> start(WidgetTester tester, {bool lock = true, int status = 200, bool known = false}) async {
     final files = Directory.systemTemp.createTempSync('lock'); // the phone's own, of this test alone
     LockedPhone.instance = LockedPhone()..place = () async => files;
     addTearDown(() => files.deleteSync(recursive: true));
@@ -61,7 +66,7 @@ void main() {
     hidden = [];
     asked = 0;
     shortcut = shared = null;
-    SharedPreferences.setMockInitialValues({'app-lock': lock});
+    SharedPreferences.setMockInitialValues({'app-lock': lock, if (known) 'me-remembered': jsonEncode(Me('robin', 'root', 3))});
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (c) async {
       switch (c.method) {
         case 'askIdentity':
@@ -88,6 +93,7 @@ void main() {
     final api = Api('https://box.example.org', token: 't', client: MockClient((r) async {
       requests.add(r.url);
       if (r.url.path.endsWith('/me')) {
+        await slow?.future;
         return status == 200
             ? http.Response(jsonEncode({'user': {'username': 'robin', 'is_admin': false}, 'root_id': 'root', 'used_bytes': 5}), 200)
             : http.Response(jsonEncode({'error': {'code': 'disk_away', 'message': 'The disk is not connected'}}), status);
@@ -107,6 +113,46 @@ void main() {
     unawaited(tester.binding.defaultBinaryMessenger.handlePlatformMessage(channel.name, channel.codec.encodeMethodCall(MethodCall(method)), (_) {}));
     await settle(tester);
   }
+
+  // Every start shows who is remembered, and then what the server says. The pages held on to what was made for the first,
+  // while “Show in Photos” and the album of the song that plays spoke to the second: nothing happened (2026-12-26).
+  testWidgets('what the server says after the start is the same account to every page', (tester) async {
+    slow = Completer();
+    addTearDown(() => slow = null);
+    await start(tester, lock: false, known: true);
+    expect(find.byType(Shell), findsOneWidget, reason: 'who is remembered, before the server answers');
+    final first = tester.widget<Shell>(find.byType(Shell)).app;
+    await tester.runAsync(() async {
+      slow!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await settle(tester);
+    final now = App.current!;
+    expect(identical(now, first), true);
+    expect(now.me.usedBytes, 5, reason: 'and what the server says is known');
+    expect(now.show, isNotNull);
+    expect(find.byType(PhotosScreen), findsNothing);
+    now.photo.value = Node('p', 'beach.jpg', false, 5, 'image/jpeg', 1, 10);
+    await settle(tester);
+    expect(find.byType(PhotosScreen), findsOneWidget);
+    await close(tester);
+  });
+
+  // Out of reach at first and there again later, the way to the server may be another one: the tabs go over to it.
+  testWidgets('the tabs listen to the account they are given now', (tester) async {
+    final api = Api('https://k', token: 't', client: MockClient((_) async => http.Response('{"error":{"code":"not_found","message":"no"}}', 404)));
+    App account() => App(api: api, me: Me('robin', 'root', 1 << 30), connection: Connection(api, remote: api.base), signOut: () async {});
+    final before = account(), now = account();
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: Shell(app: before)));
+    await settle(tester);
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: Shell(app: now)));
+    await settle(tester);
+    expect((before.show, now.show != null), (null, true));
+    now.photo.value = Node('p', 'beach.jpg', false, 5, 'image/jpeg', 1, 10);
+    await settle(tester);
+    expect(find.byType(PhotosScreen), findsOneWidget);
+    await close(tester);
+  });
 
   testWidgets('without the lock the app opens, and nothing is asked', (tester) async {
     await start(tester, lock: false);

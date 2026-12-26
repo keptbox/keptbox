@@ -66,9 +66,18 @@ class ArrangePlan {
       : files = _sum(j, 'files'),
         unknown = _sum(j, 'unknown'),
         across = _sum(j, 'across'),
+        unsaid = [for (final f in j['folders'] ?? const []) f['unsaid']].contains(null) ? null : _sum(j, 'unsaid'),
+        then = [for (final f in j['then'] ?? const []) (into: '${f['into']}', path: '${f['path']}', files: f['files'] as int, stay: f['stay'] as int, now: f['now'] as int?)],
         shared = [for (final f in j['folders'] ?? const []) if (f['shared'] == true && (f['files'] ?? 0) > 0) f].length,
         examples = [for (final e in j['examples'] ?? const []) (from: '${e['from']}', to: '${e['to']}')];
   final int files, unknown, across, shared;
+
+  /// Of how many no phone has said which album they are of. Null: the server is from before it could be told.
+  final int? unsaid;
+
+  /// The folders as they would be, below the one everything goes [into], with how many of theirs stay where they are and how
+  /// many lie there now (null: a server that does not say it). One with no files is emptied.
+  final List<({String into, String path, int files, int stay, int? now})> then;
   final List<({String from, String to})> examples;
   static int _sum(Map j, String of) => [for (final f in j['folders'] ?? const []) (f[of] ?? 0) as int].fold(0, (a, b) => a + b);
 }
@@ -89,11 +98,20 @@ class PhotoPlace {
   final double lat, lon;
 }
 
+/// How a song is written down (issue #4). What the file does not say is 0.
+class SongSound {
+  const SongSound(this.format, {this.rate = 0, this.bits = 0, this.bitrate = 0});
+  final String format;
+  final int rate, bits, bitrate; // samples a second; bits of a sample, where all of the sound was kept; bits a second, where not
+
+  static SongSound? of(Object? j) => j is Map && j['format'] is String ? SongSound(j['format'] as String, rate: j['sample_rate'] as int? ?? 0, bits: j['bits'] as int? ?? 0, bitrate: j['bitrate'] as int? ?? 0) : null;
+}
+
 class PhotoDetails {
   const PhotoDetails({
     this.takenAt, this.width, this.height, this.make, this.model, this.lens,
     this.iso, this.fNumber, this.exposureTime, this.focalLength, this.focalLength35mm,
-    this.lat, this.lon, this.durationMs, this.text,
+    this.lat, this.lon, this.durationMs, this.text, this.sound,
   });
 
   factory PhotoDetails.fromJson(Map<String, dynamic> j) => PhotoDetails(
@@ -112,11 +130,13 @@ class PhotoDetails {
     lon: (j['lon'] as num?)?.toDouble(),
     durationMs: j['duration_ms'] as int?,
     text: j['text'] as String?,
+    sound: SongSound.of(j['sound']),
   );
 
   final int? takenAt, width, height, iso, focalLength35mm, durationMs;
   final String? make, model, lens;
   final String? text; // read in the picture on the server (ADR 0071)
+  final SongSound? sound; // of a song, and then nothing else
   final double? fNumber, exposureTime, focalLength, lat, lon;
 }
 
@@ -1216,6 +1236,10 @@ class Api {
     }
   }
 
+  /// Says of files that were there before the phone came to send them which of its [albums] they are of. Answers of how many
+  /// the server did not know it.
+  Future<int> sayPhoneAlbums(Map<String, List<String>> albums) async => (await _json('POST', '/photos/phone-albums', body: {'albums': albums}))['noted'];
+
   Future<WorkAnswer> arrange(Map<String, dynamic> how) async => _worked(await _json('POST', '/photos/arrange', body: {...how, 'background': true}), copy: false);
 
   /// What the server moves and copies for this person now, and what of it was over in the last minutes.
@@ -1342,6 +1366,12 @@ class Api {
 
   /// Which of these contents are safely here: the server reads and hashes its own files to say so.
   /// [backup]: which of them a backup need not send, wherever they are; never for what is about to be deleted.
+  /// What this person's phones back up besides photos, as their apps wrote it down (ADR 0110).
+  Future<List<({String id, String name, List<Map<String, dynamic>> folders})>> phones() async =>
+      [for (final p in (await _json('GET', '/me/phones'))['items']) (id: p['id'] as String, name: p['name'] as String, folders: (p['folders'] as List).cast<Map<String, dynamic>>())];
+  Future<void> keepPhone(String id, String name, List<Map<String, dynamic>> folders) => _json('PUT', '/me/phones/$id', body: {'name': name, 'folders': folders});
+  Future<void> forgetPhone(String id) => _json('DELETE', '/me/phones/$id');
+
   Future<List<({String sha256, int size, String id})>> verifyContents(List<({String sha256, int size})> wanted, {bool known = false, bool backup = false}) async {
     final j = await _json('POST', '/files/verify', body: {
       if (known) 'known': true,
@@ -1424,32 +1454,6 @@ class Api {
       'allow_download': true,
       if (!several) 'allow_upload': false,
     }));
-  }
-
-  Future<String> createLink(Node n, {String? password, int? maxDownloads, DateTime? expires, bool upload = false, int? maxUploadBytes}) async {
-    final j = await _json('POST', '/nodes/${n.id}/links', body: {
-      'allow_download': !upload,
-      'allow_upload': upload,
-      'max_upload_bytes': ?maxUploadBytes,
-      if (password != null && password.isNotEmpty) 'password': password,
-      'max_downloads': ?maxDownloads,
-      if (expires != null) 'expires_at': expires.millisecondsSinceEpoch,
-    });
-    final String url = j['url']; // in full when the server has a public address: this may be the home one
-    return url.startsWith('/') ? '$base$url' : url;
-  }
-
-  /// One link for several items (K813), for viewing and downloading.
-  Future<String> createItemsLink(List<Node> items, {String? password, int? maxDownloads, DateTime? expires}) async {
-    final j = await _json('POST', '/links', body: {
-      'items': [for (final n in items) n.id],
-      'allow_download': true,
-      if (password != null && password.isNotEmpty) 'password': password,
-      'max_downloads': ?maxDownloads,
-      if (expires != null) 'expires_at': expires.millisecondsSinceEpoch,
-    });
-    final String url = j['url'];
-    return url.startsWith('/') ? '$base$url' : url;
   }
 
   // The locked folder (ADR 0064): what is in it is given out only while this session has it open.

@@ -116,6 +116,11 @@ func (e *Engine) Mark(rel string) string {
 			}
 		}
 	}
+	for d := path.Dir(rel); d != "." && d != "/"; d = path.Dir(d) {
+		if lk.skipped[d] { // a link, for one: what lies behind it is not of this folder
+			return MarkNone
+		}
+	}
 	fi, err := os.Lstat(e.abs(rel))
 	if errors.Is(err, os.ErrNotExist) && lk.base[rel].Online {
 		return MarkOnline

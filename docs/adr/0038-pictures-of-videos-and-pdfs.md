@@ -37,3 +37,17 @@ without them); a text file, a key leaving the cache, a relative path and a faili
 PDF's first page (where pdftoppm is installed; the checks run where it is not, so that test is skipped
 there and was run on the host). The API: an MP4 uploaded with no picture answers one (failing without the
 change).
+
+## Addition, 2026-12-26: a bound on their memory
+
+A film of 1.5 MB, with one frame of 14,000 × 14,000 pixels, had ffmpeg take 1.6 GB; a PDF of 14 KB had pdftoppm take 1.4 GB, and several at once
+could take all a small server has.
+
+- Each program gets its share: half of the memory there is, divided among those that may run together, but never less than 384 MB (a 4K film needs
+  256) nor more than 1 GB (an 8K film needs 640). The bound is `RLIMIT_DATA`, set by the server right after the start (`machine.Bound`), so that no
+  other program is needed for it and libraries do not count. Not on macOS and Windows, where no server runs. pdftotext has it too.
+- ffmpeg opens no film with more pixels than a photo may have (ADR 0006), and keeps to few threads: it started as many as there are cores for each of
+  its parts, each with pictures of its own. For one frame that was three times the memory (4K: 598 MB instead of 215 on 16 cores) and no time won.
+- They get two minutes of work at most, also when the server that started them is gone.
+- One picture is drawn for all who ask for it at the same time. The one who draws has a place already, so that a picture made ahead (ADR 0032),
+  which waits behind people, never keeps a person waiting for the same file.

@@ -150,24 +150,40 @@
 		try {
 			if (kind === 'images' || kind === 'videos' || kind === 'media') {
 				const first = loading;
+				const here = () => kind === type.kind && mine === loads;
+				// The row of memories lies above the photos, so it is asked for with them and they wait for it a moment: coming later, it
+				// pushed them from under the pointer, in a big library seconds after the first ones.
+				const strip = kind !== 'videos' && fileView.memories ? api.onThisDay(new Date()) : Promise.resolve([]);
+				let held: Node[] = [], open = !first;
+				const show = (some: Node[]) => {
+					if (some.length > items.length) items = some;
+					arriving = loading; // not when the rest has failed meanwhile
+				};
+				const begun = Promise.race([strip.then((m) => { if (first && here()) memories = m; }, () => {}), new Promise((r) => setTimeout(r, first ? 700 : 0))]).then(() => {
+					open = true;
+					if (held.length && here()) show(held);
+				});
 				const list = await allTaken(
 					kind === 'media' ? ['images', 'videos'] : [kind],
 					(type, offset, limit) => api.browsePage({ type, sort: 'taken', ...fileView.listFilter }, offset, limit),
 					first
 						? (some) => {
-								if (some.length > items.length) items = some;
-								arriving = true;
+								if (open) show(some);
+								else held = some;
 							}
 						: undefined,
-					() => kind === type.kind && mine === loads
+					here
 				);
-				if (!list) return;
+				if (first) await begun;
+				if (!list || !here()) return;
+				held = [];
 				arriving = false;
 				items = list;
 				const ids = new Set(list.map((n) => n.id));
 				selected = new Set([...selected].filter((id) => ids.has(id)));
 				loading = false;
-				memories = kind !== 'videos' && fileView.memories ? await api.onThisDay(new Date()) : [];
+				const found = await strip;
+				if (here()) memories = found;
 				return;
 			}
 			// The rest: the first part, and as many more as were already shown when the files changed.

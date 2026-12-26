@@ -67,7 +67,9 @@ func moveData(named, target string, force bool, stdout io.Writer) error {
 	if !config.HasData(from) {
 		return fmt.Errorf("there is no KeptBox data in %s", from)
 	}
-	if target == from || strings.HasPrefix(target, from+string(filepath.Separator)) || strings.HasPrefix(from, target+string(filepath.Separator)) {
+	// Also where links lead: a copy into itself never ends.
+	realFrom, realTarget := config.Real(from), config.Real(target)
+	if realTarget == realFrom || strings.HasPrefix(realTarget, realFrom+string(filepath.Separator)) || strings.HasPrefix(realFrom, realTarget+string(filepath.Separator)) {
 		return fmt.Errorf("%s and %s are inside each other; choose a folder elsewhere", from, target)
 	}
 	release, err := db.Lock(lockPath(cfg))

@@ -110,9 +110,9 @@ docker compose up -d
 |---|---|
 | **Web** | 完整功能，任意浏览器均可使用，随服务端内置提供。 |
 | **Android** | APK 可在 [Releases](https://github.com/keptbox/keptbox/releases/latest) 页面下载，可通过 Obtainium 保持自动更新。F-Droid 和 Google Play 即将上线。 |
-| **Linux** | 在你的电脑上让文件夹保持一致，并支持按需文件：提供 AppImage、.deb、.rpm 和 Arch 安装包，见 [Releases](https://github.com/keptbox/keptbox/releases/latest) 页面。[安装方法](https://keptbox.github.io/keptbox/use/computer) |
-| **Windows** | 适用于 Windows 10 及更新版本的同步程序，可在文件上显示状态图标：[KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe)。 |
-| **macOS** | 适用于 macOS 13 及更新版本的同步程序，支持 Apple 和 Intel 芯片：[KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg)。 |
+| **Linux** | 在你的电脑上让文件夹保持一致，或仅做备份，并支持按需文件：提供 AppImage、.deb、.rpm 和 Arch 安装包，见 [Releases](https://github.com/keptbox/keptbox/releases/latest) 页面。[安装方法](https://keptbox.github.io/keptbox/use/computer) |
+| **Windows** | 适用于 Windows 10 及更新版本的同步与备份程序，可在文件上显示状态图标：[KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe)。 |
+| **macOS** | 适用于 macOS 13 及更新版本的同步与备份程序，支持 Apple 和 Intel 芯片：[KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg)。 |
 | **iOS** | 开发中。在此之前请使用 Web 应用。 |
 
 <p>

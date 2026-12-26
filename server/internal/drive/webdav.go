@@ -17,8 +17,8 @@ import (
 // everything by path.
 
 // Clutter reports names of what operating systems and office programs leave behind, which is never indexed
-// (see scan.go).
-func Clutter(name string) bool { return clutter(name) }
+// (see scan.go). KeptBox's own folder is not of them: nobody writes one by accident, so it is refused, not dropped.
+func Clutter(name string) bool { return name != keptOnDisk && clutter(name) }
 
 // ResolvePath finds the live node at a slash-separated path below the
 // user's root ("/" is the root). Names match ignoring case, like everywhere.
@@ -90,6 +90,9 @@ func (d *Drive) ImportFile(ctx context.Context, userID, parentID, name, tmp stri
 	}
 	sum, err := d.hashFile(tmp)
 	if err != nil {
+		return Node{}, err
+	}
+	if err := StillAllowed(ctx); err != nil {
 		return Node{}, err
 	}
 	u := Upload{ID: ids.New(), UserID: userID, ParentID: parentID, Name: name, Size: fi.Size(), OnConflict: "replace"}

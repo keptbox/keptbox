@@ -11,6 +11,11 @@ import 'share_in.dart' show platform;
 Future<String?> Function(File file, {required String name, required bool video, required int mtime, String? path}) putInGallery = (file, {required name, required video, required mtime, path}) async {
   // The iPhone's photos have no folders of an app's choice, and a Live Photo is two files there again.
   if (onIOS) return Folders.savePhoto(file.path, name: name, video: video, taken: mtime);
+  try {
+    await platform.invokeMethod<bool>('mayAddMedia'); // up to Android 9 it asks; with a no the saving below says so
+  } on Exception {
+    // A question that could not be asked keeps nothing back: the saving itself says what is wrong.
+  }
   final date = DateTime.fromMillisecondsSinceEpoch(mtime), usual = video ? 'Movies/KeptBox' : 'Pictures/KeptBox';
   Future<String> save(String path) async {
     final asset = video

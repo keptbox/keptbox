@@ -110,9 +110,9 @@ docker compose up -d
 |---|---|
 | **الويب** | كل الميزات، في أي متصفح. يأتي مدمجًا مع الخادم. |
 | **Android** | يتوفر ملف APK في صفحة [الإصدارات](https://github.com/keptbox/keptbox/releases/latest)، ويحافظ Obtainium على تحديثه باستمرار. سيتوفر قريبًا على F-Droid وGoogle Play. |
-| **Linux** | يحافظ على تطابق المجلدات على حاسوبك، مع ملفات عند الطلب: AppImage و.deb و.rpm وArch في صفحة [الإصدارات](https://github.com/keptbox/keptbox/releases/latest). [طريقة التثبيت](https://keptbox.github.io/keptbox/use/computer) |
-| **Windows** | برنامج المزامنة لنظام Windows 10 وما بعده، مع أيقونات الحالة على ملفاتك: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
-| **macOS** | برنامج المزامنة لنظام macOS 13 وما بعده، لأجهزة Apple وIntel: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
+| **Linux** | يحافظ على تطابق المجلدات على حاسوبك، أو ينسخها احتياطيًا فقط، مع ملفات عند الطلب: AppImage و.deb و.rpm وArch في صفحة [الإصدارات](https://github.com/keptbox/keptbox/releases/latest). [طريقة التثبيت](https://keptbox.github.io/keptbox/use/computer) |
+| **Windows** | برنامج المزامنة والنسخ الاحتياطي لنظام Windows 10 وما بعده، مع أيقونات الحالة على ملفاتك: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
+| **macOS** | برنامج المزامنة والنسخ الاحتياطي لنظام macOS 13 وما بعده، لأجهزة Apple وIntel: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
 | **iOS** | قيد التطوير. وحتى ذلك الحين: يمكنك استخدام تطبيق الويب. |
 
 <p>

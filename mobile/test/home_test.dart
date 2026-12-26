@@ -17,7 +17,10 @@ import 'package:keptbox/offline.dart';
 import 'package:keptbox/screens/home_settings.dart';
 import 'package:keptbox/screens/account.dart' show AccountScreen, ServerAddresses;
 import 'package:keptbox/screens/files.dart' show FileTile, HiddenFiles;
+import 'package:keptbox/audio.dart';
 import 'package:keptbox/screens/home.dart';
+import 'package:keptbox/screens/music.dart' show SongGroupScreen;
+import 'package:keptbox/screens/player.dart' show NowPlaying;
 import 'package:keptbox/screens/sections.dart';
 import 'package:keptbox/session.dart';
 import 'package:keptbox/screens/shell.dart';
@@ -30,6 +33,27 @@ import 'package:keptbox/ui/widgets.dart' show messenger, thumbnailOf;
 import 'package:shared_preferences/shared_preferences.dart';
 
 Map<String, dynamic> file(String id, String name, String mime, int mtime) => {'id': id, 'name': name, 'kind': 'file', 'size': 2048, 'mime': mime, 'rev': 1, 'mtime': mtime, 'parent_id': 'root'};
+
+class _Plays extends Music {
+  _Plays(Api from, Node song) {
+    api = from;
+    queue = [song];
+  }
+  @override
+  Stream<Duration> get positions => Stream.value(Duration.zero);
+  @override
+  Duration? get length => const Duration(minutes: 3);
+  @override
+  int get index => 0;
+  @override
+  bool get playing => false;
+  @override
+  bool get hasNext => false;
+  @override
+  bool get shuffled => false;
+  @override
+  List<int> get order => [0];
+}
 
 void main() {
   // The app's own font: the test's has wide letters, and what fits in the app would not fit.
@@ -147,7 +171,9 @@ void main() {
   home('the search bar stands where it was dragged, with the gap of the grid', (tester) async {
     final layout = HomeLayout.instance;
     addTearDown(layout.reset);
-    await layout.movePart(layout.parts.indexWhere((p) => p.$1 == 'search'), layout.parts.indexWhere((p) => p.$1 == 'mine'));
+    int at(String part) => layout.parts.indexWhere((p) => p.$1 == part);
+    await layout.movePart(at('search'), 0);
+    await layout.movePart(0, at('mine'));
     await show(tester);
     final search = find.widgetWithText(OutlinedButton, 'Search in KeptBox');
     double under(Finder upper, Finder lower) => tester.getRect(lower).top - tester.getRect(upper).bottom;
@@ -155,6 +181,9 @@ void main() {
     final between = under(tile('Favorites'), tile('Music'));
     expect(between, 8);
     expect(under(tile('Vault'), search), between, reason: 'as far as the tiles are from each other');
+    await layout.movePart(at('search'), at('mine'));
+    await tester.pump();
+    expect(under(search, find.text('Mine')), greaterThan(0), reason: 'dragged above it');
     await layout.turnPart('search', false);
     await tester.pump();
     expect(search, findsNothing);
@@ -199,6 +228,7 @@ void main() {
     await tester.pump();
     expect(search, findsOneWidget);
     expect(top(search), greaterThan(top(find.text('On your server'))));
+    await layout.movePart(layout.parts.indexWhere((p) => p.$1 == 'search'), 0);
     await layout.turnPart('server', false);
     await tester.pump();
     expect(top(search), lessThan(top(find.text('Mine'))), reason: 'by itself, where it was dragged');
@@ -272,6 +302,23 @@ void main() {
     expect((tester.getCenter(find.text('Trash')).dy - tester.getCenter(find.text('Music')).dy).abs(), lessThan(12), reason: 'Music and Trash share a row');
   });
 
+  // The owner, 2026-12-26: a last row half empty looked unfinished.
+  home('a tile alone in the last row of Mine takes the whole row', (tester) async {
+    Rect box(String label) => tester.getRect(find.ancestor(of: find.text(label), matching: find.byWidgetPredicate((w) => w is Container && w.decoration is BoxDecoration)).first);
+    await HomeLayout.instance.turnTile('vault', false);
+    await show(tester);
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -500));
+    await tester.pump();
+    final left = box('Favorites'), right = box('On this phone'), last = box('People');
+    expect((last.left, last.right), (left.left, right.right));
+    expect(last.height, left.height, reason: 'wider, not higher');
+    expect(box('Trash').width, left.width, reason: 'the rows of two stay as they are');
+
+    await HomeLayout.instance.turnTile('vault', true);
+    await tester.pump();
+    expect((box('People').width, box('Vault').width), (left.width, right.width), reason: 'two again');
+  });
+
   // 2026-12-06, the owner: "Home: what shows" ended under the bar at the bottom. The shell measures its bar
   // (with the phone's own buttons below it) and every page of a tab keeps clear of it.
   home('in the app, the end of a page in a tab scrolls clear of the bar at the bottom, the phone\'s buttons too', (tester) async {
@@ -295,6 +342,39 @@ void main() {
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -3000));
     await tester.pumpAndSettle();
     expect(tester.getBottomLeft(find.byKey(const ValueKey('tile-map'))).dy, lessThan(dockTop), reason: 'its last row above the bar');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  // Issue #4: from the page of the song that plays, its album opens in the tab one was in, once.
+  home('the album of the song that plays opens in the tab on the screen, and back leads where one was', (tester) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final was = Music.instance, api = server();
+    Music.instance = _Plays(api, Node.fromJson({...file('a1', 'song.mp3', 'audio/mpeg', 600), 'song': {'title': 'Harbour', 'artist': 'Deniz Kaya', 'album': 'Shore', 'folder': 'Music'}}));
+    addTearDown(() => Music.instance = was);
+    final app = App(api: api, me: Me('robin', 'root', 103 << 30), connection: Connection(api, remote: api.base), signOut: () async {});
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: Shell(app: app)));
+    Future<void> rest() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    await rest();
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.descendant(of: find.byType(MiniPlayer), matching: find.text('Harbour')));
+      await rest();
+      await tester.tap(find.text('From Shore'));
+      await rest();
+      expect(find.byType(NowPlaying), findsNothing);
+      expect(find.byType(SongGroupScreen), findsOneWidget);
+      expect(find.byType(MiniPlayer), findsOneWidget, reason: 'the bar of the tabs is still there');
+    }
+    await tester.binding.handlePopRoute();
+    await rest();
+    expect(find.byType(SongGroupScreen, skipOffstage: false), findsNothing, reason: 'it was opened once, not twice');
+    expect(find.byType(HomeScreen), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

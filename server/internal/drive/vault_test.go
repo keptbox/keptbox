@@ -2,6 +2,7 @@ package drive_test
 
 import (
 	"errors"
+	"os"
 	"slices"
 	"testing"
 
@@ -89,5 +90,78 @@ func TestVaultFolderNameReservedAtRoot(t *testing.T) {
 	}
 	if !slices.Contains(e.names(e.root), restored.Name) {
 		t.Fatalf("restored folder disappeared from root listing: %v", e.names(e.root))
+	}
+}
+
+// The sealed files of a vault that starts over go one by one, and its folder last: a file of one's own that came into it meanwhile
+// is not deleted with it.
+func TestAFileThatComesWhileTheVaultGoesStays(t *testing.T) {
+	e := setup(t)
+	vault := e.mkdir(e.root, drive.VaultFolder)
+	sealed := e.upload(vault, "a.kbv", "ciphertext", "")
+	if err := e.d.SetVaultItem(e.ctx, e.user.ID, sealed.ID, "m"); err != nil {
+		t.Fatal(err)
+	}
+	var own drive.Node
+	e.d.SetBeforeVaultEnd(func() { own = e.upload(vault, "own.txt", "somebody's own", "") })
+	if err := e.d.DeleteVault(e.ctx, e.user.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.read(own.ID); got != "somebody's own" {
+		t.Errorf("own.txt: %q", got)
+	}
+	if _, err := e.d.Get(e.ctx, e.user.ID, sealed.ID); !errors.Is(err, drive.ErrNotFound) {
+		t.Errorf("the sealed file: %v", err)
+	}
+	// With nothing else in it, the folder goes too, and nothing of it stays in the trash.
+	e.d.SetBeforeVaultEnd(nil)
+	if err := e.d.Trash(e.ctx, e.user.ID, own.ID, own.Rev); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.d.Purge(e.ctx, e.user.ID, own.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.d.DeleteVault(e.ctx, e.user.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.d.Get(e.ctx, e.user.ID, vault.ID); !errors.Is(err, drive.ErrNotFound) {
+		t.Errorf("the empty folder: %v", err)
+	}
+}
+
+// A file put into the vault's folder from outside may not be known yet as the vault starts over. It stays where it is, with the folder.
+func TestAFileFromOutsideStaysAsTheVaultGoes(t *testing.T) {
+	for name, at := range map[string][]string{
+		"in it":                       {"outside.txt"},
+		"in a folder of it":           {"Sub", "outside.txt"},
+		"in the place of one that is": {"Sub"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			vault := e.mkdir(e.root, drive.VaultFolder)
+			e.mkdir(vault, "Sub")
+			if name == "in the place of one that is" {
+				if err := os.Remove(e.disk(drive.VaultFolder, "Sub")); err != nil {
+					t.Fatal(err)
+				}
+				at = []string{"outside.txt"}
+			}
+			p := e.disk(append([]string{drive.VaultFolder}, at...)...)
+			if err := os.WriteFile(p, []byte("somebody's own"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.d.DeleteVault(e.ctx, e.user.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.d.FinishDeleting(e.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if readFile(t, p) != "somebody's own" {
+				t.Error("it is gone")
+			}
+			if _, err := e.d.Get(e.ctx, e.user.ID, vault.ID); err != nil {
+				t.Error("its folder:", err)
+			}
+		})
 	}
 }

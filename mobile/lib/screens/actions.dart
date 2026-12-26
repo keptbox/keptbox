@@ -88,11 +88,6 @@ Future<void> vaultNodes(BuildContext context, App app, List<Node> nodes, Future<
   await done();
 }
 
-/// A link to send: open to whoever has it, or with a password, a limit and an end.
-///
-/// [fragment] is what a vault file's link carries after the #: the server never has it.
-Future<void> shareLink(BuildContext context, Api api, Node n, {String? fragment, List<Node>? several}) => showPanel(context, (c) => _ShareForm(outer: context, api: api, node: n, fragment: fragment, several: several));
-
 Future<void> shareChosen(BuildContext context, Api api, List<Node> nodes, {bool canLink = true}) =>
     shareNodes(context, api, nodes, canLink: canLink);
 
@@ -174,6 +169,8 @@ class _ShareWithPeopleState extends State<ShareWithPeople> {
             FilterChip(label: Text(t('Edit')), avatar: const Icon(LucideIcons.pencil, size: 16), selected: canChange, onSelected: (v) => setState(() => canChange = v)),
             FilterChip(label: Text(t('Delete')), avatar: const Icon(LucideIcons.trash2, size: 16), selected: canDelete, onSelected: (v) => setState(() => canDelete = v)),
           ]),
+          const SizedBox(height: 4),
+          Text(t('What they add takes room in your storage, not in theirs.'), style: small),
         ],
         const SizedBox(height: 10),
         PeoplePicker(api: widget.api, controller: typing, chosen: given.keys.toSet(), onPick: _give),
@@ -198,159 +195,6 @@ class _ShareWithPeopleState extends State<ShareWithPeople> {
   }
 }
 
-/// Create another link with limits, or a vault link with its key.
-class _ShareForm extends StatefulWidget {
-  const _ShareForm({required this.outer, required this.api, required this.node, this.fragment, this.several});
-  final BuildContext outer; // this panel closes before the link is shown
-  final Api api;
-  final Node node;
-  final String? fragment;
-  final List<Node>? several; // one link for all of these (K813): for viewing only
-  @override
-  State<_ShareForm> createState() => _ShareFormState();
-}
-
-class _ShareFormState extends State<_ShareForm> {
-  static const caps = <int?>[100 << 20, 1 << 30, 10 << 30, 100 << 30, null];
-  final password = TextEditingController(), limit = TextEditingController();
-  bool upload = false, busy = false;
-  DateTime? ends; // null: never (K717)
-  int? cap = 1 << 30; // by default a link cannot fill the disk
-  String? problem;
-
-  bool get isFolder => widget.node.isDir && widget.several == null;
-
-  @override
-  void dispose() {
-    password.dispose();
-    limit.dispose();
-    super.dispose();
-  }
-
-  Future<void> _work(Future<void> Function() work) async {
-    setState(() {
-      busy = true;
-      problem = null;
-    });
-    try {
-      await work();
-    } on Exception catch (e) {
-      if (mounted) setState(() => problem = e is ApiError ? e.message : t('Something went wrong'));
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  Future<void> _createLink() => _work(() async {
-        final fragment = widget.fragment, several = widget.several;
-        final url = several != null
-            ? await widget.api.createItemsLink(several, password: password.text, maxDownloads: int.tryParse(limit.text), expires: ends)
-            : await widget.api.createLink(
-                widget.node,
-                password: password.text,
-                upload: upload,
-                maxDownloads: upload ? null : int.tryParse(limit.text),
-                maxUploadBytes: upload ? cap : null,
-                expires: ends,
-              );
-        if (!mounted) return;
-        Navigator.pop(context);
-        if (widget.outer.mounted) await linkReady(widget.outer, fragment == null ? url : '$url#$fragment');
-      });
-
-  Widget _chips(List<Widget> chips) => Wrap(spacing: 8, runSpacing: 8, children: chips);
-
-  // A small heading over each group: who, what they can do, how long.
-  Widget _heading(String text) => Padding(
-        padding: const EdgeInsets.fromLTRB(2, 18, 2, 8),
-        child: Text(text.toUpperCase(), style: context.type.labelSmall?.copyWith(color: context.kb.muted, letterSpacing: .6)),
-      );
-
-  Widget _group(List<Widget> rows) => Container(
-        padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
-        decoration: BoxDecoration(color: context.kb.raised, borderRadius: BorderRadius.circular(14)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows),
-      );
-
-  Widget _label(IconData icon, String text) => Padding(
-        padding: const EdgeInsets.only(top: 10, bottom: 8),
-        child: Row(children: [Icon(icon, size: 17, color: context.kb.muted), const SizedBox(width: 10), Text(text, style: context.type.titleSmall)]),
-      );
-
-  // Two choices across the whole width, as one control: which one is on is plain at a glance.
-  Widget _either(String left, String right, bool rightOn, void Function(bool) choose) => Choices<bool>(options: [(false, left), (true, right)], chosen: rightOn, onChoose: choose);
-
-  @override
-  Widget build(BuildContext context) {
-    final vault = widget.fragment != null, node = widget.node;
-    final small = context.type.bodySmall?.copyWith(color: context.kb.muted);
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 6, 20, 20), // showPanel keeps it above the keyboard (K803)
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        // What is being shared, first: the rest is about it.
-        Row(children: [
-          SizedBox.square(dimension: 40, child: Preview(api: widget.api, node: node)),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(widget.several == null ? t('Share') : t('One link for {n} items', {'n': widget.several!.length}), style: context.type.titleMedium),
-              widget.several == null ? FileName(node.name, style: small) : Text(widget.several!.map((n) => n.name).join(', '), maxLines: 2, overflow: TextOverflow.ellipsis, style: small),
-            ]),
-          ),
-        ]),
-        if (vault) Padding(padding: const EdgeInsets.only(top: 10), child: Text(t('The link carries the key of this one file. Whoever has the whole link can open it, and the server cannot.'), style: small)),
-        ...[
-          if (isFolder && !vault) ...[
-            _heading(t('What they can do')),
-            _either(t('View and download'), t('Upload only'), upload, (v) => setState(() => upload = v)),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(2, 8, 2, 0),
-              child: Text(upload ? t('A drop box: people can add files but cannot see what is inside, or replace anything.') : t('People see the folder and can download files.'), style: small),
-            ),
-          ],
-          _heading(t('Limits')),
-          _group([
-            TextField(
-              controller: password,
-              obscureText: true,
-              autofillHints: const [AutofillHints.newPassword],
-              decoration: InputDecoration(labelText: t('Password (optional)'), prefixIcon: const Icon(LucideIcons.lock, size: 18), isDense: true),
-            ),
-            if (!upload) ...[
-              const SizedBox(height: 10),
-              TextField(
-                controller: limit,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(labelText: t('Times it can be opened'), hintText: t('No limit'), prefixIcon: const Icon(LucideIcons.eye, size: 18), isDense: true),
-              ),
-            ],
-            _label(LucideIcons.clock, t('Ends')),
-            // A day, a week, or a date and time of one's own (K717).
-            EndsPicker(value: ends, onChange: (v) => setState(() => ends = v)),
-            if (upload) ...[
-              _label(LucideIcons.hardDriveUpload, t('Total upload limit')),
-              _chips([
-                for (final c in caps) ChoiceChip(showCheckmark: false, visualDensity: VisualDensity.compact, label: Text(c == null ? t('No limit') : formatSize(c)), selected: cap == c, onSelected: (_) => setState(() => cap = c)),
-              ]),
-            ],
-          ]),
-        ],
-        if (problem != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(problem!, style: context.type.bodySmall?.copyWith(color: context.kb.danger))),
-        const SizedBox(height: 18),
-        FilledButton.icon(
-          onPressed: busy ? null : _createLink,
-          icon: const Icon(LucideIcons.link, size: 18),
-          label: Text(t('Create link')),
-        ),
-      ]),
-    );
-  }
-}
-
-/// A link to copy, or to send with an app, as the person likes, from the address chosen: home or remote.
-/// The same wherever a link is handed out: just made, or from Shared links (K804).
-Future<void> linkReady(BuildContext context, String link, {bool made = true}) => showPanel(context, (c) => LinkAddress(link: link, title: made ? t('Your link is ready') : t('Link')));
-
 /// The addresses a link can go out with: the remote one first, when there is one, or the one of home. The
 /// person may know who it is for: someone in the house or not.
 List<(String, String)> linkAddresses(String link, {required String? remote, required String? home}) {
@@ -363,13 +207,10 @@ List<(String, String)> linkAddresses(String link, {required String? remote, requ
   return out.isEmpty ? [('', link)] : out;
 }
 
+/// A link's address, home or remote as the person likes, to copy or to send with an app.
 class LinkAddress extends StatefulWidget {
-  const LinkAddress({super.key, required this.link, this.title, this.inset = true});
+  const LinkAddress({super.key, required this.link});
   final String link;
-  /// Above the address; none on the link page, which says it in its own heading.
-  final String? title;
-  /// Its own side margins, for a panel; none inside a page that has them.
-  final bool inset;
   @override
   State<LinkAddress> createState() => _LinkAddressState();
 }
@@ -384,38 +225,31 @@ class _LinkAddressState extends State<LinkAddress> {
   @override
   Widget build(BuildContext context) {
     final (name, link) = addresses[at];
-    return Padding(
-      padding: widget.inset ? const EdgeInsets.fromLTRB(22, 6, 22, 16) : EdgeInsets.zero,
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (widget.title case final title?) ...[
-          Text(title, style: context.type.titleMedium),
-          const SizedBox(height: 10),
-        ],
-        Container(
-          padding: const EdgeInsets.fromLTRB(12, 8, 4, 12),
-          decoration: BoxDecoration(color: context.kb.raised, borderRadius: BorderRadius.circular(10)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (addresses.length > 1)
-              Row(children: [
-                Expanded(child: Text(name, style: context.type.labelMedium?.copyWith(color: context.kb.muted))),
-                IconButton(
-                  tooltip: t('Change address'),
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(LucideIcons.arrowLeftRight, size: 18),
-                  onPressed: () => setState(() => at = (at + 1) % addresses.length),
-                ),
-              ]),
-            Padding(padding: const EdgeInsets.only(right: 8), child: SelectableText(link, maxLines: 3, style: context.type.bodySmall)),
-          ]),
-        ),
-        const SizedBox(height: 12),
-        Row(children: [
-          Expanded(child: CopyButton(text: link)),
-          const SizedBox(width: 10),
-          Expanded(child: FilledButton.icon(onPressed: () => SharePlus.instance.share(ShareParams(text: link)), icon: const Icon(LucideIcons.share2, size: 18), label: Text(t('Share')))),
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Container(
+        padding: const EdgeInsets.fromLTRB(12, 8, 4, 12),
+        decoration: BoxDecoration(color: context.kb.raised, borderRadius: BorderRadius.circular(10)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (addresses.length > 1)
+            Row(children: [
+              Expanded(child: Text(name, style: context.type.labelMedium?.copyWith(color: context.kb.muted))),
+              IconButton(
+                tooltip: t('Change address'),
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(LucideIcons.arrowLeftRight, size: 18),
+                onPressed: () => setState(() => at = (at + 1) % addresses.length),
+              ),
+            ]),
+          Padding(padding: const EdgeInsets.only(right: 8), child: SelectableText(link, maxLines: 3, style: context.type.bodySmall)),
         ]),
+      ),
+      const SizedBox(height: 12),
+      Row(children: [
+        Expanded(child: CopyButton(text: link)),
+        const SizedBox(width: 10),
+        Expanded(child: FilledButton.icon(onPressed: () => SharePlus.instance.share(ShareParams(text: link)), icon: const Icon(LucideIcons.share2, size: 18), label: FittedBox(fit: BoxFit.scaleDown, child: Text(t('Share'), maxLines: 1)))),
       ]),
-    );
+    ]);
   }
 }
 

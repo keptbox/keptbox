@@ -54,11 +54,15 @@ func code(secret string, at time.Time) string {
 func TestTwoStepSignInAsksForTheCodeAfterThePassword(t *testing.T) {
 	w := newWorld(t)
 	a := auth.New(w.db)
-	secret, _, err := a.TOTPStart(w.ctx, w.user, "correct horse battery")
+	session, _, err := a.CreateSession(w.ctx, w.user.ID, auth.Proof{}, auth.SessionMeta{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	spare, err := a.TOTPConfirm(w.ctx, w.user.ID, code(secret, time.Now()))
+	secret, _, err := a.TOTPStart(w.ctx, w.user, session, "correct horse battery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spare, err := a.TOTPConfirm(w.ctx, w.user.ID, session, code(secret, time.Now()))
 	if err != nil {
 		t.Fatal(err)
 	}

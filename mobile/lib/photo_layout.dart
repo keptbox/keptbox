@@ -1,10 +1,13 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'camera_backup.dart' show Album, cameraFolder, findPlace, folderAt;
 import 'names.dart';
+import 'phone_copies.dart';
+import 'phone_media.dart' show PhoneLibrary;
 import 'shared_place.dart';
 
 // How the phone's photos lie on the server (ADR 0107): all in one main folder, and in it folders for the albums, for the
@@ -150,14 +153,25 @@ Future<void> changeLayout(Laid now, Laid next, Iterable<Album> albums, {required
   await saveLayout(next.layout);
 }
 
-/// What is asked of the server to have the photos from before lie as they would now. Null when nothing is to be asked: no
-/// folder from before is there any more, or the main folder is somebody else's.
+/// Where the server puts what it brings over from Immich, by year (immichFolder in server/internal/importer).
+const immichFolder = 'From Immich';
+
+/// What is asked of the server to have the photos from before lie as they would now: out of the folders they went to, and
+/// out of the main one and Immich's, where photos lie that no phone sent. Null when nothing is to be asked: none of these
+/// is there, or the main folder is somebody else's.
 Future<Map<String, dynamic>?> arrangement(Api api, String rootId, Laid laid, Iterable<Album> albums, Map<String, String> places) async {
   final l = laid.layout, main = l.main;
   if (main == null) return null;
   final own = {for (final a in albums) serverName(a.name).toLowerCase(): ?laid.own[a.id]};
   final made = <String, Future<String>>{};
   Future<String> id(String folder) => made[folder] ??= folderAt(api, rootId, folder);
+  // Found before any folder is made for this. My files itself is not looked through: what lies loose there is anything.
+  final here = <String>[];
+  for (final folder in [if (main.isNotEmpty) main, immichFolder]) {
+    if (SharedPlace.of(main) != null) break;
+    final known = places[folder], at = await findPlace(api, rootId, folder, (known ?? '').isEmpty ? null : known);
+    if (at.id case final id? when !at.gone && id.isNotEmpty && !here.contains(id)) here.add(id);
+  }
   final from = <Map<String, dynamic>>[];
   for (final b in await placesBefore()) {
     final its = b.album == null ? null : own[b.album!.toLowerCase()], into = its ?? main;
@@ -166,6 +180,11 @@ Future<Map<String, dynamic>?> arrangement(Api api, String rootId, Laid laid, Ite
     final was = b.folder.isEmpty ? (gone: false, id: rootId) : await findPlace(api, rootId, b.folder, (known ?? '').isEmpty ? null : known);
     if (was.gone || was.id == null) continue;
     from.add({'id': was.id, 'into': await id(into), 'album': ?b.album, if (its != null) 'own': true, if (b.flat) 'flat': true});
+  }
+  for (final at in here) {
+    from
+      ..removeWhere((f) => f['id'] == at && f['own'] != true)
+      ..add({'id': at, 'into': await id(main)});
   }
   if (from.isEmpty) return null;
   return {
@@ -179,3 +198,43 @@ Future<Map<String, dynamic>?> arrangement(Api api, String rootId, Laid laid, Ite
 }
 
 const _most = 2000; // the server's most at once
+
+/// The albums with a folder of their own, by name, and which that is: what is found of them in the main one goes there.
+Future<Map<String, String>> apart(Api api, String rootId, Laid laid, Iterable<Album> albums) async => {
+      for (final a in albums)
+        if (laid.own[a.id] case final own? when SharedPlace.of(own) == null) serverName(a.name): await folderAt(api, rootId, own),
+    };
+
+/// Tells the server which album of the phone each photo is of that it has: of those that were there already when the backup
+/// came to them, it does not know. Answers of how many that was new.
+Future<int> sayAlbums(Api api, Iterable<Album> albums) async {
+  final there = await PhoneCopies.instance.assets(), seen = <String>{};
+  if (there.isEmpty) return 0;
+  var part = <String, List<String>>{}, n = 0, noted = 0;
+  Future<void> say() async {
+    if (n > 0) noted += await api.sayPhoneAlbums(part);
+    part = {};
+    n = 0;
+  }
+
+  final all = await PhoneLibrary.instance.inAlbums();
+  for (final a in albums) {
+    if (a.madeByPhone) continue;
+    final Iterable<String> ids;
+    try {
+      ids = all != null ? (all[a.id] ?? const []).map((id) => '$id') : [for (final p in await (a.ids?.call() ?? a.media().then((all) => [for (final m in all) (id: m.id, isVideo: m.isVideo, taken: m.taken)]))) p.id];
+    } on PlatformException {
+      continue; // one the phone will not list
+    }
+    for (final id in ids) {
+      final node = there[id];
+      if (node == null || !seen.add(node)) continue; // one kept in two albums is of the first, as when it is sent
+      (part[serverName(a.name)] ??= []).add(node);
+      if (++n == _said) await say();
+    }
+  }
+  await say();
+  return noted;
+}
+
+const _said = 5000; // in one request; the server takes twice as many

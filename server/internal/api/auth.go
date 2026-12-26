@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -108,6 +109,12 @@ func (s *server) authed(h http.HandlerFunc) http.Handler {
 		}
 		ctx := context.WithValue(context.WithValue(r.Context(), ctxKey{}, u), appKey{}, app && !viaCookie)
 		ctx = context.WithValue(ctx, tokenKey{}, token)
+		ctx = drive.WhileAllowed(ctx, func(ctx context.Context) error {
+			if lives, err := s.Auth.SessionLives(ctx, token); err != nil || !lives {
+				return cmp.Or(err, auth.ErrSessionNotFound)
+			}
+			return nil
+		})
 		if name, ok := strings.CutPrefix(r.UserAgent(), "KeptBox-Desktop ("); ok { // it syncs: nobody does that by hand (ADR 0070)
 			name, _, _ = strings.Cut(name, ";")
 			ctx = drive.Through(ctx, "desktop:"+strings.ToValidUTF8(name[:min(len(name), 60)], ""))

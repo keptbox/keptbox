@@ -15,6 +15,9 @@ import (
 // ErrImportLonger: the other service sent more than it said the file holds.
 var ErrImportLonger = errors.New("the other service sent more than the file it named")
 
+// ErrImportShorter: it ended before all of it had come. An answer sent in chunks can end early without an error.
+var ErrImportShorter = errors.New("the other service sent less than the file it named")
+
 // BringIn stores what r holds as a new file in parentID, numbered when the name is taken, dated
 // mtime (ms) when it is given: a file brought in from another service (K1041). size is what the other
 // side says it holds, checked against the room first and while it comes; -1 when it said nothing.
@@ -50,6 +53,9 @@ func (d *Drive) BringIn(ctx context.Context, userID, parentID, name string, r io
 	n, err := io.Copy(io.MultiWriter(tmp, h3), r)
 	if err == nil && size >= 0 && n > size {
 		err = ErrImportLonger
+	}
+	if err == nil && n < size {
+		err = ErrImportShorter
 	}
 	if err == nil {
 		err = tmp.Sync()

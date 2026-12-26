@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -6,7 +8,7 @@ import '../i18n.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../transfers.dart';
-import 'actions.dart' show LinkAddress, ShareWithPeople, shareLink;
+import 'actions.dart' show LinkAddress, ShareWithPeople;
 import 'share_targets.dart';
 import 'people_picker.dart';
 import 'shell.dart' show guard;
@@ -33,11 +35,19 @@ Future<void> shareNodes(BuildContext context, Api api, List<Node> nodes, {bool c
   );
 }
 
-/// The link page: one link for what was chosen, its address and what it allows; people are on their own page
-/// (the owner, 2026-12-20). From Share, [open] makes the link at once if none is live.
+/// The link page: the links to what was chosen, each with its address and all that can be set for it (the owner, 2026-12-26:
+/// a second link had a sheet of its own, with settings that were nowhere else). People are on their own page (2026-12-20).
+/// From Share, [open] makes the link at once if none is live.
 Future<void> linkPage(BuildContext context, Api api, List<Node> nodes, {String? fragment, Widget? thumbnail, bool open = false}) =>
     Navigator.of(context, rootNavigator: true).push<void>(MaterialPageRoute(
-      fullscreenDialog: true, builder: (_) => _LinkPage(api, nodes, fragment, thumbnail, open),
+      fullscreenDialog: true, builder: (_) => _LinkPage(api, nodes, fragment: fragment, thumbnail: thumbnail, open: open),
+    ));
+
+/// The same page for one link of the list of them all. [sealed]: to a file in the vault. Its key is not here, so the address
+/// would open nothing, and the link can only be turned off.
+Future<void> oneLinkPage(BuildContext context, Api api, Map<String, dynamic> link, {required String title, required Widget picture, bool folder = false, bool sealed = false}) =>
+    Navigator.of(context, rootNavigator: true).push<void>(MaterialPageRoute(
+      fullscreenDialog: true, builder: (_) => _LinkPage(api, const [], only: link, title: title, thumbnail: picture, folder: folder, sealed: sealed),
     ));
 
 /// The people page: who on this server has what was chosen, adding someone and what they may do.
@@ -61,20 +71,21 @@ String rightsSentence({required bool add, required bool change, required bool de
 
 /// What a page is about, on top: the picture and the name, or the first picture and how many.
 class _Subject extends StatelessWidget {
-  const _Subject(this.api, this.nodes, {this.thumbnail});
+  const _Subject(this.api, this.nodes, {this.thumbnail, this.title});
   final Api api;
   final List<Node> nodes;
   final Widget? thumbnail;
+  final String? title; // with its picture, instead of the nodes
 
   @override
   Widget build(BuildContext context) {
-    final several = nodes.length > 1, node = nodes.first;
+    final several = nodes.length > 1;
     return Row(children: [
-      SizedBox.square(dimension: 56, child: thumbnail ?? Preview(api: api, node: node, radius: 10)),
+      SizedBox.square(dimension: 56, child: thumbnail ?? Preview(api: api, node: nodes.first, radius: 10)),
       const SizedBox(width: 14),
       Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          FileName(several ? t('{n} items', {'n': nodes.length}) : node.name, style: context.type.titleMedium),
+          FileName(title ?? (several ? t('{n} items', {'n': nodes.length}) : nodes.first.name), style: context.type.titleMedium),
           if (several) ...[
             const SizedBox(height: 2),
             Text(nodes.take(3).map((n) => n.name).join(', '), maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.bodySmall),
@@ -96,10 +107,33 @@ class _Heading extends StatelessWidget {
   );
 }
 
+/// What is on the page, and under it what went wrong: always in sight, however long the page is and wherever it stands.
+class _Body extends StatelessWidget {
+  const _Body({required this.children, this.problem, this.controller});
+  final List<Widget> children;
+  final String? problem;
+  final ScrollController? controller;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    Expanded(child: ListView(controller: controller, padding: const EdgeInsets.fromLTRB(20, 12, 20, 24), children: children)),
+    if (problem case final said?)
+      Semantics(liveRegion: true, child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
+        child: Row(children: [
+          Icon(LucideIcons.circleAlert, size: 18, color: context.kb.danger),
+          const SizedBox(width: 10),
+          Expanded(child: Text(said, style: context.type.bodyMedium?.copyWith(color: context.kb.danger))),
+        ]),
+      )),
+  ]));
+}
+
 /// A row with an icon, words and what is at its end (a switch, an arrow), the icon and words aligned on every row.
 class _Line extends StatelessWidget {
-  const _Line({required this.icon, required this.title, this.note, this.end, this.onTap});
+  const _Line({required this.icon, required this.title, this.color, this.note, this.end, this.onTap});
   final IconData icon;
+  final Color? color; // of the icon
   final String title;
   final String? note;
   final Widget? end;
@@ -112,7 +146,7 @@ class _Line extends StatelessWidget {
     child: ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 56),
       child: Row(children: [
-        Icon(icon, size: 21, color: context.kb.icon),
+        Icon(icon, size: 21, color: color ?? context.kb.icon),
         const SizedBox(width: 16),
         Expanded(
           child: Padding(
@@ -130,12 +164,13 @@ class _Line extends StatelessWidget {
 }
 
 class _LinkPage extends StatefulWidget {
-  const _LinkPage(this.api, this.nodes, this.fragment, this.thumbnail, this.open);
-  final String? fragment;
+  const _LinkPage(this.api, this.nodes, {this.fragment, this.thumbnail, this.open = false, this.only, this.title, this.folder = false, this.sealed = false});
+  final String? fragment, title;
   final Widget? thumbnail;
   final Api api;
   final List<Node> nodes;
-  final bool open;
+  final bool open, folder, sealed;
+  final Map<String, dynamic>? only; // this link and no other
   @override
   State<_LinkPage> createState() => _LinkPageState();
 }
@@ -145,14 +180,28 @@ class _LinkPageState extends State<_LinkPage> {
   bool get several => widget.nodes.length > 1;
   List<Map<String, dynamic>>? links; // public links that name any of these
   String? problem;
-  late bool _makeOne = widget.open; // once, as the page opens: never again by itself after Turn off or New link
+  late bool _makeOne = widget.open; // once, as the page opens: never again by itself after Turn off
+  String? _shown; // the link whose settings are open; the others are a line each
+  final _scroll = ScrollController();
 
-  Node get node => widget.nodes.first;
+  /// May take uploads: one folder, not in the vault.
+  bool get _folder => widget.only != null ? widget.folder : !several && widget.fragment == null && widget.nodes.first.isDir;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    if (widget.only case final link?) {
+      links = [link];
+      _shown = link['id'];
+    } else {
+      _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
   }
 
   late final _ids = {for (final n in widget.nodes) n.id};
@@ -167,7 +216,10 @@ class _LinkPageState extends State<_LinkPage> {
     try {
       final public = await _publicLinks();
       if (!mounted) return;
-      setState(() => links = public);
+      setState(() {
+        links = public;
+        _shown = public.where((l) => !_ended(l)).firstOrNull?['id'];
+      });
       // From Share, Link means a link: made now when none is live (the owner, 2026-12-20).
       final make = _makeOne && public.every(_ended);
       _makeOne = false;
@@ -180,6 +232,8 @@ class _LinkPageState extends State<_LinkPage> {
   Future<void> _create() async {
     final made = await widget.api.enableLink(widget.nodes);
     links = [made, ...?links];
+    _shown = made['id'];
+    if (_scroll.hasClients) unawaited(_scroll.animateTo(0, duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic)); // it is the first one
   }
 
   Future<void> _change(Future<void> Function() work) async {
@@ -218,13 +272,20 @@ class _LinkPageState extends State<_LinkPage> {
       ? (link['allow_download'] == true ? t('View and upload') : t('Upload only'))
       : link['allow_download'] == false ? t('Can view') : t('Can view and download');
 
+  static String? _nameOf(Map<String, dynamic> link) => (link['name'] as String?)?.isNotEmpty == true ? link['name'] : null;
+
   String _description(Map<String, dynamic> link) => [
     ?_itemOf(link),
-    if (link['name'] case final String name when name.isNotEmpty) name,
-    if (link['max_downloads'] case final int max) t('{used} of {max} downloads', {'used': link['download_count'] ?? 0, 'max': max}),
+    ?_nameOf(link),
+    ..._state(link),
+  ].join(' · ');
+
+  // [open]: its settings are under it, and say the limit themselves.
+  List<String> _state(Map<String, dynamic> link, {bool open = false}) => [
+    if (!open) if (link['max_downloads'] case final int max) t('{used} of {max} downloads', {'used': link['download_count'] ?? 0, 'max': max}),
     if (_ended(link)) t('Ended'),
     if (link['open_count'] case final int n) n == 0 ? t('Not opened yet') : t('Opened {n}×, last on {date}', {'n': n, 'date': MaterialLocalizations.of(context).formatMediumDate(DateTime.fromMillisecondsSinceEpoch(link['opened_at'] ?? 0))}),
-  ].join(' · ');
+  ];
 
   Future<void> _turnOff(Map<String, dynamic> link) async {
     final what = _description(link);
@@ -232,25 +293,109 @@ class _LinkPageState extends State<_LinkPage> {
     await _change(() async {
       await widget.api.revokeLink(link['id']);
       links!.remove(link);
+      if (_shown == link['id']) _shown = links!.where((l) => !_ended(l)).firstOrNull?['id'];
     });
+    if (widget.only != null && links!.isEmpty && mounted) Navigator.pop(context); // nothing left to show
   }
 
-  Future<void> _download(Map<String, dynamic> link, bool on) async {
-    if (on && !await askSure(context, title: t('Allow downloading?'),
+  static const _caps = <int?>[100 << 20, 1 << 30, 10 << 30, 100 << 30, null];
+
+  // What a folder's link allows: seeing what is in it, adding to it, or both.
+  Future<void> _allow(Map<String, dynamic> link, String what) async {
+    final view = what != 'add', add = what != 'view';
+    if (view && link['allow_download'] != true && !await askSure(context, title: t('Allow downloading?'),
       body: t('Anyone with this link will be able to see and download what is in the folder.'),
       confirm: t('Allow downloading'))) {
       return;
     }
-    if (mounted) await _patch(link, 'allow_download', on);
+    if (!mounted) return;
+    await _patch(link, {
+      if (view != (link['allow_download'] == true)) 'allow_download': view,
+      if (add != (link['allow_upload'] == true)) 'allow_upload': add,
+      if (add && link['allow_upload'] != true) 'max_upload_bytes': 1 << 30, // to start with: a link cannot fill the disk
+    });
+    if (!add) {
+      link['max_upload_bytes'] = null; // as the server does
+      if (link.containsKey('upload_types')) link['upload_types'] = null;
+    }
   }
 
-  Future<void> _patch(Map<String, dynamic> link, String field, Object? value) async {
-    await widget.api.updateLink(link['id'], {field: value});
-    if (field == 'password') {
-      link['has_password'] = value != '';
-    } else {
-      link[field] = value;
+  /// The kinds of files an upload link takes (ADR 0112), as people say them.
+  static String _kindsOf(List? kinds) => kinds == null || kinds.isEmpty ? t('All files') : [
+    for (final String k in kinds)
+      switch (k) { 'media' => t('Photos and videos'), 'audio' => t('Audio and music'), 'documents' => t('Documents'), _ => k.substring(1).toUpperCase() },
+  ].join(', ');
+
+  /// What was typed, "zip, .STL *.tar.gz", as endings; null when one of them is none. The server has the same rule.
+  static List<String>? _endings(String typed) {
+    final all = {for (final w in typed.toLowerCase().split(RegExp(r'[\s,;]+'))) if (w.isNotEmpty) '.${w.split('.').last}'};
+    return all.isNotEmpty && all.length <= 30 && all.every(RegExp(r'^\.[a-z0-9][a-z0-9_+-]{0,15}$').hasMatch) ? all.toList() : null;
+  }
+
+  Future<void> _kinds(Map<String, dynamic> link) async {
+    final now = (link['upload_types'] as List?)?.cast<String>() ?? const <String>[];
+    final own = now.isNotEmpty && now.every((k) => k.startsWith('.')) && !(now.length == 1 && now.single == '.pdf');
+    final chosen = await showPanel<String>(context, (c) => ListView(shrinkWrap: true, children: [
+      Padding(padding: const EdgeInsets.fromLTRB(22, 4, 22, 8), child: Text(t('Kinds of files'), style: c.type.titleMedium)),
+      for (final (kind, title, on) in [
+        ('', t('All files'), now.isEmpty),
+        ('media', t('Photos and videos'), now.length == 1 && now.single == 'media'),
+        ('audio', t('Audio and music'), now.length == 1 && now.single == 'audio'),
+        ('documents', t('Documents'), now.length == 1 && now.single == 'documents'),
+        ('.pdf', t('Only PDF'), now.length == 1 && now.single == '.pdf'),
+        ('own', t('Other endings…'), own),
+      ])
+        Semantics(
+          inMutuallyExclusiveGroup: true,
+          checked: on,
+          child: Row2(
+            icon: on ? LucideIcons.circleCheckBig : LucideIcons.circle, color: on ? c.kb.ink : c.kb.faint,
+            title: title, subtitle: kind == 'own' && own ? _kindsOf(now) : null, chevron: false, onTap: () => Navigator.pop(c, kind),
+          ),
+        ),
+    ]));
+    if (chosen == null || !mounted) return;
+    if (chosen != 'own') return _patch(link, {'upload_types': chosen.isEmpty ? null : [chosen]});
+    final said = await askText(context, title: t('Kinds of files'), body: t('Endings of names, for example: zip, stl'), label: t('Endings'), confirm: t('Save'),
+      value: own ? [for (final k in now) k.substring(1)].join(', ') : '');
+    if (said == null || !mounted) return;
+    final read = _endings(said);
+    if (read == null) {
+      problem = t('Endings of names, for example: zip, stl');
+      return;
     }
+    await _patch(link, {'upload_types': read});
+  }
+
+  Future<void> _patch(Map<String, dynamic> link, Map<String, Object?> change) async {
+    if (change.isEmpty) return;
+    await widget.api.updateLink(link['id'], change);
+    for (final MapEntry(key: field, value: value) in change.entries) {
+      if (field == 'password') {
+        link['has_password'] = value != '';
+      } else {
+        link[field] = value;
+      }
+    }
+  }
+
+  // How often its files may be downloaded; nothing typed is no limit.
+  Future<void> _limit(Map<String, dynamic> link) async {
+    final said = await askText(context, title: t('Download limit'), body: t('A file counts when somebody opens or downloads it, once in each browser. Leave it empty for no limit.'),
+      label: t('Download limit'), confirm: t('Save'), value: '${link['max_downloads'] ?? ''}', number: true);
+    if (said == null || !mounted) return;
+    final most = int.tryParse(said);
+    if (said.isNotEmpty && (most == null || most < 1 || most > 1000000)) {
+      problem = t('A number from 1 to 1,000,000');
+      return;
+    }
+    await _patch(link, {'max_downloads': most});
+  }
+
+  Future<void> _name(Map<String, dynamic> link) async {
+    final name = await askText(context, title: t('Name'), body: t('Only you see it.'), label: t('Name'), confirm: t('Save'), value: _nameOf(link) ?? '');
+    if (name == null || !mounted || name == (_nameOf(link) ?? '')) return;
+    await _patch(link, {'name': name.characters.take(120).toString()});
   }
 
   Future<void> _password(Map<String, dynamic> link, bool on) async {
@@ -260,18 +405,7 @@ class _LinkPageState extends State<_LinkPage> {
       problem = t('At least 4 characters');
       return;
     }
-    await _patch(link, 'password', password);
-  }
-
-  Future<void> _expiry(Map<String, dynamic> link, bool on) async {
-    DateTime? end;
-    if (on) {
-      final now = DateTime.now();
-      final tomorrow = DateTime(now.year, now.month, now.day + 1);
-      end = await showDatePicker(context: context, initialDate: tomorrow, firstDate: tomorrow, lastDate: DateTime(now.year + 100));
-      if (end == null || !mounted) return;
-    }
-    await _patch(link, 'expires_at', end?.millisecondsSinceEpoch);
+    await _patch(link, {'password': password});
   }
 
   // The whole row turns it, as a list row with a switch does.
@@ -281,29 +415,90 @@ class _LinkPageState extends State<_LinkPage> {
     end: Switch(value: on, onChanged: busy || change == null ? null : (v) => _change(() => change(v))),
   );
 
+  // A line that opens a question, with what is set now under its name.
+  Widget _asks(IconData icon, String title, String note, Future<void> Function() ask) => _Line(
+    icon: icon, title: title, note: note,
+    onTap: busy ? null : () => _change(ask),
+    end: Icon(LucideIcons.chevronRight, size: 18, color: context.kb.muted),
+  );
+
+  // Something chosen in place, under its name and as far in as the names are.
+  Widget _choice(IconData icon, String title, Widget choice, {String? note, String? below}) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    _Line(icon: icon, title: title, note: note),
+    IgnorePointer(ignoring: busy, child: choice),
+    if (below != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(below, style: context.type.bodySmall)),
+    const SizedBox(height: 10),
+  ]);
+
+  List<Widget> _settings(Map<String, dynamic> link) {
+    final view = link['allow_download'] != false, add = link['allow_upload'] == true;
+    final ends = link['expires_at'] as int?, most = link['max_downloads'] as int?, cap = link['max_upload_bytes'] as int?;
+    final got = formatSize(link['uploaded_bytes'] ?? 0);
+    return [
+      if (_folder) ...[
+        _Line(icon: LucideIcons.globe, title: t('What they can do'), note: t('Anyone with the link')),
+        // A line each, as wide as the page: in three boxes side by side the names were cut in German, and in large letters.
+        for (final (what, on, title, note) in [
+          ('view', !add, t('View and download'), t('People see the folder and can download files.')),
+          ('both', view && add, t('View and upload'), t('People see the folder, download files and add their own.')),
+          ('add', !view, t('Upload only'), t('A drop box: people can add files but cannot see what is inside, or replace anything.')),
+        ])
+          Semantics(
+            inMutuallyExclusiveGroup: true,
+            checked: on,
+            child: _Line(
+              icon: on ? LucideIcons.circleCheckBig : LucideIcons.circle, color: on ? context.kb.ink : context.kb.faint,
+              title: title, note: note,
+              onTap: busy || on ? null : () => _change(() => _allow(link, what)),
+            ),
+          ),
+        const SizedBox(height: 6),
+      ] else
+        _Line(icon: LucideIcons.globe, title: t('Anyone with the link'), note: _allows(link)),
+      if (add)
+        _choice(LucideIcons.hardDriveUpload, t('Total upload limit'), Wrap(spacing: 8, runSpacing: 4, children: [
+          for (final c in [if (!_caps.contains(cap)) cap, ..._caps])
+            ChoiceChip(showCheckmark: false, visualDensity: VisualDensity.compact, label: Text(c == null ? t('No limit') : formatSize(c)), selected: cap == c,
+              onSelected: (_) => _change(() => _patch(link, {if (cap != c) 'max_upload_bytes': c}))),
+        ]), note: cap == null ? t('{size} received', {'size': got}) : t('{size} of {size2} received', {'size': got, 'size2': formatSize(cap)}),
+          below: t('What they add takes room in your storage.')),
+      if (add && link.containsKey('upload_types')) // not from a server from before
+        _asks(LucideIcons.fileCheck, t('Kinds of files'), _kindsOf(link['upload_types']), () => _kinds(link)),
+      _switch(LucideIcons.lock, t('Require password'), link['has_password'] == true, (on) => _password(link, on)),
+      _choice(LucideIcons.calendarClock, t('Ends'), EndsPicker(
+        value: ends == null ? null : DateTime.fromMillisecondsSinceEpoch(ends),
+        onChange: (v) => _change(() => _patch(link, {'expires_at': v?.millisecondsSinceEpoch})),
+      )),
+      if (view)
+        _asks(LucideIcons.download, t('Download limit'), most == null ? t('No limit') : t('{used} of {max} downloads', {'used': link['download_count'] ?? 0, 'max': most}), () => _limit(link)),
+      _asks(LucideIcons.tag, t('Name'), _nameOf(link) ?? t('Only you see it.'), () => _name(link)),
+    ];
+  }
+
   Widget _link(Map<String, dynamic> link) {
     final path = link['url'] as String? ?? '';
     final url = path.startsWith('/') ? '${widget.api.base}$path' : path;
-    final ends = link['expires_at'] as int?;
-    final description = _description(link);
-    final ended = _ended(link);
+    // The only one: under a heading, always open. Of several one is open, and each says which it is: by its name, or what it is for.
+    final alone = links!.length == 1 && (widget.only != null || !_ended(link)), shown = alone || _shown == link['id'];
+    final said = [?_nameOf(link), ?_itemOf(link)].join(' · '), what = said.isEmpty ? null : said, state = _state(link, open: shown && !widget.sealed).join(' · ');
     return Column(key: ValueKey<String>(link['id'] as String? ?? path), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (ended)
-        _Line(icon: LucideIcons.link2Off, title: t('Link'), note: description)
-      else ...[
-        _Heading(several || (links?.length ?? 0) > 1 ? (description.isEmpty ? t('Link') : description) : t('Link')),
-        LinkAddress(key: ValueKey(path), link: widget.fragment == null ? url : '$url#${widget.fragment}', inset: false),
-        if (!several && (links?.length ?? 0) <= 1 && description.isNotEmpty) ...[
+      if (alone)
+        _Heading(what ?? t('Link'))
+      else
+        _Line(
+          icon: _ended(link) ? LucideIcons.link2Off : LucideIcons.link,
+          title: what ?? (_ended(link) ? t('Link') : _allows(link)),
+          note: state.isEmpty ? null : state,
+          onTap: () => setState(() => _shown = shown ? null : link['id']),
+          end: Icon(shown ? LucideIcons.chevronUp : LucideIcons.chevronDown, size: 18, color: context.kb.muted),
+        ),
+      if (shown) ...[
+        if (!widget.sealed) ...[
+          LinkAddress(key: ValueKey(path), link: widget.fragment == null ? url : '$url#${widget.fragment}'),
+          if (alone && state.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(state, style: context.type.bodySmall)),
           const SizedBox(height: 8),
-          Text(description, style: context.type.bodySmall),
+          ..._settings(link),
         ],
-        const SizedBox(height: 8),
-        _Line(icon: LucideIcons.globe, title: t('Anyone with the link'), note: _allows(link)),
-        _switch(LucideIcons.download, t('Allow downloading'), link['allow_download'] == true,
-          link['allow_upload'] == true ? (on) => _download(link, on) : null),
-        _switch(LucideIcons.lock, t('Require password'), link['has_password'] == true, (on) => _password(link, on)),
-        _switch(LucideIcons.calendarClock, t('Set expiry date'), ends != null, (on) => _expiry(link, on),
-          note: ends == null ? null : MaterialLocalizations.of(context).formatMediumDate(DateTime.fromMillisecondsSinceEpoch(ends))),
         const SizedBox(height: 4),
         Align(
           alignment: AlignmentDirectional.centerStart,
@@ -328,8 +523,11 @@ class _LinkPageState extends State<_LinkPage> {
         title: Text(t('Share link')),
         actions: [TextButton(onPressed: busy ? null : () => Navigator.pop(context), child: Text(t('Done')))],
       ),
-      body: SafeArea(child: ListView(padding: const EdgeInsets.fromLTRB(20, 12, 20, 24), children: [
-        if (widget.nodes.isEmpty)
+      body: _Body(controller: _scroll, problem: problem, children: [
+        if (widget.only != null) ...[
+          _Subject(widget.api, const [], thumbnail: widget.thumbnail, title: widget.title),
+          for (final link in links!) _link(link),
+        ] else if (widget.nodes.isEmpty)
           Text(t('No photos to share by link.'))
         else ...[
           _Subject(widget.api, widget.nodes, thumbnail: widget.thumbnail),
@@ -351,22 +549,21 @@ class _LinkPageState extends State<_LinkPage> {
                 onPressed: () => _change(_create),
               ),
             ],
-            const SizedBox(height: 16),
-            Divider(color: context.kb.line, height: 1),
-            const SizedBox(height: 8),
-            Align(alignment: AlignmentDirectional.centerStart, child: TextButton.icon(
-              style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4)),
-              icon: const Icon(LucideIcons.plus, size: 19), label: Text(t('New link')),
-              onPressed: busy ? null : () async {
-                await shareLink(context, widget.api, node, fragment: widget.fragment, several: several ? widget.nodes : null);
-                if (mounted) await _load();
-              },
-            )),
+            if (live.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Divider(color: context.kb.line, height: 1),
+              const SizedBox(height: 4),
+              _Line(
+                icon: LucideIcons.plus,
+                title: t('Another link'),
+                note: t('With its own password and limits. Turning one off leaves the others.'),
+                onTap: busy ? null : () => _change(_create),
+              ),
+            ],
             for (final link in links!.where(_ended)) _link(link),
           ],
         ],
-        if (problem != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(problem!, style: small?.copyWith(color: context.kb.danger))),
-      ])),
+      ]),
     );
   }
 }
@@ -479,7 +676,7 @@ class _PeoplePageState extends State<_PeoplePage> {
               const SizedBox(height: 10),
               if (member) ...[
                 line(LucideIcons.eye, t('See and download'), t('Everyone in a folder can'), true, null),
-                line(LucideIcons.filePlus2, t('Add files and folders'), null, r.add, (v) => change((add: v, change: r.change, delete: r.delete))),
+                line(LucideIcons.filePlus2, t('Add files and folders'), t('What they add takes room in your storage, not in theirs.'), r.add, (v) => change((add: v, change: r.change, delete: r.delete))),
                 line(LucideIcons.pencil, t('Rename, move and replace'), null, r.change, (v) => change((add: r.add, change: v, delete: r.delete))),
                 line(LucideIcons.trash2, t('Delete'), t('To your trash, where you can bring it back'), r.delete, (v) => change((add: r.add, change: r.change, delete: v))),
               ] else
@@ -529,7 +726,15 @@ class _PeoplePageState extends State<_PeoplePage> {
 
   List<Widget> _one(TextStyle? small) => [
     const SizedBox(height: 20),
-    Text(folder ? t('People on this server you add find it under Shared with me, and work in it as you allow. Its files count towards your storage.') : t('People on this server you add find it under Shared with me, signed in.'), style: small),
+    Text(folder ? t('People on this server you add find it under Shared with me, and work in it as you allow.') : t('People on this server you add find it under Shared with me, signed in.'), style: small),
+    if (folder) ...[
+      const SizedBox(height: 8),
+      Row(children: [
+        Icon(LucideIcons.hardDrive, size: 14, color: context.kb.muted),
+        const SizedBox(width: 6),
+        Expanded(child: Text(t('What they add takes room in your storage, not in theirs.'), style: small)),
+      ]),
+    ],
     const SizedBox(height: 14),
     PeoplePicker(api: widget.api, controller: typing, chosen: {for (final p in people ?? const []) p['username'] as String}, onPick: _add),
     _Heading(t('Who has it')),
@@ -578,11 +783,10 @@ class _PeoplePageState extends State<_PeoplePage> {
         title: Text(t('Share with people')),
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(t('Done')))],
       ),
-      body: SafeArea(child: ListView(padding: const EdgeInsets.fromLTRB(20, 12, 20, 24), children: [
+      body: _Body(problem: problem, children: [
         _Subject(widget.api, widget.nodes),
         ...several ? _many(small) : _one(small),
-        if (problem != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(problem!, style: small?.copyWith(color: context.kb.danger))),
-      ])),
+      ]),
     );
   }
 }

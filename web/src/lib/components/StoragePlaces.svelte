@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
+	import { freeName, offered } from '#lib/names.ts';
 	import { ChevronLeft, ChevronRight, Cloud, Folder, FolderPlus, HardDrive, Pencil, Plus, Trash2, X } from '@lucide/svelte';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { listing } from '#lib/disks.svelte.ts';
@@ -511,14 +512,14 @@
 								<button type="button" class="grid size-8 shrink-0 place-items-center rounded-md hover:bg-hover" aria-label={t('Back')} onclick={back}><ChevronLeft size={16} class="rtl:rotate-180" /></button>
 								<span class="me-auto min-w-0 px-1.5 font-mono text-xs break-all" dir="ltr" data-testid="chosen-path">{newFolder ? `${path}/${newFolder}` : path}</span>
 								{#if here?.write && !newFolder}
-									<button type="button" class="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 hover:bg-hover" aria-expanded={naming} onclick={() => (naming = !naming)}><FolderPlus size={16} /> {t('New folder')}</button>
+									<button type="button" class="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 hover:bg-hover" aria-expanded={naming} onclick={() => ((naming = !naming), (folderName = freeName(t('New folder'), (folders ?? []).map((f) => f.name))))}><FolderPlus size={16} /> {t('New folder')}</button>
 								{/if}
 							</div>
 						{/if}
 						{#if naming}
 							<div class="flex gap-2 border-b border-line p-2">
 								<!-- svelte-ignore a11y_autofocus -->
-								<input class="h-9 min-w-0 flex-1 rounded-md border border-line-strong bg-bg px-3" aria-label={t('Folder name')} placeholder={t('Folder name')} maxlength={100} bind:value={folderName} autofocus onkeydown={(e) => e.key === 'Enter' && !e.isComposing && (e.preventDefault(), makeFolder())} />
+								<input class="h-9 min-w-0 flex-1 rounded-md border border-line-strong bg-bg px-3" aria-label={t('Folder name')} placeholder={t('Folder name')} maxlength={100} bind:value={folderName} autofocus use:offered onkeydown={(e) => e.key === 'Enter' && !e.isComposing && (e.preventDefault(), makeFolder())} />
 								<button type="button" class="h-9 rounded-md border border-line px-3 hover:bg-hover" onclick={makeFolder}>{t('Create')}</button>
 							</div>
 						{/if}

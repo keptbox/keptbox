@@ -68,4 +68,6 @@ gone.** It does not go to the trash, where it would be seen.
 
 - Backups of your server have these files too, in a folder named “Locked folder”. What is only on your phone is not in them.
 - Files on [attached disks](/run/disks) and files other people shared with you cannot be locked.
+- If a computer keeps the folder they were in, their copies there go into the trash of that computer (`.keptbox/trash` in the folder). The
+  program asks whether to delete them. They are not deleted by themselves, and each only if your server still has the very same file.
 - The storage overview says how much room the locked folder takes.

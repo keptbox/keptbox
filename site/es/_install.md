@@ -396,6 +396,10 @@ No pueden ejecutarse dos servidores sobre la misma carpeta de datos: el segundo 
 Todos los ajustes tienen valores por defecto que funcionan. Configúralos como variables de entorno (o
 consulta `kept serve -h` para las opciones de línea de comandos).
 
+Un interruptor acepta `on` y `off`, o `true`, `false`, `yes`, `no`, `1` y `0`. El servidor indica al arrancar qué ajuste no pudo
+leer y qué valor usa en su lugar. Solo los dos que deciden cuándo se elimina algo, `KEPT_TRASH_DAYS` y `KEPT_VERSION_DAYS`, impiden
+el arranque hasta que sean un número.
+
 | Variable | Por defecto | Significado |
 |---|---|---|
 | `KEPT_DATA_DIR` | `./data` (`/data` en Docker) | Dónde se guardan los archivos y el estado |
@@ -405,8 +409,8 @@ consulta `kept serve -h` para las opciones de línea de comandos).
 | `KEPT_SCAN_INTERVAL` | `auto` | Revisarlo todo en busca de cambios hechos fuera de KeptBox. `auto`: una vez al día, y cada 15 minutos solo lo que no se puede vigilar, como las carpetas de red. O un tiempo, como `12h` (`0` = nunca) |
 | `KEPT_WATCH` | `true` | Detectar en segundos los cambios en la carpeta de datos y en los discos añadidos |
 | `KEPT_PREVIEW_WORKERS` | hasta 4, tantas como CPU haya; con menos de 4 GB de memoria, la mitad de las CPU, de 2 a 4 | Miniaturas y listados de archivos comprimidos a la vez |
-| `KEPT_VERSION_DAYS` | `90` | Tiempo que se conservan las versiones antiguas de los archivos (las 3 más recientes siempre se guardan; `0` = para siempre) |
-| `KEPT_TRASH_DAYS` | `30` | Eliminar los elementos de la papelera pasado este tiempo (`0` = nunca) |
+| `KEPT_VERSION_DAYS` | `90` | Días que se conservan las versiones antiguas de los archivos (las 3 más recientes siempre se guardan; `0` = para siempre) |
+| `KEPT_TRASH_DAYS` | `30` | Eliminar los elementos de la papelera pasado este número de días (`0` = nunca) |
 | `KEPT_DISKS` | — | Otras carpetas del servidor, visibles en solo lectura para una cuenta, p. ej. `alice:Photos=/mnt/hdd/Photos;bob:Backup=/mnt/usb` (ver [Otros discos](#other-disks)) |
 | `KEPT_DISK_ROOTS` | `/mnt:/media:/run/media:/srv:~` | Dónde se pueden elegir discos y carpetas de copia de seguridad en la aplicación web |
 | `KEPT_BACKUP_TARGETS` | — | Dónde pueden enviar copias de seguridad cifradas los usuarios, p. ej. `disk=/mnt/usb/backup;cloud=rclone:mycloud:KeptBox` (ver [Copia de seguridad](#backup)) |

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/keptbox/keptbox/server/internal/ids"
+	"github.com/keptbox/keptbox/server/internal/names"
 )
 
 // What a change moves on the disk is moved before its transaction is committed, and put back when that
@@ -21,7 +22,9 @@ import (
 // locked folder, the stored versions, and the name a replaced file waits under.
 
 // asideOf is the name the current content waits under while it is replaced by one whose blob is there already.
-func asideOf(path, id string) string { return path + asideMark + id }
+func asideOf(path, id string) string {
+	return filepath.Join(filepath.Dir(path), names.Fit(filepath.Base(path), asideMark+id)) // a name may be as long as a disk allows
+}
 
 const asideMark = ".kept-old-"
 
@@ -88,6 +91,112 @@ func (d *Drive) putBack(ctx context.Context, m planItem, seen orphans) (bool, er
 		d.log.Warn("scan: the server stopped while this was being moved; put back", "path", m.path, "from", from)
 	}
 	return true, err
+}
+
+// finishBack finishes what was being brought back from the trash or the locked folder when the server stopped: it is in its new place, and
+// its row still says that it is in the old one. Taken for something new, it would lose its albums and its versions, and leave an entry
+// behind that opens to nothing. It returns how many there were, and takes them out of what is new.
+func (d *Drive) finishBack(ctx context.Context, userID string, p *plan) (int, error) {
+	if len(p.added) == 0 {
+		return 0, nil
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT `+nodeCols+`, disk_ino, disk_mtime FROM nodes WHERE owner_id = ? AND trashed_at IS NOT NULL AND disk_ino IS NOT NULL`, userID)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	away := map[uint64]tracked{}
+	for rows.Next() {
+		var t tracked
+		n := &t.Node
+		if err := rows.Scan(&n.ID, &n.OwnerID, &n.ParentID, &n.Name, &n.Kind, &n.Size, &n.ContentHash, &n.Mime,
+			&n.Rev, &n.Mtime, &n.CreatedAt, &n.TrashedAt, &n.EditedFrom, &t.ino, &t.mtime); err != nil {
+			return 0, err
+		}
+		away[uint64(t.ino.Int64)] = t
+	}
+	if err := cmpErr(rows.Err(), rows.Close()); err != nil {
+		return 0, err
+	}
+	done := 0
+	var fresh []planItem
+	for _, a := range p.added {
+		t, ok := away[a.e.ino]
+		if ok = ok && a.e.ino != 0 && t.IsDir() == a.e.isDir && t.mtime.Int64 == a.e.mtime && (a.e.isDir || t.Size == a.e.size); ok {
+			if ok, err = d.isBack(ctx, t, a); err != nil {
+				return done, err
+			}
+		}
+		if ok {
+			done++
+		} else {
+			fresh = append(fresh, a)
+		}
+	}
+	p.added = fresh
+	return done, nil
+}
+
+// isBack makes t, which is in the trash or the locked folder as far as its row says, what lies at a, unless it is where the row says.
+func (d *Drive) isBack(ctx context.Context, t tracked, a planItem) (bool, error) {
+	done := false
+	err := d.write(ctx, func(tx *sql.Tx) (func(), error) {
+		done = false
+		var rev, since int64
+		if err := tx.QueryRowContext(ctx, `SELECT rev, COALESCE(trashed_at, 0) FROM nodes WHERE id = ?`, t.ID).Scan(&rev, &since); err != nil || rev != t.Rev || since == 0 {
+			if errors.Is(err, sql.ErrNoRows) {
+				err = nil
+			}
+			return nil, err // changed meanwhile; the next scan decides
+		}
+		dir := d.lockedDir
+		if since != lockedMark {
+			anc, err := d.ancestors(ctx, tx, t.ID)
+			if err != nil {
+				return nil, err
+			}
+			if dir, err = d.trashOf(ctx, tx, anc); err != nil {
+				return nil, err
+			}
+		}
+		if _, err := d.lstat(dir); err != nil {
+			return nil, nil // away, so nobody can say that it is not in there
+		}
+		if _, err := d.lstat(filepath.Join(dir, t.ID)); !errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		fi, err := d.lstat(a.path)
+		if err != nil || inode(fi) != a.e.ino || fi.ModTime().UnixNano() != a.e.mtime {
+			return nil, nil
+		}
+		if _, anc, err := d.liveDir(ctx, tx, t.OwnerID, a.parentID); err != nil || !d.stillAt(ctx, tx, anc, a.parentPath) {
+			return nil, nil
+		}
+		if _, err := d.sibling(ctx, tx, a.parentID, a.e.name); !errors.Is(err, ErrNotFound) {
+			return nil, nil
+		}
+		if since == lockedMark {
+			if err := d.endShowing(ctx, tx, t.ID); err != nil {
+				return nil, err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM locked_items WHERE node_id = ?`, t.ID); err != nil {
+				return nil, err
+			}
+		}
+		n := t.Node
+		n.Name, n.ParentID, n.TrashedAt, n.Rev = a.e.name, &a.parentID, nil, n.Rev+1
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE nodes SET trashed_at = NULL, moved_at = CASE WHEN parent_id = ? THEN moved_at ELSE ? END, parent_id = ?, name = ?, name_key = ?, rev = ? WHERE id = ?`,
+			a.parentID, d.now().UnixMilli(), a.parentID, n.Name, names.Key(n.Name), n.Rev, n.ID); err != nil {
+			return nil, err
+		}
+		done = true
+		return nil, d.logChange(ctx, tx, n, "restore")
+	})
+	if err == nil && done {
+		d.log.Warn("scan: the server stopped while this was being brought back; finished", "path", a.path)
+	}
+	return done && err == nil, err
 }
 
 // copyOut makes a copy of a stored content in dir, which is on the same disk.

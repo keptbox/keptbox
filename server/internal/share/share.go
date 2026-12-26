@@ -16,6 +16,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"github.com/keptbox/keptbox/server/internal/auth"
+	"github.com/keptbox/keptbox/server/internal/filetypes"
 	"github.com/keptbox/keptbox/server/internal/ids"
 )
 
@@ -53,7 +55,9 @@ type Link struct {
 	// MaxUploadBytes caps what an upload link can receive in total.
 	MaxUploadBytes *int64 `json:"max_upload_bytes"`
 	UploadedBytes  int64  `json:"uploaded_bytes"`
-	CreatedAt      int64  `json:"created_at"`
+	// UploadTypes are the kinds of files an upload link takes (ADR 0112); nil for every kind.
+	UploadTypes []string `json:"upload_types"`
+	CreatedAt   int64    `json:"created_at"`
 	// OpenCount is how often it was opened by others, OpenedAt when last: never by whom.
 	OpenCount int64  `json:"open_count"`
 	OpenedAt  *int64 `json:"opened_at"`
@@ -78,6 +82,8 @@ type Options struct {
 	AllowUpload   bool   `json:"allow_upload"` // folders only
 	// MaxUploadBytes caps the total an upload link can receive (nil = no cap).
 	MaxUploadBytes *int64 `json:"max_upload_bytes"`
+	// UploadTypes are the kinds of files an upload link takes (ADR 0112); none for every kind.
+	UploadTypes []string `json:"upload_types"`
 	// RecipientID makes this a link for that account only.
 	RecipientID *string `json:"-"`
 	Name        string  `json:"name"`
@@ -142,17 +148,20 @@ func hashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-const linkCols = `share_links.id, share_links.node_id, share_links.created_by, share_links.token, share_links.password_hash, share_links.allow_download, share_links.allow_upload, share_links.expires_at, share_links.max_downloads, share_links.download_count, share_links.max_upload_bytes, share_links.uploaded_bytes, share_links.created_at, share_links.recipient_id, (SELECT username FROM users WHERE users.id = share_links.recipient_id), share_links.name, share_links.open_count, share_links.opened_at, (SELECT group_concat(node_id, ',') FROM (SELECT node_id FROM share_link_items WHERE link_id = share_links.id ORDER BY position))`
+const linkCols = `share_links.id, share_links.node_id, share_links.created_by, share_links.token, share_links.password_hash, share_links.allow_download, share_links.allow_upload, share_links.expires_at, share_links.max_downloads, share_links.download_count, share_links.max_upload_bytes, share_links.uploaded_bytes, share_links.created_at, share_links.recipient_id, (SELECT username FROM users WHERE users.id = share_links.recipient_id), share_links.name, share_links.open_count, share_links.opened_at, share_links.upload_types, (SELECT group_concat(node_id, ',') FROM (SELECT node_id FROM share_link_items WHERE link_id = share_links.id ORDER BY position))`
 
 func scan(row interface{ Scan(...any) error }) (Link, error) {
 	var l Link
-	var token, pw, items sql.NullString
+	var token, pw, items, types sql.NullString
 	err := row.Scan(&l.ID, &l.NodeID, &l.OwnerID, &token, &pw, &l.AllowDownload, &l.AllowUpload, &l.ExpiresAt,
-		&l.MaxDownloads, &l.DownloadCount, &l.MaxUploadBytes, &l.UploadedBytes, &l.CreatedAt, &l.RecipientID, &l.Recipient, &l.Name, &l.OpenCount, &l.OpenedAt, &items)
+		&l.MaxDownloads, &l.DownloadCount, &l.MaxUploadBytes, &l.UploadedBytes, &l.CreatedAt, &l.RecipientID, &l.Recipient, &l.Name, &l.OpenCount, &l.OpenedAt, &types, &items)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Link{}, ErrNotFound
 	}
 	l.Token, l.passwordHash, l.HasPassword = token.String, pw.String, pw.Valid
+	if types.String != "" {
+		l.UploadTypes = filetypes.Split(types.String)
+	}
 	if items.Valid && items.String != "" {
 		l.Items = strings.Split(items.String, ",")
 	}
@@ -180,6 +189,13 @@ func (s *Service) Create(ctx context.Context, ownerID, nodeID string, isDir bool
 	case len(o.Items) > 0 && (o.AllowUpload || o.RecipientID != nil):
 		return Link{}, fmt.Errorf("%w: a link for several items is for viewing and downloading", ErrInvalid)
 	}
+	types, err := filetypes.Clean(o.UploadTypes)
+	if err != nil {
+		return Link{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if len(types) > 0 && !o.AllowUpload {
+		return Link{}, fmt.Errorf("%w: kinds of files are for a link that takes uploads", ErrInvalid)
+	}
 	var pw any
 	if o.Password != "" {
 		h, err := auth.HashPassword(o.Password)
@@ -195,16 +211,16 @@ func (s *Service) Create(ctx context.Context, ownerID, nodeID string, isDir bool
 	token := ids.Token()
 	l := Link{ID: ids.New(), NodeID: nodeID, OwnerID: ownerID, Token: token, HasPassword: pw != nil,
 		AllowDownload: o.AllowDownload, AllowUpload: o.AllowUpload, ExpiresAt: o.ExpiresAt, MaxDownloads: o.MaxDownloads,
-		MaxUploadBytes: o.MaxUploadBytes, CreatedAt: s.now().UnixMilli(), RecipientID: o.RecipientID, Name: name}
+		MaxUploadBytes: o.MaxUploadBytes, UploadTypes: types, CreatedAt: s.now().UnixMilli(), RecipientID: o.RecipientID, Name: name}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Link{}, err
 	}
 	defer tx.Rollback()
 	if _, err = tx.ExecContext(ctx,
-		`INSERT INTO share_links (id, node_id, token_hash, token, password_hash, allow_download, allow_upload, expires_at, max_downloads, max_upload_bytes, created_by, created_at, recipient_id, name)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		l.ID, nodeID, hashToken(token), token, pw, o.AllowDownload, o.AllowUpload, o.ExpiresAt, o.MaxDownloads, o.MaxUploadBytes, ownerID, l.CreatedAt, o.RecipientID, name); err != nil {
+		`INSERT INTO share_links (id, node_id, token_hash, token, password_hash, allow_download, allow_upload, expires_at, max_downloads, max_upload_bytes, created_by, created_at, recipient_id, name, upload_types)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		l.ID, nodeID, hashToken(token), token, pw, o.AllowDownload, o.AllowUpload, o.ExpiresAt, o.MaxDownloads, o.MaxUploadBytes, ownerID, l.CreatedAt, o.RecipientID, name, typesColumn(types)); err != nil {
 		return Link{}, err
 	}
 	for i, id := range o.Items {
@@ -268,13 +284,32 @@ type Change struct {
 	Name           *string          `json:"name"`
 	AllowDownload  *bool            `json:"allow_download"`
 	AllowUpload    *bool            `json:"allow_upload"` // folders only
+	UploadTypes    OptionalTypes    `json:"upload_types"`
+}
+
+// OptionalTypes tells "not sent" (Set false) from "null", which like an empty list is every kind of file.
+type OptionalTypes struct {
+	Set   bool
+	Value []string
+}
+
+func (o *OptionalTypes) UnmarshalJSON(b []byte) error {
+	o.Set, o.Value = true, nil
+	return json.Unmarshal(b, &o.Value)
+}
+
+// typesColumn is the kinds as they are kept: NULL for every kind.
+func typesColumn(types []string) any {
+	if len(types) == 0 {
+		return nil
+	}
+	return filetypes.Join(types)
 }
 
 // Update changes a link's settings. A new password locks out everyone who
 // entered the old one: the unlock cookie is tied to the password's hash.
 func (s *Service) Update(ctx context.Context, ownerID, id string, c Change) (Link, error) {
-	l, err := scan(s.db.QueryRowContext(ctx,
-		`SELECT `+linkCols+` FROM share_links WHERE id = ? AND created_by = ? AND revoked_at IS NULL`, id, ownerID))
+	l, err := s.own(ctx, ownerID, id)
 	if err != nil {
 		return Link{}, err
 	}
@@ -303,7 +338,7 @@ func (s *Service) Update(ctx context.Context, ownerID, id string, c Change) (Lin
 		}
 		l.AllowUpload = *c.AllowUpload
 		if !l.AllowUpload {
-			l.MaxUploadBytes = nil // no cap on what it no longer takes
+			l.MaxUploadBytes, l.UploadTypes = nil, nil // no cap on what it no longer takes, and no kinds of it
 		}
 	}
 	if !l.AllowDownload && !l.AllowUpload {
@@ -332,6 +367,16 @@ func (s *Service) Update(ctx context.Context, ownerID, id string, c Change) (Lin
 		}
 		l.MaxUploadBytes = c.MaxUploadBytes.Value
 	}
+	if c.UploadTypes.Set {
+		types, err := filetypes.Clean(c.UploadTypes.Value)
+		if err != nil {
+			return Link{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+		if len(types) > 0 && !l.AllowUpload {
+			return Link{}, fmt.Errorf("%w: kinds of files are for a link that takes uploads", ErrInvalid)
+		}
+		l.UploadTypes = types
+	}
 	// Only what this change sets is written: two changes made at once (a new password here, a new name
 	// there) never undo each other by writing back what the other read.
 	var sets []string
@@ -345,6 +390,9 @@ func (s *Service) Update(ctx context.Context, ownerID, id string, c Change) (Lin
 		if !l.AllowUpload && !c.MaxUploadBytes.Set {
 			set("max_upload_bytes", nil)
 		}
+		if !l.AllowUpload && !c.UploadTypes.Set {
+			set("upload_types", nil)
+		}
 	}
 	if c.Name != nil {
 		set("name", l.Name)
@@ -357,6 +405,9 @@ func (s *Service) Update(ctx context.Context, ownerID, id string, c Change) (Lin
 	}
 	if c.MaxUploadBytes.Set {
 		set("max_upload_bytes", l.MaxUploadBytes)
+	}
+	if c.UploadTypes.Set {
+		set("upload_types", typesColumn(l.UploadTypes))
 	}
 	if c.Password != nil {
 		var pw any
@@ -374,9 +425,35 @@ func (s *Service) Update(ctx context.Context, ownerID, id string, c Change) (Lin
 	if len(sets) == 0 {
 		return l, nil
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE share_links SET `+strings.Join(sets, ", ")+` WHERE id = ? AND revoked_at IS NULL`,
+	// What this change leaves alone and still needs is asked again as it is written: two changes at once, each right by
+	// itself, must not make a link that allows nothing, or one with a limit on uploads it does not take.
+	needs := ""
+	if c.AllowDownload != nil && !*c.AllowDownload && c.AllowUpload == nil {
+		needs += ` AND allow_upload = 1`
+	}
+	if c.AllowUpload != nil && !*c.AllowUpload && c.AllowDownload == nil {
+		needs += ` AND allow_download = 1`
+	}
+	if (c.MaxUploadBytes.Set && c.MaxUploadBytes.Value != nil || len(l.UploadTypes) > 0 && c.UploadTypes.Set) && c.AllowUpload == nil {
+		needs += ` AND allow_upload = 1`
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE share_links SET `+strings.Join(sets, ", ")+` WHERE id = ? AND revoked_at IS NULL`+needs,
 		append(args, l.ID)...)
-	return l, err
+	if err != nil {
+		return Link{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		if needs == "" {
+			return Link{}, ErrNotFound // turned off meanwhile
+		}
+		return Link{}, fmt.Errorf("%w: this link was changed at the same moment; look at it again", ErrInvalid)
+	}
+	return s.own(ctx, ownerID, l.ID) // as it is now: another change may have come between
+}
+
+func (s *Service) own(ctx context.Context, ownerID, id string) (Link, error) {
+	return scan(s.db.QueryRowContext(ctx,
+		`SELECT `+linkCols+` FROM share_links WHERE id = ? AND created_by = ? AND revoked_at IS NULL`, id, ownerID))
 }
 
 // Revoke turns a link off for good.
@@ -423,16 +500,27 @@ func (s *Service) Opened(ctx context.Context, l Link) error {
 // TakeDownload counts one download, atomically: two requests at once cannot
 // both take the last one.
 func (s *Service) TakeDownload(ctx context.Context, l Link) error {
+	// Asked together with everything else a download needs: it may have changed since the link was looked up.
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE share_links SET download_count = download_count + 1
-		 WHERE id = ? AND revoked_at IS NULL AND (max_downloads IS NULL OR download_count < max_downloads)`, l.ID)
+		 WHERE id = ? AND revoked_at IS NULL AND allow_download = 1 AND (expires_at IS NULL OR expires_at > ?)
+		 AND (max_downloads IS NULL OR download_count < max_downloads)`, l.ID, s.now().UnixMilli())
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrExhausted
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
 	}
-	return nil
+	now, err := scan(s.db.QueryRowContext(ctx, `SELECT `+linkCols+` FROM share_links WHERE id = ? AND revoked_at IS NULL`, l.ID))
+	switch {
+	case err != nil:
+		return err
+	case !now.AllowDownload:
+		return ErrNotAllowed
+	case now.ExpiresAt != nil && *now.ExpiresAt <= s.now().UnixMilli():
+		return ErrExpired
+	}
+	return ErrExhausted
 }
 
 // CheckPassword verifies a password for a protected link.

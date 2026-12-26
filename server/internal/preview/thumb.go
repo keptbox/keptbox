@@ -119,15 +119,22 @@ type Service struct {
 	// The programs that make pictures of videos and PDFs, where installed (K115, frame.go), or fetched
 	// (K1717): they may come after the start.
 	framers atomic.Pointer[framers]
+	// How much memory each of them may take: a file can be made to have them take all there is.
+	programMemory int64
 
 	// Of which files they made no picture, and when: such a file is not tried again for everyone who asks.
 	noFrameMu sync.Mutex
 	noFrame   map[string]time.Time
+	framing   map[string]chan struct{} // whose picture is being drawn right now
+
+	// Full says why nothing more may be put on the disk, nil while there is room. No quota counts previews (ADR 0008),
+	// so for those people send this is the limit.
+	Full func() error
 }
 
 // New returns a service caching in dir. workers bounds concurrent decodes.
 func New(dir string, workers int, log *slog.Logger) *Service {
-	s := &Service{dir: dir, at: newLanes(max(1, workers)), inside: make(chan struct{}, insideAtOnce), log: log, Listings: newListingCache(64)}
+	s := &Service{dir: dir, at: newLanes(max(1, workers)), inside: make(chan struct{}, insideAtOnce), log: log, Listings: newListingCache(64), programMemory: machine.Share(workers)}
 	f := findFramers()
 	s.framers.Store(&f)
 	return s
@@ -250,6 +257,11 @@ func (s *Service) StoreThumbnail(ctx context.Context, key string, data []byte) e
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || format != "jpeg" || cfg.Width <= 0 || cfg.Height <= 0 || max(cfg.Width, cfg.Height) > maxBrowserEdge {
 		return ErrUnsupported
+	}
+	if s.Full != nil {
+		if err := s.Full(); err != nil {
+			return err
+		}
 	}
 	release, err := s.Limit(ctx)
 	if err != nil {

@@ -123,6 +123,7 @@ func New(d Deps) http.Handler {
 	if d.Preview == nil {
 		d.Preview = preview.New(filepath.Join(d.Config.StateDir(), "thumbs"), d.Config.PreviewWorkers, d.Log)
 	}
+	d.Preview.Full = d.Drive.Full
 	if d.Share == nil {
 		sh, err := share.New(context.Background(), d.DB)
 		if err != nil {
@@ -195,6 +196,9 @@ func New(d Deps) http.Handler {
 	mux.Handle("POST /api/v1/me/vault/delete", s.authed(s.deleteVault))
 	mux.Handle("GET /api/v1/me/vault/items", s.authed(s.vaultItems))
 	mux.Handle("PUT /api/v1/me/vault/items/{id}", s.authed(s.putVaultItem))
+	mux.Handle("GET /api/v1/me/phones", s.authed(s.phones))
+	mux.Handle("PUT /api/v1/me/phones/{id}", s.authed(s.keepPhone))
+	mux.Handle("DELETE /api/v1/me/phones/{id}", s.authed(s.forgetPhone))
 	mux.Handle("GET /api/v1/me/disks", s.authed(s.disks))
 	mux.Handle("GET /api/v1/me/totp", s.authed(s.totpStatus))
 	mux.Handle("POST /api/v1/me/totp/start", s.authed(s.totpStart))
@@ -358,6 +362,7 @@ func New(d Deps) http.Handler {
 	mux.Handle("POST /api/v1/nodes/{id}/copy", s.authed(s.copyNode))
 	mux.Handle("POST /api/v1/nodes/copy", s.authed(s.copyMany))          // ADR 0104
 	mux.Handle("POST /api/v1/photos/arrange", s.authed(s.arrangePhotos)) // ADR 0107
+	mux.Handle("POST /api/v1/photos/phone-albums", s.authed(s.phoneAlbums))
 	mux.Handle("GET /api/v1/me/work", s.authed(s.listWork))
 	mux.Handle("GET /api/v1/me/work/{work}", s.authed(s.getWork))
 	mux.Handle("DELETE /api/v1/me/work/{work}", s.authed(s.stopWork))
@@ -428,6 +433,9 @@ func textGuard(next http.Handler) http.Handler {
 				writeError(w, http.StatusBadRequest, "bad_request", "the address has text that cannot be read")
 				return
 			}
+		} else if strings.HasPrefix(r.URL.Path, davPrefix) && odd(r.URL.Path) {
+			http.Error(w, "the address has text that cannot be read", http.StatusBadRequest)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -551,7 +559,7 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 		writeError(w, http.StatusBadRequest, "bad_request", "unexpected data after JSON body")
 		return false
 	}
-	return true
+	return allowedStill(w, r)
 }
 
 // clientIP is the address of the client, honouring X-Forwarded-For only

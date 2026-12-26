@@ -376,6 +376,9 @@ func (e *Engine) Snapshots(ctx context.Context) ([]string, error) {
 }
 
 func (e *Engine) load(ctx context.Context, name string) (Snapshot, error) {
+	if !strings.HasPrefix(name, e.Repo+"/snapshots/") { // a file that was backed up can look like one
+		return Snapshot{}, fmt.Errorf("%q is not a snapshot of this backup", name)
+	}
 	r, err := e.Target.Get(ctx, name)
 	if err != nil {
 		return Snapshot{}, err
@@ -389,6 +392,9 @@ func (e *Engine) load(ctx context.Context, name string) (Snapshot, error) {
 	for _, entry := range s.Entries {
 		if !entry.Dir && !isBlobName(entry.Blob) {
 			return s, fmt.Errorf("%w: a file without a proper name on the backup place", ErrDamaged)
+		}
+		if entry.Size < 0 {
+			return s, fmt.Errorf("%w: a file smaller than nothing", ErrDamaged)
 		}
 	}
 	return s, nil
@@ -553,7 +559,7 @@ func (e *Engine) restoreFile(ctx context.Context, root *os.Root, rel string, ent
 		return err
 	}
 	h := e.NewHash()
-	err = e.Keys.open(io.MultiWriter(f, h), r, e.blobPath(entry.Blob))
+	err = e.Keys.open(&measured{w: io.MultiWriter(f, h), left: entry.Size, more: e.beyond}, r, e.blobPath(entry.Blob))
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -566,6 +572,32 @@ func (e *Engine) restoreFile(ctx context.Context, root *os.Root, rel string, ent
 	}
 	t := time.UnixMilli(entry.Mtime)
 	return root.Chtimes(rel, t, t)
+}
+
+// measured lets a file be larger than its snapshot said only when there is room for that too.
+type measured struct {
+	w    io.Writer
+	left int64
+	more func(bytes int64) error
+}
+
+func (m *measured) Write(p []byte) (int, error) {
+	if m.left -= int64(len(p)); m.left < 0 {
+		if err := m.more(-m.left); err != nil {
+			return 0, err
+		}
+		m.left = 0
+	}
+	return m.w.Write(p)
+}
+
+// beyond asks for room for what comes on top of what the snapshot said.
+func (e *Engine) beyond(bytes int64) error {
+	e.progress.BytesTotal += bytes
+	if e.Room == nil {
+		return nil
+	}
+	return e.Room(e.progress.BytesTotal)
 }
 
 // mostRepos is how many backups one place may hold to be searched with a passphrase: each costs a moment to

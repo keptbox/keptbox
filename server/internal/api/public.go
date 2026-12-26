@@ -61,7 +61,8 @@ func (s *server) publicWith(h http.HandlerFunc, receipts bool) http.Handler {
 			return
 		}
 		s.Drive.Used()
-		h(w, r.WithContext(context.WithValue(drive.Through(r.Context(), "link"), linkKey{}, l)))
+		ctx := drive.WhileAllowed(drive.Through(r.Context(), "link"), s.stillLinked(r, l))
+		h(w, r.WithContext(context.WithValue(ctx, linkKey{}, l)))
 	})
 }
 
@@ -113,6 +114,7 @@ type publicLinkInfo struct {
 	ExpiresAt     *int64     `json:"expires_at"`
 	DownloadsLeft *int64     `json:"downloads_left"`
 	Items         int        `json:"items,omitempty"` // a link for several: how many are there (K813)
+	UploadTypes   []string   `json:"upload_types"`    // the kinds of files it takes (ADR 0112); null for every kind
 }
 
 // --- What a link shows ------------------------------------------------------
@@ -193,7 +195,7 @@ func (s *server) publicInfo(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		info := publicLinkInfo{Root: toPublic(root), AllowDownload: l.AllowDownload,
-			AllowUpload: l.AllowUpload, ExpiresAt: l.ExpiresAt, Items: count}
+			AllowUpload: l.AllowUpload, ExpiresAt: l.ExpiresAt, Items: count, UploadTypes: l.UploadTypes}
 		if l.MaxDownloads != nil {
 			left := *l.MaxDownloads - l.DownloadCount
 			info.DownloadsLeft = &left
@@ -468,8 +470,15 @@ func (s *server) publicSave(w http.ResponseWriter, r *http.Request) {
 	}
 	copied := make([]drive.Node, 0, len(ids))
 	for _, id := range ids {
+		ctx := drive.CopyWhile(r.Context(), func(ctx context.Context) error {
+			err := drive.StillAllowed(ctx)
+			if err == nil {
+				_, _, err = s.linkGet(r, l, id)
+			}
+			return err
+		})
 		// Into the person's own folder only: CopyAcross finds the folder among their nodes.
-		n, err := s.Drive.CopyAcross(r.Context(), l.OwnerID, me, id, in.ParentID)
+		n, err := s.Drive.CopyAcross(ctx, l.OwnerID, me, id, in.ParentID)
 		if err != nil {
 			s.fail(w, r, err)
 			return

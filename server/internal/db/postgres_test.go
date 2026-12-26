@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/keptbox/keptbox/server/internal/db"
@@ -78,12 +79,33 @@ func TestPostgresAnswersComparisonsAsSQLiteDoes(t *testing.T) {
 	}
 }
 
+// Neither what cannot be reached nor what cannot be read says its password.
+func TestAnErrorSaysNoPassword(t *testing.T) {
+	for _, address := range []string{
+		"postgres://kept@127.0.0.1:1/kept?password=hunter2&connect_timeout=1",
+		"postgres://kept:hunter2@127.0.0.1:1/kept?connect_timeout=1",
+		"postgres://kept:hunter2@127.0.0.1:port/kept",
+		"postgres://kept@127.0.0.1:port/kept?password=hunter2",
+		"postgres://kept@127.0.0.1:1/kept?password=hunter2&sslmode=perhaps",
+	} {
+		_, err := db.OpenPostgres(t.Context(), address)
+		if err == nil || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%s: %v", address, err)
+		}
+	}
+}
+
 func TestRedactedHidesThePassword(t *testing.T) {
 	for in, want := range map[string]string{
-		"postgres://kept:secret@db:5432/kept": "postgres://kept:***@db:5432/kept",
-		"postgres://kept@db/kept":             "postgres://kept@db/kept",
-		"postgres://db/kept":                  "postgres://db/kept",
-		"postgres://u:p@ss:w@rd@db/kept":      "postgres://u:***@db/kept",
+		"postgres://kept:secret@db:5432/kept":                     "postgres://kept:***@db:5432/kept",
+		"postgres://kept@db/kept":                                 "postgres://kept@db/kept",
+		"postgres://db/kept":                                      "postgres://db/kept",
+		"postgres://u:p@ss:w@rd@db/kept":                          "postgres://u:***@db/kept",
+		"postgres://kept@db/kept?password=secret&sslmode=disable": "postgres://kept@db/kept?password=***&sslmode=disable",
+		"postgres://db/kept?sslmode=disable&PASSWORD=secret":      "postgres://db/kept?sslmode=disable&PASSWORD=***",
+		"postgres://u:one@db/kept?sslpassword=two&password=a@b":   "postgres://u:***@db/kept?sslpassword=***&password=***",
+		"@://": "@://",
+		"":     "",
 	} {
 		if got := db.Redacted(in); got != want {
 			t.Errorf("Redacted(%q) = %q, want %q", in, got, want)

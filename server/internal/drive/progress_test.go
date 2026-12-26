@@ -68,6 +68,11 @@ func TestAMoveStoppedInTheMiddle(t *testing.T) {
 	if e.exists(filepath.Join(disk, "Trip")) || e.exists(filepath.Join(disk, "last.txt")) {
 		t.Fatal("a half copy is left")
 	}
+	for _, n := range e.trashed() {
+		if n.Name == "Trip" {
+			t.Fatal("a half copy takes room in the trash")
+		}
+	}
 	for _, n := range []drive.Node{trip, last} {
 		if now, err := e.d.Get(e.ctx, e.user.ID, n.ID); err != nil || now.TrashedAt != nil || *now.ParentID != mine.ID {
 			t.Fatalf("%s: %+v %v", n.Name, now, err)

@@ -94,6 +94,13 @@ class RealFreeUp implements FreeUpPhone {
     }
     for (final MapEntry(key: uri, value: list) in byFolder.entries) {
       if (!await Folders.canDelete(uri) && !await Folders.allowDelete(uri)) continue;
+      // Not known as sent any more before it goes: the next file of its name must not take the place of the only copy.
+      final phone = RealFolders(() async => false), sent = await phone.seen();
+      for (final f in list) {
+        forgetSent(sent, '$uri|${_entries[f.key]!.$2.path}');
+      }
+      await phone.saveSeen(sent);
+      await foldersCleared(uri, 0, 0);
       for (final f in list) {
         try {
           if (await Folders.delete(uri, _entries[f.key]!.$2.id)) gone.add(f.key);
@@ -358,7 +365,7 @@ class _FreeUpScreenState extends State<FreeUpScreen> {
         }
       }, stop: () => stopped = true);
     } on Exception catch (e) {
-      wrong = e is ApiError ? e.message : t('Something went wrong');
+      wrong = e is ApiError ? e.message : e is PhoneKept ? e.why : t('Something went wrong');
     }
     final freed = [for (final i in all) if (gone.contains(i.key)) i];
     space.took(gone);

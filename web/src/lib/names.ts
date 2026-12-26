@@ -6,6 +6,19 @@ const wide: Record<string, string> = { '<': '＜', '>': '＞', ':': '：', '"': 
 const reserved = new Set(['CON', 'PRN', 'AUX', 'NUL', ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((n) => [`COM${n}`, `LPT${n}`])]);
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 
+// The name a new folder is offered: base, or "base (2)" and on when one beside it has that.
+export function freeName(base: string, beside: string[]): string {
+	const taken = new Set(beside.map((n) => n.toLowerCase()));
+	let name = base;
+	for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${base} (${i})`;
+	return name;
+}
+
+// The box a name is offered in: chosen, so that typing puts another in its place.
+export function offered(el: HTMLInputElement) {
+	requestAnimationFrame(() => (el.focus(), el.select()));
+}
+
 export function serverName(name: string): string {
 	if (name === '') return '＿';
 	let s = '';

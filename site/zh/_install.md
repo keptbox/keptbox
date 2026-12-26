@@ -292,6 +292,8 @@ sudo systemctl start keptbox
 
 所有设置都有开箱即用的默认值。可通过环境变量进行配置（运行 `kept serve -h` 查看命令行参数）。
 
+开关类设置接受 `on` 和 `off`，或 `true`、`false`、`yes`、`no`、`1` 和 `0`。服务器启动时会说明哪些设置无法读取，以及改用什么值。只有决定何时删除文件的两项——`KEPT_TRASH_DAYS` 和 `KEPT_VERSION_DAYS`——在填成数字之前会阻止启动。
+
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `KEPT_DATA_DIR` | `./data`（Docker 中为 `/data`） | 文件和状态数据的存放位置 |

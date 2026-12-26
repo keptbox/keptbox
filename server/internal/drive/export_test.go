@@ -84,6 +84,9 @@ func (d *Drive) SetBeforePutBack(f func()) { d.beforePutBack = f }
 // SetBeforeAlbumAdd runs f between the look at what may go in an album and its going in, for tests.
 func (d *Drive) SetBeforeAlbumAdd(f func()) { d.beforeAlbumAdd = f }
 
+// SetBeforeVaultEnd runs f after the files of a deleted vault went, before its folder does, for tests.
+func (d *Drive) SetBeforeVaultEnd(f func()) { d.beforeVaultEnd = f }
+
 // SetMaxSameSizeSent makes the limit small for a test, and gives back what puts it right again.
 func SetMaxSameSizeSent(n int) func() {
 	was := maxSameSizeSent

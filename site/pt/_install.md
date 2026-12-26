@@ -385,6 +385,10 @@ Dois servidores não podem rodar na mesma pasta de dados: o segundo recusa inici
 Todas as configurações têm padrões funcionais. Defina-as como variáveis de ambiente (ou veja `kept serve -h`
 para os parâmetros de linha de comando).
 
+Uma opção liga/desliga aceita `on` e `off`, ou `true`, `false`, `yes`, `no`, `1` e `0`. O servidor avisa ao iniciar qual configuração não
+conseguiu ler e o que usa no lugar. Apenas as duas que decidem quando algo é excluído, `KEPT_TRASH_DAYS` e `KEPT_VERSION_DAYS`, impedem a
+inicialização até que sejam um número.
+
 | Variável | Padrão | Significado |
 |---|---|---|
 | `KEPT_DATA_DIR` | `./data` (`/data` no Docker) | Onde ficam os arquivos e o estado |
@@ -394,8 +398,8 @@ para os parâmetros de linha de comando).
 | `KEPT_SCAN_INTERVAL` | `auto` | Verifica tudo em busca de alterações feitas fora do KeptBox. `auto`: uma vez por dia, e a cada 15 minutos apenas o que não pode ser monitorado, como compartilhamentos de rede. Ou um tempo, como `12h` (`0` = nunca) |
 | `KEPT_WATCH` | `true` | Detecta alterações na pasta de dados e em discos adicionados em poucos segundos |
 | `KEPT_PREVIEW_WORKERS` | até 4, conforme o número de CPUs; com menos de 4 GB de memória, metade das CPUs, de 2 a 4 | Miniaturas e listagens de arquivos compactados ao mesmo tempo |
-| `KEPT_VERSION_DAYS` | `90` | Por quanto tempo manter versões antigas de arquivos (as 3 mais novas de cada arquivo ficam sempre; `0` = para sempre) |
-| `KEPT_TRASH_DAYS` | `30` | Excluir itens na lixeira após esse prazo (`0` = nunca) |
+| `KEPT_VERSION_DAYS` | `90` | Por quantos dias manter versões antigas de arquivos (as 3 mais novas de cada arquivo ficam sempre; `0` = para sempre) |
+| `KEPT_TRASH_DAYS` | `30` | Excluir itens na lixeira após essa quantidade de dias (`0` = nunca) |
 | `KEPT_DISKS` | — | Outras pastas no servidor, exibidas em somente leitura para uma conta, ex.: `alice:Photos=/mnt/hdd/Photos;bob:Backup=/mnt/usb` (veja [Outros discos](#other-disks)) |
 | `KEPT_DISK_ROOTS` | `/mnt:/media:/run/media:/srv:~` | Onde discos e pastas de backup podem ser escolhidos no aplicativo web |
 | `KEPT_BACKUP_TARGETS` | — | Para onde os usuários podem enviar backups criptografados, ex.: `disk=/mnt/usb/backup;cloud=rclone:mycloud:KeptBox` (veja [Backup](#backup)) |

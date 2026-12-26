@@ -27,9 +27,12 @@ you send yourself always goes, however old it is.
 folders by year, by month or by day. You also choose which comes first: *Photos/Camera/2026* or *Photos/2026/Camera*. The page shows how it
 will look. An album can still have a folder of its own somewhere else.
 
-If you change it later, the app asks whether the photos already on your server are to move too, and shows you one of them: where it is, and
-where it goes. Nothing is deleted or sent again, and what is in your albums and favorites stays in them. If you say no, you can still do it
-later on the same page.
+If you change it later, the app asks whether the photos already on your server are to move too, and shows you the folders as they will be,
+with how many photos in each. Nothing is deleted or sent again, and what is in your albums and favorites stays in them. If you say no, you can
+still do it later on the same page.
+
+This goes for photos that came from Immich too. Which album one belongs to is what your phone says if it has the photo, or else the album in
+KeptBox that it is in. A photo in no album stays in the folder of its year, and the app says how many those are.
 
 **Photo albums** also says how much of each album is backed up. **Check all again** there looks for every photo on your server and sends
 what is missing, also what you deleted there.
@@ -39,7 +42,39 @@ what is missing, also what you deleted there.
 **Add a folder** on the Backup page takes any folder of the phone, such as the one with WhatsApp's pictures. Each folder has its
 own card, and behind it its own choices: where it goes (**My files** or the [vault](/use/vault)), when, whether on mobile data too,
 and how many older copies to keep.
-With a date under **From which date**, files last changed before it stay on the phone only.
+
+**What goes** is up to you. A new folder waits until you leave its page, so there is time to choose:
+
+- **From which date**: files last changed before it stay on the phone only.
+- **Sub-folders**: turn off those that are to stay, *Download* without *Download/Telegram* for example. A new sub-folder goes too, until you turn it off.
+- **Excluded**: hidden files, file types, words in the name, and files larger or smaller than a size.
+
+Leaving something out never deletes what is on your server already.
+
+**Another time** gives a folder a second time, or more: weekdays at 23:00 and the weekend at 10:00.
+
+**See what would go** looks through the folder and changes nothing. It says how many files would go and how much that is, from which sub-folders, and why
+the rest stays.
+
+**Compare from the start** is for when something seems to be missing on your server. Every file is looked for there, and what is missing is
+sent again, also what you deleted there. What is there is not sent twice.
+
+### Remove from the phone after sending
+
+For screen recordings, voice recordings or downloads, a folder can empty itself: **Remove after sending**, after a day, a week or as long as you say. It is
+off until you turn it on, and Android asks you to allow it for that folder.
+
+Before a file goes, your server reads its own copy again, and it is compared with the phone's. Only what is the same, and was neither changed nor
+sent lately, leaves the phone. After that your server has the only copy, so [back the server up](/run/backups) as well.
+If a new file later has the name of one that left, it goes beside it as *Recording 1 (2)* and never in its place.
+
+You cannot turn this on for a folder that goes into the vault or into a folder somebody shares with you.
+
+### A new phone
+
+Your server keeps the settings of these folders. On a new phone, or after installing the app again, the Backup page offers to
+set them up as they were. Android lets no app into a folder by itself, so you open each one once; the app begins at the right place. It is also under
+**Add a folder**. Folders that go into the vault are not among them: the server is told nothing about those.
 
 An album or a folder can also go into a folder somebody on your server shares with you: tap where it goes and choose **Shared with me**.
 If it is no longer shared with you, that part waits and says so.
@@ -56,6 +91,8 @@ These are on the Backup page, below the folders, and count for photos and folder
 - **Night backup**: for the first big one. The screen goes dark and stays on, several files go at once, and in the morning it says what
   went and what did not. Put the phone on its charger.
 - **Weekly summary**, under **Speed and notifications**: once a week a notification says what was backed up and what was not.
+
+- **Button in the quick settings**, under **Speed and notifications**: *Back up now* beside Wi-Fi, when you pull the screen down. It starts without opening the app.
 
 **Back up everything now**, under your folders, does not wait for its time. **Recently sent**, at the foot of the page,
 lists what went last.

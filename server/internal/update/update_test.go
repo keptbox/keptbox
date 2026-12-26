@@ -206,7 +206,7 @@ func TestTheAppIsToldOfItsSignedBuild(t *testing.T) {
 		}
 	}
 	signedThen := func(change func(*Manifest)) string {
-		m := Manifest{Version: "2.0.0", Files: map[string]File{}}
+		m := Manifest{Version: "2.0.0", URL: "https://example.com/notes", Files: map[string]File{}}
 		change(&m)
 		m.Signature = SignRelease(releaseKey, m)
 		raw, _ := json.Marshal(m)
@@ -220,6 +220,7 @@ func TestTheAppIsToldOfItsSignedBuild(t *testing.T) {
 		"signed by another": {signedThen(apk(otherKey, "https://example.com/KeptBox.apk")), ""},
 		"plain http":        {signedThen(apk(releaseKey, "http://example.com/KeptBox.apk")), ""},
 		"next to it":        {signedThen(apk(releaseKey, "KeptBox.apk")), ""},
+		"another site":      {signedThen(apk(releaseKey, "https://other.example/KeptBox.apk")), ""},
 		"none":              {signedThen(func(*Manifest) {}), ""},
 	} {
 		w := watcher(tls(t, c.body, 200, nil), "3.0.0") // the server is newer: the app is still told
@@ -232,5 +233,47 @@ func TestTheAppIsToldOfItsSignedBuild(t *testing.T) {
 	var none *Watcher
 	if v, a := none.App(); v != "" || a != "" {
 		t.Error("off must mean nothing")
+	}
+}
+
+// The signature covers what is in the app, not where it lies: a changed address would send every phone's browser there.
+func TestTheAppIsOnlyOfferedBesideItsNotes(t *testing.T) {
+	const notes = "https://github.com/keptbox/keptbox/releases/tag/v1.2.3"
+	for file, want := range map[string]bool{
+		"https://github.com/keptbox/keptbox/releases/download/v1.2.3/KeptBox.apk":  true,
+		"https://GitHub.com/keptbox/keptbox/releases/download/v1.2.3/KeptBox.apk":  true,
+		"https://github.com/someone/else/releases/download/v1.2.3/KeptBox.apk":     false,
+		"https://github.com/keptbox/keptbox/releases/../../../someone/KeptBox.apk": false,
+		"https://github.com.evil.example/keptbox/keptbox/releases/KeptBox.apk":     false,
+		"https://github.com@evil.example/keptbox/keptbox/releases/KeptBox.apk":     false,
+		"https://user@github.com/keptbox/keptbox/releases/KeptBox.apk":             false,
+	} {
+		if beside(file, notes) != want {
+			t.Errorf("%s: %v", file, !want)
+		}
+	}
+	if beside("https://example.com/KeptBox.apk", "") {
+		t.Error("without notes nothing says where the app belongs")
+	}
+}
+
+func TestAnOlderReleaseHandedOutAgainTakesNothingBack(t *testing.T) {
+	body := manifest(t, releaseKey, "2.0.0", "https://example.com/n", true, nil)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body) }))
+	t.Cleanup(srv.Close)
+	w := watcher(srv, "1.0.0")
+	w.CheckNow(context.Background())
+	body = manifest(t, releaseKey, "1.0.0", "https://example.com/n", false, nil)
+	w.CheckNow(context.Background())
+	if r := w.Available(); r == nil || r.Version != "2.0.0" || !r.Important {
+		t.Errorf("the security release is forgotten: %+v", r)
+	}
+}
+
+func TestOnlyDigitsMakeAVersion(t *testing.T) {
+	for _, v := range []string{"+1.2.3", "1.-0.3", "1.2.+3", "1.2.", "1..3"} {
+		if Versioned(v) {
+			t.Errorf("%q is taken for a version", v)
+		}
 	}
 }

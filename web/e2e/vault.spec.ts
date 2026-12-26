@@ -220,6 +220,45 @@ test('an old header with a higher number on it is said too', async () => {
 	await expect(page.getByText(secretName)).toBeVisible({ timeout: 60_000 });
 });
 
+test('an open vault never goes back to an older header: a phone taken off the list stays off it', async () => {
+	const now = async () => (await page.request.get('/api/v1/me/vault')).json() as Promise<{ header: string; revision: number }>;
+	const { header, revision } = await now();
+	const keys = await vaultKeys(await unlockWithRecovery(JSON.parse(header), recovery));
+	const phone = (name: string) => ({ key: randomBytes(32).toString('base64'), name });
+	const droppers = await sealPhones(keys, [phone('Stolen'), phone('Mine')]);
+	const withStolen = JSON.stringify({ ...JSON.parse(header), droppers });
+	expect((await page.request.put('/api/v1/me/vault', { data: { header: withStolen, revision } })).ok()).toBeTruthy();
+	await page.reload();
+	await page.getByLabel('Vault password', { exact: true }).fill('a brand new password');
+	await page.getByRole('button', { name: 'Open the vault' }).click();
+	const phones = page.getByRole('button', { name: 'Phones' });
+	const stop = async (name: string) => {
+		await phones.click();
+		await page.getByRole('menuitem', { name: new RegExp(name) }).click();
+		await page.getByRole('dialog').getByRole('button', { name: 'Stop' }).click();
+	};
+	await expect(phones).toBeVisible({ timeout: 60_000 });
+	const old = await now();
+	await stop('Stolen');
+	await expect.poll(async () => (await now()).revision).toBeGreaterThan(old.revision);
+	const without = await now();
+
+	for (const as of [old.revision, without.revision + 5]) { // as it was, or with a higher number on it
+		await page.route('**/api/v1/me/vault', (route) => (route.request().method() === 'GET' ? route.fulfill({ json: { ...old, revision: as } }) : route.continue()));
+		await stop('Mine');
+		await expect(page.getByText('This vault looks changed on the server')).toBeVisible();
+		await page.unroute('**/api/v1/me/vault');
+		await phones.click();
+		await expect(page.getByRole('menuitem', { name: /Mine/ })).toBeVisible();
+		await expect(page.getByRole('menuitem', { name: /Stolen/ })).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(page.getByText('This vault looks changed on the server')).toHaveCount(0, { timeout: 30_000 });
+	}
+	expect((await now()).header).toBe(without.header); // nothing old was written back as new
+	await stop('Mine'); // and from what the server has, it goes on
+	await expect(phones).toHaveCount(0);
+});
+
 test('a file can be renamed, and deleted for good, not left in the trash', async () => {
 	await act(secretName, 'Rename');
 	await page.getByRole('dialog').getByRole('textbox').fill('renamed.txt');
@@ -724,6 +763,7 @@ test('a file moves out with its own date, and only then leaves the vault', async
 test('folders: made, entered, renamed with what they hold, moved into, and trashed with it', async () => {
 	const dialog = page.getByRole('dialog');
 	await page.getByRole('button', { name: 'New folder' }).click();
+	await expect(dialog.getByRole('textbox')).toHaveValue('New folder');
 	await dialog.getByRole('textbox').fill('Trips');
 	await dialog.getByRole('button', { name: 'Create' }).click();
 	await expect(row('Trips')).toBeVisible({ timeout: 30_000 });
@@ -1124,6 +1164,8 @@ test('a move into the vault keeps the original in My files when storing the seal
 // Finding 3: two vault folders cannot take the same name in the same folder.
 test('two vault folders cannot take the same name in one place', async () => {
 	const dialog = page.getByRole('dialog');
+	const countItems = async () => ((await (await page.request.get('/api/v1/me/vault/items')).json()).items as unknown[]).length;
+	const before = await countItems();
 	for (const name of ['DupA', 'DupB']) {
 		await page.getByRole('button', { name: 'New folder' }).click();
 		await dialog.getByRole('textbox').fill(name);
@@ -1140,6 +1182,7 @@ test('two vault folders cannot take the same name in one place', async () => {
 		await dialog.getByRole('button', { name: 'Delete for good' }).click();
 		await expect(row(name)).toHaveCount(0, { timeout: 30_000 });
 	}
+	await expect.poll(countItems, { timeout: 30_000 }).toBe(before); // gone from the list at once, from the server a moment later
 });
 
 // Finding 5: deleting a vault folder removes the sealed thumbnails of pictures inside it too.

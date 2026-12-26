@@ -334,3 +334,37 @@ func TestGoogleDrivePlacesFromTheWebAppGoAtStart(t *testing.T) {
 		t.Fatalf("%d Google Drive places left in the database", n)
 	}
 }
+
+// A disk and a backup place are never one inside the other, whichever came first: whoever writes to the disk could change the backups.
+func TestADiskAndABackupPlaceStayApart(t *testing.T) {
+	f := newDisks(t)
+	for _, d := range []string{"disk/inside", "place/inside", "apart"} {
+		if err := os.MkdirAll(filepath.Join(f.root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(f.root, "disk"), filepath.Join(f.root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	me := f.adminID(t)
+	place := func(name, path string) resp {
+		b, _ := json.Marshal(map[string]string{"name": name, "path": filepath.Join(f.root, path), "password": adminPassword})
+		return f.admin.do("POST", "/api/v1/admin/backup-places", string(b))
+	}
+	disk := func(name, path string) resp {
+		return f.admin.do("POST", "/api/v1/admin/disks", addDisk(me, name, filepath.Join(f.root, path), adminPassword))
+	}
+	f.admin.expect(disk("Disk", "disk/inside"), 201)
+	f.admin.expect(place("p", "place/inside"), 201)
+	for _, p := range []string{"disk/inside", "disk", "link", "link/inside"} {
+		if r := place("on "+p, p); r.StatusCode != 409 || !strings.Contains(string(r.body), "overlaps_backup") {
+			t.Errorf("a place at %s: %d %s", p, r.StatusCode, r.body)
+		}
+	}
+	for _, p := range []string{"place", "place/inside"} {
+		if r := disk("On "+strings.ReplaceAll(p, "/", " "), p); r.StatusCode != 409 || !strings.Contains(string(r.body), "overlaps_backup") {
+			t.Errorf("a disk at %s: %d %s", p, r.StatusCode, r.body)
+		}
+	}
+	f.admin.expect(place("fine", "apart"), 201)
+}

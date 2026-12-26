@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/keptbox/keptbox/server/internal/config"
 	"github.com/keptbox/keptbox/server/internal/drive"
 )
 
@@ -161,7 +162,7 @@ func (f *Finder) Engine() string { return f.models[0].File + " " + f.models[1].F
 // python is KEPT_FACES_PYTHON (one's own choosing, such as a venv), else fetched (the server's own, K1717),
 // else python3 on the system.
 func Available(ctx context.Context, fetched string) (python, version string, ok bool) {
-	if os.Getenv("KEPT_FACES") == "off" {
+	if config.SwitchedOff(os.Getenv("KEPT_FACES")) {
 		return "", "", false
 	}
 	python, err := exec.LookPath(cmp.Or(os.Getenv("KEPT_FACES_PYTHON"), fetched, "python3"))

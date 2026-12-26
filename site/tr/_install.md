@@ -384,6 +384,10 @@ Tek bir veri klasörü üzerinde iki sunucu çalışamaz: ikincisi başlamayı r
 Tüm ayarların çalışan varsayılanları vardır. Bunları ortam değişkeni olarak verin (bayraklar için
 `kept serve -h`).
 
+Bir anahtar `on` ve `off` ya da `true`, `false`, `yes`, `no`, `1` ve `0` alır. Sunucu başlangıçta hangi ayarı
+okuyamadığını ve onun yerine ne kullandığını söyler. Yalnızca bir şeyin ne zaman silineceğini belirleyen ikisi, `KEPT_TRASH_DAYS` ve `KEPT_VERSION_DAYS`,
+bir sayı olana kadar başlangıcı durdurur.
+
 | Değişken | Varsayılan | Anlamı |
 |---|---|---|
 | `KEPT_DATA_DIR` | `./data` (Docker'da `/data`) | Dosyaların ve durumun tutulduğu yer |
@@ -393,8 +397,8 @@ Tüm ayarların çalışan varsayılanları vardır. Bunları ortam değişkeni 
 | `KEPT_SCAN_INTERVAL` | `auto` | KeptBox dışında yapılan değişiklikler için her yere bakar. `auto`: günde bir kez, ağ paylaşımları gibi izlenemeyen yerlerde 15 dakikada bir. Ya da `12h` gibi bir süre (`0` = asla) |
 | `KEPT_WATCH` | `true` | Veri klasöründeki ve eklenen disklerdeki değişiklikleri saniyeler içinde görür |
 | `KEPT_PREVIEW_WORKERS` | en fazla 4, CPU sayısı kadar; 4 GB'tan az bellekte CPU'ların yarısı, 2 ile 4 arası | Aynı anda oluşturulan küçük resimler ve arşiv listeleri |
-| `KEPT_VERSION_DAYS` | `90` | Eski dosya sürümlerini bu süre boyunca saklar (dosya başına en yeni 3 sürüm her zaman saklanır; `0` = sonsuza dek) |
-| `KEPT_TRASH_DAYS` | `30` | Çöp kutusundaki öğeleri bu süreden sonra siler (`0` = asla) |
+| `KEPT_VERSION_DAYS` | `90` | Eski dosya sürümlerini bu kadar gün saklar (dosya başına en yeni 3 sürüm her zaman saklanır; `0` = sonsuza dek) |
+| `KEPT_TRASH_DAYS` | `30` | Çöp kutusundaki öğeleri bu kadar gün sonra siler (`0` = asla) |
 | `KEPT_DISKS` | — | Sunucudaki başka klasörler, tek bir hesaba salt okunur gösterilir, ör. `alice:Photos=/mnt/hdd/Photos;bob:Backup=/mnt/usb` (bkz. [Diğer diskler](#other-disks)) |
 | `KEPT_DISK_ROOTS` | `/mnt:/media:/run/media:/srv:~` | Web uygulamasında disklerin ve yedek klasörlerinin seçilebileceği yerler |
 | `KEPT_BACKUP_TARGETS` | — | Kullanıcıların şifreli yedek gönderebileceği yerler, ör. `disk=/mnt/usb/backup;cloud=rclone:mycloud:KeptBox` (bkz. [Yedekleme](#backup)) |

@@ -38,18 +38,30 @@ Future<void> useLayout(BuildContext context, App app, RealPhone phone, List<Albu
   (Map<String, dynamic>, ArrangePlan)? found;
   final asked = await guard(context, () async => found = await fromBefore(app, phone, albums));
   if (!context.mounted || !asked) return;
-  if (found case (final how, final plan)) return askToArrange(context, app, next.layout, how, plan);
-  say(context, t('New photos go there from now on.'), kind: Notice.success);
+  if (found case (final how, final plan) when plan.files > 0) return askToArrange(context, app, next.layout, how, plan);
+  final stay = found?.$2.unknown ?? 0;
+  say(context, [t('New photos go there from now on.'), if (stay > 0) _stay(stay)].join('\n'), kind: Notice.success, long: stay > 0);
 }
 
-/// What of the photos from before lies elsewhere than it would now, and how to ask for that to change. Null: nothing, or the
-/// server is from before it could do that.
+String _lie(int n) => n == 1 ? t('1 photo on your server still lies in the old folder.') : t('{photos} on your server still lie in the old folders.', {'photos': _photos(n)});
+
+String _stay(int n) => n == 1 ? t('1 photo stays where it is: nothing says which album it is from.') : t('{photos} stay where they are: nothing says which album they are from.', {'photos': _photos(n)});
+
+/// What of the photos from before lies elsewhere than it would now or cannot be placed, and how to ask for that to change.
+/// Null: nothing, or the server is from before it could do that.
 Future<(Map<String, dynamic>, ArrangePlan)?> fromBefore(App app, RealPhone phone, List<Album> albums) async {
-  if ((await placesBefore()).isEmpty) return null;
-  final how = await arrangement(app.api, app.me.rootId, await readLaid(phone, albums), albums, await phone.placeIds());
-  final plan = how == null ? null : await app.api.planArrange(how);
-  if (plan == null || plan.files > 0) return plan == null ? null : (how!, plan);
-  if (plan.unknown == 0) await forgetPlacesBefore();
+  if ((await placesBefore()).isEmpty && (await loadLayout()).main == null) return null;
+  final api = app.api, laid = await readLaid(phone, albums);
+  var how = await arrangement(api, app.me.rootId, laid, albums, await phone.placeIds());
+  var plan = how == null ? null : await api.planArrange(how);
+  if (how == null || plan == null) return null;
+  if (plan.unsaid case final unsaid?) {
+    final own = await apart(api, app.me.rootId, laid, albums), noted = unsaid > 0 ? await sayAlbums(api, albums) : 0;
+    if (own.isNotEmpty) how = {...how, 'apart': own};
+    if (noted > 0 || own.isNotEmpty) plan = await api.planArrange(how) ?? plan;
+  }
+  if (plan.files > 0 || plan.unknown > 0) return (how, plan);
+  await forgetPlacesBefore();
   return null;
 }
 
@@ -57,7 +69,10 @@ String _photos(int n) => n == 1 ? t('1 photo') : t('{n} photos and videos', {'n'
 
 Future<void> askToArrange(BuildContext context, App app, PhotoLayout layout, Map<String, dynamic> how, ArrangePlan plan) async {
   final yes = await showPanel<bool>(context, (c) {
-    final example = plan.examples.firstOrNull;
+    final main = [for (final f in how['from'] as List) if (f['own'] != true) f['into']].firstOrNull;
+    final then = [for (final f in plan.then) if (f.into == main) (path: f.path, files: f.files, stay: f.stay, now: f.now)];
+    final drawn = then.any((f) => f.files > 0); // not from a server that does not say how it will look, nor when all go elsewhere
+    final example = drawn ? null : plan.examples.firstOrNull;
     Widget line(IconData icon, String path, Color color) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Padding(padding: const EdgeInsets.only(top: 1), child: Icon(icon, size: 17, color: color)),
           const SizedBox(width: 10),
@@ -70,7 +85,13 @@ Future<void> askToArrange(BuildContext context, App app, PhotoLayout layout, Map
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(t('Move the older ones too?'), style: c.type.titleMedium),
           const SizedBox(height: 8),
-          Text(t('{photos} on your server still lie in the old folders.', {'photos': _photos(plan.files)}), style: c.type.bodyMedium),
+          Text(_lie(plan.files), style: c.type.bodyMedium),
+          if (drawn) ...[
+            const SizedBox(height: 12),
+            Text(t('This is how it will look:'), style: c.type.bodyMedium),
+            const SizedBox(height: 10),
+            FoldersThen(main: layout.main!, folders: then),
+          ],
           if (example != null) ...[
             const SizedBox(height: 14),
             Container(
@@ -86,9 +107,9 @@ Future<void> askToArrange(BuildContext context, App app, PhotoLayout layout, Map
           note(t('Nothing is deleted or sent again. They stay in their albums, and favorites stay favorites.')),
           if (plan.shared > 0) note(t('Some of these folders are shared: others no longer see there what moves away.')),
           if (plan.across > 0) note(t('{size} go to another disk and are copied, which takes a while.', {'size': formatSize(plan.across)})),
-          if (plan.unknown > 0) note(t('{photos} stay where they are: nothing says which album they are from.', {'photos': _photos(plan.unknown)})),
+          if (plan.unknown > 0) note(_stay(plan.unknown)),
           const SizedBox(height: 18),
-          FilledButton(key: const ValueKey('arrange-yes'), onPressed: () => Navigator.pop(c, true), child: Text(t('Move them too'))),
+          FilledButton(key: const ValueKey('arrange-yes'), style: FilledButton.styleFrom(backgroundColor: c.kb.danger, foregroundColor: c.kb.bg), onPressed: () => Navigator.pop(c, true), child: Text(t('Move them too'))),
           const SizedBox(height: 8),
           OutlinedButton(key: const ValueKey('arrange-no'), onPressed: () => Navigator.pop(c, false), child: Text(t('Only new photos'))),
         ]),
@@ -136,7 +157,14 @@ class _PhotoLayoutPageState extends State<PhotoLayoutPage> {
   @override
   void initState() {
     super.initState();
+    Transfers.instance.arrived.addListener(_look);
     unawaited(_read());
+  }
+
+  @override
+  void dispose() {
+    Transfers.instance.arrived.removeListener(_look);
+    super.dispose();
   }
 
   Future<void> _read() async {
@@ -149,6 +177,11 @@ class _PhotoLayoutPageState extends State<PhotoLayoutPage> {
       ownNow = {...own};
       before = null;
     });
+    await _look();
+  }
+
+  /// What is still where it was: asked again when the older ones went, also when that was begun before the page was opened.
+  Future<void> _look() async {
     try {
       final found = await fromBefore(widget.app, widget.phone, widget.albums);
       if (mounted) setState(() => before = found);
@@ -253,24 +286,6 @@ class _PhotoLayoutPageState extends State<PhotoLayoutPage> {
                 Expanded(
                   child: ListView(padding: EdgeInsets.fromLTRB(Gap.screen, 6, Gap.screen, (_changed ? 0 : navRoom(c)) + 20), children: [
                     LayoutLook(layout: next, albums: names),
-                    if (before case (final how, final plan)? when !_changed) ...[
-                      const SizedBox(height: 14),
-                      ListenableBuilder(
-                        listenable: ServerWorks.instance,
-                        builder: (c, _) {
-                          final going = ServerWorks.instance.going.any((w) => w.arrange);
-                          return RowGroup([
-                            Row2(
-                              key: const ValueKey('layout-before'),
-                              icon: LucideIcons.folderSync,
-                              title: going ? t('The older ones are being moved') : t('Move the older ones too'),
-                              subtitle: going ? null : t('{photos} on your server still lie in the old folders.', {'photos': _photos(plan.files)}),
-                              onTap: going ? null : () => askToArrange(context, widget.app, next, how, plan),
-                            ),
-                          ]);
-                        },
-                      ),
-                    ],
                     GroupHead(t('Main folder')),
                     RowGroup([
                       Row2(key: const ValueKey('layout-main'), icon: LucideIcons.folder, title: placeText(next.main!), subtitle: t('All albums go in here'), onTap: _pickMain),
@@ -306,17 +321,125 @@ class _PhotoLayoutPageState extends State<PhotoLayoutPage> {
                         Row2(key: const ValueKey('layout-own'), icon: LucideIcons.folderInput, title: t('Put them into the main folder too'), chevron: false, onTap: () => setState(own.clear)),
                       ]),
                     ],
+                    // About how it is now, so not while one chooses; last, where nothing jumps when it goes.
+                    if (before case (final how, final plan)? when plan.files > 0 && !_changed) ...[
+                      const SizedBox(height: 22),
+                      ListenableBuilder(
+                        listenable: ServerWorks.instance,
+                        builder: (c, _) {
+                          final going = ServerWorks.instance.going.any((w) => w.arrange);
+                          return RowGroup([
+                            Row2(
+                              key: const ValueKey('layout-before'),
+                              icon: LucideIcons.folderSync,
+                              title: going ? t('The older ones are being moved') : t('Move the older ones too'),
+                              subtitle: going ? null : _lie(plan.files),
+                              onTap: going ? null : () => askToArrange(context, widget.app, next, how, plan),
+                            ),
+                          ]);
+                        },
+                      ),
+                    ],
                   ]),
                 ),
                 if (_changed)
                   Padding(
                     padding: EdgeInsets.fromLTRB(Gap.screen, 10, Gap.screen, navRoom(c) + 14),
-                    child: SizedBox(width: double.infinity, child: FilledButton(key: const ValueKey('layout-save'), onPressed: busy ? null : _save, child: Text(t('Use these folders')))),
+                    child: SizedBox(width: double.infinity, child: FilledButton(key: const ValueKey('layout-save'), onPressed: busy ? null : _save, child: busy ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)) : Text(t('Use these folders')))),
                   ),
               ]),
       ),
     );
   }
+}
+
+Widget _treeLine(BuildContext context, int depth, String name, {bool photo = false, String? count}) {
+  final kb = context.kb;
+  return Padding(
+    padding: EdgeInsetsDirectional.only(start: depth * 20.0, top: 5, bottom: 5),
+    child: Row(children: [
+      Icon(photo ? LucideIcons.image : LucideIcons.folder, size: 18, color: photo ? kb.faint : kb.ink),
+      const SizedBox(width: 10),
+      // The number below the name where both do not fit on one line.
+      Expanded(
+        child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 10, children: [
+          Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: depth == 0 ? context.type.titleMedium : context.type.bodyMedium?.copyWith(color: photo ? kb.muted : null)),
+          if (count != null) Text(count, style: context.type.bodySmall),
+        ]),
+      ),
+    ]),
+  );
+}
+
+String _mainName(String main) => main.isEmpty ? t('My files') : placeText(main).split(' › ').last;
+
+typedef _Then = ({int files, int stay, int? now});
+
+/// The folders as they will be once the older photos have moved, with how many come and are in each: what one says yes to.
+class FoldersThen extends StatelessWidget {
+  const FoldersThen({super.key, required this.main, required this.folders});
+  final String main;
+  final List<({String path, int files, int stay, int? now})> folders;
+
+  static const _shown = 6, _within = 3; // the fullest ones: a hundred lines tell nobody anything
+
+  /// "+120 → 1,903": how many come, and how many it is then. Only the number where nothing changes, or nobody knows.
+  static String _many(_Then f) {
+    final n = formatCount(f.files), more = f.now == null ? 0 : f.files - f.now!;
+    if (f.stay > 0 && f.stay == f.files) return t('{n} stay', {'n': n});
+    // Left to right in every language, or the arrow would point from the sum to what comes.
+    final much = more == 0 ? n : f.now == 0 ? '+$n' : '\u2066${more > 0 ? '+' : '−'}${formatCount(more.abs())} → $n\u2069';
+    return f.stay == 0 ? much : '$much · ${t('{n} stay', {'n': formatCount(f.stay)})}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final top = <String, _Then>{}, below = <String, Map<String, _Then>>{};
+    _Then? loose;
+    _Then add(_Then? had, ({String path, int files, int stay, int? now}) f) =>
+        (files: (had?.files ?? 0) + f.files, stay: (had?.stay ?? 0) + f.stay, now: f.now == null ? null : (had?.now ?? 0) + f.now!);
+    for (final f in folders) {
+      if (f.path.isEmpty) {
+        loose = add(loose, f);
+        continue;
+      }
+      final [name, ...rest] = f.path.split('/');
+      top[name] = add(top[name], f);
+      if (rest.isNotEmpty) (below[name] ??= {})[rest.first] = add(below[name]![rest.first], f);
+    }
+    bool changes(String name) => [top[name]!, ...?below[name]?.values].any((f) => f.now != null && f.now != f.files);
+    int rank(MapEntry<String, _Then> e) => e.value.stay == e.value.files ? 2 : changes(e.key) ? 0 : 1; // what stays comes last
+    final all = top.entries.where((e) => e.value.files > 0).toList()
+      ..sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : b.value.files.compareTo(a.value.files));
+    // What stays is shown, however many others there are.
+    final shown = all.length <= _shown ? all : [...all.take(_shown - 1), all.last];
+    Iterable<Widget> within(Map<String, _Then> below) sync* {
+      final names = [for (final e in below.entries) if (e.value.files > 0) e.key]..sort((a, b) => b.compareTo(a));
+      for (final n in names.take(_within)) {
+        yield _treeLine(context, 2, n, count: _many(below[n]!));
+      }
+      if (names.length > _within) yield _more(context, 2, names.length - _within);
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+      decoration: BoxDecoration(color: context.kb.raised, borderRadius: BorderRadius.circular(14)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _treeLine(context, 0, _mainName(main)),
+        for (final (i, e) in shown.indexed) ...[
+          if (i == shown.length - 1 && all.length > shown.length) _more(context, 1, all.length - shown.length),
+          _treeLine(context, 1, e.key, count: _many(e.value)),
+          if (i == 0) ...within(below[e.key] ?? const {}),
+        ],
+        if (loose != null && loose.files > 0) _treeLine(context, 1, t('Photos and videos'), photo: true, count: _many(loose)),
+      ]),
+    );
+  }
+
+  static Widget _more(BuildContext c, int depth, int n) => Padding(
+        padding: EdgeInsetsDirectional.only(start: depth * 20.0 + 28, top: 5, bottom: 5),
+        child: Text(n == 1 ? t('1 more folder') : t('{n} more folders', {'n': formatCount(n)}), style: c.type.bodySmall),
+      );
 }
 
 /// How the folders will look, with the phone's own albums and today: seen while one chooses.
@@ -339,22 +462,13 @@ class LayoutLook extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final kb = context.kb, main = layout.main!;
-    Widget line(int depth, String name, bool photo) => Padding(
-          padding: EdgeInsetsDirectional.only(start: depth * 20.0, top: 5, bottom: 5),
-          child: Row(children: [
-            Icon(photo ? LucideIcons.image : LucideIcons.folder, size: 18, color: photo ? kb.faint : kb.ink),
-            const SizedBox(width: 10),
-            Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: depth == 0 ? context.type.titleMedium : context.type.bodyMedium?.copyWith(color: photo ? kb.muted : null))),
-          ]),
-        );
     return Panel(
       child: AnimatedSize(
         duration: const Duration(milliseconds: 180),
         alignment: Alignment.topCenter,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          line(0, main.isEmpty ? t('My files') : placeText(main).split(' › ').last, false),
-          for (final (depth, name, photo) in lines) line(depth, name, photo),
+          _treeLine(context, 0, _mainName(layout.main!)),
+          for (final (depth, name, photo) in lines) _treeLine(context, depth, name, photo: photo),
         ]),
       ),
     );

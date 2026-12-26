@@ -110,9 +110,9 @@ Não usa Docker, ou quer acessar de fora de casa? **[A documentação](https://k
 |---|---|
 | **Web** | Tudo, em qualquer navegador. Já vem com o servidor. |
 | **Android** | O APK está na página de [Releases](https://github.com/keptbox/keptbox/releases/latest), e o Obtainium mantém o app atualizado. F-Droid e Google Play estão a caminho. |
-| **Linux** | Mantém as pastas iguais no seu computador, com arquivos sob demanda: AppImage, .deb, .rpm e Arch, na página de [Releases](https://github.com/keptbox/keptbox/releases/latest). [Como instalar](https://keptbox.github.io/keptbox/use/computer) |
-| **Windows** | O programa de sincronização para Windows 10 ou mais recente, com ícones de status nos seus arquivos: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
-| **macOS** | O programa de sincronização para macOS 13 ou mais recente, Apple e Intel: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
+| **Linux** | Mantém as pastas iguais no seu computador, ou só faz backup delas, com arquivos sob demanda: AppImage, .deb, .rpm e Arch, na página de [Releases](https://github.com/keptbox/keptbox/releases/latest). [Como instalar](https://keptbox.github.io/keptbox/use/computer) |
+| **Windows** | O programa de sincronização e backup para Windows 10 ou mais recente, com ícones de status nos seus arquivos: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
+| **macOS** | O programa de sincronização e backup para macOS 13 ou mais recente, Apple e Intel: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
 | **iOS** | Em andamento. Até lá: o app web. |
 
 <p>

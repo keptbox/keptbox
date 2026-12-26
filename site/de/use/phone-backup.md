@@ -23,7 +23,12 @@ Ein Foto, das du auf dem Telefon bearbeitest, geht noch einmal. Das zuvor gesend
 
 **Ordner auf dem Server**: Alles landet in einem Hauptordner, etwa *Photos*. Darin kannst du einen Ordner pro Album anlegen oder keinen, sowie Ordner nach Jahr, nach Monat oder nach Tag. Du wählst auch, was zuerst kommt: *Photos/Camera/2026* oder *Photos/2026/Camera*. Die Seite zeigt, wie es aussehen wird. Ein Album kann trotzdem einen eigenen Ordner woanders haben.
 
-Wenn du das später änderst, fragt die App, ob die Fotos, die schon auf deinem Server liegen, auch verschoben werden sollen, und zeigt dir eines davon: wo es ist und wohin es kommt. Nichts wird gelöscht oder erneut gesendet, und was in deinen Alben und Favoriten ist, bleibt darin. Wenn du Nein sagst, kannst du es später auf derselben Seite noch tun.
+Wenn du das später änderst, fragt die App, ob die Fotos, die schon auf deinem Server liegen, auch verschoben werden sollen, und zeigt dir die Ordner, wie sie sein werden,
+mit der Anzahl der Fotos in jedem. Nichts wird gelöscht oder erneut gesendet, und was in deinen Alben und Favoriten ist, bleibt darin. Wenn du Nein sagst, kannst du
+es später auf derselben Seite noch tun.
+
+Das gilt auch für Fotos, die aus Immich kamen. Zu welchem Album eines gehört, sagt dein Telefon, wenn es das Foto hat, oder sonst das Album in
+KeptBox, in dem es liegt. Ein Foto ohne Album bleibt im Ordner seines Jahres, und die App zeigt an, wie viele das sind.
 
 **Fotoalben** zeigen außerdem an, wie viel von jedem Album gesichert ist. **Alle erneut prüfen** sucht dort jedes Foto auf deinem Server und sendet, was fehlt, auch was du dort gelöscht hast.
 
@@ -32,7 +37,39 @@ Wenn du das später änderst, fragt die App, ob die Fotos, die schon auf deinem 
 Mit **Ordner hinzufügen** auf der Sicherungsseite wählst du einen beliebigen Ordner des Telefons aus, etwa den mit den WhatsApp-Bildern. Jeder Ordner hat eine
 eigene Karte und dahinter eigene Einstellungen: wohin er geht (**Meine Dateien** oder der [Tresor](/use/vault)), wann gesichert wird, ob auch über mobile Daten
 und wie viele ältere Kopien behalten werden.
-Wenn unter **Ab welchem Datum** ein Datum eingestellt ist, bleiben Dateien, die davor zuletzt geändert wurden, nur auf dem Telefon.
+
+**Was gesendet wird**, entscheidest du. Ein neuer Ordner wartet, bis du seine Seite verlässt, damit du Zeit hast auszuwählen:
+
+- **Ab welchem Datum**: Dateien, die davor zuletzt geändert wurden, bleiben nur auf dem Telefon.
+- **Unterordner**: Schalte die aus, die bleiben sollen, zum Beispiel *Download* ohne *Download/Telegram*. Ein neuer Unterordner wird ebenfalls gesichert, bis du ihn ausschaltest.
+- **Ausgeschlossen**: versteckte Dateien, Dateitypen, Wörter im Namen sowie Dateien, die größer oder kleiner als eine bestimmte Größe sind.
+
+Etwas auszulassen, löscht niemals, was schon auf deinem Server liegt.
+
+**Weitere Zeit** gibt einem Ordner eine zweite Zeit oder noch mehr: werktags um 23:00 Uhr und am Wochenende um 10:00 Uhr.
+
+**Ansehen, was gesendet würde** schaut den Ordner durch und ändert nichts. Es sagt, wie viele Dateien gesendet würden und wie viel das ist, aus welchen Unterordnern und warum
+der Rest bleibt.
+
+**Von vorn vergleichen** ist dafür da, wenn auf deinem Server etwas zu fehlen scheint. Jede Datei wird dort gesucht, und was fehlt, wird
+erneut gesendet – auch, was du dort gelöscht hast. Was schon da ist, wird nicht doppelt gesendet.
+
+### Nach dem Senden vom Telefon entfernen {#remove-from-the-phone-after-sending}
+
+Bei Bildschirmaufnahmen, Sprachaufnahmen oder Downloads kann sich ein Ordner selbst leeren: **Nach dem Senden entfernen**, nach einem Tag, einer Woche oder so lange, wie du angibst. Das ist
+aus, bis du es einschaltest, und Android bittet dich, es für diesen Ordner zu erlauben.
+
+Bevor eine Datei geht, liest dein Server seine eigene Kopie noch einmal ein, und sie wird mit der des Telefons verglichen. Nur was gleich ist und zuletzt weder geändert noch
+gesendet wurde, verlässt das Telefon. Danach liegt die einzige Kopie auf deinem Server, also [sichere auch den Server](/run/backups).
+Hat eine neue Datei später den Namen einer entfernten, kommt sie als *Recording 1 (2)* daneben und niemals an ihre Stelle.
+
+Für einen Ordner, der in den Tresor oder in einen mit dir geteilten Ordner geht, kannst du das nicht einschalten.
+
+### Ein neues Telefon {#a-new-phone}
+
+Dein Server behält die Einstellungen dieser Ordner. Auf einem neuen Telefon oder nach einer Neuinstallation der App bietet die Sicherungsseite an,
+sie wieder so einzurichten, wie sie waren. Android lässt keine App von selbst in einen Ordner, daher öffnest du jeden einmal; die App beginnt an der richtigen Stelle. Das gibt es auch unter
+**Ordner hinzufügen**. Ordner, die in den Tresor gehen, sind nicht dabei: Der Server erfährt nichts über sie.
 
 Ein Album oder ein Ordner kann auch in einen Ordner kommen, den jemand auf deinem Server mit dir teilt: Tippe auf das Ziel und wähle **Mit mir geteilt**. Wenn er nicht mehr mit dir geteilt wird, wartet dieser Teil und meldet es.
 
@@ -48,6 +85,8 @@ Diese Optionen stehen auf der Sicherungsseite unter den Ordnern und gelten für 
 - **Nächtliche Sicherung**: für die erste große Sicherung. Der Bildschirm wird dunkel und bleibt an, mehrere Dateien gehen auf einmal, und morgens sagt sie, was
   ging und was nicht. Leg das Telefon auf sein Ladegerät.
 - **Wochenübersicht**, unter **Geschwindigkeit und Benachrichtigungen**: Einmal pro Woche sagt eine Benachrichtigung, was gesichert wurde und was nicht.
+
+- **Schaltfläche in den Schnelleinstellungen**, unter **Geschwindigkeit und Benachrichtigungen**: *Jetzt sichern* neben WLAN, wenn du die Leiste herunterziehst. Die Sicherung startet, ohne die App zu öffnen.
 
 **Alles jetzt sichern**, unter deinen Ordnern, wartet nicht auf den nächsten Zeitpunkt. **Zuletzt gesendet**, ganz unten auf der Seite,
 listet auf, was zuletzt übertragen wurde.

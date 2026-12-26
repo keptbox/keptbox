@@ -28,8 +28,27 @@ Nothing is moved without that answer.
 **The album is written down.** When photos of all albums lie together by date, no folder says any more which album one is of. A phone says it with each upload, and the server writes it down when it takes a photo out of an album's folder. So the
 way back to folders by album stays open. A photo of which nothing says it stays where it is, and that is counted.
 
+**Photos no phone sent have an album too** (2026-12-26). A library brought over from Immich lies by year, and the backup sends none of it
+again: the photos are there. So nothing said which album one is of, and whoever chose folders by album saw nothing happen, and was not told
+why. Now the main folder and Immich's are always looked through, and the album of a photo is, in this order: its folder's; what a phone said
+when it sent it; what the phone says now of those it has and did not send (`POST /photos/phone-albums`, asked only when some are not known);
+the album in KeptBox that it is in, of several the one the phone has too, or else the smallest. What is in none stays where it is. The first word
+stands: two phones do not move a photo back and forth.
+
+A folder made for an album that no phone has is told from one made by hand by its photos: only those written down as of that album go out of it
+again.
+
+**One sees it before.** The plan says how many photos would lie in each folder, and the app draws them as it draws the layout one chooses, with
+those that stay. It says how many lie there now as well, so each folder reads "+120 → 1,903": the sum alone told nobody what would change. When none can go it says that too.
+
 **A move keeps the date.** Until now a new name or another folder gave a file the date of that moment. A photo from WhatsApp or a screenshot says nothing of itself: the date the phone sent along is all there is, and after a move it stood at
 today on the Photos page, for good. Now nothing but new content changes a file's date, as on any disk.
+
+**What was read of a photo goes along** (2026-12-26). A move gives a file a new revision, and what was read of it counted for the
+old one only. Until the server had read the date again it went by the date of the file: whoever asked again just after 1,903 photos
+had moved was told of 392 that were in the wrong folder, moved them to one that was wrong, and back the next time. Now the date, the
+place, and that its faces and its text were looked for go with the photo to its new folder, and of one that anything else moved the date
+last read counts, not the file's. One that was never read goes by the date in its name, as it will when it is.
 
 ## Not done
 

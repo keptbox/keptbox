@@ -919,13 +919,19 @@ func (c *dav) fetch(ctx context.Context, e entry, store func(io.Reader) (int64, 
 	return store(res.Body)
 }
 
+// cloudOwn6 is where Amazon's machines ask for their own secrets over IPv6; it looks like a private network's address.
+var cloudOwn6 = net.ParseIP("fd00:ec2::254")
+
 // onlyHere says whether ip reaches this server itself or what only it can reach (its loopback, the link it is
 // on: a cloud's metadata address). An IPv4 address inside an IPv6 one (NAT64, 6to4, Teredo) is looked at too:
 // a translator on the way would take the request there. Private LAN addresses are allowed: importing from a
 // NAS at home is what this is for.
 func onlyHere(ip net.IP) bool {
 	near := func(ip net.IP) bool {
-		return ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast()
+		v4 := ip.To4()
+		return ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() ||
+			v4 != nil && v4[0] == 0 || // "this network": Linux takes it for the computer itself
+			ip.Equal(cloudOwn6)
 	}
 	if near(ip) {
 		return true

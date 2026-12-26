@@ -36,6 +36,8 @@ Une copie, ou un déplacement vers un autre disque, peut prendre un moment. Une 
 
 Les images, vidéos, musiques, PDF, fichiers texte, archives zip ainsi que les documents Word, Excel et PowerPoint s'ouvrent dans le navigateur. Ils s'affichent en lecture seule : pour modifier un document, téléchargez-le ou ouvrez-le via [WebDAV](/use/webdav).
 
+Les modèles 3D s'ouvrent aussi (`.glb`, `.gltf`, `.obj`, `.stl`) : faites-les pivoter à la souris ou au doigt, zoomez et lancez leurs animations. Votre navigateur les affiche, ce qui ne charge pas votre serveur. Gardez les images d'un modèle dans le dossier où il les cherche. Un fichier `.blend` affiche l'aperçu que Blender a enregistré dedans.
+
 Une note Markdown (`.md`) s'affiche mise en forme, y compris une note rédigée dans Obsidian : ses images, tableaux, encadrés et liens vers d'autres notes fonctionnent.
 
 ## Les retrouver {#finding-them}

@@ -289,6 +289,9 @@ func (s *server) cleanDuplicates(w http.ResponseWriter, r *http.Request) {
 		if len(ids) == 0 {
 			continue
 		}
+		if !allowedStill(w, r) { // as the background run: signed out or disabled, it stops
+			return
+		}
 		group, sameRefused, err := s.Drive.SameGroup(ctx, user.ID, g.Keep, ids)
 		if err != nil {
 			s.fail(w, r, err)
@@ -306,6 +309,9 @@ func (s *server) cleanDuplicates(w http.ResponseWriter, r *http.Request) {
 		if group.Items = items; len(items) > 0 {
 			groups = append(groups, group)
 		}
+	}
+	if !allowedStill(w, r) {
+		return
 	}
 	trashedNodes, left, err := s.Drive.TrashDuplicateGroups(ctx, user.ID, groups)
 	if err != nil {

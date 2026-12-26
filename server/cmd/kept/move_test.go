@@ -127,6 +127,21 @@ func TestAMoveIsRefusedWhereItWouldDoHarm(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(full, "someone's.txt"), []byte("x"), 0o640); err != nil {
 		t.Fatal(err)
 	}
+	inside, linked := filepath.Join(t.TempDir(), "link"), filepath.Join(t.TempDir(), "data")
+	if err := os.Mkdir(filepath.Join(data, "files", "empty"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for link, to := range map[string]string{inside: filepath.Join(data, "files", "empty"), linked: data} {
+		if err := os.Symlink(to, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := move("--data-dir", linked, filepath.Join(data, "files", "empty", "x")); err == nil || !strings.Contains(err.Error(), "inside each other") {
+		t.Errorf("from a link: %v", err)
+	}
+	if _, err := move("--data-dir", data, inside); err == nil || !strings.Contains(err.Error(), "inside each other") {
+		t.Errorf("into a link: %v", err)
+	}
 	for name, target := range map[string]string{
 		"into itself":      data,
 		"into a subfolder": filepath.Join(data, "files", "x"),

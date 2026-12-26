@@ -679,7 +679,8 @@ func (d *Drive) RemovePhotoFromPerson(ctx context.Context, ownerID, personID, no
 		return err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT id, embedding FROM faces WHERE person_id = ? AND node_id = ?`, personID, nodeID)
+	rows, err := tx.QueryContext(ctx, `SELECT f.id, f.embedding FROM faces f JOIN nodes n ON n.id = f.node_id
+		WHERE f.person_id = ? AND f.node_id = ? AND n.trashed_at IS NULL`, personID, nodeID) // none in the locked folder, which says nothing
 	if err != nil {
 		return err
 	}

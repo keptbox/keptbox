@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/keptbox/keptbox/server/internal/names"
 	"golang.org/x/sys/unix"
 )
 
@@ -20,6 +21,12 @@ func renameAt(src *os.File, from string, dst *os.File, to string) error {
 	if err := unix.Fstatat(dfd, to, &tst, unix.AT_SYMLINK_NOFOLLOW); err == nil {
 		var fst unix.Stat_t
 		if err := unix.Fstatat(sfd, from, &fst, unix.AT_SYMLINK_NOFOLLOW); err != nil || fst.Dev != tst.Dev || fst.Ino != tst.Ino {
+			return ErrDiskConflict
+		}
+		// The same file, but a second name of it (a hard link) is in the way as any other: renaming the one onto the
+		// other does nothing and says nothing.
+		var sd, dd unix.Stat_t
+		if unix.Fstat(sfd, &sd) != nil || unix.Fstat(dfd, &dd) != nil || sd.Dev != dd.Dev || sd.Ino != dd.Ino || names.Key(from) != names.Key(to) {
 			return ErrDiskConflict
 		}
 		return unix.Renameat(sfd, from, dfd, to) // the same entry: a case-only rename
@@ -51,7 +58,7 @@ func moveAcross(sfd int, from string, dfd int, to string) error {
 	if !st.Mode().IsRegular() {
 		return errors.New("moving folders across file systems is not supported yet")
 	}
-	tmp := to + ".kept-partial"
+	tmp := names.Fit(to, ".kept-partial")
 	out, err := openAt(dfd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL)
 	if err != nil {
 		return err

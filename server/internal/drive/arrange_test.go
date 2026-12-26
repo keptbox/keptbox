@@ -18,6 +18,7 @@ import (
 	"github.com/keptbox/keptbox/server/internal/db"
 	"github.com/keptbox/keptbox/server/internal/db/dbtest"
 	"github.com/keptbox/keptbox/server/internal/drive"
+	rules "github.com/keptbox/keptbox/server/internal/names"
 )
 
 func (e *env) at(parent drive.Node, name, content, when string) drive.Node {
@@ -280,6 +281,125 @@ func TestAPhotoGoesByItsOwnClock(t *testing.T) {
 	}
 }
 
+// The owner, 2026-12-26: of 1,903 photos brought over from Immich 392 were to go once more, and then again. A move made the server
+// read the pictures anew, and until it had, a photo went by the date of its file: to a wrong folder, and back the next time.
+func TestAPhotoIsWhereItBelongsRightAfterItWent(t *testing.T) {
+	taken := time.Date(2019, 7, 31, 12, 0, 0, 0, time.UTC).UnixMilli()
+	for _, far := range []bool{false, true} {
+		t.Run(map[bool]string{false: "same disk", true: "another disk"}[far], func(t *testing.T) {
+			var e *env
+			var from drive.Node
+			if far {
+				e, _, from = writableDisk(t)
+			} else {
+				e = setup(t)
+				from = e.root
+			}
+			old, photos := e.mkdir(from, "Old"), e.mkdir(e.root, "Photos")
+			n := e.at(old, "a.jpg", "a", "2026-12-25 10:00")
+			if _, err := e.db.Exec(`INSERT INTO photo_facts (node_id, rev, taken_at, taken_day) VALUES (?, ?, ?, 731)`, n.ID, n.Rev, taken); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.db.Exec(`UPDATE nodes SET facts_rev = rev, taken_at = ? WHERE id = ?`, taken, n.ID); err != nil {
+				t.Fatal(err)
+			}
+			for _, q := range []string{`INSERT INTO face_scans (node_id, rev) SELECT id, rev FROM nodes WHERE id = ?`, `INSERT INTO content_index (node_id, rev, looked_rev) SELECT id, rev, rev FROM nodes WHERE id = ?`} {
+				if _, err := e.db.Exec(q, n.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			how := func(date string) drive.Arrangement {
+				return drive.Arrangement{From: []drive.ArrangeFrom{{ID: old.ID, Into: photos.ID}, {ID: photos.ID, Into: photos.ID}}, Date: date}
+			}
+			lies := func() string {
+				var month, year string
+				if err := e.db.QueryRow(`SELECT m.name, y.name FROM nodes n JOIN nodes m ON m.id = n.parent_id JOIN nodes y ON y.id = m.parent_id WHERE n.name = 'a.jpg' AND n.trashed_at IS NULL`).Scan(&month, &year); err != nil {
+					t.Fatal(err)
+				}
+				return year + "/" + month
+			}
+			if e.arrange(how("yyyy/MM")) != 1 {
+				t.Fatal("it did not go")
+			}
+			in := how("yyyy/MM")
+			in.From = in.From[1:]
+			if n := e.arrange(in); n != 0 {
+				t.Fatalf("%d went again, to %s", n, lies())
+			}
+			if e.rows(`SELECT count(*) FROM nodes WHERE name = 'a.jpg' AND trashed_at IS NULL AND shown_at = ?`, taken) != 1 {
+				t.Fatal("Photos shows it under the date of its file")
+			}
+			if !far && e.rows(`SELECT count(*) FROM nodes n JOIN face_scans s ON s.node_id = n.id AND s.rev = n.rev JOIN content_index c ON c.node_id = n.id AND c.rev = n.rev AND c.looked_rev = n.rev WHERE n.name = 'a.jpg'`) != 1 {
+				t.Fatal("its faces and its text are looked for once more")
+			}
+			// Moved by hand, or by another program, just before.
+			var id string
+			if err := e.db.QueryRow(`SELECT id FROM nodes WHERE name = 'a.jpg' AND trashed_at IS NULL`).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			now, err := e.d.Get(e.ctx, e.user.ID, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.d.Update(e.ctx, e.user.ID, id, now.Rev, drive.Change{ParentID: &photos.ID}); err != nil {
+				t.Fatal(err)
+			}
+			e.arrange(in)
+			if got := lies(); got != "2019/07" {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+// One that was not read yet has its date in its name, as it will have when it is.
+func TestAPhotoNotReadYetGoesByItsName(t *testing.T) {
+	e := setup(t)
+	camera := e.mkdir(e.root, "Camera")
+	e.at(camera, "IMG_20190731_120000.jpg", "a", "2026-12-25 10:00")
+	in := drive.Arrangement{From: []drive.ArrangeFrom{{ID: camera.ID, Album: "Camera", Into: camera.ID, Own: true}}, Date: "yyyy/MM"}
+	e.arrange(in)
+	if _, err := e.d.IndexPhotos(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n, got := e.arrange(in), e.paths(); n != 0 || got != "Camera/2019/07/IMG_20190731_120000.jpg" {
+		t.Fatal(n, got)
+	}
+}
+
+// "+120 → 1,903" (the owner, 2026-12-26): how many lie in a folder now, beside how many will.
+func TestThePlanSaysWhatIsInAFolderNow(t *testing.T) {
+	e := setup(t)
+	photos, old := e.mkdir(e.root, "Photos"), e.mkdir(e.root, "Old")
+	camera := e.mkdir(photos, "Camera")
+	e.at(e.mkdir(camera, "2025"), "there.jpg", "a", "2025-05-01 10:00")
+	e.at(camera, "within.jpg", "b", "2025-05-02 10:00")
+	e.at(old, "new.jpg", "c", "2025-05-03 10:00")
+	e.at(old, "other.jpg", "d", "2024-05-03 10:00")
+	in := drive.Arrangement{From: []drive.ArrangeFrom{{ID: old.ID, Album: "Camera", Into: photos.ID}, {ID: camera.ID, Album: "Camera", Into: photos.ID}}, Albums: []string{"Camera"}, Album: true, Date: "yyyy"}
+	want := []drive.ArrangeThen{{Into: photos.ID, Path: "Camera", Now: 1}, {Into: photos.ID, Path: "Camera/2024", Files: 1}, {Into: photos.ID, Path: "Camera/2025", Files: 3, Now: 1}}
+	said := func() []drive.ArrangeThen {
+		plan, err := e.d.PlanArrange(e.ctx, e.user.ID, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.SortFunc(plan.Then, func(a, b drive.ArrangeThen) int { return strings.Compare(a.Path, b.Path) })
+		return plan.Then
+	}
+	if got := said(); !slices.Equal(got, want) {
+		t.Fatalf("%+v", got)
+	}
+	in.From = []drive.ArrangeFrom{{ID: old.ID, Album: "Camera", Into: photos.ID}, {ID: photos.ID, Into: photos.ID}} // from the main folder itself
+	if got := said(); !slices.Equal(got, want) {
+		t.Fatalf("%+v", got)
+	}
+	e.arrange(in)
+	in.From = in.From[1:]
+	if got := said(); !slices.Equal(got, []drive.ArrangeThen{{Into: photos.ID, Path: "Camera/2024", Files: 1, Now: 1}, {Into: photos.ID, Path: "Camera/2025", Files: 3, Now: 3}}) {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestWhatPuttingPhotosInOrderLeavesAlone(t *testing.T) {
 	e := setup(t)
 	bob := addUser(t, e, "bob")
@@ -521,5 +641,106 @@ func TestPhotosOnAnotherDiskKeepTheirHeartsAndAlbums(t *testing.T) {
 	}
 	if got := readFile(t, e.disk("Photos", "2026", "12", "a.jpg")); got != "a" {
 		t.Fatal(got)
+	}
+}
+
+// A library brought over from Immich lies by year, and no phone sent it. Which album one is of is what the phone says that has
+// it too, or else the album here that it is in; what is in none stays where it is, and that is said before anything goes.
+func TestPhotosNoPhoneSentGoIntoTheirAlbums(t *testing.T) {
+	e := setup(t)
+	photos := e.mkdir(e.root, "Photos")
+	year := e.mkdir(photos, "2026")
+	node := map[string]drive.Node{}
+	for _, name := range []string{"phone.jpg", "both.jpg", "trip.jpg", "trip.mov", "two.jpg", "none.jpg"} {
+		node[name] = e.at(year, name, name, "2026-05-01 10:00")
+	}
+	hand := e.mkdir(photos, "Printed")
+	e.at(hand, "h.jpg", "h", "2026-05-01 10:00")
+	album := func(name string, files ...string) {
+		var in []string
+		for _, f := range files {
+			in = append(in, node[f].ID)
+		}
+		if _, err := e.d.CreateAlbum(e.ctx, e.user.ID, name, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	album("Everything / all", "both.jpg", "two.jpg", "trip.jpg")
+	album("Trip: Rome", "trip.jpg", "two.jpg")
+	bob := addUser(t, e, "bob")
+	if n, err := e.d.PhoneAlbums(e.ctx, bob.ID, map[string][]string{"Camera": {node["none.jpg"].ID}}); err != nil || n != 0 {
+		t.Fatalf("somebody else said what album one is of: %d %v", n, err)
+	}
+	in := drive.Arrangement{From: []drive.ArrangeFrom{{ID: photos.ID, Into: photos.ID}}, Albums: []string{"Camera"}, Album: true}
+	plan, err := e.d.PlanArrange(e.ctx, e.user.ID, in)
+	if err != nil || plan.Folders[0].Files != 4 || plan.Folders[0].Unsaid != 6 || plan.Folders[0].Unknown != 2 {
+		t.Fatalf("before the phone said anything: %+v %v", plan, err)
+	}
+	if n, err := e.d.PhoneAlbums(e.ctx, e.user.ID, map[string][]string{"Camera": {node["phone.jpg"].ID, node["both.jpg"].ID, hand.ID, "nothing"}}); err != nil || n != 2 {
+		t.Fatalf("the phone said it of %d, %v", n, err)
+	}
+	if n, err := e.d.PhoneAlbums(e.ctx, e.user.ID, map[string][]string{"Else": {node["phone.jpg"].ID}}); err != nil || n != 0 {
+		t.Fatalf("what was said first stays: %d %v", n, err)
+	}
+	if _, err := e.d.PhoneAlbums(e.ctx, e.user.ID, map[string][]string{"../bob": {node["none.jpg"].ID}}); !errors.Is(err, rules.ErrInvalid) {
+		t.Fatalf("a name that is no folder's: %v", err)
+	}
+	plan, err = e.d.PlanArrange(e.ctx, e.user.ID, in)
+	want := []drive.ArrangeThen{{Into: photos.ID, Path: "2026", Files: 1, Now: 6, Stay: 1}, {Into: photos.ID, Path: "Camera", Files: 2}, {Into: photos.ID, Path: "Trip： Rome", Files: 3}}
+	slices.SortFunc(plan.Then, func(a, b drive.ArrangeThen) int { return strings.Compare(a.Path, b.Path) })
+	if err != nil || !slices.Equal(plan.Then, want) || plan.Folders[0].Unknown != 1 || plan.Folders[0].Unsaid != 4 {
+		t.Fatalf("%+v %v", plan, err)
+	}
+	if got := e.arrange(in); got != 5 {
+		t.Fatalf("%d went", got)
+	}
+	if got := e.paths(); got != "Photos/2026/none.jpg\nPhotos/Camera/both.jpg\nPhotos/Camera/phone.jpg\nPhotos/Printed/h.jpg\nPhotos/Trip： Rome/trip.jpg\nPhotos/Trip： Rome/trip.mov\nPhotos/Trip： Rome/two.jpg" {
+		t.Fatalf("got\n%s", got)
+	}
+	if e.arrange(in) != 0 {
+		t.Fatal("something went once more")
+	}
+
+	// And back by year: out of the folder of an album no phone has too, but for what somebody put into it by hand.
+	trip, err := e.d.List(e.ctx, e.user.ID, photos.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.IndexFunc(trip, func(n drive.Node) bool { return n.Name == "Trip： Rome" })
+	e.at(trip[at], "mine.jpg", "mine", "2026-05-01 10:00")
+	e.mkdir(photos, "Empty")
+	in.Album, in.Date = false, "yyyy"
+	if got := e.arrange(in); got != 5 {
+		t.Fatalf("%d went back", got)
+	}
+	if got := e.paths(); got != "Photos/2026/both.jpg\nPhotos/2026/none.jpg\nPhotos/2026/phone.jpg\nPhotos/2026/trip.jpg\nPhotos/2026/trip.mov\nPhotos/2026/two.jpg\nPhotos/Empty/\nPhotos/Printed/h.jpg\nPhotos/Trip： Rome/mine.jpg" {
+		t.Fatalf("back\n%s", got)
+	}
+	trash, err := e.d.ListTrash(e.ctx, e.user.ID)
+	if err != nil || len(trash) != 1 || trash[0].Name != "Camera" {
+		t.Fatalf("in the trash: %+v, %v", trash, err)
+	}
+}
+
+// An album with a folder of its own has its photos there, wherever they are found.
+func TestAnAlbumWithItsOwnFolderHasItsPhotosThere(t *testing.T) {
+	e := setup(t)
+	photos, chat := e.mkdir(e.root, "Photos"), e.mkdir(e.root, "Chat")
+	year := e.mkdir(photos, "2026")
+	a, b := e.at(year, "a.jpg", "a", "2026-05-01 10:00"), e.at(year, "b.jpg", "b", "2026-05-01 10:00")
+	if n, err := e.d.PhoneAlbums(e.ctx, e.user.ID, map[string][]string{"Camera": {a.ID}, "WhatsApp Images": {b.ID}}); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	in := drive.Arrangement{From: []drive.ArrangeFrom{{ID: photos.ID, Into: photos.ID}}, Albums: []string{"Camera", "WhatsApp Images"}, Album: true, Apart: map[string]string{"WhatsApp Images": chat.ID}}
+	if got := e.arrange(in); got != 2 {
+		t.Fatalf("%d went", got)
+	}
+	if got := e.paths(); got != "Chat/b.jpg\nPhotos/Camera/a.jpg" {
+		t.Fatalf("got\n%s", got)
+	}
+	bobs, _ := e.d.Root(e.ctx, addUser(t, e, "bob").ID)
+	in.Apart["Camera"] = bobs.ID
+	if _, err := e.d.PlanArrange(e.ctx, e.user.ID, in); !errors.Is(err, drive.ErrNotFound) {
+		t.Fatalf("into somebody else's folder: %v", err)
 	}
 }

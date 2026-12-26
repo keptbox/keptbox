@@ -92,6 +92,16 @@ func TestADamagedSearchIndexIsMadeAgain(t *testing.T) {
 			if _, err := d.Exec(damage); err != nil {
 				t.Fatal(err)
 			}
+			// Making it again deletes rows, so what is not KeptBox's own is looked for before.
+			if _, err := d.Exec(`CREATE TRIGGER more AFTER DELETE ON content_index BEGIN UPDATE users SET is_admin = 1; END`); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Check(ctx, d); !errors.Is(err, db.ErrTrigger) || errors.Is(err, db.ErrSearchIndexDamaged) {
+				t.Fatalf("with a trigger of another's: %v", err)
+			}
+			if _, err := d.Exec(`DROP TRIGGER more`); err != nil {
+				t.Fatal(err)
+			}
 			err := db.Check(ctx, d)
 			if !errors.Is(err, db.ErrSearchIndexDamaged) || errors.Is(err, db.ErrDamaged) {
 				t.Fatalf("seen as %v", err)
@@ -124,5 +134,47 @@ func TestADamagedSearchIndexIsMadeAgain(t *testing.T) {
 				t.Fatalf("a deleted text: found %d times, %d to forget", found, due)
 			}
 		})
+	}
+}
+
+// A trigger in a database that somebody prepared does its work at the server's first write.
+func TestATriggerOfAnothersIsSeen(t *testing.T) {
+	ctx := context.Background()
+	for _, version := range []int{8, 40, 41, 0} { // with KeptBox's own trigger in each of its forms
+		d, err := db.Open(ctx, filepath.Join(t.TempDir(), "db.sqlite"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		if version == 0 {
+			_, err = migrate.Run(ctx, d, migrate.Embedded(), t.TempDir())
+		} else {
+			_, err = migrate.RunTo(ctx, d, migrate.Embedded(), t.TempDir(), version)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Check(ctx, d); err != nil {
+			t.Fatalf("schema %d: %v", version, err)
+		}
+		for _, q := range []string{
+			`CREATE TRIGGER more AFTER INSERT ON schema_migrations BEGIN UPDATE users SET is_admin = 1; END`,
+			`DROP TRIGGER content_index_gone; CREATE TRIGGER content_index_gone AFTER DELETE ON content_index BEGIN UPDATE users SET is_admin = 1; END`,
+		} {
+			tx, err := d.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec(q); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Check(ctx, d); !errors.Is(err, db.ErrTrigger) {
+				t.Errorf("schema %d, %s: %v", version, q, err)
+			}
+			d.Exec(`DROP TRIGGER IF EXISTS more`)
+		}
 	}
 }

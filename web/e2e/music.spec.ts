@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { signedIn } from './helpers.ts';
 import { readFileSync } from 'node:fs';
-import { albumsOf, arranged, artistsOf, foldersOf, pick } from '../src/lib/songs.ts';
+import { albumOf, albumsOf, arranged, artistsOf, byArtist, foldersOf, pick, soundByName } from '../src/lib/songs.ts';
 import type { Node } from '../src/lib/api.ts';
 
 // Music by song, album, artist and folder (ADR 0077): the server reads what the files say, the page shows it, and the
@@ -32,6 +32,14 @@ test('songs fall into albums, artists and folders as in the app', () => {
 	expect(pick(list, 'isik', 'title').map((n) => n.id)).toEqual(['a']);
 	expect(pick(list, 'HITS ada', 'title').map((n) => n.id)).toEqual(['e', 'g']);
 	expect(pick(list, '', 'new')[0].id).toBe('a');
+	// From the player (issue #4): the album of one song, and all by whoever sings it, in an album of many too.
+	const of = (id: string) => list.find((n) => n.id === id)!;
+	expect(albumOf(list, of('e'), words).songs.map((n) => n.id)).toEqual(['e', 'f']);
+	expect(byArtist(list, of('e'), words)).toMatchObject({ name: 'Ada', songs: [of('e'), of('g')] });
+	const guest = song('i', 'f1', { artist: 'Deniz Kaya & Ada', album: 'Shore', album_artist: 'Deniz Kaya' });
+	expect(byArtist(list, guest, words).songs.map((n) => n.id).sort(), 'with a guest is still theirs; what Music leaves out comes along').toEqual(['a', 'c', 'i']);
+	expect(albumOf([], guest, words).songs).toEqual([guest]);
+	expect([soundByName(of('a')), soundByName({ name: 'x.FLAC' } as Node), soundByName({ name: 'mp3' } as Node)]).toEqual([{ format: 'MP3' }, { format: 'FLAC' }, undefined]);
 });
 
 test('the page of music: songs, an album with its picture, search, the queue and sleep', async ({ browser }) => {
@@ -71,6 +79,18 @@ test('the page of music: songs, an album with its picture, search, the queue and
 	await expect(bar).toContainText('Yaz Akşamı');
 	await expect(bar).toContainText('Deniz Kaya');
 	await expect(songs.locator('[aria-current]')).toHaveCount(1);
+
+	// How it is written down, and the ways to its artist and its album (issue #4).
+	await expect(bar.getByTestId('song-sound')).toHaveText(/^(MP3 · 32 kbps|FLAC · 16-bit \/ 44\.1 kHz|Vorbis · 80 kbps)$/);
+	await bar.getByRole('link', { name: 'Deniz Kaya' }).click();
+	await expect(page.getByRole('heading', { name: 'Deniz Kaya' })).toBeVisible();
+	await expect(songs.getByText('Yaz Akşamı').first()).toBeVisible();
+	await bar.getByRole('link', { name: 'Kıyı' }).click();
+	await expect(page.getByRole('heading', { name: 'Kıyı' })).toBeVisible();
+	await expect(songs.locator('[aria-current]')).toHaveCount(1);
+	await page.goBack();
+	await page.goBack();
+	await expect(page.getByRole('heading', { name: 'Kıyı' })).toBeVisible();
 
 	await bar.getByRole('button', { name: 'Queue' }).click();
 	const queue = bar.getByRole('list', { name: 'Queue' });

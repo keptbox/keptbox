@@ -10,6 +10,7 @@ package dbcopy
 
 import (
 	"bufio"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"database/sql"
@@ -48,6 +49,8 @@ type tableLine struct {
 type endLine struct {
 	End  bool             `json:"end"`
 	Rows map[string]int64 `json:"rows"`
+	// Last is the highest number each table with numbers of its own ever gave, also to rows that are gone: none is given twice.
+	Last map[string]int64 `json:"last,omitempty"`
 }
 
 // skipped are a database's own: its search index (rebuilt from the files), its bookkeeping.
@@ -203,7 +206,11 @@ func Dump(ctx context.Context, src *sql.DB, w io.Writer) error {
 		}
 		counts[t] = n
 	}
-	if err := enc.Encode(endLine{End: true, Rows: counts}); err != nil {
+	last, err := lastGiven(ctx, tx, db.DialectOf(src))
+	if err != nil {
+		return err
+	}
+	if err := enc.Encode(endLine{End: true, Rows: counts, Last: last}); err != nil {
 		return err
 	}
 	if err := out.Flush(); err != nil {
@@ -424,17 +431,24 @@ func Load(ctx context.Context, dst *sql.DB, schemaVersion int, r io.Reader) (map
 			Columns []string         `json:"columns"`
 			End     bool             `json:"end"`
 			Rows    map[string]int64 `json:"rows"`
+			Last    map[string]int64 `json:"last"`
 		}
 		if err := json.Unmarshal(raw, &probe); err != nil {
 			return nil, err
 		}
 		if probe.End {
-			for t, n := range probe.Rows {
-				if counts[t] != n {
-					return nil, fmt.Errorf("%s: %d rows read of %d", t, counts[t], n)
+			for _, all := range []map[string]int64{probe.Rows, counts} {
+				for t := range all {
+					if counts[t] != probe.Rows[t] {
+						return nil, fmt.Errorf("%s: %d rows read of %d", t, counts[t], probe.Rows[t])
+					}
 				}
 			}
-			if err := sequences(ctx, tx, dst); err != nil {
+			// The sum over all of it stands after the last line, and is only looked at by whoever reads on.
+			if err := dec.Decode(&raw); err != io.EOF {
+				return nil, fmt.Errorf("the copy is damaged at its end: %w", cmp.Or(err, errors.New("more lines after the last")))
+			}
+			if err := sequences(ctx, tx, dst, probe.Last); err != nil {
 				return nil, err
 			}
 			return counts, tx.Commit()
@@ -462,34 +476,85 @@ func Load(ctx context.Context, dst *sql.DB, schemaVersion int, r io.Reader) (map
 	}
 }
 
-// sequences sets PostgreSQL's counters past the rows copied in, so that the next row gets a number of its
-// own. SQLite moves its own on an insert.
-func sequences(ctx context.Context, tx *sql.Tx, d *sql.DB) error {
+// sequences sets the counters past the rows copied in, and past those that were deleted before (last), so that the next row gets a
+// number no other had. SQLite moves its own on an insert.
+func sequences(ctx context.Context, tx *sql.Tx, d *sql.DB, last map[string]int64) error {
 	if db.DialectOf(d) != db.Postgres {
+		for t, n := range last {
+			if _, err := tx.ExecContext(ctx, `UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = ?`, n, t); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO sqlite_sequence (name, seq) SELECT m.name, ? FROM sqlite_master m
+				WHERE m.type = 'table' AND m.name = ? AND m.sql LIKE '%AUTOINCREMENT%' AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = m.name)`, n, t); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT table_name, column_name FROM information_schema.columns
-		WHERE table_schema = current_schema() AND is_identity = 'YES'`)
+	ids, err := numbered(ctx, tx)
 	if err != nil {
 		return err
 	}
-	var ids [][2]string
-	for rows.Next() {
-		var t, c string
-		if err := rows.Scan(&t, &c); err != nil {
-			rows.Close()
-			return err
-		}
-		ids = append(ids, [2]string{t, c})
-	}
-	rows.Close()
-	for _, x := range ids {
+	for t, c := range ids {
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`SELECT setval(pg_get_serial_sequence('%[1]s', '%[2]s'),
-			coalesce((SELECT max(%[2]s) FROM %[1]s), 0) + 1, false)`, x[0], x[1])); err != nil {
-			return fmt.Errorf("%s: %w", x[0], err)
+			greatest(coalesce((SELECT max(%[2]s) FROM %[1]s), 0), %[3]d) + 1, false)`, t, c, last[t])); err != nil {
+			return fmt.Errorf("%s: %w", t, err)
 		}
 	}
 	return nil
+}
+
+// numbered are PostgreSQL's tables with a column that numbers their rows.
+func numbered(ctx context.Context, tx *sql.Tx) (map[string]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT table_name, column_name FROM information_schema.columns
+		WHERE table_schema = current_schema() AND is_identity = 'YES'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := map[string]string{}
+	for rows.Next() {
+		var t, c string
+		if err := rows.Scan(&t, &c); err != nil {
+			return nil, err
+		}
+		ids[t] = c
+	}
+	return ids, rows.Err()
+}
+
+func lastGiven(ctx context.Context, tx *sql.Tx, dialect db.Dialect) (map[string]int64, error) {
+	last := map[string]int64{}
+	if dialect == db.Postgres {
+		ids, err := numbered(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		for t, c := range ids {
+			var n int64
+			if err := tx.QueryRowContext(ctx, `SELECT coalesce(pg_sequence_last_value(pg_get_serial_sequence(?, ?)::regclass), 0)`, t, c).Scan(&n); err != nil {
+				return nil, fmt.Errorf("%s: %w", t, err)
+			}
+			last[t] = n
+		}
+		return last, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT name, seq FROM sqlite_sequence`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t string
+		var n int64
+		if err := rows.Scan(&t, &n); err != nil {
+			return nil, err
+		}
+		if !skipped(t) {
+			last[t] = n
+		}
+	}
+	return last, rows.Err()
 }
 
 // quote makes a table's or column's name safe in a query: they come from the database's own schema, and

@@ -18,7 +18,9 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 // Only public photos and videos. No walks of storage or access to private app files.
 // The queries use the same visibility rules, including the album covers.
@@ -40,6 +42,33 @@ internal class PhoneLibrary(context: Context) {
     }
 
     private val uri = MediaStore.Files.getContentUri("external")
+
+    /** Up to Android 10: photos and videos deleted for good. Those that are really gone from the phone: Android 10 took one off
+     *  its list, said yes, and left the file where it was (the trial on Android 10, 2026-12-26). */
+    fun delete(ids: List<String>): List<String> {
+        val stays = mutableListOf<String>()
+        val gone = ids.filter { id ->
+            val one = ContentUris.withAppendedId(uri, id.toLongOrNull() ?: return@filter false)
+            try {
+                @Suppress("DEPRECATION")
+                val path = resolver.query(one, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)
+                    ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: return@filter false
+                val file = File(path)
+                resolver.delete(one, null, null)
+                (!file.exists() || file.delete()).also { if (!it) stays += path }
+            } catch (e: Exception) {
+                Diagnostics.note(context, "phone: could not delete", e)
+                false
+            }
+        }
+        if (stays.isNotEmpty()) { // back on the phone's list before anyone looks there
+            val listed = CountDownLatch(stays.size)
+            MediaScannerConnection.scanFile(context, stays.toTypedArray(), null) { _, _ -> listed.countDown() }
+            listed.await(10, TimeUnit.SECONDS)
+        }
+        return gone
+    }
+
     private val visible = buildString {
         append("media_type IN (1,3)")
         if (Build.VERSION.SDK_INT >= 29) append(" AND is_pending=0")
@@ -199,6 +228,14 @@ internal class PhoneLibrary(context: Context) {
                 }
             }
             return present
+        }
+        // Which are in which album, all at once: asked for album by album, 9,000 photos took 25 seconds.
+        if (call.method == "mediaAlbums") {
+            val albums = mutableMapOf<String, MutableList<Long>>()
+            resolver.query(uri, arrayOf("_id", "bucket_id"), visible, null, null)?.use { c ->
+                while (c.moveToNext()) albums.getOrPut(c.getString(1) ?: "") { mutableListOf() }.add(c.getLong(0))
+            }
+            return albums.mapValues { it.value.toLongArray() }
         }
         // When each was last written to, by all that knows it: the gallery's own count of changes (Android 11 on), its
         // date in seconds, and the file itself, which a program may write to without the gallery hearing of it.

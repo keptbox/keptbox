@@ -292,3 +292,28 @@ func TestALinkInTheTrashLeadsToNobodysFiles(t *testing.T) {
 		}
 	}
 }
+
+// A file is saved anew while the folder it is in is copied: the copy has what it holds now, and does not fail for it.
+func TestAFileChangedWhileItsFolderIsCopied(t *testing.T) {
+	e := setup(t)
+	trip := e.mkdir(e.root, "Trip")
+	e.mkdir(trip, "a folder") // looked into after the files beside it were listed
+	e.upload(trip, "z.txt", "one", "")
+	looked := 0
+	e.d.SetBeforeCopyList(func() {
+		if looked++; looked == 2 {
+			e.upload(trip, "z.txt", "two, longer", "replace")
+		}
+	})
+	n, err := e.d.Copy(e.ctx, e.user.ID, trip.ID, e.root.ID)
+	e.d.SetBeforeCopyList(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if looked != 2 {
+		t.Fatalf("looked into %d folders", looked)
+	}
+	if got := readFile(t, e.disk(n.Name, "z.txt")); got != "two, longer" {
+		t.Errorf("the copy holds %q", got)
+	}
+}

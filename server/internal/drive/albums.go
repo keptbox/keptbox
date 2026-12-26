@@ -446,8 +446,11 @@ func (d *Drive) AddToAlbum(ctx context.Context, userID, albumID string, ids_ []s
 		}
 		for _, id := range fit {
 			last++
-			res, err := tx.ExecContext(ctx, `INSERT INTO album_items (album_id, node_id, added_by, added_at, place) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-				albumID, id, userID, now, last)
+			// Of what is still where it was seen: one that went into the locked folder, the vault or the trash meanwhile stays out.
+			res, err := tx.ExecContext(ctx, `INSERT INTO album_items (album_id, node_id, added_by, added_at, place)
+				SELECT CAST(? AS TEXT), n.id, CAST(? AS TEXT), CAST(? AS BIGINT), CAST(? AS BIGINT) FROM nodes n
+				WHERE n.id = ? AND n.owner_id = ? AND n.trashed_at IS NULL AND NOT EXISTS (SELECT 1 FROM vault_items v WHERE v.node_id = n.id)
+				ON CONFLICT DO NOTHING`, albumID, userID, now, last, id, userID)
 			if err != nil {
 				return err
 			}

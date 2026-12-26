@@ -565,7 +565,25 @@ class SongList extends StatelessWidget {
 
 /// The songs of one album, artist or folder.
 class SongGroupScreen extends StatefulWidget {
-  const SongGroupScreen({super.key, required this.app, required this.group, required this.icon, this.colours});
+  const SongGroupScreen({super.key, required this.app, required this.group, required this.icon, this.colours}) : of = null;
+
+  /// The album or the artist of [of], from the page of the song that plays: what is known of it at once, and the rest as
+  /// the server tells of it, for Music may not have been opened yet.
+  SongGroupScreen.of(Node this.of, {super.key, required this.app, required bool artist})
+      : icon = artist ? LucideIcons.micVocal : LucideIcons.disc3,
+        colours = null,
+        group = made(of, artist);
+
+  static SongGroup made(Node song, bool artist) => (artist ? SongLibrary.byArtist : SongLibrary.albumOf)(SongLibrary.instance.songs ?? const [], song);
+
+  /// Whether [route] is this very page already. A song is in one album; whose it is goes by the name.
+  static bool isOn(Route<dynamic> route, Node song, {required bool artist}) => _SongGroupScreenState._open.any((s) =>
+      ModalRoute.of(s.context) == route &&
+      s.widget.colours == null &&
+      s.widget.icon == (artist ? LucideIcons.micVocal : LucideIcons.disc3) &&
+      (artist ? s.group.key == made(song, true).key : s.group.songs.any((x) => x.id == song.id)));
+
+  final Node? of;
   final (Color, Color)? colours; // of Favorites and the other quick tiles, whose sign and colours it has
   final App app;
   final SongGroup group;
@@ -576,9 +594,41 @@ class SongGroupScreen extends StatefulWidget {
 
 class _SongGroupScreenState extends State<SongGroupScreen> {
   final selection = SongSelection(), list = ScrollController();
+  final library = SongLibrary.instance;
+  late SongGroup group = widget.group;
+  bool coming = false; // the library is on its way, and this page with it
+  bool apart = false; // the song it was opened for is not in Music, whose folder may be left out of it
+  static final _open = <_SongGroupScreenState>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _open.add(this);
+    if (widget.of != null) unawaited(_come());
+  }
+
+  Future<void> _come() async {
+    coming = true;
+    library.addListener(_more);
+    await library.load(widget.app.api);
+    library.removeListener(_more);
+    if (!mounted) return;
+    coming = false;
+    _more();
+  }
+
+  void _more() {
+    final song = widget.of!;
+    setState(() {
+      apart = !(library.songs ?? const []).any((s) => s.id == song.id);
+      group = SongGroupScreen.made(song, widget.icon == LucideIcons.micVocal);
+    });
+  }
 
   @override
   void dispose() {
+    _open.remove(this);
+    library.removeListener(_more);
     list.dispose();
     selection.dispose();
     super.dispose();
@@ -586,8 +636,8 @@ class _SongGroupScreenState extends State<SongGroupScreen> {
 
   // One gone to the trash from here is gone here too.
   List<Node> get songs {
-    final there = {for (final s in SongLibrary.instance.songs ?? widget.group.songs) s.id};
-    return [for (final s in widget.group.songs) if (there.contains(s.id)) s];
+    final there = {for (final s in library.songs ?? group.songs) s.id, if (apart) widget.of!.id};
+    return [for (final s in group.songs) if (there.contains(s.id)) s];
   }
 
   @override
@@ -596,17 +646,18 @@ class _SongGroupScreenState extends State<SongGroupScreen> {
         selection: selection,
         all: () => songs,
         under: true,
-        bar: SongsBar(list: list, title: widget.group.name.isEmpty ? t('My files') : widget.group.name, actions: [
+        bar: SongsBar(list: list, title: group.name.isEmpty ? t('My files') : group.name, actions: [
+          if (coming) const Padding(padding: EdgeInsetsDirectional.only(end: 10), child: SizedBox.square(dimension: 13, child: CircularProgressIndicator(strokeWidth: 2))),
           // An album the files name cannot be changed, one of one's own made of it can.
           if (widget.icon == LucideIcons.disc3 && widget.colours == null)
-            IconButton(key: const ValueKey('songs-group-more'), tooltip: t('More actions'), icon: const Icon(LucideIcons.ellipsisVertical, size: 21), onPressed: () => songGroupMenu(context, widget.app, widget.group)),
+            IconButton(key: const ValueKey('songs-group-more'), tooltip: t('More actions'), icon: const Icon(LucideIcons.ellipsisVertical, size: 21), onPressed: () => songGroupMenu(context, widget.app, group)),
           const SizedBox(width: 6),
         ]),
         body: Stack(children: [
           ListenableBuilder(
             listenable: SongLibrary.instance,
             builder: (context, _) {
-              final group = widget.group, songs = this.songs, album = widget.icon == LucideIcons.disc3, count = songCount(songs.length);
+              final songs = this.songs, album = widget.icon == LucideIcons.disc3, count = songCount(songs.length);
               return SongList(
                 api: widget.app.api,
                 songs: songs,

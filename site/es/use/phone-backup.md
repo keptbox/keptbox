@@ -25,9 +25,12 @@ Una foto que editas en el teléfono se vuelve a enviar. La que se envió antes t
 carpetas por año, por mes o por día. También eliges qué va primero: *Photos/Camera/2026* o *Photos/2026/Camera*. La página muestra cómo
 quedará. Un álbum puede seguir teniendo su propia carpeta en otro lugar.
 
-Si lo cambias más tarde, la aplicación pregunta si las fotos que ya están en tu servidor también deben moverse y te muestra una de ellas: dónde
-está y adónde irá. No se borra ni se vuelve a enviar nada, y lo que está en tus álbumes y favoritos se queda ahí. Si dices que no, puedes hacerlo
+Si lo cambias más tarde, la aplicación pregunta si las fotos que ya están en tu servidor también deben moverse y te muestra las carpetas tal como quedarán,
+con cuántas fotos irán en cada una. No se borra ni se vuelve a enviar nada, y lo que está en tus álbumes y favoritos se queda ahí. Si dices que no, puedes hacerlo
 más tarde en la misma página.
+
+Esto vale también para las fotos que vinieron de Immich. El álbum al que pertenece cada una es el que indica tu teléfono si la tiene, o bien el álbum de
+KeptBox en el que está. Una foto que no está en ningún álbum se queda en la carpeta de su año, y la aplicación dice cuántas son.
 
 **Álbumes de fotos** también indican cuánto de cada álbum está respaldado. **Comprobar todo de nuevo** allí busca cada foto en tu servidor y envía lo que falta, también lo que borraste allí.
 
@@ -36,7 +39,39 @@ más tarde en la misma página.
 **Añadir una carpeta**, en la página Copia de seguridad, sirve para elegir cualquier carpeta del teléfono, como la de las imágenes de WhatsApp. Cada carpeta tiene su
 propia tarjeta y, detrás, sus propias opciones: adónde va (**Mis archivos** o la [caja fuerte](/use/vault)), cuándo, si también con datos móviles
 y cuántas copias anteriores se conservan.
-Con una fecha en **Desde qué fecha**, los archivos modificados por última vez antes de ese día se quedan solo en el teléfono.
+
+**Qué se envía** lo decides tú. Una carpeta nueva espera hasta que sales de su página, para que te dé tiempo a elegir:
+
+- **Desde qué fecha**: los archivos modificados por última vez antes de ese día se quedan solo en el teléfono.
+- **Subcarpetas**: desactiva las que deben quedarse, *Download* sin *Download/Telegram*, por ejemplo. Una subcarpeta nueva también se envía hasta que la desactives.
+- **Excluidos**: archivos ocultos, tipos de archivo, palabras en el nombre y archivos más grandes o más pequeños que un tamaño.
+
+Dejar algo fuera nunca borra lo que ya está en tu servidor.
+
+**Otra hora** da a una carpeta una segunda hora, o más: entre semana a las 23:00 y el fin de semana a las 10:00.
+
+**Ver qué se enviaría** revisa la carpeta sin cambiar nada. Dice cuántos archivos se enviarían y cuánto ocupan, de qué subcarpetas, y por qué
+se queda el resto.
+
+**Comparar desde el principio** sirve cuando parece que falta algo en tu servidor. Se busca cada archivo allí, y lo que falta se
+vuelve a enviar, también lo que borraste allí. Lo que ya está no se envía dos veces.
+
+### Eliminar del teléfono tras enviar {#remove-from-the-phone-after-sending}
+
+Para grabaciones de pantalla, de voz o descargas, una carpeta puede vaciarse sola: **Eliminar tras enviar**, tras un día, una semana o el tiempo que digas. Está
+desactivado hasta que lo actives, y Android te pide permiso para esa carpeta.
+
+Antes de borrar un archivo, tu servidor vuelve a leer su propia copia y la compara con la del teléfono. Solo se borra del teléfono lo que es igual y no ha cambiado ni
+se ha enviado hace poco. Después tu servidor tendrá la única copia, así que [haz copia del servidor](/run/backups) también.
+Si más tarde un archivo nuevo tiene el nombre de uno que se borró, se guarda a su lado como *Recording 1 (2)* y nunca en su lugar.
+
+No puedes activar esto en una carpeta que vaya a la caja fuerte o a una carpeta que alguien comparte contigo.
+
+### Un teléfono nuevo {#a-new-phone}
+
+Tu servidor guarda los ajustes de estas carpetas. En un teléfono nuevo, o tras volver a instalar la aplicación, la página Copia de seguridad te ofrece
+configurarlas como estaban. Android no deja entrar a ninguna aplicación en una carpeta por sí sola, así que abres cada una una vez; la aplicación empieza en el sitio correcto. También está en
+**Añadir una carpeta**. Las carpetas que van a la caja fuerte no están incluidas: al servidor no se le dice nada de ellas.
 
 Un álbum o una carpeta también pueden ir a una carpeta que alguien de tu servidor comparte contigo: toca adónde va y elige **Compartido conmigo**. Si ya no se comparte contigo, esa parte espera y lo indica.
 
@@ -52,6 +87,8 @@ Estas opciones están en la página Copia de seguridad, debajo de las carpetas, 
 - **Copia nocturna**: para la primera grande. La pantalla se oscurece y sigue encendida, se envían varios archivos a la vez, y por la mañana dice qué
   se envió y qué no. Pon el teléfono en su cargador.
 - **Resumen semanal**, en **Velocidad y notificaciones**: una vez por semana, una notificación dice qué se respaldó y qué no.
+
+- **Botón en ajustes rápidos**, en **Velocidad y notificaciones**: *Hacer copia ahora* junto a Wi-Fi, al bajar la cortina de la pantalla. Empieza sin abrir la aplicación.
 
 **Hacer copia de todo ahora**, debajo de tus carpetas, no espera a que le toque. **Enviado recientemente**, al pie de la página,
 muestra lo último que se envió.

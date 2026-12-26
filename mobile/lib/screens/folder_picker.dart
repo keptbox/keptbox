@@ -9,7 +9,7 @@ import '../i18n.dart';
 import '../shared_place.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'files.dart' show PathBar;
+import 'files.dart' show PathBar, freeFolderName;
 import 'people_filter.dart' show ListSearchField;
 import 'shell.dart';
 
@@ -188,7 +188,7 @@ class _FolderPickerState extends State<_FolderPicker> {
   // No need to leave to make the folder one wants.
   Future<void> _newFolder() async {
     final here = trail;
-    final name = await askText(context, title: t('New folder'), label: t('Folder name'), confirm: t('Create'));
+    final name = await askText(context, title: t('New folder'), label: t('Folder name'), confirm: t('Create'), value: freeFolderName([for (final f in folders ?? const <Node>[]) f.name]), selected: true);
     if (name == null || name.trim().isEmpty || !mounted) return;
     await guard(context, () async {
       final made = await widget.app.api.mkdir(here.last.$1, name.trim());

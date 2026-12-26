@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 
@@ -19,7 +21,7 @@ import (
 
 // Copy makes a copy of a file, or of a folder and all it holds, inside parentID,
 // under a free name. Files are written like new uploads, so they count for the
-// quota and keep their date. A folder that cannot be finished keeps what was made.
+// quota and keep their date. A folder that cannot be finished is taken back.
 func (d *Drive) Copy(ctx context.Context, userID, id, parentID string) (Node, error) {
 	return d.CopyAcross(ctx, userID, userID, id, parentID)
 }
@@ -53,16 +55,171 @@ func (d *Drive) CopyAcross(ctx context.Context, fromUser, toUser, id, parentID s
 		return Node{}, err
 	}
 	defer h.Release()
-	return d.copyNode(WithHold(ctx, h), fromUser, userID, src, parentID, map[string]madeOf{})
+	made := map[string]madeOf{}
+	n, err := d.copyNode(WithHold(ctx, h), fromUser, userID, src, parentID, made)
+	if err != nil {
+		if n.ID != "" { // a folder by half looks like the whole one
+			d.takeBack(ctx, userID, n.ID, made)
+		}
+		return Node{}, err
+	}
+	return n, nil
+}
+
+type copyKey struct{}
+
+// CopyWhile has a copy made with this context ask before each item, and once more when the bytes of a file are there, whether it may go
+// on: a folder takes long, and who copies it may have been put out of it meanwhile. Else what was made is taken back. That is not what
+// WhileAllowed asks: a copy goes on to its end when its person signs out.
+func CopyWhile(ctx context.Context, still func(context.Context) error) context.Context {
+	return context.WithValue(ctx, copyKey{}, still)
+}
+
+func mayCopy(ctx context.Context) error {
+	if still, ok := ctx.Value(copyKey{}).(func(context.Context) error); ok {
+		return still(ctx)
+	}
+	return nil
+}
+
+// madeOf is what a copy was made of: its ID, its revision when it was copied, and the revision of the copy then.
+type madeOf struct {
+	src      string
+	was, rev int64
+}
+
+// takeBack takes away what a copy or an unpacking that was not finished had made. It goes for good: all of it is still where it came
+// from, and in the trash it would only take room. If there is anything else in it, put there or changed meanwhile, all of it
+// stays in the trash.
+func (d *Drive) takeBack(ctx context.Context, userID, id string, made map[string]madeOf) {
+	ctx = context.WithoutCancel(ctx) // also when the person left
+	n, err := d.Get(ctx, userID, id)
+	if err == nil {
+		err = d.Trash(ctx, userID, id, n.Rev) // from here on nobody can put anything into it
+	}
+	if err != nil {
+		d.log.Warn("what was made by half could not go to the trash", "node", id, "err", err)
+		return
+	}
+	if !n.IsDir() && n.Rev != made[id].rev {
+		return
+	}
+	err = d.write(ctx, func(tx *sql.Tx) (func(), error) {
+		if only, err := d.holdsOnly(ctx, tx, userID, id, made); err != nil || !only {
+			return nil, err
+		}
+		return nil, d.purgeTx(ctx, tx, userID, id)
+	})
+	if err != nil {
+		d.log.Warn("what was made by half stays in the trash", "node", id, "err", err)
+	}
+}
+
+// holdsOnly says whether a folder in the trash has nothing in it but what made names, as it was made, on the disk too: a file that was put
+// there from outside KeptBox may not be known yet.
+func (d *Drive) holdsOnly(ctx context.Context, tx *sql.Tx, userID, id string, made map[string]madeOf) (bool, error) {
+	rows, err := tx.QueryContext(ctx, `WITH RECURSIVE t(id, kind, rev, trashed_at) AS (
+		SELECT id, kind, rev, trashed_at FROM nodes WHERE id = ?
+		UNION ALL SELECT n.id, n.kind, n.rev, n.trashed_at FROM nodes n JOIN t ON n.parent_id = t.id)
+		SELECT id, kind, rev, trashed_at IS NOT NULL FROM t`, id)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n Node
+		var trashed bool
+		if err := rows.Scan(&n.ID, &n.Kind, &n.Rev, &trashed); err != nil {
+			return false, err
+		}
+		was, ours := made[n.ID]
+		if !ours || n.ID != id && (trashed || !n.IsDir() && n.Rev != was.rev) {
+			return false, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	anc, err := d.ancestors(ctx, tx, id)
+	if err != nil {
+		return false, err
+	}
+	trash, err := d.trashOf(ctx, tx, anc)
+	if err != nil {
+		return false, err
+	}
+	others, err := d.strangers(ctx, tx, id, filepath.Join(trash, id))
+	return !others && err == nil, err
+}
+
+// strangers says whether there is anything in folder id, which is at dir, that KeptBox does not know of: put there from outside, it is
+// somebody's all the same. What a computer leaves in every folder does not count.
+func (d *Drive) strangers(ctx context.Context, tx *sql.Tx, id, dir string) (bool, error) {
+	rows, err := tx.QueryContext(ctx, `WITH RECURSIVE t(id, parent_id, name) AS (
+		SELECT id, parent_id, name FROM nodes WHERE parent_id = ? AND trashed_at IS NULL
+		UNION ALL SELECT n.id, n.parent_id, n.name FROM nodes n JOIN t ON n.parent_id = t.id WHERE n.trashed_at IS NULL)
+		SELECT id, parent_id, name FROM t`, id)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	type place struct{ parent, name string }
+	known := map[place]string{}
+	for rows.Next() {
+		var id string
+		var p place
+		if err := rows.Scan(&id, &p.parent, &p.name); err != nil {
+			return false, err
+		}
+		known[p] = id
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	var look func(id, dir string) (bool, error)
+	look = func(id, dir string) (bool, error) {
+		list, err := os.ReadDir(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		for _, e := range list {
+			kid, ok := known[place{id, e.Name()}]
+			if !ok && (e.IsDir() || !ignored(e.Name())) {
+				return true, nil
+			}
+			if e.IsDir() {
+				if found, err := look(kid, filepath.Join(dir, e.Name())); found || err != nil {
+					return found, err
+				}
+			}
+		}
+		return false, err
+	}
+	return look(id, dir)
 }
 
 // copyNode copies src and what it holds into parentID. made is what was made so far, each with what it is a copy of: the
 // folder the copy goes to can be moved into what is copied while that goes on, and the copy would then be copied without end.
 func (d *Drive) copyNode(ctx context.Context, fromUser, userID string, src Node, parentID string, made map[string]madeOf) (Node, error) {
+	if err := mayCopy(ctx); err != nil {
+		return Node{}, err
+	}
 	if !src.IsDir() {
 		n, err := d.copyFile(ctx, fromUser, userID, src, parentID)
+		for tries := 0; errors.Is(err, ErrCopyDiffers); tries++ {
+			now, gone := d.Get(ctx, fromUser, src.ID)
+			if gone != nil || now.Rev == src.Rev {
+				break
+			}
+			if tries == 3 {
+				err = ErrStale
+				break
+			}
+			src = now // it was saved anew since it was listed: what it holds now, then
+			n, err = d.copyFile(ctx, fromUser, userID, src, parentID)
+		}
 		if err == nil {
-			made[n.ID] = madeOf{src.ID, src.Rev}
+			made[n.ID] = madeOf{src.ID, src.Rev, n.Rev}
 		}
 		return n, err
 	}
@@ -70,7 +227,7 @@ func (d *Drive) copyNode(ctx context.Context, fromUser, userID string, src Node,
 	if err != nil {
 		return Node{}, err
 	}
-	made[dir.ID] = madeOf{src.ID, src.Rev}
+	made[dir.ID] = madeOf{src.ID, src.Rev, dir.Rev}
 	if d.beforeCopyList != nil {
 		d.beforeCopyList()
 	}
@@ -144,6 +301,9 @@ func (d *Drive) copyFile(ctx context.Context, fromUser, userID string, src Node,
 	}
 	if sum != hex.EncodeToString(read.Sum(nil)) || (src.ContentHash != nil && *src.ContentHash != sum) {
 		return Node{}, ErrCopyDiffers
+	}
+	if err := mayCopy(ctx); err != nil {
+		return Node{}, err
 	}
 	u := Upload{ID: ids.New(), UserID: userID, ParentID: parentID, Name: src.Name, Size: size, OnConflict: "rename", Mtime: src.Mtime}
 	n, err := d.commitFile(ctx, u, tmp.Name(), sum, nodeMime(src))
@@ -292,21 +452,10 @@ func (d *Drive) moveAcross(ctx context.Context, userID, id string, baseRev int64
 		}
 		err = d.copyRest(WithHold(ctx, h), userID, came, made)
 	}
-	if copied.ID != "" { // a folder half made: to the trash, the original untouched; also when the person left
-		ctx := context.WithoutCancel(ctx)
-		if fresh, gerr := d.Get(ctx, userID, copied.ID); gerr == nil {
-			if terr := d.Trash(ctx, userID, fresh.ID, fresh.Rev); terr != nil {
-				d.log.Warn("a folder half moved to another disk could not go to the trash", "node", fresh.ID, "err", terr)
-			}
-		}
+	if copied.ID != "" { // a folder by half; the original is untouched
+		d.takeBack(ctx, userID, copied.ID, made)
 	}
 	return Node{}, err
-}
-
-// madeOf is what a copy was made of: its ID, and its revision when it was copied.
-type madeOf struct {
-	src string
-	was int64
 }
 
 // catchUps is how often a move goes back for what came into the folder while it was copied: a phone may be sending its photos there. After

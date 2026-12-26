@@ -135,6 +135,14 @@ test('a disk and a backup place are chosen in Administration, with no console', 
 	await place.getByLabel('Name').fill('Second disk');
 	await place.getByLabel('Account password').fill(account.password);
 	await place.getByRole('button', { name: 'Add', exact: true }).click();
+	// The disk attached above is in this folder: whoever writes there could change the copies.
+	await expect(place.getByRole('alert')).toHaveText('a disk and a backup place may not be one inside the other');
+	await place.getByRole('button', { name: 'Back' }).click();
+	await place.getByRole('button', { name: /^copies/ }).click();
+	await expect(place.getByTestId('chosen-path')).toContainText('/copies');
+	await place.getByLabel('Account password').fill(account.password);
+	await place.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(place).toHaveCount(0);
 	await expect(page.getByText('Second disk')).toBeVisible();
 
 	// Taking it away asks for the password, and the disk itself is left alone.
@@ -167,6 +175,7 @@ test('the main disk is there too, a folder is made on it, and what is wrong is s
 
 	// A name that is there already: said at the folder, at once.
 	await dialog.getByRole('button', { name: 'New folder' }).click();
+	await expect(dialog.getByLabel('Folder name')).toHaveValue('New folder');
 	await dialog.getByLabel('Folder name').fill('Films');
 	await dialog.getByLabel('Folder name').press('Enter');
 	await expect(dialog.getByRole('alert')).toHaveText('a folder of this name is already there');

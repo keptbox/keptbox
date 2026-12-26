@@ -30,6 +30,7 @@ import 'i18n.dart';
 import 'package:keptbox_folders/keptbox_folders.dart';
 import 'notify.dart' show Notify, onNotificationTap;
 import 'phone.dart';
+import 'phone_folders.dart';
 import 'screens/actions.dart' show pickFolderAt;
 import 'screens/files.dart' show FilesScreen, HiddenFiles;
 import 'screens/login.dart';
@@ -144,6 +145,7 @@ Future<void> main() async {
   );
   try {
     Api.device = await platform.invokeMethod<String>('deviceName') ?? Api.device;
+    await phoneName();
   } on Exception {
     // The plain name, then.
   }
@@ -405,7 +407,7 @@ class _StartState extends State<Start> with WidgetsBindingObserver {
     if (a == null || m == null || waiting.isEmpty || !mounted) return;
     final items = [...waiting];
     waiting.clear();
-    final app = App(api: a, me: m, connection: connection!, signOut: _signOut);
+    final app = _app(a, m, connection!);
     final said = await receiveShared(context, a, m.rootId, items, pick: () => pickFolderAt(navigator.currentContext ?? context, app, title: t('Upload to…'), action: t('Upload here'), shared: (r) => r.add));
     if (said != null) _say(said, said == t('Shared to KeptBox') ? Notice.success : Notice.error);
   }
@@ -487,6 +489,18 @@ class _StartState extends State<Start> with WidgetsBindingObserver {
     }
   }
 
+  /// One for as long as the same account is open: pages hold on to it, and speak to each other through it. A new one was
+  /// made for every build, and what was asked of the new one nobody heard.
+  App? _account;
+  App _app(Api a, Me m, Connection way) {
+    final had = _account;
+    if (had != null && identical(had.api, a) && identical(had.connection, way) && had.me.rootId == m.rootId) {
+      App.current = had;
+      return had..me = m;
+    }
+    return _account = App(api: a, me: m, connection: way, signOut: _signOut);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
@@ -498,7 +512,7 @@ class _StartState extends State<Start> with WidgetsBindingObserver {
       );
     }
     if (api == null || me == null || connection == null) return LoginScreen(onSignedIn: _signedIn);
-    return Shell(app: App(api: api!, me: me!, connection: connection!, signOut: _signOut));
+    return Shell(app: _app(api!, me!, connection!));
   }
 }
 
