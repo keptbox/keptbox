@@ -225,13 +225,17 @@ test('an album right where it stands: renamed and deleted with the right button,
 
 // Issue #4: a song out of a folder that Music does not look through, by somebody with no songs of their own.
 test('from the player to the artist and the album with no music of one’s own', async () => {
-	await page.getByRole('main').getByRole('button', { name: 'Play', exact: true }).click();
+	// Whatever the other tests of this account left in Music: the song is chosen, not the first there is.
+	const songs = page.getByRole('main').getByRole('list', { name: 'Songs' });
+	await page.getByRole('navigation', { name: 'Music' }).getByRole('link', { name: 'Songs' }).click();
+	await page.getByRole('searchbox', { name: 'Song, artist or album' }).fill('aksami deniz');
+	await expect(songs.getByRole('listitem').first()).toContainText('Deniz Kaya · Kıyı');
+	await songs.getByRole('listitem').first().getByRole('button').first().click();
 	const bar = page.getByRole('region', { name: 'Music player' });
 	await expect(bar.getByRole('link', { name: 'Deniz Kaya' })).toBeVisible();
 	await page.route(/\/api\/v1\/files\?.*type=audio/, (r) => r.fulfill({ json: { items: [] } }));
 	await page.getByRole('link', { name: 'Trash' }).first().click();
 	await bar.getByRole('link', { name: 'Deniz Kaya' }).click();
-	const songs = page.getByRole('main').getByRole('list', { name: 'Songs' });
 	await expect(page.getByRole('heading', { name: 'Deniz Kaya' })).toBeVisible();
 	await expect(songs.getByRole('listitem')).toHaveCount(1);
 	await expect(page.getByText('No music yet')).toHaveCount(0);

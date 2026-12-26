@@ -43,8 +43,9 @@ for name in ${*:-$all}; do case $name in
   ubuntu2204) try $name docker.io/library/ubuntu:22.04 "$apt /in/KeptBox-amd64.deb; $check; apt-get purge -y -qq keptbox-desktop; $gone" ;;
   fedora)     try $name registry.fedoraproject.org/fedora:45 "set -e; dnf -y -q install --setopt=install_weak_deps=False /in/KeptBox-x86_64.rpm; $check; dnf -y -q remove keptbox-desktop; $gone" ;;
   almalinux9) try $name docker.io/library/almalinux:9 "set -e; dnf -y -q install --setopt=install_weak_deps=False /in/KeptBox-x86_64.rpm; $check; dnf -y -q remove keptbox-desktop; $gone" ;;
-  # zypper asks about a package nobody signed; --allow-unsigned-rpm is what a person answers.
-  opensuse)   try $name registry.opensuse.org/opensuse/tumbleweed "set -e; zypper -n -q install --no-recommends --allow-unsigned-rpm /in/KeptBox-x86_64.rpm; $check; zypper -n -q remove keptbox-desktop; $gone" ;;
+  # zypper asks about a package nobody signed; --allow-unsigned-rpm is what a person answers. While openSUSE's mirrors are
+  # being filled, a list names files that are not there yet: asked again a little later.
+  opensuse)   try $name registry.opensuse.org/opensuse/tumbleweed "set -e; for i in 1 2 3 4; do zypper -n -q refresh && break; sleep 60; done; zypper -n -q install --no-recommends --allow-unsigned-rpm /in/KeptBox-x86_64.rpm; $check; zypper -n -q remove keptbox-desktop; $gone" ;;
   arch)       try $name docker.io/library/archlinux:latest "set -e; pacman -Sy --noconfirm --needed >/dev/null; pacman -U --noconfirm /in/KeptBox-x86_64.pkg.tar.zst; $check; pacman -R --noconfirm keptbox-desktop; $gone" ;;
   # As a person of the AUR builds it, with the .deb already beside it: the address is that of a release not out yet.
   pkgbuild)   try $name docker.io/library/archlinux:latest "set -e; pacman -Sy --noconfirm --needed fakeroot binutils debugedit sudo >/dev/null; useradd -m ada; echo 'ada ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/ada

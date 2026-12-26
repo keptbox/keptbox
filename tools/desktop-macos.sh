@@ -52,6 +52,12 @@ codesign --force --sign - --identifier app.keptbox.desktop "$APP" 2>/dev/null # 
 codesign --verify --strict "$APP"
 rm -rf "$OUT/KeptBox.app" "$OUT/KeptBox.dmg"; cp -R "$APP" "$OUT/"
 ln -s /Applications "$work/dmg/Applications"
-hdiutil create -quiet -volname KeptBox -srcfolder "$work/dmg" -fs APFS -format ULFO "$OUT/KeptBox.dmg"
+# hdiutil can fail for a moment, as with "Resource busy". It says why now, and is asked again: on 2026-12-26 this script
+# ended on GitHub's Mac without a word, most likely here.
+for i in 1 2 3 4; do
+  hdiutil create -ov -volname KeptBox -srcfolder "$work/dmg" -fs APFS -format ULFO "$OUT/KeptBox.dmg" > "$work/image.log" 2>&1 && break
+  cat "$work/image.log" >&2; [ $i -lt 4 ] || { echo "the disk image could not be made" >&2; exit 1; }
+  sleep $((i * 10))
+done
 echo "$V $(shasum -a 256 < "$OUT/KeptBox.dmg" | cut -d' ' -f1)" > "$OUT/KeptBox.dmg.txt" # for tools/publish.sh
 ls -la "$OUT"
