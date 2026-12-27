@@ -1,5 +1,5 @@
 ---
-description: KeptBox'ta sırada ne var? Windows'ta istendiğinde indirilen dosyalar, Google Play, bir iPhone uygulaması, notlar ve dışarıdan bir güvenlik denetimi.
+description: KeptBox'ta sırada ne var? Windows'ta istendiğinde indirilen dosyalar, Google Play, iPhone ve iPad uygulaması ve notlar.
 ---
 
 # Yol haritası
@@ -12,10 +12,14 @@ KeptBox bugün neler yapıyor, sırada ne var ve siz nasıl söz sahibi olursunu
 
 - Linux ve Raspberry Pi için sunucu, Docker ile ya da Docker olmadan
 - On dilde web uygulaması ve Android uygulaması
-- Telefondan fotoğraf ve klasör yedekleme, albümler, harita, fotoğraflardaki kişiler
+- Telefondan fotoğraf ve klasör yedekleme
+- Fotoğrafları tarihe göre, haritada, albümlerde ve içlerindeki kişilere göre görme, fotoğraflardaki yazıları arama ve fazla kopyaları temizleme
+- Albüme ve sanatçıya göre müzik
 - Kişilerle ve bağlantıyla paylaşım, kasa, eski sürümler ve Geri sar
 - [Bilgisayarınız için program](/use/computer), Windows, macOS ve Linux için: klasörler bilgisayarda ve sunucuda aynı tutulur; Linux'ta ayrıca dosyalar istendiğinde indirilir
 - Her gece başka bir diske ya da başka bir yere yedek ve KeptBox'ın size haber verdiği güncellemeler
+
+[Tüm özelliklere](/start/features) göz atın.
 
 </div>
 
@@ -24,7 +28,7 @@ KeptBox bugün neler yapıyor, sırada ne var ve siz nasıl söz sahibi olursunu
 <div class="road next">
 
 - **Windows'ta istendiğinde indirilen dosyalar**, Linux'taki gibi.
-- **Daha çok kurulum yolu**: CasaOS, Umbrel, Runtipi ve Unraid'in uygulama mağazalarından.
+- **Daha çok kurulum yolu**: CasaOS, Runtipi ve Unraid'in uygulama mağazalarından.
 - **Google Play**, bu sitedeki indirmenin yanında.
 
 </div>

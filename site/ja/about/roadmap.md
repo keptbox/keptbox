@@ -1,5 +1,5 @@
 ---
-description: KeptBox のこれから。Windows でのファイルオンデマンド表示、Google Play、iPhone アプリ、ノート、外部によるセキュリティ監査。
+description: KeptBox のこれから。Windows でのファイルオンデマンド表示、Google Play、iPhone と iPad 向けのアプリ、ノート。
 ---
 
 # ロードマップ
@@ -12,10 +12,14 @@ KeptBox が今できること、これから来るもの、そしてあなたの
 
 - Linux と Raspberry Pi 向けのサーバー（Docker を使う方法と使わない方法）
 - Web アプリと Android アプリ（10 言語対応）
-- スマートフォンからの写真とフォルダーのバックアップ、アルバム、地図、写真に写った人物
+- スマートフォンからの写真とフォルダーのバックアップ
+- 日付別の写真、地図上、アルバム別、写っている人物別、写真に書かれた言葉での検索、重複したもののクリーンアップ
+- アルバムとアーティスト別の音楽
 - ユーザーとの共有とリンクでの共有、金庫、古いバージョン、Rewind
 - [お使いのコンピューター向けプログラム](/use/computer)。Windows、macOS、Linux 向けで、コンピューターとサーバーでフォルダーを同じ状態に保ちます。Linux ではファイルのオンデマンド表示も使えます
 - 別のディスクや別の場所への毎晩のバックアップ、KeptBox がお知らせする更新
+
+一覧はこちら: [できることのすべて](/start/features)。
 
 </div>
 
@@ -24,7 +28,7 @@ KeptBox が今できること、これから来るもの、そしてあなたの
 <div class="road next">
 
 - <strong>Windows でのファイルオンデマンド表示</strong>。Linux と同じです。
-- <strong>インストール方法をさらに</strong>：CasaOS、Umbrel、Runtipi、Unraid のアプリストアからも入れられます。
+- <strong>インストール方法をさらに</strong>：CasaOS、Runtipi、Unraid のアプリストアからも入れられます。
 - <strong>Google Play</strong>：このサイトからのダウンロードに加えて。
 
 </div>

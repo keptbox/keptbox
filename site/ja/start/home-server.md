@@ -1,10 +1,10 @@
 ---
-description: 1 つの compose ファイルで KeptBox を CasaOS、ZimaOS、Portainer、Dockge などのホームサーバーシステムにインストールします。
+description: KeptBox を CasaOS、ZimaOS、umbrelOS、Portainer、Dockge などのホームサーバーシステムにインストールします。
 ---
 
 # ホームサーバーシステム上で
 
-CasaOS、ZimaOS などのシステムでは、サーバーにアプリのページが表示されます。これらは Docker アプリを実行するので、KeptBox も実行できます。
+CasaOS、ZimaOS、umbrelOS などのシステムでは、サーバーにアプリのページが表示されます。これらは Docker アプリを実行するので、KeptBox も実行できます。
 
 ## CasaOS と ZimaOS {#casaos-and-zimaos}
 
@@ -17,9 +17,13 @@ CasaOS、ZimaOS などのシステムでは、サーバーにアプリのペー�
 
 ファイルは `/DATA/AppData/keptbox/data/files/<username>/` にあります。別のディスクに保存するには、インストール前にボリュームの `:` より前の部分を変更します。たとえば `/DATA/AppData/keptbox/data` を `/mnt/hdd/keptbox` にします。
 
-::: tip ストアについて
-KeptBox はまだ各社のアプリストアにはありません。最初のリリース後に各ストアで提供される予定です。
-:::
+## umbrelOS {#umbrelos}
+
+1. **App Store** を開き、**⋯** メニューから **Community App Stores** を開きます。
+2. このアドレスを追加します: `https://github.com/keptbox/umbrel-app-store`
+3. KeptBox のストアを開いて KeptBox をインストールし、最初のアカウントを作成します。
+
+ファイルは Umbrel 上のアプリのデータフォルダー、`data/keptbox/files/<username>/` にあります。
 
 ## Portainer、Dockge など {#portainer-dockge-and-others}
 

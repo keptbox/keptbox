@@ -1,5 +1,5 @@
 ---
-description: What comes next for KeptBox. Files on demand on Windows, Google Play, an iPhone app, notes and an outside security audit.
+description: What comes next for KeptBox. Files on demand on Windows, Google Play, an app for iPhone and iPad, and notes.
 ---
 
 # Roadmap
@@ -12,10 +12,14 @@ What KeptBox can do today, what comes next, and how you can have a say. There ar
 
 - The server for Linux and the Raspberry Pi, with or without Docker
 - The web app and the Android app, in ten languages
-- Photo and folder backup from the phone, albums, the map, people in photos
+- Photo and folder backup from the phone
+- Photos by date, on the map, in albums and by the people in them, search by the words in a picture, and a clean up of what is there twice
+- Music by album and artist
 - Sharing with people and with links, the vault, old versions and Rewind
 - The [program for your computer](/use/computer), for Windows, macOS and Linux: folders kept the same on the computer and on the server; on Linux also files on demand
 - Nightly backups to another disk or another place, and updates that KeptBox tells you about
+
+The whole list: [everything it does](/start/features).
 
 </div>
 
@@ -24,7 +28,7 @@ What KeptBox can do today, what comes next, and how you can have a say. There ar
 <div class="road next">
 
 - **Files on demand on Windows**, as they are on Linux.
-- **More ways to install it**: from the app stores of CasaOS, Umbrel, Runtipi and Unraid.
+- **More ways to install it**: from the app stores of CasaOS, Runtipi and Unraid.
 - **Google Play**, beside the download on this site.
 
 </div>

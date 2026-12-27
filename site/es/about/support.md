@@ -2,7 +2,7 @@
 description: "Apoya a KeptBox: un hogar libre y de código abierto para tus archivos y fotos, sin anuncios ni inversores. Con un café, una estrella, una traducción o una buena palabra."
 share:
   title: "KeptBox: un hogar libre y autoalojado para tus archivos y fotos"
-  text: "Me gusta este: KeptBox guarda tus archivos y fotos en un pequeño servidor tuyo, con una aplicación web y una app de Android que hace copia de seguridad de tus fotos. Libre y de código abierto, sin anuncios."
+  text: "Me gusta este: KeptBox guarda tus archivos y fotos en un pequeño servidor tuyo, con una app de Android que hace copia de seguridad de tus fotos, una aplicación web y programas para Windows, macOS y Linux. Libre y de código abierto, sin anuncios."
   label: El texto para compartir
   share: Compartir
   copy: Copiar el texto

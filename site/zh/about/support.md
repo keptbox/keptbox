@@ -2,7 +2,7 @@
 description: "支持 KeptBox：它免费、开源，可以存放你的文件和照片，没有广告，也没有投资人。你可以请我们喝杯咖啡、给个星、帮忙翻译，或者说句好话。"
 share:
   title: "KeptBox：免费、自托管的文件和照片之家"
-  text: "我喜欢这个：KeptBox 把你的文件和照片放在你自己的小服务器上，有网页应用，也有能备份照片的 Android 应用。免费开源，没有广告。"
+  text: "我喜欢这个：KeptBox 把你的文件和照片放在你自己的小服务器上，有能备份照片的 Android 应用、网页应用，还有适用于 Windows、macOS 和 Linux 的程序。免费开源，没有广告。"
   label: 要分享的文字
   share: 分享
   copy: 复制文字

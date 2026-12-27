@@ -9,11 +9,15 @@ const address = 'https://keptbox.github.io/keptbox/';
 
 // The pages, in their order. Their names in the menu are their own first headings, in each language.
 const pages = {
-	start: ['what', 'ai', 'docker', 'linux', 'raspberry-pi', 'home-server', 'disk', 'first-steps', 'android', 'outside'],
+	start: ['what', 'features', 'ai', 'docker', 'linux', 'raspberry-pi', 'home-server', 'disk', 'first-steps', 'android', 'outside'],
 	use: ['files', 'photos', 'music', 'phone-backup', 'sharing', 'undo', 'locked-folder', 'vault', 'computer', 'webdav', 'bring-in', 'signing-in'],
 	run: ['people', 'disks', 'backups', 'updates', 'new-machine', 'commands', 'settings', 'database', 'faces', 'troubleshooting'],
 	about: ['help', 'roadmap', 'support', 'security', 'leaving', 'nextcloud-alternative', 'questions', 'translating']
 };
+
+// The newest release, by its notes: what is written for assistants and search engines says which one it is.
+const newest = readdirSync(join(site, '../docs/releases')).filter((f) => /^\d+\.\d+\.\d+\.md$/.test(f)).map((f) => f.slice(0, -3))
+	.sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map((version) => ({ version, notes: `docs/releases/${version}.md` })).at(-1)!;
 
 // VitePress takes the whole file where a region is not found, and nothing where a file is not: neither says so.
 for (const page of readdirSync(site, { recursive: true, encoding: 'utf8' })) {
@@ -186,14 +190,14 @@ export default defineConfig({
 			['meta', { name: 'twitter:card', content: 'summary_large_image' }],
 			...(same !== 'index.md' ? [] : [['script', { type: 'application/ld+json' }, JSON.stringify({
 				'@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'KeptBox', description, url: at(l), image: `${address}front/share.jpg`,
-				applicationCategory: 'UtilitiesApplication', operatingSystem: 'Linux, Android', isAccessibleForFree: true, inLanguage: l,
+				applicationCategory: 'UtilitiesApplication', operatingSystem: 'Linux, Windows, macOS, Android', softwareVersion: newest.version, isAccessibleForFree: true, inLanguage: l,
 				license: 'https://www.gnu.org/licenses/agpl-3.0.html', sameAs: repo, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }
 			}).replaceAll('<', '\\u003c')] as [string, Record<string, string>, string]])
 		];
 	},
 	buildEnd({ outDir }) {
 		const all = ['download', ...Object.entries(pages).flatMap(([group, names]) => names.map((n) => `${group}/${n}`))];
-		const about = `# KeptBox\n\n> ${english.description}\n\nFree software (AGPL-3.0) for Linux servers on 64-bit PC and ARM processors, with a web app and an Android app. Source: ${repo}`;
+		const about = `# KeptBox\n\n> ${english.description}\n\nFree software (AGPL-3.0). The server runs on Linux, on 64-bit PC and ARM processors. It is used in a browser (also on an iPhone), in an Android app, and with a program for Windows, macOS and Linux that keeps folders the same or backs them up.\n\nThe newest version is ${newest.version}: [what is new in it](${repo}/blob/main/${newest.notes}), [downloads](${address}download). Source: ${repo}\n\n[Everything KeptBox does](${address}start/features) is one list. What was written about versions before ${newest.version} may be out of date.`;
 		const list = all.map((p) => `- [${heading('en', p)}](${address}${p}): ${firstWords(`${p}.md`)}`).join('\n');
 		const whole = (names: string[]) => names.map((p) => `<!-- ${address}${p} -->\n${asText(p)}`).join('\n\n---\n\n');
 		writeFileSync(join(outDir, 'llms.txt'), `${about}\n\n## Everything as one text\n\n- [All pages](${address}llms-full.txt)\n- [Installing KeptBox, with directions for AI assistants](${address}install.txt)\n\n## Pages\n\n${list}\n`);

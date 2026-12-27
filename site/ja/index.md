@@ -2,12 +2,12 @@
 layout: home
 title: 自分のサーバーで、ファイルと写真をセルフホスト
 titleTemplate: KeptBox
-description: "KeptBox は、ファイルと写真のための無料・オープンソースのセルフホスト型ホームです。Web アプリ、写真バックアップ機能付きの Android アプリ、そして自分だけの小さなサーバーで構成されています。ファイルと写真だけが必要なら、Nextcloud の代わりになります。"
+description: "KeptBox は、ファイルと写真のための無料・オープンソースのセルフホスト型ホームです。自分だけの小さなサーバー、Web アプリ、写真バックアップ機能付きの Android アプリ、Windows・macOS・Linux 向けのプログラムで構成されています。ファイルと写真だけが必要なら、Nextcloud の代わりになります。"
 home:
   badge: 無料・オープンソース
   title: あなたのファイルを、
   accent: 自宅に。
-  lead: すべてのファイルと写真を、自分だけの小さなサーバーに。Web でもスマートフォンでも、選んだ相手とだけ共有できます。
+  lead: すべてのファイルと写真を、自分だけの小さなサーバーに。Web でもスマートフォンでも、パソコンでも、選んだ相手とだけ共有できます。
   actions:
     - icon: download
       text: はじめる
@@ -37,8 +37,12 @@ home:
       link: /ja/use/phone-backup
     - icon: image
       title: どんな写真もすぐに見つかる
-      text: 日付別、地図上、アルバム、写っている人から探せます。
+      text: 日付、地図、アルバム、写っている人、写真に書かれた文字から探せます。
       link: /ja/use/photos
+    - icon: monitor
+      title: パソコンでも
+      text: Windows、macOS、Linux 向けのプログラムが、パソコンとサーバーでフォルダーを同じ状態に保つか、バックアップだけを行います。
+      link: /ja/use/computer
     - icon: undo-2
       title: 間違えてもやり直せる
       text: ごみ箱、過去のバージョン、そしてフォルダごと元の状態に戻せる Rewind 機能。
@@ -51,6 +55,14 @@ home:
       title: 秘密のファイルは金庫へ
       text: 送信前にデバイス上で暗号化。あなたのサーバーであっても中身は読めません。
       link: /ja/use/vault
+    - icon: disc-3
+      title: 音楽も楽しめます
+      text: アルバム別、アーティスト別に、ジャケット、キュー、スリープタイマー付き。Web でも、スマートフォンでも、オフラインでも楽しめます。
+      link: /ja/use/music
+    - icon: package
+      title: 引っ越しも簡単
+      text: Nextcloud、Immich、Google Takeout、Dropbox、NAS から、日付やアルバムもそのまま移行できます。
+      link: /ja/use/bring-in
     - icon: hard-drive
       title: いつでも自由に乗り換え
       text: すべてのファイルは普通のフォルダに入った普通のファイル。KeptBox をやめてもすべてそのまま残ります。
@@ -99,11 +111,11 @@ home:
     title: 大切なものを預けられる信頼性
     text: 1 人のシニアソフトウェアエンジニアと AI がチームで開発。KeptBox は実際のホームサーバーとスマートフォンで毎日使われており、すべての動作を読んで確認できます。
     numbers:
-      - number: "1,600+"
+      - number: "3,800+"
         text: 変更のたびに通過する自動テスト
       - number: "2"
         text: SQLite と PostgreSQL で実行されるサーバー全テスト
-      - number: "50+"
+      - number: "110+"
         text: 理由とともに記録された設計上の決定
       - number: "0"
         text: 広告、トラッカー、こちらへのアカウント登録

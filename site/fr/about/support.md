@@ -2,7 +2,7 @@
 description: "Soutenez KeptBox : un espace gratuit et open source pour vos fichiers et vos photos, sans publicité et sans investisseurs. Avec un café, une étoile, une traduction ou un mot gentil."
 share:
   title: "KeptBox : un espace gratuit et auto-hébergé pour vos fichiers et vos photos"
-  text: "Celui-ci me plaît : KeptBox garde vos fichiers et vos photos sur un petit serveur qui vous appartient, avec une application web et une application Android qui sauvegarde vos photos. Gratuit et open source, sans publicité."
+  text: "Celui-ci me plaît : KeptBox garde vos fichiers et vos photos sur un petit serveur qui vous appartient, avec une application Android qui sauvegarde vos photos, une application web et des logiciels pour Windows, macOS et Linux. Gratuit et open source, sans publicité."
   label: Le texte à partager
   share: Partager
   copy: Copier le texte

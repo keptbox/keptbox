@@ -6,13 +6,14 @@
 
 ### Vos fichiers, chez vous.
 
-Votre propre cloud privé pour vos fichiers, vos photos et la sauvegarde de votre téléphone.<br>
-Un petit programme sur un ordinateur qui vous appartient. Gratuit et open source.
+Votre propre cloud privé pour vos fichiers, vos photos, votre musique et la sauvegarde de votre téléphone.<br>
+Un petit serveur sur un ordinateur qui vous appartient, avec des applications pour le web, Android, Windows, macOS et Linux.<br>
+Gratuit et open source.
 
 [![Dernière version](https://img.shields.io/github/v/release/keptbox/keptbox?include_prereleases&label=release&color=2f5bd0)](https://github.com/keptbox/keptbox/releases)
 [![Licence : AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-2f5bd0)](../../LICENSE)
 ![Serveur : Go](https://img.shields.io/badge/server-Go-00add8)
-![Applications : Web · Android](https://img.shields.io/badge/apps-web%20·%20Android-555)
+![Applications : Web · Android · Windows · macOS · Linux](https://img.shields.io/badge/apps-web%20·%20Android%20·%20Windows%20·%20macOS%20·%20Linux-555)
 [![Soutenir](https://img.shields.io/badge/sponsor-♥-db61a2)](#soutenir-keptbox)
 
 [English](../../README.md) · [Türkçe](README.tr.md) · [Español](README.es.md) ·
@@ -42,7 +43,7 @@ Un petit programme sur un ordinateur qui vous appartient. Gratuit et open source
     <td align="center"><b>~60 Mo</b><br>de mémoire au repos</td>
     <td align="center"><b>1 programme</b><br>aucune base de données à configurer</td>
     <td align="center"><b>10 langues</b><br>et la vôtre est la bienvenue</td>
-    <td align="center"><b>2 000+ tests</b><br>avant chaque modification</td>
+    <td align="center"><b>3 800+ tests</b><br>avant chaque modification</td>
     <td align="center"><b>0</b><br>publicité, traceur, offre payante</td>
   </tr>
 </table>
@@ -50,6 +51,8 @@ Un petit programme sur un ordinateur qui vous appartient. Gratuit et open source
 ## Pourquoi KeptBox
 
 - 📱 **Votre téléphone se sauvegarde tout seul.** Appareil photo, WhatsApp et tous les dossiers de votre choix, en arrière-plan, sur votre propre disque.
+- 🖼️ **Retrouvez facilement chaque photo.** Une chronologie, les personnes qui figurent sur les photos, une carte, des albums, des souvenirs et la recherche par mots visibles sur une image.
+- 💻 **Sur votre ordinateur aussi.** Un programme pour Windows, macOS et Linux synchronise vos dossiers dans les deux sens ou les sauvegarde simplement.
 - 🗂️ **Vos fichiers restent de simples fichiers.** Des dossiers ordinaires sur votre disque, accessibles par n'importe quel programme. Si vous cessez d'utiliser KeptBox, tout reste là.
 - 🪶 **Assez léger pour un vieil ordinateur.** Environ 60 Mo de mémoire au repos. Un Raspberry Pi 4 ou un serveur avec 1 Go suffit largement.
 - ⏪ **Supprimé par erreur ? Revenez en arrière.** Corbeille, anciennes versions et Rewind, qui remet un dossier entier dans l'état où il était à une date antérieure.
@@ -98,13 +101,22 @@ Pas de Docker, ou vous souhaitez y accéder depuis l'extérieur de chez vous ? *
 
 | | |
 |---|---|
-| **Fichiers** | Envois de fichiers de toute taille avec reprise automatique, recherche par nom et dans le contenu des documents, favoris. Les fichiers PDF, Word, Excel, PowerPoint, vidéos, musiques et archives s'ouvrent directement dans le navigateur. |
-| **Photos** | Par date, sur une carte, en albums et par personnes. La recherche trouve les mots écrits sur une photo. Les visages et les mots sont lus sur votre propre serveur, si vous l'activez (cela demande davantage de mémoire). |
-| **Téléphone** | Sauvegarde automatique, fichiers conservés hors ligne, un dossier verrouillé, le coffre-fort, la musique et le partage, dans l'application Android. |
-| **Partage** | Liens avec mot de passe et date d'expiration, dossiers et albums partagés avec d'autres personnes, et liens permettant à d'autres de déposer des fichiers. |
-| **Administration** | Plusieurs disques, sauvegarde chiffrée vers un second disque, mises à jour signées, WebDAV pour votre gestionnaire de fichiers et rclone. SQLite intégré, ou PostgreSQL si vous préférez. |
+| **Photos et vidéos** | Une chronologie par jour, par mois et par année, les personnes qui figurent sur les photos et vidéos, une carte, des albums, les souvenirs du même jour les années précédentes, des photos animées, un diaporama, la rotation et le recadrage. La recherche retrouve les mots écrits sur une photo. Si vous activez cette option, votre serveur reconnaît les visages et lit les mots sur place (cela demande plus de mémoire). |
+| **Nettoyage** | Photos presque identiques, photos floues, captures d'écran, fichiers identiques, les plus volumineux et les plus anciens. Vous choisissez ce que vous supprimez. |
+| **Sauvegarde du téléphone** | Les nouvelles photos, les vidéos et les dossiers de votre choix sont envoyés en arrière-plan, une seule fois, avec reprise après une coupure. Wi-Fi uniquement, limite de données mobiles, dossiers par album ou par date. Une fois les deux copies comparées, choisissez Libérer de l'espace sur le téléphone. |
+| **Fichiers** | Envois de fichiers de toute taille avec reprise automatique, recherche par nom et dans les documents, favoris. Les fichiers PDF, Word, Excel et PowerPoint, les vidéos, la musique, les notes Markdown, les archives et les modèles 3D s'ouvrent directement dans le navigateur. |
+| **Ordinateurs** | Synchronisation ou simple sauvegarde des dossiers sous Windows, macOS et Linux, avec des icônes d'état sur les fichiers. Sous Linux, les fichiers sont aussi disponibles à la demande. WebDAV pour le reste. |
+| **Musique** | Vos morceaux par album, artiste et dossier, avec les pochettes, une file d'attente, un minuteur de sommeil et des morceaux disponibles hors ligne sur le téléphone. |
+| **Partage** | Liens avec mot de passe, date d'expiration et limite de téléchargements, liens de dépôt, dossiers et albums partagés avec les utilisateurs de votre serveur. |
+| **Confidentialité** | Un coffre-fort chiffré, un dossier verrouillé, des clés d'accès, la connexion en deux étapes et un mot de passe d'application par programme. |
+| **Annuler** | Corbeille, anciennes versions et Retour dans le temps pour un dossier entier. |
+| **Administration** | Un compte et une limite de stockage par personne, plusieurs disques (même s'ils contiennent déjà des fichiers), une sauvegarde chaque nuit sur un autre disque ou une sauvegarde chiffrée dans le cloud, des mises à jour signées. SQLite intégré, ou PostgreSQL si vous préférez. |
+
+Découvrez **[tout ce que fait KeptBox](https://keptbox.github.io/keptbox/start/features)**, avec une page pour chaque fonctionnalité.
 
 ## Applications
+
+La dernière version est la **0.10.5** ([nouveautés](../releases/0.10.5.md)).
 
 | | |
 |---|---|
@@ -113,7 +125,7 @@ Pas de Docker, ou vous souhaitez y accéder depuis l'extérieur de chez vous ? *
 | **Linux** | Garde les dossiers identiques sur votre ordinateur, ou ne fait que les sauvegarder, avec fichiers à la demande : AppImage, .deb, .rpm et Arch, sur la page [Releases](https://github.com/keptbox/keptbox/releases/latest). [Comment l'installer](https://keptbox.github.io/keptbox/use/computer) |
 | **Windows** | Le programme de synchronisation et de sauvegarde pour Windows 10 et plus récent, avec des icônes d'état sur vos fichiers : [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
 | **macOS** | Le programme de synchronisation et de sauvegarde pour macOS 13 et plus récent, Apple et Intel : [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
-| **iOS** | En cours de développement. En attendant : l'application web. |
+| **iPhone, iPad** | L'application web dans le navigateur. Une application dédiée est en préparation. |
 
 <p>
   <a href="https://github.com/keptbox/keptbox/releases/latest"><img src="https://img.shields.io/badge/Get%20it%20on-GitHub-181717?style=for-the-badge&logo=github" alt="Télécharger sur GitHub" height="40"></a>
@@ -122,7 +134,7 @@ Pas de Docker, ou vous souhaitez y accéder depuis l'extérieur de chez vous ? *
 
 ## Une sécurité vérifiable
 
-- **Plus de 2 000 tests automatisés** pour le serveur, l'application web et l'application Android sont exécutés avant chaque modification intégrée.
+- **Plus de 3 800 tests automatisés** pour le serveur, l'application web et l'application Android sont exécutés avant chaque modification intégrée.
 - **Les tests sont eux aussi testés.** Le code qui protège les fichiers, les comptes et les partages est volontairement cassé pour vérifier qu'un test le détecte.
 - **Nous l'attaquons nous-mêmes.** La connexion, les liens de partage, les envois de fichiers et le coffre-fort disposent de tests qui tentent d'y pénétrer, et les
   [rapports d'examen](../../docs/reviews/) détaillent ce qui a été trouvé et corrigé.
@@ -130,8 +142,7 @@ Pas de Docker, ou vous souhaitez y accéder depuis l'extérieur de chez vous ? *
 - **Rien n'est caché.** Le [modèle de menaces](../../docs/threat-model.md), les [leçons tirées d'autres failles](../../docs/security-lessons.md)
   et la [raison de chaque décision](../../docs/adr/) se trouvent dans ce dépôt.
 
-Aucun audit externe n'a encore été réalisé ; il figure sur la [feuille de route](#la-suite). Gardez une sauvegarde, comme pour tout stockage : KeptBox en fait une chaque nuit si vous
-lui indiquez où. Vous avez trouvé une faille ? Consultez [SECURITY.md](../../SECURITY.md).
+Comme pour tout stockage, gardez une deuxième copie. KeptBox fait une sauvegarde chaque nuit si vous lui indiquez un emplacement. Vous avez trouvé une faille ? Consultez [SECURITY.md](../../SECURITY.md).
 
 ## Aidez KeptBox à parler votre langue
 

@@ -22,10 +22,11 @@ Dein Browser oder Telefon lädt die Bilder der [Karte](/use/photos#the-map) von 
 
 ## Wie es geprüft wird {#how-it-is-checked}
 
-- **Durch Tests, alle vor jeder Änderung**: mehr als 1.600, für den Server, die Web-App und die Android-App. Code, der Dateien und Konten schützt, wird absichtlich kaputtgemacht, um zu prüfen, ob ein Test das bemerkt.
+- **Durch Tests.** Für den Server, die Web-App und die Android-App gibt es über 3.800 Tests. Vor jeder Änderung laufen alle durch. In den Code, der Dateien und Konten schützt, werden absichtlich Fehler eingebaut,
+  um zu prüfen, ob ein Test sie erkennt.
 - **Durch Angriffe.** Anmeldung, Links, Uploads und der Tresor haben Tests, die versuchen, sie zu knacken, und schriftliche [Reviews](https://github.com/keptbox/keptbox/tree/main/docs/reviews).
 - **Durch Benutzung**, jeden Tag, auf einem echten Heimserver und echten Telefonen.
-- **Durch dich.** Der gesamte Code und die Gründe dahinter sind offen. Ein Audit durch eine externe Firma hat noch nicht stattgefunden, und es ist eines der Dinge, die [Support](https://github.com/keptbox/keptbox#support-keptbox) bezahlen wird.
+- **Durch dich.** Der gesamte Code ist öffentlich einsehbar, ebenso [die Gründe für jede Entscheidung](https://github.com/keptbox/keptbox/tree/main/docs/adr).
 
 ## Was bei dir liegt {#what-is-up-to-you}
 

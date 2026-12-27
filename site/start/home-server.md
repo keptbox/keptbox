@@ -1,10 +1,10 @@
 ---
-description: Install KeptBox on CasaOS, ZimaOS, Portainer, Dockge and other home server systems with one compose file.
+description: Install KeptBox on CasaOS, ZimaOS, umbrelOS, Portainer, Dockge and other home server systems.
 ---
 
 # On a home server system
 
-CasaOS, ZimaOS and similar systems give your server a page with apps on it. They run Docker apps, so they run KeptBox.
+CasaOS, ZimaOS, umbrelOS and similar systems give your server a page with apps on it. They run Docker apps, so they run KeptBox.
 
 ## CasaOS and ZimaOS
 
@@ -18,9 +18,13 @@ CasaOS, ZimaOS and similar systems give your server a page with apps on it. They
 Your files are in `/DATA/AppData/keptbox/data/files/<username>/`. To keep them on another disk, change the part before the `:` in the volume
 before you install, such as `/DATA/AppData/keptbox/data` to `/mnt/hdd/keptbox`.
 
-::: tip In the store itself
-KeptBox is not in their app stores yet. It will be offered to them after the first release.
-:::
+## umbrelOS
+
+1. Open the **App Store**, then the **⋯** menu and **Community App Stores**.
+2. Add this address: `https://github.com/keptbox/umbrel-app-store`
+3. Open the KeptBox store, install KeptBox, and create the first account.
+
+Your files are in the app's data folder on the Umbrel, under `data/keptbox/files/<username>/`.
 
 ## Portainer, Dockge and others
 

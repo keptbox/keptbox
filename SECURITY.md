@@ -21,14 +21,13 @@ There is no money for bounties. There is a list of thanks.
 
 ## What is covered
 
-The server (`server/`), the web app (`web/`), the Android app (`mobile/`), the files in `deploy/`.
+The server and the program for computers (`server/`), the web app (`web/`), the Android app (`mobile/`), the files in `deploy/`.
 Only the latest release gets fixes until there is a 1.0.
 
 ## What has been checked, and by whom
 
 - Each part is attacked by its own tests when it is written, and the server and the vault have had full reviews by those who make
   KeptBox ([docs/reviews](docs/reviews); [how it is made](https://keptbox.github.io/keptbox/about/questions)).
-  **An audit by an outside party has not been done yet.** It is on the roadmap.
 - The vault's design is in docs/adr/0017-vault.md, 0019 and 0029, for anyone who wants to check it. A cryptographer's eyes on it
   are very welcome.
 - What KeptBox is built to withstand, and what it is not, is in

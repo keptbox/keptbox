@@ -6,13 +6,14 @@
 
 ### 你的文件，安放家中。
 
-专属于你的私有云，用于存放文件、照片和手机备份。<br>
-一个轻量程序，运行在你自己的电脑上。免费且开源。
+专属于你的私有云，用于存放文件、照片、音乐和手机备份。<br>
+一台小巧的服务器，运行在你自己的电脑上，配有网页、Android、Windows、macOS 和 Linux 应用。<br>
+免费且开源。
 
 [![最新版本](https://img.shields.io/github/v/release/keptbox/keptbox?include_prereleases&label=release&color=2f5bd0)](https://github.com/keptbox/keptbox/releases)
 [![许可证：AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-2f5bd0)](../../LICENSE)
 ![服务端：Go](https://img.shields.io/badge/server-Go-00add8)
-![应用：Web · Android](https://img.shields.io/badge/apps-web%20·%20Android-555)
+![应用：Web · Android · Windows · macOS · Linux](https://img.shields.io/badge/apps-web%20·%20Android%20·%20Windows%20·%20macOS%20·%20Linux-555)
 [![赞助](https://img.shields.io/badge/sponsor-♥-db61a2)](#支持-keptbox)
 
 [English](../../README.md) · [Türkçe](README.tr.md) · [Español](README.es.md) ·
@@ -42,7 +43,7 @@
     <td align="center"><b>~60 MB</b><br>空闲内存占用</td>
     <td align="center"><b>1 个程序</b><br>无需配置数据库</td>
     <td align="center"><b>10 种语言</b><br>欢迎补充你的语言</td>
-    <td align="center"><b>2,000+ 项测试</b><br>每次变更前自动运行</td>
+    <td align="center"><b>3,800+ 项测试</b><br>每次变更前自动运行</td>
     <td align="center"><b>0</b><br>广告、追踪与付费套餐</td>
   </tr>
 </table>
@@ -50,6 +51,8 @@
 ## 为什么选择 KeptBox
 
 - 📱 **手机自动备份。** 相机、WhatsApp 以及你选择的任意文件夹，在后台自动备份到你自己的硬盘。
+- 🖼️ **每张照片都容易找到。** 时间线、照片中的人物、地图、相册、回忆，还能按照片里写下的文字搜索。
+- 💻 **电脑上也能用。** 适用于 Windows、macOS 和 Linux 的程序，可以让两边的文件夹保持一致，也可以只做备份。
 - 🗂️ **文件始终保持原样。** 硬盘上的普通文件夹，任何程序都能直接访问。即使停用 KeptBox，你的所有文件依然完好无损。
 - 🪶 **老旧电脑也能轻松运行。** 空闲时内存占用约 60 MB，一台 Raspberry Pi 4 或 1 GB 内存的服务器就绰绰有余。
 - ⏪ **误删了？随时找回。** 提供回收站、历史版本，以及 Rewind 功能，可将整个文件夹恢复到过去某一天的状态。
@@ -98,13 +101,22 @@ docker compose up -d
 
 | | |
 |---|---|
-| **文件** | 支持任意大小文件的断点续传、按文件名与文档内容搜索以及收藏夹。PDF、Word、Excel、PowerPoint、视频、音乐和压缩包均可直接在浏览器中打开。 |
-| **照片** | 按日期、地图、相册和人物浏览。搜索能找到照片里写下的文字。人脸和文字都在你自己的服务器上识别，需要时手动开启（会占用更多内存）。 |
-| **手机** | 通过 Android 应用实现自动备份、文件离线保存、锁定文件夹、保险库、音乐与分享功能。 |
-| **分享** | 支持设置密码和有效期的分享链接、与他人共享文件夹与相册，以及供他人上传文件的链接。 |
-| **运行与维护** | 支持多硬盘、加密备份至第二块硬盘、签名校验更新，支持 WebDAV（可接入文件管理器与 rclone）。内置 SQLite，也可按需使用 PostgreSQL。 |
+| **照片和视频** | 按日、月和年的时间线，照片中的人物，地图、相册、往年今日的回忆、动态照片、幻灯片播放、旋转和裁剪。搜索能找到照片里写下的文字。人脸和文字都在你自己的服务器上识别，需要时手动开启（会占用更多内存）。 |
+| **清理** | 几乎相同的照片、模糊照片、截图、完全相同的文件，以及最大和最旧的文件。由你决定删除哪些。 |
+| **手机备份** | 新照片、视频和任意文件夹，在后台自动备份，只发送一次，中断后可以续传。支持仅限 Wi-Fi、移动数据上限、按相册或日期分文件夹。服务器上的副本比对一致后，就能释放手机空间。 |
+| **文件** | 支持任意大小文件的断点续传、按文件名与文档内容搜索以及收藏夹。PDF、Word、Excel、PowerPoint、视频、音乐、Markdown、压缩包和 3D 模型均可直接在浏览器中打开。 |
+| **电脑** | 在 Windows、macOS 和 Linux 上让文件夹保持一致，或只做备份，并在文件上显示状态图标。Linux 上还支持按需文件。其他程序可通过 WebDAV 访问。 |
+| **音乐** | 按专辑、艺人和文件夹浏览歌曲，带封面、播放队列和睡眠定时器，还能把歌曲离线保存在手机上。 |
+| **分享** | 支持设置密码、有效期和上限的链接，供他人上传的链接，以及与服务器上的人共享文件夹和相册。 |
+| **隐私** | 加密保险库、锁定文件夹、通行密钥、两步登录，以及为每个程序设置的应用密码。 |
+| **撤销** | 回收站、旧版本，以及针对整个文件夹的回溯功能。 |
+| **运行与维护** | 每人独立账户和存储配额，多块磁盘（包括已经有文件的磁盘），每晚备份到另一块磁盘或加密后备份到云端，以及签名更新。内置 SQLite，也可按需使用 PostgreSQL。 |
+
+完整清单，每一项都有专门页面介绍：**[全部功能](https://keptbox.github.io/keptbox/start/features)**。
 
 ## 客户端应用
+
+最新版本是 **0.10.5**（[更新内容](../releases/0.10.5.md)）。
 
 | | |
 |---|---|
@@ -113,7 +125,7 @@ docker compose up -d
 | **Linux** | 在你的电脑上让文件夹保持一致，或仅做备份，并支持按需文件：提供 AppImage、.deb、.rpm 和 Arch 安装包，见 [Releases](https://github.com/keptbox/keptbox/releases/latest) 页面。[安装方法](https://keptbox.github.io/keptbox/use/computer) |
 | **Windows** | 适用于 Windows 10 及更新版本的同步与备份程序，可在文件上显示状态图标：[KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe)。 |
 | **macOS** | 适用于 macOS 13 及更新版本的同步与备份程序，支持 Apple 和 Intel 芯片：[KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg)。 |
-| **iOS** | 开发中。在此之前请使用 Web 应用。 |
+| **iPhone、iPad** | 在浏览器里使用 Web 应用。专属应用正在开发中。 |
 
 <p>
   <a href="https://github.com/keptbox/keptbox/releases/latest"><img src="https://img.shields.io/badge/Get%20it%20on-GitHub-181717?style=for-the-badge&logo=github" alt="在 GitHub 获取" height="40"></a>
@@ -122,13 +134,13 @@ docker compose up -d
 
 ## 经得起检验的安全性
 
-- **超过 2,000 项自动化测试**覆盖服务端、Web 应用和 Android 应用，每次变更合入前都会运行。
+- **超过 3,800 项自动化测试**覆盖服务端、Web 应用和 Android 应用，每次变更合入前都会运行。
 - **测试本身也会被检验。** 我们会故意破坏保护文件、账号和分享的代码，以验证测试能够捕获问题。
 - **主动自我攻防。** 登录、分享链接、文件上传和加密保险库都有专门尝试突破防线的测试，[书面安全评审记录](../../docs/reviews/)说明了发现并修复的问题。
 - **更新经过签名校验，** 升级前会先复制备份数据库，且绝不触碰来自更高版本的数据库。
 - **一切公开透明。** [威胁模型](../../docs/threat-model.md)、[从他人安全事件中汲取的教训](../../docs/security-lessons.md)和[每项决策的缘由](../../docs/adr/)均存放在本仓库中。
 
-尚未进行外部安全审计，该项已列入[路线图](#后续计划)。与任何存储系统一样，请务必做好备份：只要指定存放位置，KeptBox 每天夜间都会自动为你备份。发现漏洞？请参阅 [SECURITY.md](../../SECURITY.md)。
+与任何存储系统一样，请再保留一份副本：只要指定存放位置，KeptBox 每天夜间都会自动为你备份。发现漏洞？请参阅 [SECURITY.md](../../SECURITY.md)。
 
 ## 帮助改进 KeptBox 的语言翻译
 

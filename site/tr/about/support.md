@@ -2,7 +2,7 @@
 description: "KeptBox'ı destekleyin: dosyalarınız ve fotoğraflarınız için ücretsiz ve açık kaynak bir ev. Reklam yok, yatırımcı yok. Bir kahveyle, bir yıldızla, bir çeviriyle ya da birine anlatarak."
 share:
   title: "KeptBox: dosyalar ve fotoğraflar için ücretsiz, kendi sunucunuzda bir ev"
-  text: "Bunu beğendim: KeptBox dosyalarını ve fotoğraflarını kendi küçük sunucunda tutuyor. Web uygulaması ve fotoğrafları yedekleyen bir Android uygulaması var. Ücretsiz, açık kaynak ve reklamsız."
+  text: "Bunu beğendim: KeptBox dosyalarını ve fotoğraflarını kendi küçük sunucunda tutuyor. Fotoğraflarını yedekleyen bir Android uygulaması, bir web uygulaması ve Windows, macOS ve Linux için programları var. Ücretsiz, açık kaynak ve reklamsız."
   label: Paylaşılacak yazı
   share: Paylaşın
   copy: Yazıyı kopyalayın

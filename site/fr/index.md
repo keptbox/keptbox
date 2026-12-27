@@ -2,12 +2,12 @@
 layout: home
 title: Fichiers et photos auto-hébergés, sur votre propre serveur
 titleTemplate: KeptBox
-description: "KeptBox est un espace libre, open source et auto-hébergé pour vos fichiers et vos photos : une application web, une application Android avec sauvegarde des photos, et un petit serveur rien qu'à vous. Une alternative à Nextcloud quand vous n'avez besoin que de fichiers et de photos."
+description: "KeptBox est un espace gratuit, libre et auto-hébergé pour vos fichiers et vos photos : un petit serveur à vous, une application web, une application Android avec sauvegarde des photos et des programmes pour Windows, macOS et Linux. Une alternative à Nextcloud quand vous n'avez besoin que de fichiers et de photos."
 home:
   badge: Libre et open source
   title: Vos fichiers,
   accent: à la maison.
-  lead: Tous vos fichiers et photos sur votre propre petit serveur. Sur le web, sur votre téléphone, et partagés avec vos proches.
+  lead: Tous vos fichiers et photos sur votre propre petit serveur. Retrouvez-les sur le web, sur votre téléphone ou sur votre ordinateur et partagez-les avec qui vous voulez.
   actions:
     - icon: download
       text: Commencer
@@ -37,8 +37,12 @@ home:
       link: /fr/use/phone-backup
     - icon: image
       title: Chaque photo retrouvée en un clin d'œil
-      text: Par jour, sur une carte, dans des albums et par les visages.
+      text: Par jour, sur une carte, dans des albums, par personne ou par les mots visibles sur la photo.
       link: /fr/use/photos
+    - icon: monitor
+      title: Sur votre ordinateur aussi
+      text: Un programme pour Windows, macOS et Linux synchronise vos dossiers avec le serveur ou les sauvegarde simplement.
+      link: /fr/use/computer
     - icon: undo-2
       title: Droit à l'erreur
       text: Une corbeille, d'anciennes versions et Rewind, qui remet tout un dossier dans son état d'avant.
@@ -51,6 +55,14 @@ home:
       title: Un coffre pour l'essentiel
       text: Chiffré sur votre appareil avant l'envoi. Même votre serveur ne peut pas le lire.
       link: /fr/use/vault
+    - icon: disc-3
+      title: Votre musique aussi
+      text: Par album et par artiste, avec les pochettes, une file d'attente et un minuteur de sommeil. Sur le web, sur le téléphone et hors ligne.
+      link: /fr/use/music
+    - icon: package
+      title: Passez facilement à KeptBox
+      text: Importez vos fichiers depuis Nextcloud, Immich, Google Takeout, Dropbox ou un NAS en gardant les dates et les albums.
+      link: /fr/use/bring-in
     - icon: hard-drive
       title: Libre de partir
       text: Chaque fichier reste un fichier ordinaire dans un dossier ordinaire. Quittez KeptBox, tout reste là.
@@ -99,11 +111,11 @@ home:
     title: Conçu pour mériter votre confiance
     text: Un ingénieur logiciel senior et une IA, en équipe. KeptBox tourne chaque jour sur un vrai serveur domestique et de vrais téléphones, et tout ce qu'il fait peut être lu et vérifié.
     numbers:
-      - number: "1,600+"
+      - number: "3 800+"
         text: tests automatisés réussis avant chaque changement
       - number: "2"
         text: séries complètes de tests serveur, sur SQLite et sur PostgreSQL
-      - number: "50+"
+      - number: "110+"
         text: décisions documentées avec leurs raisons
       - number: "0"
         text: pub, traceur ou compte chez nous

@@ -31,5 +31,11 @@ for (const [file, html] of pages) {
 		else if (hash && pages.has(target) && !ids(pages.get(target)).has(decodeURIComponent(hash))) bad.push(`${file}: ${url} has no such heading`);
 	}
 }
+// The READMEs name the newest version, the one with the newest notes: people, and the assistants they ask, go by it.
+const versions = readdirSync(join(site, '../docs/releases')).filter((f) => /^\d+\.\d+\.\d+\.md$/.test(f)).map((f) => f.slice(0, -3)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+for (const file of ['README.md', ...readdirSync(join(site, '../docs/readme')).map((f) => `docs/readme/${f}`)])
+	if (!readFileSync(join(site, '..', file), 'utf8').includes(`releases/${versions.at(-1)}.md`)) bad.push(`${file}: does not name ${versions.at(-1)} as the newest version`);
+for (const file of ['llms.txt', 'llms-full.txt'])
+	if (!readFileSync(join(dist, file), 'utf8').includes(`The newest version is ${versions.at(-1)}`)) bad.push(`${file}: does not say which version is the newest`);
 console.log(bad.length ? [...new Set(bad)].join('\n') : `${pages.size} pages, every link and picture is there`);
 process.exit(bad.length ? 1 : 0);

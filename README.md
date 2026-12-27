@@ -6,13 +6,14 @@
 
 ### Your files, at home.
 
-Your own private cloud for files, photos and phone backup.<br>
-One small program on a computer you own. Free and open source.
+Your own private cloud for files, photos, music and phone backup.<br>
+One small server on a computer you own, with apps for the web, Android, Windows, macOS and Linux.<br>
+Free and open source.
 
 [![Latest release](https://img.shields.io/github/v/release/keptbox/keptbox?include_prereleases&label=release&color=2f5bd0)](https://github.com/keptbox/keptbox/releases)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-2f5bd0)](LICENSE)
 ![Server: Go](https://img.shields.io/badge/server-Go-00add8)
-![Apps: Web · Android](https://img.shields.io/badge/apps-web%20·%20Android-555)
+![Apps: Web · Android · Windows · macOS · Linux](https://img.shields.io/badge/apps-web%20·%20Android%20·%20Windows%20·%20macOS%20·%20Linux-555)
 [![Sponsor](https://img.shields.io/badge/sponsor-♥-db61a2)](#support-keptbox)
 
 **English** · [Türkçe](docs/readme/README.tr.md) · [Español](docs/readme/README.es.md) ·
@@ -40,7 +41,7 @@ One small program on a computer you own. Free and open source.
     <td align="center"><b>~60 MB</b><br>of memory at rest</td>
     <td align="center"><b>1 program</b><br>no database to set up</td>
     <td align="center"><b>10 languages</b><br>and yours is welcome</td>
-    <td align="center"><b>2,000+ tests</b><br>before every change</td>
+    <td align="center"><b>3,800+ tests</b><br>before every change</td>
     <td align="center"><b>0</b><br>ads, trackers, paid plans</td>
   </tr>
 </table>
@@ -48,6 +49,8 @@ One small program on a computer you own. Free and open source.
 ## Why KeptBox
 
 - 📱 **Your phone backs itself up.** Camera, WhatsApp and any folder you pick, in the background, to your own disk.
+- 🖼️ **Every photo is easy to find.** A timeline, the people in them, a map, albums, memories, and search by the words written in a picture.
+- 💻 **Your computer too.** A program for Windows, macOS and Linux keeps folders the same on both sides, or only backs them up.
 - 🗂️ **Your files stay plain files.** Ordinary folders on your disk, open to any program. Stop using KeptBox and everything is still there.
 - 🪶 **Light enough for an old computer.** About 60 MB of memory at rest. A Raspberry Pi 4 or a server with 1 GB is plenty.
 - ⏪ **Deleted by mistake? Go back.** Trash, old versions, and Rewind, which puts a whole folder back as it was on an earlier date.
@@ -96,13 +99,22 @@ No Docker, or want to reach it from outside your home? **[The documentation](htt
 
 | | |
 |---|---|
-| **Files** | Uploads of any size that resume, search by name and inside documents, favourites. PDF, Word, Excel, PowerPoint, video, music and archives open right in the browser. |
-| **Photos** | By date, on a map, in albums, and by the people in them. Search finds words written in a photo. Faces and words are read on your own server, if you turn it on (that needs more memory). |
-| **Phone** | Automatic backup, files kept for offline use, a locked folder, the vault, music and sharing, in the Android app. |
-| **Sharing** | Links with a password and an end date, folders and albums shared with other people, and links others can upload to. |
-| **Running it** | Several disks, encrypted backup to a second one, signed updates, WebDAV for your file manager and rclone. SQLite inside, or PostgreSQL if you like. |
+| **Photos and videos** | A timeline by day, month and year, the people in them, a map, albums, memories of this day in earlier years, motion photos, a slideshow, turning and cropping. Search finds the words written in a photo. Faces and words are read on your own server, if you turn it on (that needs more memory). |
+| **Clean up** | Photos that are nearly the same, blurred ones, screenshots, identical files, the largest and the oldest. You choose what goes. |
+| **Phone backup** | New photos, videos and any folder, in the background, sent once and resumed after a cut. Wi-Fi only, a limit for mobile data, folders by album or date. Free up space on the phone once the server's copy has been compared. |
+| **Files** | Uploads of any size that resume, search by name and inside documents, favourites. PDF, Word, Excel, PowerPoint, video, music, Markdown, archives and 3D models open right in the browser. |
+| **Computers** | Folders kept the same on Windows, macOS and Linux, or only backed up, with status icons on the files. On Linux also files on demand. WebDAV for everything else. |
+| **Music** | Your songs by album, artist and folder, with covers, a queue, a sleep timer, and songs kept offline on the phone. |
+| **Sharing** | Links with a password, an end date and a limit, links others can upload to, and folders and albums shared with the people on your server. |
+| **Private** | An encrypted vault, a locked folder, passkeys, two-step sign-in, and an app password for each program. |
+| **Undo** | Trash, old versions, and Rewind for a whole folder. |
+| **Running it** | An account and a storage limit for each person, several disks (also ones with files on them already), a backup every night to another disk or encrypted to a cloud, signed updates. SQLite inside, or PostgreSQL if you like. |
+
+The whole list, with a page about each: **[everything it does](https://keptbox.github.io/keptbox/start/features)**.
 
 ## Apps
+
+The newest version is **0.10.5** ([what is new](docs/releases/0.10.5.md)).
 
 | | |
 |---|---|
@@ -111,7 +123,7 @@ No Docker, or want to reach it from outside your home? **[The documentation](htt
 | **Linux** | Keeps folders the same on your computer, or only backs them up, with files on demand: AppImage, .deb, .rpm and Arch, on the [Releases](https://github.com/keptbox/keptbox/releases/latest) page. [How to install it](https://keptbox.github.io/keptbox/use/computer) |
 | **Windows** | The sync and backup program for Windows 10 and newer, with status icons on your files: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
 | **macOS** | The sync and backup program for macOS 13 and newer, Apple and Intel: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
-| **iOS** | In progress. Until then: the web app. |
+| **iPhone, iPad** | The web app, in the browser. An app of its own is in progress. |
 
 <p>
   <a href="https://github.com/keptbox/keptbox/releases/latest"><img src="https://img.shields.io/badge/Get%20it%20on-GitHub-181717?style=for-the-badge&logo=github" alt="Get it on GitHub" height="40"></a>
@@ -120,7 +132,7 @@ No Docker, or want to reach it from outside your home? **[The documentation](htt
 
 ## Security you can check
 
-- **Over 2,000 automated tests** for the server, the web app and the Android app run before every change goes in.
+- **Over 3,800 automated tests** for the server, the web app and the Android app run before every change goes in.
 - **The tests are tested too.** The code that guards files, accounts and shares is broken on purpose to see that a test catches it.
 - **We attack it ourselves.** Sign-in, share links, uploads and the vault have tests that try to break in, and the
   [written reviews](docs/reviews/) say what was found and fixed.
@@ -128,8 +140,7 @@ No Docker, or want to reach it from outside your home? **[The documentation](htt
 - **Nothing is hidden.** The [threat model](docs/threat-model.md), the [lessons from others' breaches](docs/security-lessons.md)
   and the [reason for every decision](docs/adr/) are in this repository.
 
-An outside audit has not been done yet; it is on the [roadmap](#whats-next). Keep a backup, as with any storage: KeptBox makes one every night if you
-give it a place. Found a flaw? See [SECURITY.md](SECURITY.md).
+As with any storage, keep a second copy: KeptBox makes a backup every night if you give it a place. Found a flaw? See [SECURITY.md](SECURITY.md).
 
 ## Help KeptBox speak your language
 

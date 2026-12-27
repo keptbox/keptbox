@@ -5,10 +5,31 @@
 Yes. KeptBox is free software under the AGPL-3.0. Features people need will never be paid, and no free feature will move behind a
 paywall. If it is useful to you, you can [support it](https://github.com/keptbox/keptbox#support-keptbox).
 
-### Is there an app for iPhone? For my computer?
+### Which devices does it work on?
 
-For Windows, macOS and Linux there is a [program that keeps folders the same](/use/computer). On an iPhone, use the web app in the browser; an app is on the
-[roadmap](/about/roadmap).
+The server runs on Linux. For using it there is the web app for any browser, an Android app, and a [program for Windows, macOS and Linux](/use/computer).
+
+### Does it work on an iPhone?
+
+Yes, in the browser: open your server's address in Safari. You see your files, photos, albums and music there, and you can share and upload. New photos do not go
+to the server by themselves yet: that needs an app, which is on the [roadmap](/about/roadmap). On Android it works today.
+
+### Is it for photos, or for files?
+
+For both, in one place. Photos have a timeline, the people in them, a map, albums, memories, search by the words in a picture, and a clean up of photos you have
+twice. Files have folders, search inside documents, old versions, sharing and WebDAV. [Everything it does](/start/features)
+
+### Can it use the photos and files I already have?
+
+Yes. [Attach a disk](/run/disks) or copy a folder into `files/<username>/`, and what is in it shows up as it is. From another service, KeptBox
+[brings your files in](/use/bring-in): from Immich with the albums, favorites and names of people.
+
+### Is it safe to keep my files in it?
+
+Your files stay ordinary files on your disk, and deleting, replacing and even a whole folder can be undone. More than 3,800 automated tests pass before every
+change, and the code that guards files, accounts and links is attacked on purpose. [How it is checked](/about/security)
+
+As with any storage, keep a second copy. KeptBox makes [a backup every night](/run/backups) if you give it a place.
 
 ### Can I keep using the folder with other programs?
 

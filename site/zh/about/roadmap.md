@@ -1,5 +1,5 @@
 ---
-description: KeptBox 接下来会做什么：Windows 上的按需文件，Google Play，iPhone 应用，笔记，以及一次外部安全审计。
+description: KeptBox 接下来会做什么：Windows 上的按需文件，Google Play，iPhone 和 iPad 应用，以及笔记。
 ---
 
 # 路线图
@@ -12,10 +12,14 @@ KeptBox 现在能做什么、接下来会做什么，以及你可以怎样参与
 
 - Linux 和树莓派服务器，用不用 Docker 都行
 - 网页应用和 Android 应用，支持十种语言
-- 从手机备份照片和文件夹，还有相册、地图和照片里的人物
+- 从手机备份照片和文件夹
+- 按日期浏览照片、查看地图、相册和照片中的人物，按图片里的文字搜索，并清理重复的内容
+- 按专辑和艺人浏览音乐
 - 可以分享给他人或用链接分享，还有保险库、旧版本和 Rewind
 - [电脑端程序](/use/computer)，支持 Windows、macOS 和 Linux：电脑和服务器上的文件夹保持一致；Linux 上还支持按需文件
 - 每晚备份到另一块磁盘或另一个地方，更新时 KeptBox 会通知你
+
+完整列表：[全部功能](/start/features)。
 
 </div>
 
@@ -24,7 +28,7 @@ KeptBox 现在能做什么、接下来会做什么，以及你可以怎样参与
 <div class="road next">
 
 - <strong>Windows 上的按需文件</strong>，和 Linux 上一样。
-- <strong>更多安装方式</strong>：CasaOS、Umbrel、Runtipi 和 Unraid 的应用商店。
+- <strong>更多安装方式</strong>：CasaOS、Runtipi 和 Unraid 的应用商店。
 - <strong>Google Play</strong>，和本站下载一起提供。
 
 </div>

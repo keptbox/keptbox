@@ -2,12 +2,12 @@
 layout: home
 title: Self-hosted files and photos, on your own server
 titleTemplate: KeptBox
-description: "KeptBox is a free, open-source, self-hosted home for your files and photos: a web app, an Android app with photo backup, and one small server you own. An alternative to Nextcloud when files and photos are what you need."
+description: "KeptBox is a free, open-source, self-hosted home for your files and photos: one small server you own, a web app, an Android app with photo backup, and programs for Windows, macOS and Linux. An alternative to Nextcloud when files and photos are what you need."
 home:
   badge: Free and open source
   title: Your files,
   accent: at home.
-  lead: All your files and photos on a small server of your own. On the web, on your phone, shared with the people you choose.
+  lead: All your files and photos on a small server of your own. On the web, on your phone, on your computer, shared with the people you choose.
   actions:
     - icon: download
       text: Get started
@@ -37,8 +37,12 @@ home:
       link: /use/phone-backup
     - icon: image
       title: Every photo, easy to find
-      text: By day, on a map, in albums and by the people in them.
+      text: By day, on a map, in albums, by the people in them and by the words written in them.
       link: /use/photos
+    - icon: monitor
+      title: On your computer too
+      text: A program for Windows, macOS and Linux keeps your folders the same there, or only backs them up.
+      link: /use/computer
     - icon: undo-2
       title: Mistakes can be undone
       text: A trash, old versions, and Rewind, which puts a whole folder back as it was.
@@ -51,6 +55,14 @@ home:
       title: A vault for the private few
       text: Encrypted on your device before it is sent. Not even your server can read it.
       link: /use/vault
+    - icon: disc-3
+      title: Your music too
+      text: By album and artist, with covers, a queue and a sleep timer. On the web, on the phone and offline.
+      link: /use/music
+    - icon: package
+      title: Moving in is easy
+      text: From Nextcloud, Immich, Google Takeout, Dropbox or a NAS, with dates and albums.
+      link: /use/bring-in
     - icon: hard-drive
       title: Free to leave
       text: Every file is an ordinary file in an ordinary folder. Stop using KeptBox and all of it is still there.
@@ -99,11 +111,11 @@ home:
     title: Built to be trusted with what matters
     text: One senior software engineer and an AI, working as a team. KeptBox is used every day on a real home server and real phones, and everything it does can be read and checked.
     numbers:
-      - number: "1,600+"
+      - number: "3,800+"
         text: automated tests pass before every change
       - number: "2"
         text: full runs of the server's tests, on SQLite and on PostgreSQL
-      - number: "50+"
+      - number: "110+"
         text: decisions written down with their reasons
       - number: "0"
         text: ads, trackers and accounts with us

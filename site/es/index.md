@@ -2,12 +2,12 @@
 layout: home
 title: Archivos y fotos en tu propio servidor
 titleTemplate: KeptBox
-description: "KeptBox es un hogar gratuito, de código abierto y autoalojado para tus archivos y fotos: una aplicación web, una app de Android con copia de fotos y un pequeño servidor propio. Una alternativa a Nextcloud cuando lo que necesitas son archivos y fotos."
+description: "KeptBox es un hogar gratuito, de código abierto y autoalojado para tus archivos y fotos: un pequeño servidor propio, una aplicación web, una app de Android con copia de fotos y programas para Windows, macOS y Linux. Una alternativa a Nextcloud cuando lo que necesitas son archivos y fotos."
 home:
   badge: Gratis y de código abierto
   title: Tus archivos,
   accent: en casa.
-  lead: Todos tus archivos y fotos en un pequeño servidor tuyo. En la web, en tu teléfono y compartidos con quien tú elijas.
+  lead: Todos tus archivos y fotos en un pequeño servidor tuyo. En la web, en tu teléfono, en tu ordenador y compartidos con quien tú elijas.
   actions:
     - icon: download
       text: Empezar
@@ -37,8 +37,12 @@ home:
       link: /es/use/phone-backup
     - icon: image
       title: Cada foto, fácil de encontrar
-      text: Por día, en un mapa, en álbumes y por las personas que salen en ellas.
+      text: Por día, en un mapa, en álbumes, por las personas que salen en ellas y por las palabras escritas en ellas.
       link: /es/use/photos
+    - icon: monitor
+      title: También en tu ordenador
+      text: Un programa para Windows, macOS y Linux mantiene tus carpetas iguales ahí, o solo hace copia de seguridad de ellas.
+      link: /es/use/computer
     - icon: undo-2
       title: Los errores se pueden deshacer
       text: Una papelera, versiones anteriores y Rewind, que devuelve una carpeta entera a como estaba.
@@ -51,6 +55,14 @@ home:
       title: Una caja fuerte para lo más privado
       text: Se cifra en tu dispositivo antes de enviarse. Ni siquiera tu servidor puede leerlo.
       link: /es/use/vault
+    - icon: disc-3
+      title: Tu música también
+      text: Por álbum y artista, con carátulas, una cola y un temporizador de sueño. En la web, en el teléfono y sin conexión.
+      link: /es/use/music
+    - icon: package
+      title: Mudarse es fácil
+      text: Desde Nextcloud, Immich, Google Takeout, Dropbox o un NAS, con fechas y álbumes.
+      link: /es/use/bring-in
     - icon: hard-drive
       title: Libre para irte cuando quieras
       text: Cada archivo es un archivo normal en una carpeta normal. Si dejas KeptBox, todo sigue ahí.
@@ -99,11 +111,11 @@ home:
     title: Hecho para confiarle lo que importa
     text: Un ingeniero de software sénior y una IA trabajando en equipo. KeptBox se usa cada día en un servidor doméstico real y en teléfonos reales, y todo lo que hace se puede leer y comprobar.
     numbers:
-      - number: "1,600+"
+      - number: "3,800+"
         text: pruebas automáticas superadas antes de cada cambio
       - number: "2"
         text: ejecuciones completas de las pruebas del servidor, en SQLite y en PostgreSQL
-      - number: "50+"
+      - number: "110+"
         text: decisiones documentadas con sus motivos
       - number: "0"
         text: anuncios, rastreadores ni cuentas con nosotros

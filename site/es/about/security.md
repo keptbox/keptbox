@@ -22,10 +22,10 @@ Tu navegador o teléfono descarga las imágenes del [mapa](/use/photos#the-map) 
 
 ## Cómo se comprueba {#how-it-is-checked}
 
-- **Con pruebas, todas antes de cada cambio**: más de 1.600, para el servidor, la aplicación web y la aplicación de Android. El código que protege los archivos y las cuentas se rompe a propósito para comprobar que alguna prueba lo detecta.
+- **Con pruebas, todas antes de cada cambio**: más de 3.800, para el servidor, la aplicación web y la aplicación de Android. El código que protege los archivos y las cuentas se rompe a propósito para comprobar que alguna prueba lo detecta.
 - **Atacándolo.** El inicio de sesión, los enlaces, las subidas y la caja fuerte tienen pruebas que intentan romperlos, y [revisiones](https://github.com/keptbox/keptbox/tree/main/docs/reviews) escritas.
 - **Usándolo**, cada día, en un servidor doméstico real y en teléfonos reales.
-- **Tú mismo.** Todo el código y las razones que hay detrás son abiertos. Todavía no lo ha auditado una empresa externa, y es una de las cosas que [el soporte](https://github.com/keptbox/keptbox#support-keptbox) pagará.
+- **Tú mismo.** Todo el código es abierto, y también [las razones que hay detrás de cada decisión](https://github.com/keptbox/keptbox/tree/main/docs/adr).
 
 ## Qué depende de ti {#what-is-up-to-you}
 

@@ -4,9 +4,31 @@
 
 Sim. O KeptBox é software livre sob a licença AGPL-3.0. Os recursos de que as pessoas precisam nunca serão pagos, e nenhum recurso gratuito vai passar a exigir pagamento. Se ele for útil para você, você pode [apoiar o projeto](https://github.com/keptbox/keptbox#support-keptbox).
 
-### Existe um aplicativo para iPhone? E para computador? {#is-there-an-app-for-iphone-for-my-computer}
+### Em quais aparelhos funciona? {#which-devices-does-it-work-on}
 
-Para Windows, macOS e Linux há um [programa que mantém as pastas iguais](/use/computer). No iPhone, use o aplicativo web no navegador; um aplicativo está [nos planos](/about/roadmap).
+O servidor roda no Linux. Para acessar o KeptBox, você pode usar o aplicativo web em qualquer navegador, o aplicativo Android ou o [programa para Windows, macOS e Linux](/use/computer).
+
+### Funciona no iPhone? {#does-it-work-on-an-iphone}
+
+Sim, pelo navegador. Abra o endereço do seu servidor no Safari. Lá você vê seus arquivos, fotos, álbuns e músicas e pode compartilhar e enviar arquivos. As fotos novas ainda não vão sozinhas
+para o servidor. Para isso, é preciso um aplicativo que está [nos planos](/about/roadmap). No Android, isso já funciona.
+
+### É para fotos ou para arquivos? {#is-it-for-photos-or-for-files}
+
+Para os dois, tudo no mesmo lugar. Você pode ver as fotos na linha do tempo, por pessoa, no mapa, em álbuns e nas lembranças, pesquisar pelas palavras que aparecem nas imagens e remover
+fotos duplicadas. Para os arquivos, há pastas, busca dentro dos documentos, versões antigas, compartilhamento e WebDAV. [Tudo o que o KeptBox faz](/start/features)
+
+### Posso usar as fotos e os arquivos que já tenho? {#can-it-use-the-photos-and-files-i-already-have}
+
+Sim. Basta [anexar um disco](/run/disks) ou copiar uma pasta para `files/<username>/`. Tudo aparece como está. Se você usa outro serviço, o KeptBox
+[traz seus arquivos de lá](/use/bring-in). No caso do Immich, traz também os álbuns, os favoritos e os nomes das pessoas.
+
+### É seguro guardar meus arquivos no KeptBox? {#is-it-safe-to-keep-my-files-in-it}
+
+Seus arquivos continuam sendo arquivos comuns no seu disco. Você pode desfazer exclusões e substituições e até restaurar uma pasta inteira. Antes de cada alteração, o KeptBox precisa passar em mais de 3.800 testes
+automatizados. A equipe também ataca de propósito o código que protege arquivos, contas e links. [Como isso é verificado](/about/security)
+
+Mantenha sempre uma segunda cópia dos arquivos, onde quer que você os guarde. Se você indicar um destino, o KeptBox faz [um backup toda noite](/run/backups).
 
 ### Posso continuar usando a pasta com outros programas? {#can-i-keep-using-the-folder-with-other-programs}
 

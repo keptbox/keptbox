@@ -4,9 +4,31 @@
 
 Ja. KeptBox ist freie Software unter der AGPL-3.0. Funktionen, die Menschen brauchen, werden nie kostenpflichtig sein, und keine kostenlose Funktion wird hinter einer Bezahlschranke verschwinden. Wenn es dir hilft, kannst du es [unterstützen](https://github.com/keptbox/keptbox#support-keptbox).
 
-### Gibt es eine App für das iPhone? Oder für meinen Computer? {#is-there-an-app-for-iphone-for-my-computer}
+### Auf welchen Geräten läuft KeptBox? {#which-devices-does-it-work-on}
 
-Für Windows, macOS und Linux gibt es ein [Programm, das Ordner gleich hält](/use/computer). Auf dem iPhone nutzt du die Web-App im Browser; eine App steht auf der [Roadmap](/about/roadmap).
+Der Server läuft unter Linux. Du kannst KeptBox über die Web-App in jedem Browser, über die Android-App oder über ein [Programm für Windows, macOS und Linux](/use/computer) nutzen.
+
+### Funktioniert KeptBox auf dem iPhone? {#does-it-work-on-an-iphone}
+
+Ja, im Browser. Öffne die Adresse deines Servers in Safari. Dort siehst du deine Dateien, Fotos, Alben und Musik und kannst Dateien teilen und hochladen. Neue Fotos gelangen
+noch nicht automatisch auf den Server. Dafür braucht es eine App, die auf der [Roadmap](/about/roadmap) steht. Auf Android geht das schon heute.
+
+### Ist KeptBox für Fotos oder für Dateien gedacht? {#is-it-for-photos-or-for-files}
+
+Für beides, an einem Ort. Für Fotos gibt es eine Zeitleiste, eine Personenübersicht, eine Karte, Alben und Erinnerungen. Du kannst nach Wörtern im Bild suchen und doppelte Fotos
+finden und aussortieren. Dateien kannst du in Ordnern ablegen und teilen, Dokumente durchsuchen, alte Versionen aufrufen und WebDAV nutzen. [Alles, was KeptBox kann](/start/features)
+
+### Kann ich meine bisherigen Fotos und Dateien mit KeptBox nutzen? {#can-it-use-the-photos-and-files-i-already-have}
+
+Ja. Wähle [Datenträger anhängen](/run/disks) oder kopiere einen Ordner nach `files/<username>/`. Der Inhalt erscheint so, wie er ist. KeptBox kann auch
+[Dateien von anderen Diensten übernehmen](/use/bring-in). Bei Immich kommen Alben, Favoriten und die Namen der Personen mit.
+
+### Sind meine Dateien bei KeptBox sicher? {#is-it-safe-to-keep-my-files-in-it}
+
+Deine Dateien bleiben ganz normale Dateien auf deiner Festplatte. Du kannst das Löschen und Ersetzen rückgängig machen und sogar ganze Ordner wiederherstellen. Vor jeder Änderung
+laufen über 3.800 automatisierte Tests erfolgreich durch. Der Code, der Dateien, Konten und Links schützt, wird gezielt angegriffen. [So wird das geprüft](/about/security)
+
+Bewahre wie bei jedem Speicher eine zweite Kopie auf. Wenn du einen Speicherort angibst, erstellt KeptBox [jede Nacht eine Sicherung](/run/backups).
 
 ### Kann ich den Ordner weiterhin mit anderen Programmen nutzen? {#can-i-keep-using-the-folder-with-other-programs}
 

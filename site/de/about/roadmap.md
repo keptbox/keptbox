@@ -1,5 +1,5 @@
 ---
-description: Wie es mit KeptBox weitergeht. Dateien auf Abruf unter Windows, Google Play, eine iPhone-App, Notizen und ein externes Sicherheitsaudit.
+description: Wie es mit KeptBox weitergeht. Dateien auf Abruf unter Windows, Google Play, eine App für iPhone und iPad sowie Notizen.
 ---
 
 # Roadmap
@@ -12,10 +12,14 @@ Was KeptBox heute kann, was als Nächstes kommt – und wie du mitreden kannst. 
 
 - Der Server für Linux und den Raspberry Pi, mit oder ohne Docker
 - Die Web-App und die Android-App, in zehn Sprachen
-- Backup von Fotos und Ordnern vom Handy, Alben, die Karte, Personen auf Fotos
+- Backup von Fotos und Ordnern vom Handy
+- Fotos nach Datum, auf der Karte, in Alben und nach den abgebildeten Personen, Suche nach Wörtern im Bild und Aufräumen doppelter Fotos
+- Musik nach Album und Künstler
 - Teilen mit Personen und über Links, der Tresor, alte Versionen und Rewind
 - Das [Programm für deinen Computer](/use/computer), für Windows, macOS und Linux: Ordner werden auf dem Computer und auf dem Server gleich gehalten; unter Linux auch Dateien auf Abruf
 - Backups jede Nacht auf eine andere Festplatte oder an einen anderen Ort – und Updates, über die KeptBox dich informiert
+
+Die ganze Liste findest du unter [Alles, was KeptBox kann](/start/features).
 
 </div>
 
@@ -24,7 +28,7 @@ Was KeptBox heute kann, was als Nächstes kommt – und wie du mitreden kannst. 
 <div class="road next">
 
 - **Dateien auf Abruf unter Windows**, so wie unter Linux.
-- **Mehr Wege zur Installation**: über die App-Stores von CasaOS, Umbrel, Runtipi und Unraid.
+- **Mehr Wege zur Installation**: über die App-Stores von CasaOS, Runtipi und Unraid.
 - **Google Play**, zusätzlich zum Download auf dieser Website.
 
 </div>

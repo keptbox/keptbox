@@ -6,13 +6,14 @@
 
 ### Deine Dateien, bei dir zu Hause.
 
-Deine eigene private Cloud für Dateien, Fotos und Handy-Backups.<br>
-Ein kleines Programm auf einem Computer, der dir gehört. Kostenlos und Open Source.
+Deine eigene private Cloud für Dateien, Fotos, Musik und Handy-Backups.<br>
+Ein kleiner Server auf deinem eigenen Computer mit Apps fürs Web, für Android, Windows, macOS und Linux.<br>
+Kostenlos und Open Source.
 
 [![Neueste Version](https://img.shields.io/github/v/release/keptbox/keptbox?include_prereleases&label=release&color=2f5bd0)](https://github.com/keptbox/keptbox/releases)
 [![Lizenz: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-2f5bd0)](../../LICENSE)
 ![Server: Go](https://img.shields.io/badge/server-Go-00add8)
-![Apps: Web · Android](https://img.shields.io/badge/apps-web%20·%20Android-555)
+![Apps: Web · Android · Windows · macOS · Linux](https://img.shields.io/badge/apps-web%20·%20Android%20·%20Windows%20·%20macOS%20·%20Linux-555)
 [![Unterstützen](https://img.shields.io/badge/sponsor-♥-db61a2)](#keptbox-unterstützen)
 
 [English](../../README.md) · [Türkçe](README.tr.md) · [Español](README.es.md) ·
@@ -42,7 +43,7 @@ Ein kleines Programm auf einem Computer, der dir gehört. Kostenlos und Open Sou
     <td align="center"><b>~60 MB</b><br>Arbeitsspeicher im Leerlauf</td>
     <td align="center"><b>1 Programm</b><br>keine Datenbank einzurichten</td>
     <td align="center"><b>10 Sprachen</b><br>und deine ist willkommen</td>
-    <td align="center"><b>2.000+ Tests</b><br>vor jeder Änderung</td>
+    <td align="center"><b>3.800+ Tests</b><br>vor jeder Änderung</td>
     <td align="center"><b>0</b><br>Werbung, Tracker, Bezahltarife</td>
   </tr>
 </table>
@@ -50,6 +51,8 @@ Ein kleines Programm auf einem Computer, der dir gehört. Kostenlos und Open Sou
 ## Warum KeptBox
 
 - 📱 **Dein Handy sichert sich selbst.** Kamera, WhatsApp und beliebige Ordner deiner Wahl – automatisch im Hintergrund auf deine eigene Festplatte.
+- 🖼️ **Jedes Foto ist leicht zu finden.** Eine Zeitleiste, die abgebildeten Personen, eine Karte, Alben, Erinnerungen und die Suche nach Wörtern im Bild helfen dir dabei.
+- 💻 **Auch auf deinem Computer.** Ein Programm für Windows, macOS und Linux hält Ordner auf Computer und Server auf demselben Stand oder sichert sie nur.
 - 🗂️ **Deine Dateien bleiben ganz normale Dateien.** Gewöhnliche Ordner auf deiner Festplatte, offen für jedes Programm. Auch wenn du KeptBox nicht mehr nutzt, bleibt alles erhalten.
 - 🪶 **Leicht genug für einen alten Computer.** Etwa 60 MB Arbeitsspeicher im Leerlauf. Ein Raspberry Pi 4 oder ein Server mit 1 GB reicht völlig aus.
 - ⏪ **Versehentlich gelöscht? Geh zurück.** Papierkorb, ältere Versionen und Rewind, das einen ganzen Ordner in den Zustand eines früheren Datums zurückversetzt.
@@ -98,13 +101,22 @@ Kein Docker, oder du möchtest auch von unterwegs zugreifen? **[Die Dokumentatio
 
 | | |
 |---|---|
-| **Dateien** | Uploads beliebiger Größe mit Wiederaufnahme, Suche nach Dateinamen und in Dokumentinhalten, Favoriten. PDF, Word, Excel, PowerPoint, Videos, Musik und Archive öffnen sich direkt im Browser. |
-| **Fotos** | Nach Datum, auf einer Karte, in Alben und nach den abgebildeten Personen. Die Suche findet Wörter, die auf einem Foto geschrieben stehen. Gesichter und Wörter werden auf deinem eigenen Server gelesen, sofern du es aktivierst (das benötigt mehr Arbeitsspeicher). |
-| **Handy** | Automatisches Backup, Offline-Dateien, ein gesperrter Ordner, der Tresor, Musik und Freigaben – direkt in der Android-App. |
-| **Teilen** | Links mit Passwort und Ablaufdatum, mit anderen geteilte Ordner und Alben sowie Upload-Links, über die andere Dateien hochladen können. |
-| **Betrieb** | Mehrere Festplatten, verschlüsseltes Backup auf eine zweite Platte, signierte Updates, WebDAV für deinen Dateimanager und rclone. Integriertes SQLite oder auf Wunsch PostgreSQL. |
+| **Fotos und Videos** | Eine Zeitleiste nach Tag, Monat und Jahr, die abgebildeten Personen, eine Karte, Alben, Erinnerungen an diesen Tag in früheren Jahren, Bewegungsfotos, eine Diashow sowie Drehen und Zuschneiden. Die Suche findet Wörter im Bild. Wenn du die Erkennung einschaltest, erkennt dein eigener Server Gesichter und Wörter. Das braucht mehr Arbeitsspeicher. |
+| **Aufräumen** | Fast gleiche und unscharfe Fotos, Screenshots, identische Dateien sowie die größten und ältesten Dateien. Du entscheidest, was wegkommt. |
+| **Handy-Backup** | Neue Fotos, Videos und beliebige Ordner werden im Hintergrund gesichert. Nichts wird doppelt gesendet, unterbrochene Uploads laufen weiter. Nur WLAN, ein Limit für mobile Daten und Ordner nach Album oder Datum. Nach dem Abgleich mit der Kopie auf dem Server kannst du auf dem Handy Speicher freigeben. |
+| **Dateien** | Uploads beliebiger Größe, die nach einer Unterbrechung weiterlaufen, Suche nach Dateinamen und in Dokumenten, Favoriten. PDF, Word, Excel, PowerPoint, Videos, Musik, Markdown, Archive und 3D-Modelle öffnen sich direkt im Browser. |
+| **Computer** | Unter Windows, macOS und Linux kannst du Ordner abgleichen oder nur sichern. Symbole an den Dateien zeigen den Status an. Unter Linux gibt es auch Dateien auf Abruf. Für alles andere gibt es WebDAV. |
+| **Musik** | Deine Lieder nach Album, Künstler und Ordner, mit Coverbildern, Warteschlange und Einschlaftimer. Auf dem Handy kannst du Lieder auch offline speichern. |
+| **Teilen** | Links mit Passwort, Ablaufdatum und Downloadlimit, Upload-Links für andere sowie Ordner und Alben, die du mit anderen auf deinem Server teilst. |
+| **Privates** | Ein verschlüsselter Tresor, ein gesperrter Ordner, Passkeys, Anmeldung in zwei Schritten und ein eigenes App-Passwort für jedes Programm. |
+| **Rückgängig** | Papierkorb, alte Versionen und „Zurückspulen“ für einen ganzen Ordner. |
+| **Betrieb** | Ein Konto mit Speicherlimit pro Person, mehrere Festplatten (auch mit vorhandenen Dateien), jede Nacht ein Backup auf einer anderen Festplatte oder verschlüsselt in der Cloud, signierte Updates. Integriertes SQLite oder auf Wunsch PostgreSQL. |
+
+Die ganze Liste mit einer Seite zu jeder Funktion findest du unter **[Alles, was KeptBox kann](https://keptbox.github.io/keptbox/start/features)**.
 
 ## Apps
+
+Die neueste Version ist **0.10.5** ([Was ist neu?](../releases/0.10.5.md)).
 
 | | |
 |---|---|
@@ -113,7 +125,7 @@ Kein Docker, oder du möchtest auch von unterwegs zugreifen? **[Die Dokumentatio
 | **Linux** | Hält die Ordner auf deinem Computer gleich oder sichert sie nur, mit Dateien auf Abruf: AppImage, .deb, .rpm und Arch auf der [Releases](https://github.com/keptbox/keptbox/releases/latest)-Seite. [So installierst du es](https://keptbox.github.io/keptbox/use/computer) |
 | **Windows** | Das Synchronisierungs- und Sicherungsprogramm für Windows 10 und neuer, mit Status-Symbolen auf deinen Dateien: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
 | **macOS** | Das Synchronisierungs- und Sicherungsprogramm für macOS 13 und neuer, Apple und Intel: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
-| **iOS** | In Arbeit. Bis dahin: die Web-App. |
+| **iPhone, iPad** | Die Web-App im Browser. Eine eigene App ist in Arbeit. |
 
 <p>
   <a href="https://github.com/keptbox/keptbox/releases/latest"><img src="https://img.shields.io/badge/Get%20it%20on-GitHub-181717?style=for-the-badge&logo=github" alt="Auf GitHub herunterladen" height="40"></a>
@@ -122,7 +134,7 @@ Kein Docker, oder du möchtest auch von unterwegs zugreifen? **[Die Dokumentatio
 
 ## Sicherheit, die du prüfen kannst
 
-- **Über 2.000 automatisierte Tests** für Server, Web-App und Android-App laufen, bevor irgendeine Änderung übernommen wird.
+- **Über 3.800 automatisierte Tests** für Server, Web-App und Android-App laufen, bevor irgendeine Änderung übernommen wird.
 - **Auch die Tests werden getestet.** Der Code, der Dateien, Konten und Freigaben schützt, wird absichtlich fehlerhaft gemacht, um sicherzustellen, dass ein Test das erkennt.
 - **Wir greifen es selbst an.** Für Anmeldung, Freigabelinks, Uploads und den Tresor gibt es Tests, die versuchen einzubrechen, und die
   [schriftlichen Prüfberichte](../../docs/reviews/) dokumentieren, was gefunden und behoben wurde.
@@ -130,8 +142,7 @@ Kein Docker, oder du möchtest auch von unterwegs zugreifen? **[Die Dokumentatio
 - **Nichts wird versteckt.** Das [Bedrohungsmodell](../../docs/threat-model.md), die [Lehren aus Sicherheitsvorfällen anderer](../../docs/security-lessons.md)
   und die [Begründung für jede Entscheidung](../../docs/adr/) liegen in diesem Repository.
 
-Ein externes Audit hat noch nicht stattgefunden; es steht auf der [Roadmap](#wie-es-weitergeht). Halte wie bei jedem Speicher ein Backup bereit: KeptBox erstellt jede Nacht eines, wenn du
-einen Speicherort dafür angibst. Eine Schwachstelle gefunden? Siehe [SECURITY.md](../../SECURITY.md).
+Bewahre wie bei jedem Speicher eine zweite Kopie auf. Wenn du einen Speicherort angibst, erstellt KeptBox jede Nacht ein Backup. Eine Schwachstelle gefunden? Siehe [SECURITY.md](../../SECURITY.md).
 
 ## Hilf KeptBox, deine Sprache zu sprechen
 

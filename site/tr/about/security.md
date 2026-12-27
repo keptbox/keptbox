@@ -23,10 +23,11 @@ alır.
 
 ## Nasıl denetleniyor {#how-it-is-checked}
 
-- **Testlerle, her değişiklikten önce hepsi**: sunucu, web uygulaması ve Android uygulaması için 1.600'den fazla test. Dosyaları ve hesapları koruyan kodlar, bir testin bunu fark ettiğini görmek için kasıtlı olarak bozulur.
+- **Testlerle.** Sunucu, web uygulaması ve Android uygulaması için 3.800'den fazla test var. Her değişiklikten önce hepsi çalıştırılır. Dosyaları ve hesapları koruyan kod, testlerin
+  hatayı yakalayıp yakalamadığını görmek için kasıtlı olarak bozulur.
 - **Saldırarak.** Girişi, bağlantıları, yüklemeleri ve kasayı kırmaya çalışan testler ve yazılı [incelemeler](https://github.com/keptbox/keptbox/tree/main/docs/reviews) vardır.
 - **Kullanarak**, her gün, gerçek bir ev sunucusunda ve gerçek telefonlarda.
-- **Sizin gözünüzle.** Tüm kod ve arkasındaki gerekçeler açık. Dışarıdan bir firma tarafından denetim henüz yapılmadı; [destekler](https://github.com/keptbox/keptbox#support-keptbox) bunun için de kullanılacak.
+- **Sizin gözünüzle.** Tüm kod ve [her kararın gerekçesi](https://github.com/keptbox/keptbox/tree/main/docs/adr) herkese açık.
 
 ## Sizin sorumluluğunuzda olanlar {#what-is-up-to-you}
 

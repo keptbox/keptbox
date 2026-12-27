@@ -4,9 +4,27 @@
 
 はい。KeptBox は AGPL-3.0 ライセンスのフリーソフトウェアです。必要な機能が有料になることはなく、無料の機能が後から有料化されることもありません。お役に立ったら、[開発を支援する](https://github.com/keptbox/keptbox#support-keptbox)こともできます。
 
-### iPhone やパソコン向けのアプリはありますか？ {#is-there-an-app-for-iphone-for-my-computer}
+### どんな機器で使えますか？ {#which-devices-does-it-work-on}
 
-Windows、macOS、Linux には、[フォルダーを同じ状態に保つプログラム](/use/computer)があります。iPhone ではブラウザーから Web アプリをお使いください。アプリは[ロードマップ](/about/roadmap)に入っています。
+サーバーは Linux で動きます。使う側では、どのブラウザーでも使える Web アプリ、Android アプリ、そして [Windows、macOS、Linux 向けのプログラム](/use/computer)があります。
+
+### iPhone で使えますか？ {#does-it-work-on-an-iphone}
+
+はい、ブラウザーで使えます。Safari でお使いのサーバーのアドレスを開いてください。ファイル、写真、アルバム、音楽が表示され、共有やアップロードもできます。新しい写真が自動でサーバーに届くことはまだありません。それにはアプリが必要で、[ロードマップ](/about/roadmap)に入っています。Android では今から使えます。
+
+### 写真向けですか、ファイル向けですか？ {#is-it-for-photos-or-for-files}
+
+どちらにも使えて、ひとつの場所にまとまります。写真にはタイムライン、写っている人物、地図、アルバム、思い出、写真に書かれた言葉での検索、二重に持っている写真のクリーンアップがあります。ファイルにはフォルダー、ドキュメント内の検索、過去のバージョン、共有、WebDAV があります。[できることのすべて](/start/features)
+
+### すでにある写真やファイルも使えますか？ {#can-it-use-the-photos-and-files-i-already-have}
+
+はい。[ディスクを接続する](/run/disks)か、フォルダーを `files/<username>/` にコピーしてください。中身はそのまま表示されます。別のサービスからは、KeptBox が[ファイルを取り込めます](/use/bring-in)。Immich からなら、アルバム、お気に入り、人物の名前も一緒に移ります。
+
+### ファイルを預けても安全ですか？ {#is-it-safe-to-keep-my-files-in-it}
+
+ファイルはディスク上の普通のファイルのままで、削除や置き換え、フォルダーごとの変更も元に戻せます。変更のたびに 3,800 件を超える自動テストが通り、ファイルやアカウント、リンクを守るコードは、テストが気づくかを確かめるためにわざと攻撃されます。[検証のしくみ](/about/security)
+
+どの保存先でもそうですが、コピーをもう 1 つ保管してください。保存先を指定すれば、KeptBox が[毎晩バックアップ](/run/backups)を作ります。
 
 ### 他のプログラムから同じフォルダを使い続けられますか？ {#can-i-keep-using-the-folder-with-other-programs}
 

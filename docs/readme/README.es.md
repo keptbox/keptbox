@@ -6,13 +6,14 @@
 
 ### Tus archivos, en casa.
 
-Tu propia nube privada para archivos, fotos y copias de seguridad del teléfono.<br>
-Un pequeño programa en un equipo que te pertenece. Gratuito y de código abierto.
+Tu propia nube privada para archivos, fotos, música y copias de seguridad del teléfono.<br>
+Un pequeño servidor en un equipo que te pertenece, con aplicaciones para la web, Android, Windows, macOS y Linux.<br>
+Gratuito y de código abierto.
 
 [![Última versión](https://img.shields.io/github/v/release/keptbox/keptbox?include_prereleases&label=release&color=2f5bd0)](https://github.com/keptbox/keptbox/releases)
 [![Licencia: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-2f5bd0)](../../LICENSE)
 ![Servidor: Go](https://img.shields.io/badge/server-Go-00add8)
-![Aplicaciones: Web · Android](https://img.shields.io/badge/apps-web%20·%20Android-555)
+![Aplicaciones: Web · Android · Windows · macOS · Linux](https://img.shields.io/badge/apps-web%20·%20Android%20·%20Windows%20·%20macOS%20·%20Linux-555)
 [![Patrocinar](https://img.shields.io/badge/sponsor-♥-db61a2)](#apoya-a-keptbox)
 
 [English](../../README.md) · [Türkçe](README.tr.md) · **Español** ·
@@ -42,7 +43,7 @@ Un pequeño programa en un equipo que te pertenece. Gratuito y de código abiert
     <td align="center"><b>~60 MB</b><br>de memoria en reposo</td>
     <td align="center"><b>1 programa</b><br>sin base de datos que configurar</td>
     <td align="center"><b>10 idiomas</b><br>y el tuyo es bienvenido</td>
-    <td align="center"><b>2,000+ pruebas</b><br>antes de cada cambio</td>
+    <td align="center"><b>3,800+ pruebas</b><br>antes de cada cambio</td>
     <td align="center"><b>0</b><br>anuncios, rastreadores ni planes de pago</td>
   </tr>
 </table>
@@ -50,6 +51,8 @@ Un pequeño programa en un equipo que te pertenece. Gratuito y de código abiert
 ## Por qué KeptBox
 
 - 📱 **Tu teléfono hace copias de seguridad solo.** Cámara, WhatsApp y cualquier carpeta que elijas, en segundo plano, en tu propio disco.
+- 🖼️ **Cada foto, fácil de encontrar.** Una cronología, las personas que aparecen, un mapa, álbumes, recuerdos y búsqueda por las palabras escritas en una imagen.
+- 💻 **Tu ordenador también.** Un programa para Windows, macOS y Linux mantiene las carpetas iguales en los dos lados, o solo hace copia de seguridad de ellas.
 - 🗂️ **Tus archivos siguen siendo archivos normales.** Carpetas corrientes en tu disco, accesibles para cualquier programa. Si dejas de usar KeptBox, todo sigue ahí.
 - 🪶 **Lo bastante ligero para un equipo antiguo.** Unos 60 MB de memoria en reposo. Una Raspberry Pi 4 o un servidor con 1 GB es más que suficiente.
 - ⏪ **¿Borraste algo por error? Vuelve atrás.** Papelera, versiones anteriores y Rewind, que devuelve una carpeta entera al estado de una fecha anterior.
@@ -98,13 +101,22 @@ Abre `http://<tu servidor>:8080` y crea tu cuenta. Eso es todo: tus archivos est
 
 | | |
 |---|---|
-| **Archivos** | Subidas de cualquier tamaño que se reanudan, búsqueda por nombre y dentro de documentos, favoritos. PDF, Word, Excel, PowerPoint, video, música y archivos comprimidos se abren directamente en el navegador. |
-| **Fotos** | Por fecha, en un mapa, en álbumes y por las personas que aparecen. La búsqueda encuentra palabras escritas en una foto. Las caras y las palabras se leen en tu propio servidor, si lo activas (requiere más memoria). |
-| **Teléfono** | Copia de seguridad automática, archivos guardados para usar sin conexión, una carpeta bloqueada, la bóveda, música y uso compartido, en la aplicación de Android. |
-| **Compartir** | Enlaces con contraseña y fecha de caducidad, carpetas y álbumes compartidos con otras personas, y enlaces a los que otros pueden subir archivos. |
-| **Funcionamiento** | Varios discos, copia de seguridad cifrada en un segundo disco, actualizaciones firmadas, WebDAV para tu gestor de archivos y rclone. SQLite integrado, o PostgreSQL si lo prefieres. |
+| **Fotos y vídeos** | Una cronología por día, mes y año, las personas que aparecen, un mapa, álbumes, recuerdos de este día en años anteriores, fotos en movimiento, una presentación, girar y recortar. La búsqueda encuentra las palabras escritas en una foto. Las caras y las palabras se leen en tu propio servidor, si lo activas (requiere más memoria). |
+| **Limpieza** | Fotos casi iguales, borrosas, capturas de pantalla, archivos idénticos, las más grandes y las más antiguas. Tú eliges qué se va. |
+| **Copia del teléfono** | Fotos nuevas, vídeos y cualquier carpeta, en segundo plano, enviados una vez y reanudados tras un corte. Solo Wi-Fi, un límite de datos móviles, carpetas por álbum o fecha. Liberar espacio en el teléfono cuando se ha comparado la copia del servidor. |
+| **Archivos** | Subidas de cualquier tamaño que se reanudan, búsqueda por nombre y dentro de documentos, favoritos. PDF, Word, Excel, PowerPoint, vídeo, música, Markdown, archivos comprimidos y modelos 3D se abren directamente en el navegador. |
+| **Ordenadores** | Carpetas iguales en Windows, macOS y Linux, o solo copia de seguridad, con iconos de estado en los archivos. En Linux también archivos bajo demanda. WebDAV para todo lo demás. |
+| **Música** | Tus canciones por álbum, artista y carpeta, con carátulas, una cola, un temporizador de sueño y canciones guardadas sin conexión en el teléfono. |
+| **Compartir** | Enlaces con contraseña, fecha de caducidad y un límite, enlaces a los que otros pueden subir archivos, y carpetas y álbumes compartidos con las personas de tu servidor. |
+| **Privado** | Una caja fuerte cifrada, una carpeta bloqueada, claves de acceso, inicio de sesión en dos pasos y una contraseña de aplicación para cada programa. |
+| **Deshacer** | Papelera, versiones anteriores y Rebobinar para una carpeta entera. |
+| **Funcionamiento** | Una cuenta y un límite de almacenamiento para cada persona, varios discos (también los que ya tienen archivos), una copia de seguridad cada noche a otro disco o cifrada a la nube, actualizaciones firmadas. SQLite integrado, o PostgreSQL si lo prefieres. |
+
+La lista completa, con una página sobre cada cosa: **[todo lo que hace](https://keptbox.github.io/keptbox/start/features)**.
 
 ## Aplicaciones
+
+La versión más reciente es la **0.10.5** ([novedades](../releases/0.10.5.md)).
 
 | | |
 |---|---|
@@ -113,7 +125,7 @@ Abre `http://<tu servidor>:8080` y crea tu cuenta. Eso es todo: tus archivos est
 | **Linux** | Mantiene las carpetas igual en tu ordenador, o solo hace copia de seguridad de ellas, con archivos bajo demanda: AppImage, .deb, .rpm y Arch, en la página de [lanzamientos](https://github.com/keptbox/keptbox/releases/latest). [Cómo instalarlo](https://keptbox.github.io/keptbox/use/computer) |
 | **Windows** | El programa de sincronización y copia de seguridad para Windows 10 o posterior, con iconos de estado en tus archivos: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
 | **macOS** | El programa de sincronización y copia de seguridad para macOS 13 o posterior, Apple e Intel: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
-| **iOS** | En desarrollo. Mientras tanto: la aplicación web. |
+| **iPhone, iPad** | La aplicación web, en el navegador. Una aplicación propia está en desarrollo. |
 
 <p>
   <a href="https://github.com/keptbox/keptbox/releases/latest"><img src="https://img.shields.io/badge/Get%20it%20on-GitHub-181717?style=for-the-badge&logo=github" alt="Consíguelo en GitHub" height="40"></a>
@@ -122,7 +134,7 @@ Abre `http://<tu servidor>:8080` y crea tu cuenta. Eso es todo: tus archivos est
 
 ## Seguridad que puedes comprobar
 
-- **Más de 2,000 pruebas automatizadas** para el servidor, la aplicación web y la aplicación de Android se ejecutan antes de aceptar cada cambio.
+- **Más de 3,800 pruebas automatizadas** para el servidor, la aplicación web y la aplicación de Android se ejecutan antes de aceptar cada cambio.
 - **También se prueban las pruebas.** El código que protege los archivos, las cuentas y los elementos compartidos se rompe a propósito para verificar que alguna prueba lo detecte.
 - **Lo atacamos nosotros mismos.** El inicio de sesión, los enlaces compartidos, las subidas y la bóveda tienen pruebas que intentan vulnerarlos, y las
   [revisiones escritas](../../docs/reviews/) detallan qué se encontró y se corrigió.
@@ -130,8 +142,7 @@ Abre `http://<tu servidor>:8080` y crea tu cuenta. Eso es todo: tus archivos est
 - **No se oculta nada.** El [modelo de amenazas](../../docs/threat-model.md), las [lecciones de brechas ajenas](../../docs/security-lessons.md)
   y el [motivo de cada decisión](../../docs/adr/) están en este repositorio.
 
-Todavía no se ha realizado una auditoría externa; está en la [hoja de ruta](#lo-que-viene). Mantén una copia de seguridad, como con cualquier almacenamiento: KeptBox hace una cada noche si le
-das un lugar donde guardarla. ¿Encontraste un fallo? Consulta [SECURITY.md](../../SECURITY.md).
+Como con cualquier almacenamiento, guarda una segunda copia: KeptBox hace una copia de seguridad cada noche si le das un lugar donde guardarla. ¿Encontraste un fallo? Consulta [SECURITY.md](../../SECURITY.md).
 
 ## Ayuda a KeptBox a hablar tu idioma
 

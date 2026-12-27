@@ -1,10 +1,10 @@
 ---
-description: Установите KeptBox на CasaOS, ZimaOS, Portainer, Dockge и другие системы для домашних серверов с помощью одного compose-файла.
+description: Установите KeptBox на CasaOS, ZimaOS, umbrelOS, Portainer, Dockge и другие системы для домашних серверов.
 ---
 
 # На домашнем сервере
 
-CasaOS, ZimaOS и похожие системы — это панели с приложениями для вашего сервера. Они запускают Docker-приложения, поэтому запустят и KeptBox.
+В CasaOS, ZimaOS, umbrelOS и похожих системах у вашего сервера есть страница с приложениями. Эти системы запускают приложения Docker, так что и KeptBox на них работает.
 
 ## CasaOS и ZimaOS {#casaos-and-zimaos}
 
@@ -17,9 +17,13 @@ CasaOS, ZimaOS и похожие системы — это панели с пр�
 
 Ваши файлы лежат в `/DATA/AppData/keptbox/data/files/<username>/`. Хотите хранить их на другом диске? Тогда до установки поменяйте путь в томе до `:` — например, `/DATA/AppData/keptbox/data` на `/mnt/hdd/keptbox`.
 
-::: tip В самом магазине
-В их магазинах приложений KeptBox пока нет. Его добавят туда после первого релиза.
-:::
+## umbrelOS {#umbrelos}
+
+1. Откройте **App Store**, затем меню **⋯** и выберите **Community App Stores**.
+2. Добавьте адрес `https://github.com/keptbox/umbrel-app-store`
+3. Откройте магазин KeptBox, установите KeptBox и создайте первую учётную запись.
+
+Ваши файлы лежат в папке данных приложения на Umbrel по пути `data/keptbox/files/<username>/`.
 
 ## Portainer, Dockge и другие {#portainer-dockge-and-others}
 

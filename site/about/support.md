@@ -2,7 +2,7 @@
 description: "Support KeptBox: a free, open-source home for your files and photos, with no ads and no investors. With a coffee, a star, a translation or a good word."
 share:
   title: "KeptBox: a free, self-hosted home for files and photos"
-  text: "I like this one: KeptBox keeps your files and photos on a small server of your own, with a web app and an Android app that backs up your photos. Free and open source, without ads."
+  text: "I like this one: KeptBox keeps your files and photos on a small server of your own, with an Android app that backs up your photos, a web app, and programs for Windows, macOS and Linux. Free and open source, without ads."
   label: The text to share
   share: Share
   copy: Copy the text

@@ -2,12 +2,12 @@
 layout: home
 title: Dosyalarınız ve fotoğraflarınız kendi sunucunuzda
 titleTemplate: KeptBox
-description: "KeptBox ücretsiz ve açık kaynaktır: dosyalarınızı ve fotoğraflarınızı kendi sunucunuzda tutar. Web uygulaması ve fotoğraf yedekleyen bir Android uygulaması vardır. Dosya ve fotoğraf için bir Nextcloud alternatifidir."
+description: "KeptBox, dosya ve fotoğraflarınızı kendi küçük sunucunuzda saklamanızı sağlayan ücretsiz, açık kaynaklı bir yazılımdır. Web uygulaması, fotoğraf yedekleyen Android uygulaması ve Windows, macOS ve Linux için programları vardır. Dosya ve fotoğraflarınız için Nextcloud'a bir alternatiftir."
 home:
   badge: Ücretsiz ve açık kaynak
   title: Dosyalarınız,
   accent: evinizde.
-  lead: Bütün dosyalarınız ve fotoğraflarınız size ait küçük bir sunucuda. Web'de, telefonunuzda, yalnız sizin seçtiğiniz kişilerle.
+  lead: Bütün dosyalarınız ve fotoğraflarınız size ait küçük bir sunucuda. Web'de, telefonunuzda ve bilgisayarınızda. Dilediğiniz kişilerle paylaşın.
   actions:
     - icon: download
       text: Başlayın
@@ -37,8 +37,12 @@ home:
       link: /tr/use/phone-backup
     - icon: image
       title: Aradığınız fotoğraf elinizin altında
-      text: Güne göre, haritada, albümlerde ve içindeki kişilere göre.
+      text: Güne göre, haritada, albümlerde, fotoğraftaki kişilere ve yazılara göre.
       link: /tr/use/photos
+    - icon: monitor
+      title: Bilgisayarınızda da
+      text: Windows, macOS ve Linux için bir program, klasörlerinizi bilgisayarınızda ve sunucuda aynı tutar ya da yalnızca yedekler.
+      link: /tr/use/computer
     - icon: undo-2
       title: Hatalar geri alınır
       text: Çöp kutusu, eski sürümler ve bütün bir klasörü eski hâline getiren Geri sar.
@@ -51,6 +55,14 @@ home:
       title: Özel dosyalar için kasa
       text: Gönderilmeden önce cihazınızda şifrelenir. Sunucunuz bile okuyamaz.
       link: /tr/use/vault
+    - icon: disc-3
+      title: Müzikleriniz de burada
+      text: Albüme ve sanatçıya göre, kapak resimleri, çalma sırası ve uyku zamanlayıcısıyla. Web'de, telefonda ve çevrimdışı.
+      link: /tr/use/music
+    - icon: package
+      title: Taşınmak kolay
+      text: Dosyalarınızı Nextcloud, Immich, Google Takeout, Dropbox veya bir NAS'tan tarihleri ve albümleriyle birlikte getirin.
+      link: /tr/use/bring-in
     - icon: hard-drive
       title: İstediğiniz an ayrılın
       text: Her dosya sıradan bir klasörde sıradan bir dosyadır. KeptBox'ı bıraksanız da hepsi yerinde kalır.
@@ -99,11 +111,11 @@ home:
     title: Sizin için önemli olana göre yapıldı
     text: Kıdemli bir yazılım mühendisi ve bir yapay zekâ, ekip olarak. KeptBox her gün gerçek bir ev sunucusunda ve gerçek telefonlarda kullanılıyor; yaptığı her şey açık, okuyup denetleyebilirsiniz.
     numbers:
-      - number: "1.600+"
+      - number: "3.800+"
         text: otomatik test her değişiklikten önce geçer
       - number: "2"
         text: kez çalışır sunucunun bütün testleri, SQLite ve PostgreSQL ile
-      - number: "50+"
+      - number: "110+"
         text: karar, gerekçesiyle yazılı
       - number: "0"
         text: reklam, izleyici ve bizde açılan hesap

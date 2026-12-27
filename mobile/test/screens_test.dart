@@ -2997,6 +2997,7 @@ void main() {
 
   testWidgets('the app follows the phone: Arabic runs right to left, in Material\'s texts too', (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({}); // of its own: alone it never got past the first picture
     tester.platformDispatcher.localesTestValue = const [Locale('ar')];
     addTearDown(tester.platformDispatcher.clearLocalesTestValue);
     await tester.pumpWidget(const KeptBoxApp());

@@ -28,8 +28,8 @@ x-casaos:
   tagline:
     en_US: Your files and photos, at home
   description:
-    en_US: A private home for your files and photos, with a web app and an Android app that backs up your camera. Your files stay plain files on your disk.
-    tr_TR: Dosyalarınız ve fotoğraflarınız için size ait bir yer. Web uygulaması ve kameranızı yedekleyen bir Android uygulaması var. Dosyalarınız diskinizde sıradan dosyalar olarak kalır.
+    en_US: A private home for your files and photos, with a web app, an Android app that backs up your camera, and programs for Windows, macOS and Linux. Your files stay plain files on your disk.
+    tr_TR: Dosyalarınız ve fotoğraflarınız için size ait bir yer. Bir web uygulaması, kameranızı yedekleyen bir Android uygulaması ve Windows, macOS ve Linux için programları var. Dosyalarınız diskinizde sıradan dosyalar olarak kalır.
   author: KeptBox
   developer: KeptBox
   category: Productivity

@@ -22,10 +22,10 @@ Seu navegador ou celular busca as imagens do [mapa](/use/photos#the-map) no Open
 
 ## Como é verificado {#how-it-is-checked}
 
-- **Por testes, todos eles antes de cada alteração**: mais de 1.600, para o servidor, o aplicativo web e o aplicativo Android. O código que protege arquivos e contas é quebrado de propósito, para ver se um teste percebe.
+- **Por testes, todos eles antes de cada alteração**: mais de 3.800, para o servidor, o aplicativo web e o aplicativo Android. O código que protege arquivos e contas é quebrado de propósito, para ver se um teste percebe.
 - **Atacando-o.** O login, os links, os uploads e o cofre têm testes que tentam quebrá-los, e [revisões](https://github.com/keptbox/keptbox/tree/main/docs/reviews) escritas.
 - **Usando-o**, todos os dias, em um servidor doméstico real e em celulares reais.
-- **Por você.** Todo o código e as razões por trás dele são abertos. Uma auditoria por uma empresa externa ainda não foi feita, e é uma das coisas que o [suporte](https://github.com/keptbox/keptbox#support-keptbox) vai pagar.
+- **Por você.** Todo o código é aberto, e você também pode consultar [os motivos de cada decisão](https://github.com/keptbox/keptbox/tree/main/docs/adr).
 
 ## O que depende de você {#what-is-up-to-you}
 

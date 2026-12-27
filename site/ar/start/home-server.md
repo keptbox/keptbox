@@ -1,10 +1,10 @@
 ---
-description: ثبّت KeptBox على CasaOS وZimaOS وPortainer وDockge وأنظمة خوادم منزلية أخرى بملف compose واحد.
+description: ثبّت KeptBox على CasaOS وZimaOS وumbrelOS وPortainer وDockge وأنظمة خوادم منزلية أخرى.
 ---
 
 # على خادم منزلي
 
-CasaOS وZimaOS وأنظمة مشابهة تعطيك صفحة تطبيقات لخادمك. وهي تشغّل تطبيقات Docker، لذا تستطيع تشغيل KeptBox.
+توفّر لك أنظمة مثل CasaOS وZimaOS وumbrelOS صفحة لتطبيقات خادمك. وهي تشغّل تطبيقات Docker، لذا تستطيع تشغيل KeptBox.
 
 ## CasaOS وZimaOS {#casaos-and-zimaos}
 
@@ -17,9 +17,13 @@ CasaOS وZimaOS وأنظمة مشابهة تعطيك صفحة تطبيقات ل�
 
 ملفاتك في `/DATA/AppData/keptbox/data/files/<username>/`. وإذا أردت حفظها على قرص آخر، فغيّر ما قبل `:` في وحدة التخزين قبل التثبيت، مثلًا من `/DATA/AppData/keptbox/data` إلى `/mnt/hdd/keptbox`.
 
-::: tip داخل المتجر نفسه
-KeptBox ليس بعد في متاجر تطبيقاتهم، وسيُتاح لهم بعد الإصدار الأول.
-:::
+## umbrelOS {#umbrelos}
+
+1. افتح **App Store**، ثم قائمة **⋯** واختر **Community App Stores**.
+2. أضف هذا العنوان: `https://github.com/keptbox/umbrel-app-store`
+3. افتح متجر KeptBox، وثبّت KeptBox، ثم أنشئ الحساب الأول.
+
+تجد ملفاتك في مجلد بيانات التطبيق على جهاز Umbrel، ضمن `data/keptbox/files/<username>/`.
 
 ## Portainer وDockge وغيرهما {#portainer-dockge-and-others}
 

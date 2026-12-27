@@ -1,10 +1,10 @@
 ---
-description: KeptBox'ı CasaOS, ZimaOS, Portainer, Dockge ve diğer ev sunucusu sistemlerine tek bir compose dosyasıyla kurun.
+description: KeptBox'ı CasaOS, ZimaOS, umbrelOS, Portainer, Dockge ve diğer ev sunucusu sistemlerine kurun.
 ---
 
 # Ev sunucusu sistemine kurulum
 
-CasaOS, ZimaOS ve benzeri sistemler sunucunuzdaki uygulamaları tek bir sayfada toplar. Docker uygulamalarını çalıştırırlar, yani KeptBox'ı da.
+CasaOS, ZimaOS, umbrelOS ve benzeri sistemler sunucunuzdaki uygulamaları tek bir sayfada toplar. Docker uygulamalarını çalıştırırlar, yani KeptBox'ı da.
 
 ## CasaOS ve ZimaOS {#casaos-and-zimaos}
 
@@ -17,9 +17,13 @@ CasaOS, ZimaOS ve benzeri sistemler sunucunuzdaki uygulamaları tek bir sayfada 
 
 Dosyalarınız `/DATA/AppData/keptbox/data/files/<username>/` altında. Dosyaları başka bir diskte tutmak istiyorsanız kurulumdan önce volume tanımında `:` işaretinden önceki yolu değiştirin; örneğin `/DATA/AppData/keptbox/data` yerine `/mnt/hdd/keptbox` yazın.
 
-::: tip Mağazada var mı?
-KeptBox henüz onların uygulama mağazalarında yok. İlk sürümden sonra başvuracağız.
-:::
+## umbrelOS {#umbrelos}
+
+1. **Uygulama Mağazası**'nı açın. Ardından **⋯** menüsünden **Topluluk Uygulama Mağazaları**'nı seçin.
+2. Şu adresi ekleyin: `https://github.com/keptbox/umbrel-app-store`
+3. KeptBox mağazasını açın, KeptBox'ı kurun ve ilk hesabı oluşturun.
+
+Dosyalarınız Umbrel'de uygulamanın veri klasöründe, `data/keptbox/files/<username>/` altında bulunur.
 
 ## Portainer, Dockge ve diğerleri {#portainer-dockge-and-others}
 

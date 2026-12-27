@@ -352,6 +352,24 @@ class _NewTextScreenState extends State<NewTextScreen> with WidgetsBindingObserv
     ]);
   }
 
+  // Slim, as a bar's button is: the theme's are made for the foot of a page. While it saves the ring stands where the
+  // word was, so that nothing beside it moves.
+  Widget _saveButton() => FilledButton(
+        key: const ValueKey('text-save'),
+        onPressed: saving || restoring || (widget.existing != null && !dirty) ? null : _save,
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 36),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          shape: const StadiumBorder(),
+          tapTargetSize: MaterialTapTargetSize.padded,
+          visualDensity: VisualDensity.standard,
+        ),
+        child: Stack(alignment: Alignment.center, children: [
+          Visibility.maintain(visible: !saving, child: Text(t('Save'), maxLines: 1)),
+          if (saving) SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, semanticsLabel: t('Saving…'))),
+        ]),
+      );
+
   @override
   Widget build(BuildContext context) {
     final markdown = markdownName(fileName);
@@ -368,9 +386,7 @@ class _NewTextScreenState extends State<NewTextScreen> with WidgetsBindingObserv
             child: Text(fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
           actions: [
-            Padding(padding: const EdgeInsetsDirectional.only(end: 12),
-              child: FilledButton(onPressed: saving || restoring || (widget.existing != null && !dirty) ? null : _save,
-                child: Text(saving ? t('Saving…') : t('Save')))),
+            Padding(padding: const EdgeInsetsDirectional.only(end: 12), child: Center(child: _saveButton())),
           ],
         ),
         body: restoring ? const SizedBox.shrink() : SafeArea(

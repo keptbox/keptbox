@@ -4,9 +4,31 @@
 
 Evet. KeptBox, AGPL-3.0 lisanslı özgür bir yazılımdır. İnsanların ihtiyaç duyduğu özellikler hiçbir zaman ücretli olmayacak, ücretsiz hiçbir özellik de sonradan ücretli hale getirilmeyecek. İşinize yarıyorsa [destek olabilirsiniz](https://github.com/keptbox/keptbox#support-keptbox).
 
-### iPhone için uygulama var mı? Peki bilgisayarım için? {#is-there-an-app-for-iphone-for-my-computer}
+### Hangi cihazlarda çalışır? {#which-devices-does-it-work-on}
 
-Windows, macOS ve Linux için [klasörleri aynı tutan bir program](/use/computer) var. iPhone'da tarayıcıdan web uygulamasını kullanın; bir uygulama [yol haritasında](/about/roadmap).
+Sunucu Linux'ta çalışır. KeptBox'ı kullanmak için her tarayıcıda çalışan bir web uygulaması, bir Android uygulaması ve [Windows, macOS ve Linux için bir program](/use/computer) var.
+
+### iPhone'da çalışır mı? {#does-it-work-on-an-iphone}
+
+Evet, tarayıcıda çalışır. Safari'de sunucunuzun adresini açın. Dosyalarınızı, fotoğraflarınızı, albümlerinizi ve müziklerinizi görebilir, paylaşım ve yükleme yapabilirsiniz. Yeni fotoğraflar henüz
+sunucuya kendiliğinden gitmez. Bunun için gereken uygulama [yol haritasında](/about/roadmap). Android'de bu özellik şimdiden çalışıyor.
+
+### Fotoğraflar için mi, dosyalar için mi? {#is-it-for-photos-or-for-files}
+
+İkisi de aynı yerde. Fotoğraflarınızı zaman çizelgesinde, haritada, albümlerde ve içlerindeki kişilere göre görebilir, anılarınıza bakabilir, fotoğraflardaki yazıları arayabilir ve
+aynı fotoğrafın fazladan kopyalarını temizleyebilirsiniz. Dosyalar için klasörler, belge içinde arama, eski sürümler, paylaşım ve WebDAV var. [Tüm özellikler](/start/features)
+
+### Elimdeki fotoğraf ve dosyaları kullanabilir miyim? {#can-it-use-the-photos-and-files-i-already-have}
+
+Evet. [Bir disk bağlayın](/run/disks) ya da bir klasörü `files/<username>/` içine kopyalayın. İçindekiler olduğu gibi görünür. KeptBox başka hizmetlerden de
+[dosyalarınızı getirir](/use/bring-in). Immich'ten albümleri, favorileri ve kişilerin adlarını da alır.
+
+### Dosyalarımı burada saklamak güvenli mi? {#is-it-safe-to-keep-my-files-in-it}
+
+Dosyalarınız diskinizde sıradan dosyalar olarak kalır. Silme ve üzerine yazma işlemlerini geri alabilir, hatta bütün bir klasörü eski haline döndürebilirsiniz. Her değişiklikten önce
+3.800'den fazla otomatik test başarıyla tamamlanır. Dosyaları, hesapları ve bağlantıları koruyan kod, kasıtlı saldırılarla sınanır. [Nasıl denetleniyor?](/about/security)
+
+Dosyalarınızı nerede saklarsanız saklayın, ikinci bir kopyasını tutun. Yer gösterirseniz KeptBox [her gece yedek alır](/run/backups).
 
 ### Klasörü başka programlarla kullanmaya devam edebilir miyim? {#can-i-keep-using-the-folder-with-other-programs}
 

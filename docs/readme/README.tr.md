@@ -6,13 +6,14 @@
 
 ### Dosyalarınız, evinizde.
 
-Dosyalarınız, fotoğraflarınız ve telefon yedekleriniz için kendi özel bulutunuz.<br>
-Sahip olduğunuz bir bilgisayarda çalışan tek bir küçük program. Ücretsiz ve açık kaynak.
+Dosyalarınız, fotoğraflarınız, müzikleriniz ve telefon yedekleriniz için kendi özel bulutunuz.<br>
+Kendi bilgisayarınızda çalışan küçük bir sunucu ve web, Android, Windows, macOS ve Linux için uygulamalar.<br>
+Ücretsiz ve açık kaynak.
 
 [![Son sürüm](https://img.shields.io/github/v/release/keptbox/keptbox?include_prereleases&label=release&color=2f5bd0)](https://github.com/keptbox/keptbox/releases)
 [![Lisans: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-2f5bd0)](../../LICENSE)
 ![Sunucu: Go](https://img.shields.io/badge/server-Go-00add8)
-![Uygulamalar: Web · Android](https://img.shields.io/badge/apps-web%20·%20Android-555)
+![Uygulamalar: Web · Android · Windows · macOS · Linux](https://img.shields.io/badge/apps-web%20·%20Android%20·%20Windows%20·%20macOS%20·%20Linux-555)
 [![Sponsor](https://img.shields.io/badge/sponsor-♥-db61a2)](#keptboxı-destekleyin)
 
 [English](../../README.md) · **Türkçe** · [Español](README.es.md) ·
@@ -42,7 +43,7 @@ Sahip olduğunuz bir bilgisayarda çalışan tek bir küçük program. Ücretsiz
     <td align="center"><b>~60 MB</b><br>boşta bellek kullanımı</td>
     <td align="center"><b>1 program</b><br>kurulacak veritabanı yok</td>
     <td align="center"><b>10 dil</b><br>ve sizin dilinize de açık</td>
-    <td align="center"><b>2,000+ test</b><br>her değişiklikten önce</td>
+    <td align="center"><b>3.800+ test</b><br>her değişiklikten önce</td>
     <td align="center"><b>0</b><br>reklam, izleyici, ücretli plan</td>
   </tr>
 </table>
@@ -50,11 +51,13 @@ Sahip olduğunuz bir bilgisayarda çalışan tek bir küçük program. Ücretsiz
 ## Neden KeptBox
 
 - 📱 **Telefonunuz kendini yedekler.** Kamera, WhatsApp ve seçtiğiniz herhangi bir klasör, arka planda kendi diskinize yedeklenir.
+- 🖼️ **Her fotoğrafı kolayca bulun.** Zaman çizelgesi, fotoğraflardaki kişiler, harita, albümler, anılar ve fotoğraftaki yazılara göre arama.
+- 💻 **Bilgisayarınız da dahil.** Windows, macOS ve Linux için bir program, klasörlerinizi her iki tarafta aynı tutar ya da yalnızca yedekler.
 - 🗂️ **Dosyalarınız sıradan dosyalar olarak kalır.** Diskinizdeki normal klasörlerde durur ve her programla açılabilir. KeptBox'ı kullanmayı bıraksanız bile her şey yerli yerinde kalır.
 - 🪶 **Eski bir bilgisayar için bile yeterince hafif.** Boşta yaklaşık 60 MB bellek kullanır. Bir Raspberry Pi 4 veya 1 GB bellekli bir sunucu fazlasıyla yeterlidir.
 - ⏪ **Yanlışlıkla mı sildiniz? Geri dönün.** Çöp kutusu, eski sürümler ve bir klasörün tamamını daha önceki bir tarihteki haline getiren Rewind.
 - 🔒 **Gerçekten gizli.** Geçiş anahtarları, iki adımlı giriş ve sunucunuzun bile okuyamadığı şifreli bir kasa.
-- 👨‍👩‍👧 **Tüm aile için tasarlandı.** Her kişi için ayrı hesap ve depolama limiti, paylaşılan klasörler ve albümler, ayrıca parolalı ve son kullanma tarihli bağlantılar.
+- 👨‍👩‍👧 **Tüm aile için tasarlandı.** Her kişi için ayrı hesap ve depolama limiti, paylaşılan klasörler ve albümler, ayrıca parolalı ve bitiş tarihli bağlantılar.
 - 🚚 **Taşınması kolay.** Nextcloud, ownCloud, Immich, Dropbox, Google Takeout veya bir NAS'tan her şeyi getirin.
 
 <table>
@@ -64,7 +67,7 @@ Sahip olduğunuz bir bilgisayarda çalışan tek bir küçük program. Ücretsiz
     <td width="33%"><img src="../../docs/assets/my-files-dark.jpg" alt="Dosyalarım"></td>
   </tr>
   <tr>
-    <td><img src="../../docs/assets/share.jpg" alt="Parolalı ve son kullanma tarihli bir paylaşım bağlantısı"></td>
+    <td><img src="../../docs/assets/share.jpg" alt="Parolalı ve bitiş tarihli bir paylaşım bağlantısı"></td>
     <td><img src="../../docs/assets/rewind.jpg" alt="Rewind: dosyalarınızın önceki hali"></td>
     <td><img src="../../docs/assets/vault.jpg" alt="Sunucunun okuyamadığı kasa"></td>
   </tr>
@@ -98,13 +101,22 @@ Docker kullanmıyor musunuz veya evinizin dışından erişmek mi istiyorsunuz? 
 
 | | |
 |---|---|
-| **Dosyalar** | Kaldığı yerden devam eden her boyutta yükleme, ada ve belge içeriğine göre arama, favoriler. PDF, Word, Excel, PowerPoint, video, müzik ve arşivler doğrudan tarayıcıda açılır. |
-| **Fotoğraflar** | Tarihe göre, haritada, albümlerde ve içindeki kişilere göre. Arama, bir fotoğrafın içine yazılmış sözcükleri bulur. Açarsanız yüzler ve sözcükler kendi sunucunuzda okunur (bu özellik daha fazla bellek gerektirir). |
-| **Telefon** | Android uygulamasında otomatik yedekleme, çevrimdışı kullanım için saklanan dosyalar, kilitli klasör, kasa, müzik ve paylaşım. |
-| **Paylaşım** | Parolalı ve son kullanma tarihli bağlantılar, başkalarıyla paylaşılan klasörler ve albümler, ayrıca başkalarının dosya yükleyebileceği bağlantılar. |
-| **Çalıştırma** | Birden fazla disk, ikinci bir diske şifreli yedekleme, imzalı güncellemeler, dosya yöneticiniz ve rclone için WebDAV. Dahili SQLite veya isterseniz PostgreSQL. |
+| **Fotoğraf ve videolar** | Güne, aya ve yıla göre zaman çizelgesi, fotoğraflardaki kişiler, harita, albümler, önceki yıllarda aynı güne ait anılar, hareketli fotoğraflar, slayt gösterisi, döndürme ve kırpma. Fotoğraflardaki yazıları arayabilirsiniz. Bu özelliği açarsanız yüzler ve yazılar kendi sunucunuzda tanınır (daha fazla bellek gerekir). |
+| **Temizlik** | Birbirine çok benzeyen fotoğraflar, bulanık çekimler, ekran görüntüleri, aynı dosyanın kopyaları, en büyük ve en eski dosyalar. Nelerin silineceğine siz karar verirsiniz. |
+| **Telefon yedeklemesi** | Yeni fotoğraf ve videolarla istediğiniz klasörler arka planda yedeklenir. Her dosya bir kez gönderilir, yükleme kesilirse kaldığı yerden devam eder. Yalnızca Wi-Fi kullanabilir, mobil veriyi sınırlayabilir, klasörleri albüme veya tarihe göre düzenleyebilirsiniz. Sunucudaki kopyayla karşılaştırma tamamlanınca telefonda yer açabilirsiniz. |
+| **Dosyalar** | Kaldığı yerden devam eden her boyutta yükleme, ada ve belge içeriğine göre arama, favoriler. PDF, Word, Excel, PowerPoint, video, müzik, Markdown, arşivler ve 3B modeller doğrudan tarayıcıda açılır. |
+| **Bilgisayarlar** | Windows, macOS ve Linux'ta klasörler eşitlenir ya da yalnızca yedeklenir. Dosyaların üzerinde durum simgeleri görünür. Linux'ta dosyalar istenirse yalnızca açıldığında indirilir. Diğer sistemler için WebDAV var. |
+| **Müzik** | Albüme, sanatçıya ve klasöre göre şarkılarınız, kapak resimleri, çalma sırası, uyku zamanlayıcısı ve telefonda çevrimdışı dinleyebileceğiniz şarkılar. |
+| **Paylaşım** | Parolalı, bitiş tarihli ve indirme sınırı olan bağlantılar, başkalarının dosya yükleyebileceği bağlantılar ve sunucunuzdaki kişilerle paylaştığınız klasör ve albümler. |
+| **Gizlilik** | Şifreli kasa, kilitli klasör, geçiş anahtarları, iki adımlı giriş ve her program için ayrı bir uygulama parolası. |
+| **Geri al** | Çöp kutusu, eski sürümler ve bir klasörün tamamı için Geri sar. |
+| **Çalıştırma** | Herkese ayrı hesap ve depolama sınırı, içinde dosya olanlar da dahil birden fazla disk, her gece başka bir diske ya da şifreli olarak buluta yedekleme, imzalı güncellemeler. Dahili SQLite veya isterseniz PostgreSQL. |
+
+**[Tüm özellikler](https://keptbox.github.io/keptbox/start/features)** listesinde her özellik için ayrı bir sayfaya bağlantı var.
 
 ## Uygulamalar
+
+En yeni sürüm **0.10.5** ([yenilikler](../releases/0.10.5.md)).
 
 | | |
 |---|---|
@@ -113,7 +125,7 @@ Docker kullanmıyor musunuz veya evinizin dışından erişmek mi istiyorsunuz? 
 | **Linux** | Klasörleri bilgisayarınızda aynı tutar ya da yalnızca yedekler, dosyalar istendiğinde indirilir: AppImage, .deb, .rpm ve Arch, [Sürümler](https://github.com/keptbox/keptbox/releases/latest) sayfasında. [Nasıl kurulur](https://keptbox.github.io/keptbox/use/computer) |
 | **Windows** | Windows 10 ve sonrası için eşitleme ve yedekleme programı, dosyalarınızda durum simgeleriyle: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
 | **macOS** | macOS 13 ve sonrası, Apple ve Intel için eşitleme ve yedekleme programı: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
-| **iOS** | Geliştirme aşamasında. O zamana kadar: web uygulaması. |
+| **iPhone, iPad** | Tarayıcıda web uygulaması. iPhone ve iPad'e özel uygulama geliştiriliyor. |
 
 <p>
   <a href="https://github.com/keptbox/keptbox/releases/latest"><img src="https://img.shields.io/badge/Get%20it%20on-GitHub-181717?style=for-the-badge&logo=github" alt="GitHub'dan edinin" height="40"></a>
@@ -122,7 +134,7 @@ Docker kullanmıyor musunuz veya evinizin dışından erişmek mi istiyorsunuz? 
 
 ## Kontrol edebileceğiniz güvenlik
 
-- **2,000'den fazla otomatik test**, sunucu, web uygulaması ve Android uygulaması için her değişiklik eklenmeden önce çalışır.
+- Her değişiklik uygulanmadan önce sunucu, web uygulaması ve Android uygulaması için **3.800'den fazla otomatik test** çalıştırılır.
 - **Testler de test edilir.** Dosyaları, hesapları ve paylaşımları koruyan kod, bir testin bunu yakaladığından emin olmak için bilerek bozulur.
 - **Kendimiz saldırıyoruz.** Giriş, paylaşım bağlantıları, yüklemeler ve kasa için sisteme sızmaya çalışan testler vardır ve
   [yazılı incelemeler](../../docs/reviews/) nelerin bulunduğunu ve düzeltildiğini anlatır.
@@ -130,7 +142,7 @@ Docker kullanmıyor musunuz veya evinizin dışından erişmek mi istiyorsunuz? 
 - **Hiçbir şey gizli değildir.** [Tehdit modeli](../../docs/threat-model.md), [başkalarının yaşadığı ihlallerden çıkarılan dersler](../../docs/security-lessons.md)
   ve [her kararın gerekçesi](../../docs/adr/) bu depodadır.
 
-Henüz dışarıdan bir denetim yapılmadı; bu [yol haritasında](#sırada-ne-var) yer alıyor. Her depolama çözümünde olduğu gibi yedeğinizi alın: KeptBox, ona bir yer gösterirseniz her gece bir yedek oluşturur. Bir açık mı buldunuz? Bkz. [SECURITY.md](../../SECURITY.md).
+Dosyalarınızı nerede saklarsanız saklayın, ikinci bir kopyasını tutun. Yer gösterirseniz KeptBox her gece yedek alır. Bir açık mı buldunuz? [SECURITY.md](../../SECURITY.md) dosyasına bakın.
 
 ## KeptBox'ın dilinizi konuşmasına yardım edin
 

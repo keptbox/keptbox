@@ -23,12 +23,11 @@ you allow it.
 
 ## How it is checked
 
-- **By tests, all of them before every change**: more than 1,600, for the server, the web app and the Android app. Code that guards files and accounts is broken on purpose, to see
+- **By tests, all of them before every change**: more than 3,800, for the server, the web app and the Android app. Code that guards files and accounts is broken on purpose, to see
   that a test notices.
 - **By attacking it.** Sign-in, links, uploads and the vault have tests that try to break them, and written [reviews](https://github.com/keptbox/keptbox/tree/main/docs/reviews).
 - **By using it**, every day, on a real home server and real phones.
-- **By you.** All of the code and the reasons behind it are open. An audit by an outside firm has not been done yet, and is one of the things
-  [support](https://github.com/keptbox/keptbox#support-keptbox) will pay for.
+- **By you.** All of the code is open, and so are [the reasons behind every decision](https://github.com/keptbox/keptbox/tree/main/docs/adr).
 
 ## What is up to you
 

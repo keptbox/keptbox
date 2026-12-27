@@ -1,5 +1,5 @@
 ---
-description: Lo que viene para KeptBox. Archivos bajo demanda en Windows, Google Play, una app para iPhone, notas y una auditoría de seguridad externa.
+description: Lo que viene para KeptBox. Archivos bajo demanda en Windows, Google Play, una app para iPhone y iPad, y notas.
 ---
 
 # Hoja de ruta
@@ -12,10 +12,14 @@ Esto es lo que KeptBox ya hace hoy, lo que llega después y cómo puedes decir l
 
 - El servidor para Linux y la Raspberry Pi, con o sin Docker
 - La aplicación web y la de Android, en diez idiomas
-- Copia de seguridad de fotos y carpetas desde el teléfono, álbumes, el mapa, personas en las fotos
+- Copia de seguridad de fotos y carpetas desde el teléfono
+- Fotos por fecha, en el mapa, en álbumes y por las personas que aparecen, búsqueda por las palabras de una imagen y una limpieza de lo que está repetido
+- Música por álbum y artista
 - Compartir con personas y con enlaces, la caja fuerte, versiones anteriores y Rewind
 - El [programa para tu ordenador](/use/computer), para Windows, macOS y Linux: carpetas iguales en el ordenador y en el servidor; en Linux también archivos bajo demanda
 - Copias de seguridad cada noche a otro disco o a otro lugar, y avisos de KeptBox cuando hay actualizaciones
+
+La lista completa: [todo lo que hace](/start/features).
 
 </div>
 
@@ -24,7 +28,7 @@ Esto es lo que KeptBox ya hace hoy, lo que llega después y cómo puedes decir l
 <div class="road next">
 
 - **Archivos bajo demanda en Windows**, como en Linux.
-- **Más formas de instalarlo**: desde las tiendas de apps de CasaOS, Umbrel, Runtipi y Unraid.
+- **Más formas de instalarlo**: desde las tiendas de apps de CasaOS, Runtipi y Unraid.
 - **Google Play**, además de la descarga en este sitio.
 
 </div>

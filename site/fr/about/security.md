@@ -23,10 +23,11 @@ vous l'avez autorisé.
 
 ## Comment on le vérifie {#how-it-is-checked}
 
-- **Par les tests, tous exécutés avant chaque changement** : plus de 1 600, pour le serveur, l'application web et l'application Android. Le code qui protège les fichiers et les comptes est volontairement cassé, afin de vérifier qu'un test le détecte.
+- **Par les tests, tous exécutés avant chaque changement** : plus de 3 800, pour le serveur, l'application web et l'application Android. Le code qui protège les fichiers et les comptes est volontairement cassé, afin de vérifier
+  qu'un test le détecte.
 - **En l'attaquant.** La connexion, les liens, les téléversements et le coffre ont des tests qui essaient de les casser, et des [revues](https://github.com/keptbox/keptbox/tree/main/docs/reviews) écrites.
 - **En l'utilisant**, tous les jours, sur un vrai serveur domestique et de vrais téléphones.
-- **Par vous.** Tout le code et les raisons qui le sous-tendent sont ouverts. Un audit par un cabinet externe n'a pas encore été réalisé, et fait partie des choses que [le soutien](https://github.com/keptbox/keptbox#support-keptbox) financera.
+- **Par vous.** Tout le code est public, tout comme [les raisons de chaque décision](https://github.com/keptbox/keptbox/tree/main/docs/adr).
 
 ## Ce qui dépend de vous {#what-is-up-to-you}
 

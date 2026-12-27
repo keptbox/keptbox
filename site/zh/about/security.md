@@ -22,10 +22,10 @@
 
 ## 如何检查 {#how-it-is-checked}
 
-- **通过测试检查，每次变更前运行全部测试**：超过 1,600 项，覆盖服务器、Web 应用和 Android 应用。保护文件和账户的代码会被刻意破坏，以确认测试能发现问题。
+- **通过测试检查，每次变更前运行全部测试**：超过 3,800 项，覆盖服务器、Web 应用和 Android 应用。保护文件和账户的代码会被刻意破坏，以确认测试能发现问题。
 - **通过攻击它来检查。** 登录、链接、上传和保险库都有尝试攻破它们的测试，以及书面[评审](https://github.com/keptbox/keptbox/tree/main/docs/reviews)。
 - **通过日常使用来检查**：每天在真实的家庭服务器和真实手机上使用。
-- **通过你来检查。** 所有代码及其背后的理由都是公开的。尚未由外部公司进行审计，而这是[支持](https://github.com/keptbox/keptbox#support-keptbox)将资助的事项之一。
+- **通过你来检查。** 所有代码都是公开的，[每项决策背后的理由](https://github.com/keptbox/keptbox/tree/main/docs/adr)也一样。
 
 ## 哪些由你决定 {#what-is-up-to-you}
 

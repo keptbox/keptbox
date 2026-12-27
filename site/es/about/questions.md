@@ -4,9 +4,27 @@
 
 Sí. KeptBox es software libre bajo la licencia AGPL-3.0. Las funciones que la gente necesita nunca costarán dinero, y ninguna función gratuita pasará a ser de pago. Si te resulta útil, puedes [apoyarlo](https://github.com/keptbox/keptbox#support-keptbox).
 
-### ¿Hay aplicación para iPhone? ¿Y para el ordenador? {#is-there-an-app-for-iphone-for-my-computer}
+### ¿En qué dispositivos funciona? {#which-devices-does-it-work-on}
 
-Para Windows, macOS y Linux hay un [programa que mantiene las carpetas iguales](/use/computer). En un iPhone, usa la aplicación web en el navegador; hay una aplicación en la [hoja de ruta](/about/roadmap).
+El servidor funciona en Linux. Para usarlo tienes la aplicación web en cualquier navegador, una aplicación de Android y un [programa para Windows, macOS y Linux](/use/computer).
+
+### ¿Funciona en un iPhone? {#does-it-work-on-an-iphone}
+
+Sí, en el navegador: abre la dirección de tu servidor en Safari. Ahí ves tus archivos, fotos, álbumes y música, y puedes compartir y subir. Las fotos nuevas todavía no se envían al servidor solas: para eso hace falta una aplicación, que está en la [hoja de ruta](/about/roadmap). En Android ya funciona hoy.
+
+### ¿Es para fotos o para archivos? {#is-it-for-photos-or-for-files}
+
+Para los dos, en un mismo sitio. Las fotos tienen cronología, las personas que aparecen, un mapa, álbumes, recuerdos, búsqueda por las palabras de una imagen y una limpieza de las fotos que tienes duplicadas. Los archivos tienen carpetas, búsqueda dentro de los documentos, versiones antiguas, uso compartido y WebDAV. [Todo lo que hace](/start/features)
+
+### ¿Puede usar las fotos y los archivos que ya tengo? {#can-it-use-the-photos-and-files-i-already-have}
+
+Sí: [Conectar un disco](/run/disks) o copiar una carpeta en `files/<username>/`; lo que haya dentro aparece tal cual. Desde otro servicio, KeptBox [trae tus archivos](/use/bring-in): desde Immich, con los álbumes, los favoritos y los nombres de las personas.
+
+### ¿Es seguro guardar mis archivos en él? {#is-it-safe-to-keep-my-files-in-it}
+
+Tus archivos siguen siendo archivos normales en tu disco, y se pueden deshacer los borrados, los reemplazos e incluso el de una carpeta entera. Más de 3.800 pruebas automáticas pasan antes de cada cambio, y el código que protege archivos, cuentas y enlaces se ataca a propósito. [Cómo se comprueba](/about/security)
+
+Como con cualquier almacenamiento, guarda una segunda copia. KeptBox hace [una copia de seguridad cada noche](/run/backups) si le das un lugar.
 
 ### ¿Puedo seguir usando la carpeta con otros programas? {#can-i-keep-using-the-folder-with-other-programs}
 

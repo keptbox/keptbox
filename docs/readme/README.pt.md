@@ -6,13 +6,14 @@
 
 ### Seus arquivos, em casa.
 
-Sua própria nuvem privada para arquivos, fotos e backup do celular.<br>
-Um pequeno programa em um computador seu. Gratuito e de código aberto.
+Sua própria nuvem privada para arquivos, fotos, músicas e backup do celular.<br>
+Um pequeno servidor em um computador seu, com apps para web, Android, Windows, macOS e Linux.<br>
+Gratuito e de código aberto.
 
 [![Última versão](https://img.shields.io/github/v/release/keptbox/keptbox?include_prereleases&label=release&color=2f5bd0)](https://github.com/keptbox/keptbox/releases)
 [![Licença: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-2f5bd0)](../../LICENSE)
 ![Servidor: Go](https://img.shields.io/badge/server-Go-00add8)
-![Apps: Web · Android](https://img.shields.io/badge/apps-web%20·%20Android-555)
+![Apps: Web · Android · Windows · macOS · Linux](https://img.shields.io/badge/apps-web%20·%20Android%20·%20Windows%20·%20macOS%20·%20Linux-555)
 [![Apoiar](https://img.shields.io/badge/sponsor-♥-db61a2)](#apoie-o-keptbox)
 
 [English](../../README.md) · [Türkçe](README.tr.md) · [Español](README.es.md) ·
@@ -42,7 +43,7 @@ Um pequeno programa em um computador seu. Gratuito e de código aberto.
     <td align="center"><b>~60 MB</b><br>de memória em repouso</td>
     <td align="center"><b>1 programa</b><br>sem banco de dados para configurar</td>
     <td align="center"><b>10 idiomas</b><br>e o seu é bem-vindo</td>
-    <td align="center"><b>2.000+ testes</b><br>antes de cada alteração</td>
+    <td align="center"><b>3.800+ testes</b><br>antes de cada alteração</td>
     <td align="center"><b>0</b><br>anúncios, rastreadores, planos pagos</td>
   </tr>
 </table>
@@ -50,6 +51,8 @@ Um pequeno programa em um computador seu. Gratuito e de código aberto.
 ## Por que o KeptBox
 
 - 📱 **Seu celular faz backup sozinho.** Câmera, WhatsApp e qualquer pasta que você escolher, em segundo plano, direto para o seu próprio disco.
+- 🖼️ **É fácil encontrar qualquer foto.** Linha do tempo, pessoas nas fotos, mapa, álbuns, lembranças e busca pelas palavras escritas nas imagens.
+- 💻 **No computador também.** Um programa para Windows, macOS e Linux mantém as pastas iguais no computador e no servidor ou só faz backup delas.
 - 🗂️ **Seus arquivos continuam sendo arquivos comuns.** Pastas normais no seu disco, acessíveis por qualquer programa. Se parar de usar o KeptBox, tudo continua lá.
 - 🪶 **Leve o bastante para um computador antigo.** Cerca de 60 MB de memória em repouso. Um Raspberry Pi 4 ou um servidor com 1 GB dá e sobra.
 - ⏪ **Apagou sem querer? Volte no tempo.** Lixeira, versões anteriores e o Rewind, que restaura uma pasta inteira exatamente como ela estava em uma data anterior.
@@ -98,13 +101,22 @@ Não usa Docker, ou quer acessar de fora de casa? **[A documentação](https://k
 
 | | |
 |---|---|
-| **Arquivos** | Envios de qualquer tamanho com retomada automática, busca por nome e dentro de documentos, favoritos. PDF, Word, Excel, PowerPoint, vídeos, músicas e arquivos compactados abrem direto no navegador. |
-| **Fotos** | Por data, em um mapa, em álbuns e pelas pessoas que aparecem nelas. A pesquisa encontra palavras escritas em uma foto. Rostos e palavras são lidos no seu próprio servidor, se você ativar (isso exige mais memória). |
-| **Celular** | Backup automático, arquivos salvos para uso offline, uma pasta bloqueada, o cofre, música e compartilhamento no app Android. |
-| **Compartilhamento** | Links com senha e data de validade, pastas e álbuns compartilhados com outras pessoas e links para que outros enviem arquivos. |
-| **Operação** | Vários discos, backup criptografado para um segundo disco, atualizações assinadas, WebDAV para o seu gerenciador de arquivos e rclone. SQLite embutido, ou PostgreSQL se preferir. |
+| **Fotos e vídeos** | Linha do tempo por dia, mês e ano, pessoas nas fotos e nos vídeos, mapa, álbuns, lembranças deste dia em anos anteriores, fotos em movimento, apresentação de slides e opções para girar e recortar. A pesquisa encontra palavras escritas nas fotos. Se você ativar o reconhecimento de rostos e palavras, ele roda no seu próprio servidor e exige mais memória. |
+| **Limpeza** | Fotos muito parecidas ou desfocadas, capturas de tela, arquivos idênticos, os maiores e os mais antigos. Você escolhe o que excluir. |
+| **Backup do celular** | Fotos e vídeos novos e qualquer pasta são enviados em segundo plano, uma única vez. Se o envio parar, continua de onde parou. Você pode escolher Somente Wi-Fi, limitar o uso de dados móveis e organizar as pastas por álbum ou data. Depois que o servidor confere a cópia, você pode usar a opção Liberar espaço no celular. |
+| **Arquivos** | Envios de qualquer tamanho com retomada automática, busca por nome e dentro de documentos, favoritos. PDF, Word, Excel, PowerPoint, vídeos, músicas, Markdown, arquivos compactados e modelos 3D abrem direto no navegador. |
+| **Computadores** | Sincronização ou só backup de pastas no Windows, macOS e Linux, com ícones de status nos arquivos. No Linux, também há arquivos sob demanda. Para todo o resto, WebDAV. |
+| **Música** | Suas músicas por álbum, artista e pasta, com capas, fila de reprodução, temporizador para dormir e músicas disponíveis offline no celular. |
+| **Compartilhamento** | Links com senha, data de validade e limite de downloads, links para outras pessoas enviarem arquivos e pastas e álbuns compartilhados com as pessoas do seu servidor. |
+| **Privacidade** | Cofre criptografado, pasta bloqueada, chaves de acesso, login em duas etapas e uma senha de aplicativo para cada programa. |
+| **Desfazer** | Lixeira, versões antigas e a opção Voltar no tempo para uma pasta inteira. |
+| **Operação** | Uma conta e um limite de espaço por pessoa, vários discos (inclusive os que já têm arquivos), backup toda noite em outro disco ou com criptografia na nuvem e atualizações assinadas. SQLite embutido ou PostgreSQL, se preferir. |
+
+Veja a lista completa de **[tudo o que o KeptBox faz](https://keptbox.github.io/keptbox/start/features)**, com uma página para cada recurso.
 
 ## Apps
+
+A versão mais recente é a **0.10.5** ([novidades](../releases/0.10.5.md)).
 
 | | |
 |---|---|
@@ -113,7 +125,7 @@ Não usa Docker, ou quer acessar de fora de casa? **[A documentação](https://k
 | **Linux** | Mantém as pastas iguais no seu computador, ou só faz backup delas, com arquivos sob demanda: AppImage, .deb, .rpm e Arch, na página de [Releases](https://github.com/keptbox/keptbox/releases/latest). [Como instalar](https://keptbox.github.io/keptbox/use/computer) |
 | **Windows** | O programa de sincronização e backup para Windows 10 ou mais recente, com ícones de status nos seus arquivos: [KeptBox-Setup.exe](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox-Setup.exe). |
 | **macOS** | O programa de sincronização e backup para macOS 13 ou mais recente, Apple e Intel: [KeptBox.dmg](https://github.com/keptbox/keptbox/releases/latest/download/KeptBox.dmg). |
-| **iOS** | Em andamento. Até lá: o app web. |
+| **iPhone, iPad** | O app web no navegador. Um app próprio está em desenvolvimento. |
 
 <p>
   <a href="https://github.com/keptbox/keptbox/releases/latest"><img src="https://img.shields.io/badge/Get%20it%20on-GitHub-181717?style=for-the-badge&logo=github" alt="Baixe no GitHub" height="40"></a>
@@ -122,7 +134,7 @@ Não usa Docker, ou quer acessar de fora de casa? **[A documentação](https://k
 
 ## Segurança que você pode conferir
 
-- **Mais de 2.000 testes automatizados** para o servidor, o app web e o app Android são executados antes de qualquer alteração entrar.
+- **Mais de 3.800 testes automatizados** para o servidor, o app web e o app Android são executados antes de qualquer alteração entrar.
 - **Os testes também são testados.** O código que protege arquivos, contas e compartilhamentos é quebrado de propósito para garantir que algum teste detecte a falha.
 - **Nós mesmos atacamos o sistema.** Login, links de compartilhamento, envios e o cofre têm testes que tentam invadir o sistema, e as
   [revisões escritas](../../docs/reviews/) mostram o que foi encontrado e corrigido.
@@ -130,8 +142,7 @@ Não usa Docker, ou quer acessar de fora de casa? **[A documentação](https://k
 - **Nada fica escondido.** O [modelo de ameaças](../../docs/threat-model.md), as [lições aprendidas com vazamentos de terceiros](../../docs/security-lessons.md)
   e o [motivo de cada decisão](../../docs/adr/) estão neste repositório.
 
-Ainda não foi feita uma auditoria externa; ela está no [roadmap](#o-que-vem-por-aí). Mantenha um backup, como em qualquer armazenamento: o KeptBox faz um toda noite se você
-indicar um destino. Encontrou uma falha? Veja [SECURITY.md](../../SECURITY.md).
+Mantenha sempre uma segunda cópia dos arquivos, onde quer que você os guarde. O KeptBox faz um backup toda noite se você indicar um destino. Encontrou uma falha? Veja [SECURITY.md](../../SECURITY.md).
 
 ## Ajude o KeptBox a falar o seu idioma
 

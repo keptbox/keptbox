@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -109,6 +110,32 @@ void main() {
     expect(controller(tester).text, '9. bread\n');
     await tool(tester, 'Undo');
     expect(controller(tester).text, '9. bread\n10. ');
+  });
+
+  testWidgets('Save is a slim button that keeps its size while it saves', (tester) async {
+    final answer = Completer<http.Response>();
+    api = Api('https://notes.test', token: 'test', client: MockClient((r) => answer.future))..wait = (_) async {};
+    await open(tester);
+    await tester.enterText(field, 'Milk');
+    await tester.pump();
+    final save = find.byKey(const ValueKey('text-save'));
+    Finder drawn() => find.descendant(of: save, matching: find.byType(Material));
+    final size = tester.getSize(drawn());
+    expect(size.height, lessThanOrEqualTo(38), reason: 'the bar is 56 high: the button is not to fill it');
+    expect(size.width, lessThanOrEqualTo(tester.getSize(find.descendant(of: save, matching: find.text('Save'))).width + 34), reason: 'no wider than its word needs');
+    expect(tester.getSize(save).height, greaterThanOrEqualTo(48), reason: 'a finger still finds it');
+    final bar = tester.getRect(find.byType(AppBar));
+    expect(tester.getRect(drawn()).center.dy, closeTo(bar.center.dy, 1));
+
+    await tester.tap(save);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.descendant(of: save, matching: find.byType(CircularProgressIndicator)), findsOneWidget);
+    expect(tester.getSize(drawn()), size, reason: 'nothing beside it moves while it saves');
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    answer.complete(http.Response('', 500));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: save, matching: find.byType(CircularProgressIndicator)), findsNothing);
+    expect(tester.widget<FilledButton>(save).onPressed, isNotNull, reason: 'it can be tried again');
   });
 
   testWidgets('the preview renders text and requires permission to open a link', (tester) async {

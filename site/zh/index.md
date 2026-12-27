@@ -2,12 +2,12 @@
 layout: home
 title: 自托管文件与照片，安放在你自己的服务器上
 titleTemplate: KeptBox
-description: "KeptBox 是一款免费、开源、可自托管的文件与照片家园：包含网页应用、支持照片备份的 Android 应用，以及由你掌控的小型服务器。如果你只需要管理文件和照片，它是 Nextcloud 的轻量替代之选。"
+description: "KeptBox 是一款免费、开源、可自托管的文件与照片家园：由你掌控的小型服务器、网页应用、支持照片备份的 Android 应用，以及适用于 Windows、macOS 和 Linux 的程序。如果你只需要管理文件和照片，它是 Nextcloud 的轻量替代之选。"
 home:
   badge: 免费开源
   title: 你的文件，
   accent: 就安在家中。
-  lead: 所有文件和照片，都存放在你自己的小服务器上。无论在网页还是手机上，都能随时访问，并与你信任的人共享。
+  lead: 所有文件和照片，都存放在你自己的小服务器上。无论在网页、手机还是电脑上，都能随时访问，并与你信任的人共享。
   actions:
     - icon: download
       text: 快速开始
@@ -37,8 +37,12 @@ home:
       link: /zh/use/phone-backup
     - icon: image
       title: 每张照片，一找就到
-      text: 按日期、地图位置、相册或照片中的人物轻松浏览。
+      text: 按日期、地图位置、相册、照片中的人物，以及照片里写下的文字轻松浏览。
       link: /zh/use/photos
+    - icon: monitor
+      title: 电脑上也能用
+      text: 适用于 Windows、macOS 和 Linux 的程序，可以让电脑上的文件夹与服务器保持一致，也可以只做备份。
+      link: /zh/use/computer
     - icon: undo-2
       title: 误删误改，随时反悔
       text: 内置回收站、历史版本，还有“时光回溯”功能，能把整个文件夹恢复到从前的样子。
@@ -51,6 +55,14 @@ home:
       title: 私密文件，放进保险库
       text: 文件在离开你的设备前就已完成加密，连你自己的服务器也无法读取。
       link: /zh/use/vault
+    - icon: disc-3
+      title: 音乐也在这里
+      text: 按专辑和艺人整理，带封面、播放队列和睡眠定时器。网页、手机和离线都能听。
+      link: /zh/use/music
+    - icon: package
+      title: 轻松迁移
+      text: 从 Nextcloud、Immich、Google Takeout、Dropbox 或 NAS 迁入，保留日期和相册。
+      link: /zh/use/bring-in
     - icon: hard-drive
       title: 随时离开，毫无束缚
       text: 每个文件都是普通文件夹里的普通文件。就算不再使用 KeptBox，它们也依然完好无损地留在原地。
@@ -99,11 +111,11 @@ home:
     title: 托付珍贵记忆，值得信赖
     text: 由一位资深软件工程师与 AI 团队协作打造。KeptBox 每天都在真实的家庭服务器和手机上运行，它的每一行代码与设计都公开可查。
     numbers:
-      - number: "1,600+"
+      - number: "3,800+"
         text: 项自动化测试在每次修改前全部通过
       - number: "2"
         text: 套完整服务端测试，分别运行于 SQLite 与 PostgreSQL
-      - number: "50+"
+      - number: "110+"
         text: 项架构决策记录，清楚写明前因后果
       - number: "0"
         text: 广告、追踪器，也无需在我们这里注册账户
