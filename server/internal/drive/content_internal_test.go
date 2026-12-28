@@ -4,12 +4,14 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // What is typed becomes quoted words for PostgreSQL's index (ADR 0040), never its query syntax, without
@@ -29,6 +31,42 @@ func TestTypedWordsForPostgresSearch(t *testing.T) {
 		if got := tsQuery(in); got != want {
 			t.Errorf("tsQuery(%q)\n got %s\nwant %s", in, got, want)
 		}
+	}
+}
+
+// However much is typed, the index has an end of words, of their parts and of letters to look for, and the last word counts still.
+func TestTheWordsOfASearchHaveAnEnd(t *testing.T) {
+	many := func(n int, sep string) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, "%c%c%s", 'a'+i%26, 'a'+i/26%26, sep)
+		}
+		return b.String()
+	}
+	for what, q := range map[string]string{
+		"one letter again and again": strings.Repeat("a/", 5000), "different words": many(600, " "), "different parts": many(600, "-"),
+		"one long word": strings.Repeat("ç", 5000), "signs alone": strings.Repeat("/ ", 5000), "all of it": many(60, "-") + " " + many(600, " "),
+	} {
+		words := wordsOf(q)
+		all := strings.Join(words, " ")
+		parts := 0
+		for at := 0; ; parts++ {
+			_, to, ok := nextWord(all, at)
+			if !ok {
+				break
+			}
+			at = to
+		}
+		if len(words) == 0 || len(words) > 32 || parts > 100 || utf8.RuneCountInString(all) > 1000 {
+			t.Errorf("%s: %d words, %d parts, %d letters", what, len(words), parts, utf8.RuneCountInString(all))
+		}
+	}
+	short := many(40, " ")
+	if got, want := wordsOf(short), strings.Fields(short); len(got) != 32 || got[0] != want[0] || got[31] != want[39] {
+		t.Errorf("the first ones and the last: %q", got)
+	}
+	if got := strings.Join(wordsOf("The the THE thé water of the"), "|"); got != "The|water|of|the" {
+		t.Errorf("each once: %q", got)
 	}
 }
 

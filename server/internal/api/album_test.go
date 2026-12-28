@@ -3,8 +3,12 @@ package api_test
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/keptbox/keptbox/server/internal/api"
 )
 
 // Albums (ADR 0034): a member reaches exactly the album's items, through the album's routes.
@@ -305,4 +309,39 @@ func TestAlbumRefusesTheVaultAndFolders(t *testing.T) {
 	o.expect(o.do("POST", "/api/v1/albums/"+e.album+"/items", `{"items":[]}`), 400)
 	many, _ := json.Marshal(map[string]any{"items": make([]string, 1001)})
 	o.expect(o.do("POST", "/api/v1/albums/"+e.album+"/items", string(many)), 400)
+}
+
+// Somebody put out of an album, or a film taken out of it, while a big one is still being fetched from it.
+func TestAnAlbumsFilmStopsOnceItMayNotGoOn(t *testing.T) {
+	api.StillEvery(t, 20*time.Millisecond)
+	for name, end := range map[string]func(e *albumEnv, film string){
+		"put out": func(e *albumEnv, film string) {
+			e.owner.expect(e.owner.do("DELETE", "/api/v1/albums/"+e.album+"/members/"+e.memberID, ""), 204)
+		},
+		"taken out": func(e *albumEnv, film string) {
+			e.owner.expect(e.owner.do("DELETE", "/api/v1/albums/"+e.album+"/items/"+film, ""), 204)
+		},
+		"nothing": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newAlbum(t)
+			film := e.owner.tusUpload(e.ownerRoot, "long.mp4", strings.Repeat("0123456789abcdef", 3<<20))
+			e.owner.expect(e.owner.do("POST", "/api/v1/albums/"+e.album+"/items", `{"items":["`+film+`"]}`), 200)
+			res, err := e.member.c.Get(e.member.url + "/api/v1/albums/" + e.album + "/items/" + film + "/content")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			if _, err := io.ReadFull(res.Body, make([]byte, 1024)); err != nil || res.StatusCode != 200 {
+				t.Fatalf("%d %v", res.StatusCode, err)
+			}
+			if end != nil {
+				end(e, film)
+			}
+			time.Sleep(100 * time.Millisecond)
+			if _, err := io.Copy(io.Discard, res.Body); (err != nil) != (end != nil) {
+				t.Fatalf("the rest of it: %v", err)
+			}
+		})
+	}
 }

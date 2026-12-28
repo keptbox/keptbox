@@ -15,6 +15,10 @@ info:
 
     Authentication: the `kept_session` cookie (browsers) or `Authorization: Bearer <token>`
     (apps). Browser requests that change data must be same-origin.
+    A browser sends its cookies to every port of a machine, so KeptBox's page has a key of its own and sends it as
+    `X-KeptBox-Page` (32 random bytes in base64url), with the sign-in too: that session is then the page's, and
+    the cookie alone opens only what a browser fetches by itself (ADR 0114): contents, small pictures, `/zip` and `/events`.
+    Anything else answers 401. A session begun without the header needs none, and is refused to a page that sends one.
     Changes to a node send `If-Match: "<rev>"`; a stale revision returns 412.
 servers:
   - url: /api/v1
@@ -79,7 +83,9 @@ paths:
       summary: Sign a random text, so that an address can prove it is this server
       description: >-
         HMAC-SHA256 with the home key of "keptbox-home:" followed by the nonce. An app asks this
-        before it sends its session to a home address.
+        before it sends its session to a home address, on each new connection. Only answered on the
+        network the server is in and over Tailscale: from the internet, and at the public https
+        address, it is refused with 403 (`not_near`).
       tags: [server]
       security: []
       parameters:
@@ -212,6 +218,9 @@ paths:
     post:
       operationId: login
       summary: Sign in with username or email
+      description: >-
+        A page that could not tell the server about a sign-out sends `X-KeptBox-Owed: 1` with the next sign-in: the session of the cookie it still has
+        ends with it.
       tags: [auth]
       security: []
       requestBody:
@@ -239,6 +248,13 @@ paths:
       summary: Sign out and end the session
       description: Ends the session of the cookie, and of a Bearer token when one is sent (the app's).
       tags: [auth]
+      parameters:
+        - name: earlier
+          in: query
+          description: >-
+            For a page that signed out and got no answer. It has taken a new key since; a session that belongs to that key began after the sign-out
+            and is left as it is.
+          schema: { type: string, enum: ["1"] }
       responses:
         "204": { description: Signed out }
 
@@ -860,9 +876,10 @@ paths:
               required: [target, folders]
               properties:
                 target: { type: string }
-                folders: { type: array, items: { type: string } }
+                folders: { type: array, maxItems: 1000, items: { type: string } }
       responses:
         "204": { description: Stored }
+        "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
@@ -2829,7 +2846,7 @@ paths:
         the same filters.
       tags: [nodes]
       parameters:
-        - { name: q, in: query, required: false, schema: { type: string } }
+        - { name: q, in: query, required: false, description: "Its first 1,000 letters count, and inside files 32 different words", schema: { type: string } }
         - name: type
           in: query
           description: Folders only, or files of one kind
@@ -2928,8 +2945,22 @@ paths:
       operationId: exportAll
       summary: Download everything you have (not the trash) as one zip, streamed
       tags: [nodes]
+      parameters:
+        - { name: ticket, in: query, description: "From POST, where the session has a page key and the browser fetches this by itself (ADR 0114)", schema: { type: string } }
       responses:
         "200": { description: The zip }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: exportTicket
+      summary: A ticket for the download, good for two minutes and only with this session (ADR 0114)
+      tags: [nodes]
+      responses:
+        "200":
+          description: The ticket
+          content:
+            application/json:
+              schema: { type: object, required: [ticket], properties: { ticket: { type: string } } }
+        "401": { $ref: "#/components/responses/Error" }
 
   /public/{token}/zip:
     parameters:
@@ -3004,7 +3035,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [folders], properties: { folders: { type: array, maxItems: 200, items: { type: string } } } }
+            schema: { type: object, required: [folders], properties: { folders: { type: array, maxItems: 1000, items: { type: string } } } }
       responses:
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
@@ -3045,7 +3076,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [folders], properties: { folders: { type: array, maxItems: 200, items: { type: string } } } }
+            schema: { type: object, required: [folders], properties: { folders: { type: array, maxItems: 1000, items: { type: string } } } }
       responses:
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
@@ -3187,6 +3218,20 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "413": { $ref: "#/components/responses/Error" }
 
+  /auth/page-key:
+    post:
+      operationId: pageKey
+      summary: For KeptBox's page, make a session that belongs to no page yet its own (ADR 0114)
+      tags: [auth]
+      security:
+        - session: []
+      parameters:
+        - { name: X-KeptBox-Page, in: header, required: true, description: The key the page made, schema: { type: string, minLength: 43, maxLength: 43 } }
+      responses:
+        "204": { description: It is this page's; also when it was already }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /auth/app-code:
     post:
       operationId: appCode
@@ -4428,7 +4473,7 @@ paths:
       description: At least two letters, five results a page, never past the fiftieth, not yourself, not disabled accounts. Limited per account, each page counting.
       tags: [auth]
       parameters:
-        - { name: q, in: query, required: true, schema: { type: string } }
+        - { name: q, in: query, required: true, description: "More than 100 bytes find nobody: no name is longer", schema: { type: string } }
         - { name: offset, in: query, schema: { type: integer, minimum: 0, maximum: 45 } }
       responses:
         "200":

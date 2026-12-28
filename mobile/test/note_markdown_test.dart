@@ -20,6 +20,11 @@ void main() {
     expect(only('a ==bright **b**== c'), 'a <mark>bright <bold>b</></> c');
     expect(only('see #work/plan, not a#b, #12 or issue/#x'), 'see <tag>work/plan</>, not a#b, #12 or issue/#x');
     expect(only('at https://example.test/a?b=1. And (https://example.test)'), 'at <link>https://example.test/a?b=1</>. And (<link>https://example.test</>)');
+    // The longest mark that ends counts, and what ends within 2048 letters.
+    expect(only('***a** b'), '<bold>*a</> b');
+    expect(only('***a***'), '<bold><italic>a</></>');
+    expect(only('*${'a' * 2048}*'), '<italic>${'a' * 2048}</>');
+    expect(only('*${'a' * 2049}*'), '*${'a' * 2049}*');
     expect(only('one[^1]'), 'one<foot>1</>');
     expect(only('snake_case_name and _this_ and __that__'), 'snake_case_name and <italic>this</> and <bold>that</>');
     final files = readMarkdown('[[Plans/Trip#Day 1|the trip]] [[Home]] ![[map.png|300]] ![m](img/a%20b.png) [n](../note.md)').first.parts.where((p) => p.kind == InlineKind.file);
@@ -129,5 +134,103 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('“Nowhere” was not found in your files.'), findsOneWidget);
     await tester.pump(const Duration(seconds: 9));
+  });
+
+  // A note can come from anyone: through an upload link, in a shared folder. Each of these once held the app for up to minutes.
+  test('no line of a note holds the reader up, at the full size of a note', () {
+    const n = 190000;
+    final spaces = ' ' * n, wide = '|${'a|' * 60}\n|${'-|' * 60}\n';
+    final slow = {
+      'a fence, spaces, a tick': '```$spaces`', 'a fence, letters, a tick': '~~~${'a' * n}`', 'spaces under an item': '- a\n$spaces', 'a heading with a line separator': '# ${spaces}x\u2028',
+      'a footnote with one': '[^a]:${spaces}x\u2028', 'a callout with one': '> [!a]${spaces}x\u2028', 'about the note, with one': '---\na: b\n- ${spaces}x\u2028y\n---', 'marks that never end': '*😀 ' * (n ~/ 4),
+      'marks within words': '${'_a ' * (n ~/ 3)}a_b', 'letters after a mark': 'a_' * (n ~/ 2), 'addresses with a long end': 'https://a.b/${'.' * 1900}x ' * (n ~/ 1913), 'rows without their cells': wide + '|\n' * (n ~/ 2),
+      'tables without their cells': (wide + '|\n' * 200) * (n ~/ 700),
+    };
+    slow.forEach((name, text) {
+      final watch = Stopwatch()..start();
+      readMarkdown(text);
+      expect(watch.elapsedMilliseconds, lessThan(4000), reason: name);
+    });
+    final watch = Stopwatch()..start();
+    coloredCode(r'"\' * 10000, 'js');
+    expect(watch.elapsedMilliseconds, lessThan(1200), reason: 'strings that never end');
+  });
+
+  test('a table is not made larger than the note that holds it', () {
+    final rows = readMarkdown('|${'a|' * 60}\n|${'-|' * 60}\n${'|\n' * 50000}').first.rows;
+    expect(rows, hasLength(50001));
+    expect(rows[1], hasLength(60), reason: 'a usual table has all its cells');
+    expect(rows.fold(0, (sum, r) => sum + r.length), lessThan(70000));
+  });
+
+  Future<void> draw(WidgetTester tester, String text, {NoteFiles? files}) async {
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: Scaffold(body: NoteMarkdown(text, key: UniqueKey(), files: files))));
+    await tester.pump();
+  }
+
+  testWidgets('of a note full of links, tags or rows only a part is made at once', (tester) async {
+    for (final (name, text) in [
+      ('tags', '#a ' * 20000), ('links', '[a](https://b.c) ' * 5000), ('links in lines', '[a](https://b.c)\n' * 5000), ('footnotes', '[^1] ' * 10000), ('an item of tags', '- ${'#a ' * 20000}'), ('a heading', '# ${'#a ' * 20000}'),
+      ('rows in a quote', '> - a\n' * 10000), ('tags in a quote', '> ${'#a ' * 20000}'), ('a box', '> [!tip] x\n${'> - a\n' * 10000}'), ('a table of tags', '|a|b|\n|-|-|\n${'|${'#a ' * 100}|b|\n' * 100}'),
+    ]) {
+      await draw(tester, text);
+      expect(find.byType(RichText).evaluate().length, inInclusiveRange(1, 2500), reason: name);
+    }
+  });
+
+  testWidgets('nothing of a long note is lost: its paragraph goes on in pieces, a long quote opens further', (tester) async {
+    String shown() => tester.widgetList<RichText>(find.byType(RichText)).map((w) => w.text.toPlainText(includePlaceholders: false)).join('\n');
+    await draw(tester, [for (var i = 0; i < 600; i++) 'line $i [[n$i]]'].join('\n'));
+    final seen = <String>{};
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+    while (true) {
+      seen.addAll(RegExp(r'line \d+').allMatches(shown()).map((m) => m[0]!));
+      if (scroll.pixels >= scroll.maxScrollExtent) break;
+      scroll.jumpTo(min(scroll.pixels + 400, scroll.maxScrollExtent));
+      await tester.pump();
+    }
+    expect(seen, hasLength(600));
+
+    await draw(tester, [for (var i = 0; i < 1000; i++) '[z$i](https://b.c)'].join(' '));
+    final links = tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+    while (links.pixels < links.maxScrollExtent) {
+      links.jumpTo(links.maxScrollExtent);
+      await tester.pump();
+    }
+    expect(find.widgetWithText(InkWell, 'z999'), findsOneWidget, reason: 'the last one too can be tapped');
+
+    await draw(tester, [for (var i = 0; i < 900; i++) '> - row $i'].join('\n'));
+    for (var more = 0; more < 2; more++) {
+      expect(shown(), isNot(contains('row 899')));
+      final button = find.textContaining('Show more');
+      await tester.ensureVisible(button);
+      await tester.pump();
+      await tester.tap(button);
+      await tester.pump();
+    }
+    expect(shown(), contains('row 899'));
+    expect(find.textContaining('Show more'), findsNothing);
+  });
+
+  testWidgets('a note cannot make the app search the server thousands of times', (tester) async {
+    var asked = 0, running = 0, most = 0;
+    final api = Api('https://k', token: 't', client: MockClient((r) async {
+      asked++;
+      most = max(most, ++running);
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      running--;
+      return http.Response('{"items":[],"inside":[]}', 200);
+    }));
+    final files = NoteFiles(api, Node('n', 'Trip.md', false, 1, 'text/markdown', 1, 0, parentId: 'here'), (_, _) {});
+    final all = [for (var i = 0; i < 3000; i++) files.picture('p$i')];
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(seconds: 5));
+    expect(await Future.wait(all), everyElement(isNull));
+    expect(asked, 200);
+    expect(most, lessThanOrEqualTo(4));
+    final link = files.find('a link'); // touched by hand: always looked for
+    await tester.pump(const Duration(seconds: 1));
+    await link;
+    expect(asked, 201);
   });
 }

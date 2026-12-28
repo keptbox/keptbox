@@ -98,7 +98,8 @@ func TestHousekeepingAtRestWritesNothing(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		maintenance(ctx, log, cfg, database, auth.New(database), drive.New(database, cfg, log), preview.New(filepath.Join(cfg.StateDir(), "thumbs"), 1, log), r, 10*time.Millisecond)
+		maintenance(ctx, log, cfg, database, auth.New(database), drive.New(database, cfg, log), preview.New(filepath.Join(cfg.StateDir(), "thumbs"), 1, log),
+			&clock{db: database, drive: drive.New(database, cfg, log), log: log}, sinceBoot(), r, 10*time.Millisecond)
 	}()
 	defer func() { cancel(); <-done }()
 	round := func() (text string) {

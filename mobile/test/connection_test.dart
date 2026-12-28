@@ -232,6 +232,25 @@ void main() {
     });
   });
 
+  // 100.64/10 leads to the server only while Tailscale is on. With it off, anyone on a café's Wi-Fi can have that address.
+  for (final only in ['http://100.101.102.103:8044', 'http://nas.tail0000.ts.net:8044']) {
+    test('a stranger at the Tailscale address $only gets nothing', () async {
+      final host = Uri.parse(only).host;
+      final net = Network({host}, realServer: false);
+      final c = Connection(Api(only, token: 'secret', client: net.client), remote: only, proofKey: key, client: net.client, onLocalNetwork: () async => true);
+      await c.apply();
+      await expectLater(c.api.me(), throwsA(isA<ApiError>()));
+      expect(net.seen, isNotEmpty);
+      for (final r in net.seen) {
+        expect(r.headers.keys.map((k) => k.toLowerCase()), isNot(contains('authorization')), reason: '${r.url}');
+      }
+      expect((c.unreachable, c.api.auth.containsKey('Authorization')), (true, false));
+      net.realServer = true; // Tailscale is on
+      await c.apply();
+      expect((c.unreachable, c.api.base, c.api.auth.containsKey('Authorization')), (false, only, true));
+    });
+  }
+
   test('a server whose disk is away is still reached', () async {
     final net = Network({hostRemote})..status = 503;
     final c = net.connection();

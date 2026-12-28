@@ -1,5 +1,6 @@
 import { asks } from '#lib/opening.svelte.ts';
 import { isBlend, lookBeside, modelKind, type FindBeside } from '#lib/model-files.ts';
+import { pageFetch, pageHeader } from '#lib/page-key.ts';
 import { t } from '#lib/i18n/index.svelte.ts';
 import type { SongInfo } from '#lib/songs.ts';
 import { noFilters, searchQuery, type SearchFilters } from '#lib/searchFilters.ts';
@@ -294,7 +295,7 @@ async function ask<T>(
 	}
 	let res: Response;
 	try {
-		res = await fetch(`/api/v1${path}`, { method, headers, body, credentials: 'same-origin', signal: opts.signal });
+		res = await pageFetch(`/api/v1${path}`, { method, headers, body, signal: opts.signal });
 	} catch (e) {
 		if (e instanceof DOMException && e.name === 'AbortError') throw e;
 		throw new ApiError(0, 'network', t('Cannot reach the server. Check your connection.'));
@@ -436,7 +437,6 @@ export const api = {
 	totpStart: (password: string) => request<{ secret: string; uri: string }>('POST', '/me/totp/start', { body: { password } }),
 	totpConfirm: (code: string) => request<{ recovery_codes: string[] }>('POST', '/me/totp/confirm', { body: { code } }),
 	totpDisable: (password: string, code: string) => request<void>('POST', '/me/totp/disable', { body: { password, code } }),
-	logout: () => request<void>('POST', '/auth/logout'),
 	me: () => request<Me>('GET', '/me'),
 	changePassword: (current: string, next: string, removeAppPasswords: boolean) =>
 		request<void>('POST', '/me/password', { body: { current_password: current, new_password: next, remove_app_passwords: removeAppPasswords } }),
@@ -585,7 +585,8 @@ export const api = {
 
 	search: (q: string, f: SearchFilters = noFilters) => request<{ items: Node[]; inside: ContentHit[] }>('GET', `/search?${searchQuery(q, f)}`),
 	zipUrl: (ids: string[]) => `/api/v1/zip?${ids.map((id) => `id=${encodeURIComponent(id)}`).join('&')}`,
-	exportUrl: '/api/v1/me/export',
+	/** Everything in one zip: the browser fetches it by itself, with a ticket the page got for it. */
+	exportUrl: async () => `/api/v1/me/export?ticket=${(await request<{ ticket: string }>('POST', '/me/export')).ticket}`,
 	compress: (parentId: string, name: string, ids: string[], password?: string) =>
 		request<Node>('POST', `/nodes/${parentId}/compress`, { body: { name, ids, password } }),
 	browse: async (filter: FileFilter) => {
@@ -682,7 +683,7 @@ export const api = {
 	lockedState: () => request<LockedState>('GET', '/locked'),
 	openLocked: (password: string) => request<LockedState>('POST', '/locked/open', { body: { password } }),
 	/** Also as the page goes away, when an ordinary request would be dropped. */
-	closeLocked: () => fetch('/api/v1/locked/close', { method: 'POST', keepalive: true }).then(() => {}, () => {}),
+	closeLocked: () => fetch('/api/v1/locked/close', { method: 'POST', keepalive: true, headers: pageHeader() }).then(() => {}, () => {}),
 	lockedItems: async (offset: number, limit: number) => {
 		const r = await request<{ items: Node[]; total: number }>('GET', `/locked/items?offset=${offset}&limit=${limit}`);
 		return { items: r.items, more: offset + r.items.length < r.total };
@@ -723,7 +724,7 @@ export const api = {
 	async text(id: string, signal?: AbortSignal): Promise<TextPreview> {
 		let res: Response;
 		try {
-			res = await fetch(`/api/v1/nodes/${id}/text`, { credentials: 'same-origin', signal });
+			res = await pageFetch(`/api/v1/nodes/${id}/text`, { signal });
 		} catch (e) {
 			if (e instanceof DOMException && e.name === 'AbortError') throw e;
 			throw new ApiError(0, 'network', t('Cannot reach the server. Check your connection.'));
@@ -919,7 +920,7 @@ export function fromPublic(p: PublicNode): Node {
 async function publicRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
 	let res: Response;
 	try {
-		res = await fetch(path, { credentials: 'same-origin', ...init, headers: { Accept: 'application/json', ...init.headers } });
+		res = await pageFetch(path, { ...init, headers: { Accept: 'application/json', ...init.headers } }); // saving into one's own files needs the account
 	} catch (e) {
 		if (e instanceof DOMException && e.name === 'AbortError') throw e;
 		throw new ApiError(0, 'network', t('Cannot reach the server. Check your connection.'));

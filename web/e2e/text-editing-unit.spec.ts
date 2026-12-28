@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test.ts';
 import { preserveLineEndings } from '../src/lib/text-editor.ts';
 
 test.describe('line ending preservation', () => {

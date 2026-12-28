@@ -6,14 +6,15 @@ export type Limits = {
 	unpacked: number; // bytes of its shapes, once unpacked
 	parts: number; // things drawn one by one, and what holds them together
 	triangles: number; // drawn at once: a shape that stands in many places counts in each
+	notches: number; // of its faces with a notch: their corners, squared, all together
 	pixels: number; // of its pictures together
 	side: number; // of one of them: larger ones are made smaller as they are unpacked
 };
 
 /** To look at: somebody opened it. */
-export const TO_LOOK: Limits = { bytes: 128 << 20, unpacked: 768 << 20, parts: 200_000, triangles: 50e6, pixels: 400e6, side: 8192 };
+export const TO_LOOK: Limits = { bytes: 128 << 20, unpacked: 768 << 20, parts: 200_000, triangles: 50e6, notches: 1e8, pixels: 400e6, side: 8192 };
 /** For the small picture in a list, made without being asked: all of it is fetched for that. */
-export const FOR_A_LIST: Limits = { bytes: 12 << 20, unpacked: 64 << 20, parts: 3_000, triangles: 2e6, pixels: 70e6, side: 1024 };
+export const FOR_A_LIST: Limits = { bytes: 12 << 20, unpacked: 64 << 20, parts: 3_000, triangles: 2e6, notches: 2e7, pixels: 70e6, side: 1024 };
 
 export class TooMuch extends Error {}
 export const tooMuch = (why = 'more than can be drawn') => new TooMuch(why);

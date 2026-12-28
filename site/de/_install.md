@@ -315,6 +315,8 @@ nichts als Festplatte eingebunden werden muss.
 neuer Ordner in „Meine Dateien“, an deinen aktuellen Dateien ändert sich nichts. Auf einem neuen Server oder nach einer
 Neuinstallation: Füge denselben Ort hinzu, öffne das Fenster „Sicherung“, wähle „Frühere Sicherung wiederherstellen“ und gib
 die Passphrase ein. Eine Cloud-Sicherung lässt sich nur mit ihrer Passphrase öffnen: Bewahre sie getrennt von diesem Server auf.
+Für eine normale Kopie auf der Festplatte brauchst du keine Passphrase. Nach einer Neuinstallation findest du die Dateien dort im Ordner `<your username>/files`.
+Von dort kannst du sie von Hand zurückkopieren. KeptBox lässt den Ordner unverändert und legt die Kopie für das neue Konto daneben ab.
 
 Eine Sicherung deiner Dateien enthält keine Konten, Freigaben, den Papierkorb oder ältere Versionen. Bewahre dafür zusätzlich
 eine Kopie der Datenbank auf (`kept backup`).
@@ -371,7 +373,9 @@ sudo systemctl start keptbox
 
 Hat die neue Version die Datenbank aktualisiert, hält der Befehl an und erklärt das. Ergänze `--restore-database`, um
 die Kopie von vor dem Update zurückzuspielen: Konten, Freigaben und seither geänderte Einstellungen werden dann ebenfalls
-zurückgesetzt. Seitdem hinzugefügte Dateien bleiben auf der Festplatte und werden beim nächsten Scan wieder gefunden. Die
+zurückgesetzt. Seither abgemeldete Geräte sind wieder angemeldet, gelöschte App-Passwörter und Links gelten wieder.
+Wer aus einem Ordner entfernt wurde, hat wieder Zugriff. Auch das alte Passwort gilt wieder. Prüfe das alles nach
+dem Start. Seitdem hinzugefügte Dateien bleiben auf der Festplatte und werden beim nächsten Scan wieder gefunden. Die
 aktuelle Datenbank wird daneben als `.before-rollback-<time>` aufbewahrt.
 
 Zwei Server können nicht auf demselben Datenordner laufen: Der zweite verweigert den Start.
@@ -606,6 +610,8 @@ Dateisystemen macht Linux das nach Festplattenfehlern: Prüfe die Festplatte mit
 **„Die Datenbank ist beschädigt“.** Das passiert meist nach einem Stromausfall. Deine Dateien sind normale Dateien und
 bleiben unversehrt. Die Meldung nennt die neueste tägliche Kopie in `.kept/backups`: Kopiere sie über
 `.kept/db.sqlite` und lösche die `-wal`- und `-shm`-Dateien daneben. Es werden sieben tägliche Kopien aufbewahrt.
+Dann ist alles wie an diesem Tag. Seither abgemeldete Geräte sind wieder angemeldet, gelöschte Links und App-Passwörter
+gelten wieder. Hast du dein Passwort seither geändert, gilt wieder das alte. Prüfe das alles.
 
 **Die Festplatte ist komplett voll.** Du kannst dich trotzdem noch anmelden: KeptBox hält dafür 64 MB zurück und gibt sie
 frei, sobald die Festplatte vollläuft. Lösche Dateien und leere den Papierkorb, dann wird die Reserve wieder angelegt.

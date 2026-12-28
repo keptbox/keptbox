@@ -241,6 +241,7 @@ not suit a file server, and these lines in that file matter:
 | `proxy_read_timeout 1h` | Long uploads and idle live-update connections |
 | `proxy_set_header Host $host` | Passkeys and links need the real host name |
 | `proxy_set_header X-Forwarded-Proto $scheme` | Secure cookies and passkeys need to know it is HTTPS |
+| `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for` | KeptBox needs to know who asks: to slow down guessing, and to tell a phone at home from one far away |
 
 Set `KEPT_TRUST_PROXY=true` and `KEPT_PUBLIC_URL=https://kept.example.com`.
 
@@ -315,6 +316,8 @@ nothing has to be mounted as a disk.
 in My files, and nothing that is there now changes. On a new server or after a reinstall: add the same
 place, open the Backup window, choose Bring back an earlier backup and enter the passphrase. A
 backup on a cloud can only be opened with its passphrase: keep it somewhere other than this server.
+An ordinary copy on a disk needs none: after a reinstall its files are in the folder `<your username>/files` there,
+to copy back by hand. KeptBox leaves that folder alone and puts the new account's copy beside it.
 
 A backup of your files holds no accounts, shares, trash or old versions. For those, also keep a copy of
 the database (`kept backup`).
@@ -371,7 +374,9 @@ sudo systemctl start keptbox
 
 If the new version upgraded the database, this stops and explains. Add `--restore-database` to
 put back the copy made before the upgrade: accounts, shares and settings changed since then go
-back too. Files added since stay on disk and the next scan finds them. The database of now is
+back too. What was ended since then is valid again as well: devices that were signed out, app passwords
+and links that were deleted, people taken out of a folder, and an older password. Look through them after
+the start. Files added since stay on disk and the next scan finds them. The database of now is
 kept next to it as `.before-rollback-<time>`.
 
 Two servers cannot run on one data folder: the second one refuses to start.
@@ -613,6 +618,8 @@ this after disk errors: check the disk with `fsck`.
 **"the database is damaged".** This usually follows a power cut. Your files are plain files and are
 not affected. The message names the newest daily copy in `.kept/backups`: copy it over
 `.kept/db.sqlite` and remove the `-wal` and `-shm` files beside it. Seven daily copies are kept.
+Everything is then as it was that day: a device signed out since, a link or app password deleted since,
+and a password changed since are valid again. Look through them.
 
 **The disk is completely full.** You can still sign in: KeptBox keeps 64 MB aside for that and gives
 it up when the disk fills. Delete files and empty the trash, and the room is set aside again.

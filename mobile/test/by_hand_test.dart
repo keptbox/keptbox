@@ -375,6 +375,8 @@ void main() {
       expect(told.firstWhere((c) => c.method == 'runBegins').arguments, containsPair('byHand', true));
       expect(ends(), [false]);
       expect(await ByHand.instance.photos(), isEmpty);
+      // A photo taken while they went asked for a run of its own in vain (2026-12-27).
+      expect(told.last.method, 'meanwhile', reason: 'and only once Android knows what is left');
     });
 
     test('the app was swiped away: they go on, each from where it was', () async {

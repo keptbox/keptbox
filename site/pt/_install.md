@@ -315,6 +315,8 @@ nada precisa ser montado como disco.
 em Meus arquivos, sem alterar nada do que está lá agora. Em um servidor novo ou após reinstalar: adicione o mesmo
 local, abra a janela de Backup, escolha Restaurar um backup anterior e digite a frase secreta. Um
 backup na nuvem só pode ser aberto com a frase secreta: guarde-a em outro lugar, fora deste servidor.
+Uma cópia comum em disco dispensa a frase secreta. Após a reinstalação, os arquivos ficam na pasta `<your username>/files` do disco,
+de onde você pode copiá-los de volta manualmente. O KeptBox mantém essa pasta intacta e salva a cópia da nova conta ao lado dela.
 
 Um backup dos seus arquivos não inclui contas, compartilhamentos, lixeira nem versões antigas. Para isso, guarde também uma cópia do
 banco de dados (`kept backup`).
@@ -371,7 +373,9 @@ sudo systemctl start keptbox
 
 Se a nova versão tiver atualizado o banco de dados, o comando para e explica. Adicione `--restore-database` para
 colocar de volta a cópia feita antes da atualização: contas, compartilhamentos e configurações alterados desde então também
-voltam. Arquivos adicionados depois continuam no disco e a próxima varredura os encontra. O banco atual fica
+voltam. Dispositivos desconectados desde então voltam a ter acesso, assim como as pessoas removidas de uma pasta.
+Senhas de app e links excluídos também voltam a funcionar, assim como a senha antiga. Confira tudo isso depois de
+iniciar o servidor. Arquivos adicionados depois continuam no disco e a próxima varredura os encontra. O banco atual fica
 guardado ao lado como `.before-rollback-<time>`.
 
 Dois servidores não podem rodar na mesma pasta de dados: o segundo recusa iniciar.
@@ -602,6 +606,8 @@ isso após erros de disco: verifique o disco com `fsck`.
 **"o banco de dados está danificado".** Isso geralmente acontece após uma queda de energia. Seus arquivos são arquivos comuns e
 não são afetados. A mensagem indica a cópia diária mais recente em `.kept/backups`: copie-a por cima de
 `.kept/db.sqlite` e remova os arquivos `-wal` e `-shm` ao lado dela. Sete cópias diárias são mantidas.
+Tudo volta a ser como era naquele dia. Dispositivos desconectados desde então voltam a ter acesso, links e senhas de app
+excluídos voltam a funcionar e, se você mudou a senha, a antiga volta a valer. Confira tudo isso.
 
 **O disco está completamente cheio.** Você ainda consegue entrar: o KeptBox reserva 64 MB para isso e libera esse espaço
 quando o disco enche. Exclua arquivos e esvazie a lixeira, e a reserva volta a ser separada.

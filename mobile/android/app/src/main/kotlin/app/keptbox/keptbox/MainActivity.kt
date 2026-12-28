@@ -3,6 +3,7 @@ package app.keptbox.keptbox
 import android.Manifest
 import android.app.PictureInPictureParams
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.graphics.Canvas
 import android.content.ContentValues
@@ -19,6 +20,7 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Environment
 import android.os.ParcelFileDescriptor
+import android.os.PersistableBundle
 import android.print.PageRange
 import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
@@ -180,6 +182,9 @@ class MainActivity : AudioServiceFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // The app may have been started long before this window (lib/window_opens.dart). Flutter hears of the phone's language as it
+        // starts and while there is a window, but not of a change in between.
+        flutterEngine.localizationPlugin.sendLocalesToFlutter(resources.configuration)
         tailnet.attach(MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "keptbox/tailnet"))
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "keptbox/platform").apply {
             setMethodCallHandler { call, result ->
@@ -239,6 +244,13 @@ class MainActivity : AudioServiceFragmentActivity() {
                     "sharedRead" -> sharedRead(call.argument<Int>("key")!!, call.argument<Number>("offset")!!.toLong(), call.argument<Int>("count")!!, result)
                     "sharedClose" -> {
                         sharedClose(call.argument<Int>("key")!!)
+                        result.success(null)
+                    }
+                    "copySecret" -> {
+                        // The mark by its name, which has a constant only from Android 13 on; keyboards on older ones heed it too.
+                        val clip = ClipData.newPlainText("", call.argument<String>("text")!!)
+                        clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                        getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
                         result.success(null)
                     }
                     "secureScreen" -> {
@@ -328,6 +340,10 @@ class MainActivity : AudioServiceFragmentActivity() {
                     }
                     "videoFrameFile" -> VideoFrame.takeFile(call.argument("path")!!) { frame ->
                         runOnUiThread { result.success(frame) }
+                    }
+                    "homeProof" -> {
+                        HomeProof.install(call.argument("key"), call.argument("at") ?: emptyList())
+                        result.success(null)
                     }
                     "deviceName" -> result.success("KeptBox Android (${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}; Android ${Build.VERSION.RELEASE})")
                     // The player's own lines about decoders, from this app's log only: why a film stays

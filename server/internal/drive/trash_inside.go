@@ -49,7 +49,7 @@ func (d *Drive) ListInTrash(ctx context.Context, userID, id string) ([]Node, err
 
 // SearchTrash finds by name what is in the trash, inside trashed folders too. At most limit, folders first.
 func (d *Drive) SearchTrash(ctx context.Context, userID, q string, limit int) ([]Node, error) {
-	key := names.Key(strings.TrimSpace(q))
+	key := names.Key(strings.TrimSpace(typed(q)))
 	if key == "" {
 		return []Node{}, nil
 	}

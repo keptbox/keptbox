@@ -3,7 +3,7 @@
 // becomes what looks the same, as rclone does: a dot or a space at the end, the characters Windows forbids,
 // control characters (K1703: "DOC-20250916-WA0008." from WhatsApp, possible on Linux and macOS as well).
 const wide: Record<string, string> = { '<': '＜', '>': '＞', ':': '：', '"': '＂', '/': '／', '\\': '＼', '|': '｜', '?': '？', '*': '＊' };
-const reserved = new Set(['CON', 'PRN', 'AUX', 'NUL', ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((n) => [`COM${n}`, `LPT${n}`])]);
+const reserved = new Set(['CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$', ...[1, 2, 3, 4, 5, 6, 7, 8, 9, '¹', '²', '³'].flatMap((n) => [`COM${n}`, `LPT${n}`])]);
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 
 // The name a new folder is offered: base, or "base (2)" and on when one beside it has that.

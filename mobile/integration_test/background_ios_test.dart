@@ -42,7 +42,7 @@ void main() {
       await removeFolder(f);
     }
     final added = (await addFolder(PickedFolder(kept['uri'] as String, kept['name'] as String))).single;
-    await updateFolder(added.copyWith(wifiOnly: false));
+    await updateFolder(added.uri, (now) => now.copyWith(wifiOnly: false));
     await (await SharedPreferences.getInstance()).setBool(enabledKey, false);
     await scheduleBackup();
     // The simulator has no BGTaskScheduler (it refuses every request): with KEPT_RUN_NOW the same Dart runs

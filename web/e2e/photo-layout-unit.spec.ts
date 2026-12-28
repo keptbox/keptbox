@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test.ts';
 import { inSight, itemAt, layOut, placeOf, rowsOf } from '../src/lib/photo-layout.ts';
 
 // Where the photos stand, worked out before they are drawn: what the date rail and the drawing both count on.

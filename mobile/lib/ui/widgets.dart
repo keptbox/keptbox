@@ -11,6 +11,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../camera_backup.dart' show unreadThere;
 import '../api.dart';
+import '../clipboard.dart';
 import '../i18n.dart';
 import '../locked_phone.dart' show LockedCopy;
 import '../pictures.dart';
@@ -770,6 +771,17 @@ final viewCache = CacheManager(Config('keptbox-views', stalePeriod: const Durati
 /// A grid wants a screenful at once, and each is small.
 final thumbLine = PictureLine.cached(thumbCache, atOnce: 16), viewLine = PictureLine.cached(viewCache, atOnce: 4);
 
+/// One more each time the server is reached another way, or again: a picture that could not be had meanwhile is asked for then. It
+/// stayed empty before, until one left the page.
+final _pictureRound = ValueNotifier(0);
+
+void picturesAgain() {
+  for (final line in [thumbLine, viewLine, lockedLine]) {
+    line.again();
+  }
+  _pictureRound.value++;
+}
+
 /// The pictures of the locked folder (ADR 0064): in memory only, never written on the phone, and gone when it closes.
 PictureLine lockedLine = _memoryLine();
 PictureLine _memoryLine() => PictureLine(atOnce: 16, find: (_) async => null, keep: (_, _, _) async {});
@@ -797,13 +809,54 @@ ImageProvider _ownPicture(LockedCopy c, int size) => pictureFile(c.picture != nu
 Widget wholePicture(Api api, Node node, int size) {
   final hint = thumbhashImage(node.thumbhash);
   final colours = hint == null ? const SizedBox() : Image(image: hint, fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (_, _, _) => const SizedBox());
-  return Image(
-    image: thumbnailOf(api, node, size),
-    fit: BoxFit.contain,
-    gaplessPlayback: true,
-    frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : colours,
-    errorBuilder: (_, _, _) => colours,
+  return UntilThere(
+    (failed) => Image(
+      image: thumbnailOf(api, node, size),
+      fit: BoxFit.contain,
+      gaplessPlayback: true,
+      frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : colours,
+      errorBuilder: (_, _, _) {
+        failed();
+        return colours;
+      },
+    ),
   );
+}
+
+/// A picture that is made anew when the server is reached again, if it could not be had before. One that is there stays as it is.
+class UntilThere extends StatefulWidget {
+  const UntilThere(this.picture, {super.key});
+  final Widget Function(VoidCallback failed) picture;
+  @override
+  State<UntilThere> createState() => _UntilThereState();
+}
+
+class _UntilThereState extends State<UntilThere> {
+  int tries = 0;
+  bool failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _pictureRound.addListener(_again);
+  }
+
+  @override
+  void dispose() {
+    _pictureRound.removeListener(_again);
+    super.dispose();
+  }
+
+  void _again() {
+    if (!failed || !mounted) return;
+    setState(() {
+      failed = false;
+      tries++;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => KeyedSubtree(key: ValueKey(tries), child: widget.picture(() => failed = true));
 }
 
 int _aheadRound = 0;
@@ -924,14 +977,14 @@ class Preview extends StatelessWidget {
     final fallback = fill ? TileIcon(kind, name: node.name) : Glyph(kind, size: size, name: node.name);
     if (!hasThumbnail(node)) return fill ? ClipRRect(borderRadius: BorderRadius.circular(radius), child: fallback) : fallback;
     Widget image(int tries, double width) {
-      return Image(
-      key: ValueKey(tries),
+      return UntilThere(key: ValueKey(tries), (failed) => Image(
       image: gridImage(api, node, context, width),
       fit: BoxFit.cover,
       gaplessPlayback: true,
       // Of a model there may be none: its icon stays until there is, and does not come and go.
       frameBuilder: (_, child, frame, sync) => sync ? child : frame == null && isModel(node) ? fallback : AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: const Duration(milliseconds: 220), child: child),
       errorBuilder: (_, _, _) {
+        failed();
         forgetThumbnail(api, node, gridPixels);
         if ((kind == Kind.video || kind == Kind.pdf || unreadThere(node.name)) && node.trashedAt == null && node is! LockedCopy) Posters.instance.want(api, node);
         // Without the server (or before it has made one): the phone's own picture, else the colours
@@ -939,7 +992,7 @@ class Preview extends StatelessWidget {
         final none = thumbhashImage(node.thumbhash) != null ? const SizedBox() : fallback;
         return node.locked ? none : _PhonePreview(node: node, fallback: none);
       },
-    );
+      ));
     }
     // How wide it is really drawn, for a tile; the pictures are asked for at that sharpness.
     Widget sized(int tries) => fill ? LayoutBuilder(builder: (_, box) => image(tries, box.maxWidth)) : image(tries, size);
@@ -1927,9 +1980,9 @@ class FileName extends StatelessWidget {
 
 /// A copy button that answers on itself: Copied, with a tick, for two seconds.
 class CopyButton extends StatefulWidget {
-  const CopyButton({super.key, required this.text, this.filled = false});
+  const CopyButton({super.key, required this.text, this.filled = false, this.secret = false});
   final String text;
-  final bool filled;
+  final bool filled, secret; // a secret: see copyText
   @override
   State<CopyButton> createState() => _CopyButtonState();
 }
@@ -1945,7 +1998,7 @@ class _CopyButtonState extends State<CopyButton> {
   }
 
   Future<void> _copy() async {
-    await Clipboard.setData(ClipboardData(text: widget.text));
+    await copyText(widget.text, secret: widget.secret);
     HapticFeedback.selectionClick();
     if (!mounted) return;
     setState(() => done = true);
@@ -1961,6 +2014,32 @@ class _CopyButtonState extends State<CopyButton> {
     final label = FittedBox(fit: BoxFit.scaleDown, child: Text(done ? t('Copied') : t('Copy'), maxLines: 1)); // one line, in every language
     return widget.filled ? FilledButton.icon(onPressed: _copy, icon: icon, label: label) : OutlinedButton.icon(onPressed: _copy, icon: icon, label: label);
   }
+}
+
+/// A secret that is shown: chosen by hand it is copied as one too (see [copyText]), and it is offered to no other app.
+class SecretText extends StatelessWidget {
+  const SecretText(this.text, {super.key, this.style});
+  final String text;
+  final TextStyle? style;
+
+  static List<ContextMenuButtonItem> _menu(EditableTextState field) => [
+        for (final b in field.contextMenuButtonItems)
+          if (b.type == ContextMenuButtonType.copy)
+            b.copyWith(onPressed: () {
+              final v = field.textEditingValue;
+              copyText(v.selection.textInside(v.text), secret: true);
+              field.hideToolbar();
+            })
+          else if (b.type == ContextMenuButtonType.selectAll)
+            b,
+      ];
+
+  @override
+  Widget build(BuildContext context) => SelectableText(
+        text,
+        style: style,
+        contextMenuBuilder: (_, field) => AdaptiveTextSelectionToolbar.buttonItems(anchors: field.contextMenuAnchors, buttonItems: _menu(field)),
+      );
 }
 
 /// When a link ends (K717): never, a day, a week, or a date and time picked; under it, small, how long

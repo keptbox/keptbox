@@ -36,6 +36,14 @@
   "out": "con＿.txt"
  },
  {
+  "in": "COM¹.txt",
+  "out": "COM¹＿.txt"
+ },
+ {
+  "in": "conout$",
+  "out": "conout$＿"
+ },
+ {
   "in": "NUL",
   "out": "NUL＿"
  },

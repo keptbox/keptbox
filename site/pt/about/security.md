@@ -17,6 +17,8 @@ Seu navegador ou celular busca as imagens do [mapa](/use/photos#the-map) no Open
 ## O que protege seus dados {#what-protects-it}
 
 - As senhas são guardadas como hashes Argon2id, e tentativas de adivinhação são desaceleradas. Há [chaves de acesso e login em duas etapas](/use/signing-in).
+- Em uma rede doméstica sem HTTPS, o aplicativo do celular e o programa do computador verificam se é mesmo o seu servidor que responde antes de enviar qualquer coisa. Em outra rede Wi-Fi, o aparelho de um desconhecido pode ter
+  o mesmo endereço que o seu servidor tem em casa.
 - O banco de dados é copiado antes de cada atualização, e um disco desconectado nunca é confundido com arquivos excluídos.
 - As atualizações só são instaladas se estiverem assinadas com a chave do projeto.
 

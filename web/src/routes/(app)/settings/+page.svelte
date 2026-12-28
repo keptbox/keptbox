@@ -72,8 +72,10 @@
 			confirm: t('Download')
 		});
 		if (!ok) return;
+		const at = await api.exportUrl().catch((e) => toasts.error(e));
+		if (!at) return;
 		const a = document.createElement('a');
-		a.href = api.exportUrl;
+		a.href = at;
 		a.download = '';
 		a.click();
 	}

@@ -334,7 +334,7 @@ func (s *server) listTrash(w http.ResponseWriter, r *http.Request) {
 // sizeBudget is how long a listing waits for its folders' sizes before it goes without (K902).
 var sizeBudget = 150 * time.Millisecond
 
-// searchAll is the most a search gives, or looks at to find those of the kind that is asked for.
+// searchAll is the most a search gives.
 const searchAll = 500
 
 // folderSizes gives the sizes of a folder's folders, for a listing that went without (K902).
@@ -658,19 +658,10 @@ func (s *server) search(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	// Narrowed, more are looked at than are given: fifty documents with the word hid every photo with it.
-	look := within
-	if sq.Filtered() || sq.NoHidden {
-		look = searchAll
-	}
-	inside, err := s.Drive.SearchContent(r.Context(), id, sq.Q, look)
+	inside, err := s.Drive.SearchInside(r.Context(), id, sq, within)
 	if err != nil {
 		s.fail(w, r, err)
 		return
-	}
-	if sq.Filtered() || sq.NoHidden {
-		inside = s.Drive.SearchHits(r.Context(), id, sq, inside)
-		inside = inside[:min(len(inside), within)]
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "inside": inside})
 }

@@ -386,7 +386,7 @@ func Load(ctx context.Context, dst *sql.DB, schemaVersion int, r io.Reader) (map
 		return nil, err
 	}
 	defer tx.Rollback()
-	counts := map[string]int64{}
+	counts, seen := map[string]int64{}, map[string]bool{}
 	var stmt *sql.Stmt
 	var table string
 	var cols int
@@ -444,6 +444,11 @@ func Load(ctx context.Context, dst *sql.DB, schemaVersion int, r io.Reader) (map
 					}
 				}
 			}
+			for _, t := range known { // each is named, one without rows too
+				if !seen[t] {
+					return nil, fmt.Errorf("%s: this table is not in the copy", t)
+				}
+			}
 			// The sum over all of it stands after the last line, and is only looked at by whoever reads on.
 			if err := dec.Decode(&raw); err != io.EOF {
 				return nil, fmt.Errorf("the copy is damaged at its end: %w", cmp.Or(err, errors.New("more lines after the last")))
@@ -460,6 +465,7 @@ func Load(ctx context.Context, dst *sql.DB, schemaVersion int, r io.Reader) (map
 		if !slices.Contains(known, table) {
 			return nil, fmt.Errorf("a table this database does not have: %q", table)
 		}
+		seen[table] = true
 		if stmt != nil {
 			stmt.Close()
 		}

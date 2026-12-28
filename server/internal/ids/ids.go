@@ -8,8 +8,12 @@ import (
 	"github.com/oklog/ulid/v2"
 )
 
-// New returns a new ULID string: sortable by creation time, unique.
-func New() string { return ulid.Make().String() }
+// entropy is the system's own randomness. The library's (ulid.Make) begins in one of about two billion places, so that one number gives away
+// all the others; numbers made in the same millisecond still follow each other, by a random step.
+var entropy = &ulid.LockedMonotonicReader{MonotonicReader: ulid.Monotonic(rand.Reader, 0)}
+
+// New returns a new ULID string: sortable by creation time, unique, and not to be worked out from others.
+func New() string { return ulid.MustNew(ulid.Now(), entropy).String() }
 
 // Valid reports whether s is written as New writes an identifier.
 func Valid(s string) bool {

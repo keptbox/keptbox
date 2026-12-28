@@ -482,11 +482,60 @@ type ContentHit struct {
 	Snippet string `json:"snippet"`
 }
 
+// searchLetters is how much of what was typed a search goes by. No name is that long, and a text pasted whole is found by its beginning. The
+// index takes longer for each word than for the one before: minutes for half a megabyte of them, and everybody else waits.
+const searchLetters = 1000
+
+// typed is the part of q a search goes by, without what is no letter at all: PostgreSQL takes no such bytes.
+func typed(q string) string {
+	n := 0
+	for i := range q {
+		if n++; n > searchLetters {
+			q = q[:i]
+			break
+		}
+	}
+	return strings.ToValidUTF8(q, "")
+}
+
+// searchWords is how many different words of a search count: the index looks for each of them at every place where one is. searchParts is how
+// many runs of letters they have together: a word with signs in it is looked for as its parts next to each other.
+const searchWords, searchParts = 32, 100
+
+// wordsOf is what a search inside files goes by: the words typed, each once, the last one last, because results follow the typing.
+func wordsOf(q string) []string {
+	q = typed(q)
+	for n, at := 0, 0; ; n++ {
+		from, to, ok := nextWord(q, at)
+		if !ok {
+			break
+		}
+		if n == searchParts {
+			q = q[:from]
+			break
+		}
+		at = to
+	}
+	all := strings.Fields(q)
+	if len(all) == 0 {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, w := range all[:len(all)-1] {
+		if k := strings.ToLower(folded(w)); !seen[k] && len(out) < searchWords-1 {
+			seen[k] = true
+			out = append(out, w)
+		}
+	}
+	return append(out, all[len(all)-1])
+}
+
 // matchQuery turns what someone typed into words for the index: each one
 // quoted, so nothing typed is taken as query syntax, and the last one as the
 // start of a word, because results follow the typing.
 func matchQuery(q string) string {
-	words := strings.Fields(q)
+	words := wordsOf(q)
 	for i, w := range words {
 		words[i] = `"` + strings.ReplaceAll(w, `"`, `""`) + `"`
 	}
@@ -509,7 +558,7 @@ func folded(s string) string {
 // tsQuery is matchQuery for PostgreSQL: each word a quoted term without its accents, all of them needed,
 // the last one the start of a word. Nothing typed is taken as query syntax.
 func tsQuery(q string) string {
-	words := strings.Fields(folded(q))
+	words := strings.Fields(folded(strings.Join(wordsOf(q), " ")))
 	for i, w := range words {
 		words[i] = "'" + strings.NewReplacer(`\`, `\\`, `'`, `''`).Replace(w) + "'"
 	}
@@ -521,57 +570,62 @@ func tsQuery(q string) string {
 
 // SearchContent finds the user's files with these words in them.
 func (d *Drive) SearchContent(ctx context.Context, userID, q string, limit int) ([]ContentHit, error) {
+	return d.SearchInside(ctx, userID, SearchQuery{Q: q}, limit)
+}
+
+// searchLook is how many files with the words are looked at when a filter may pass over most of them: fifty documents with the word hid
+// every photo with it.
+const searchLook = 2000
+
+// SearchInside finds the user's files that have the words of the search in them and pass its filters, the best ones first.
+func (d *Drive) SearchInside(ctx context.Context, userID string, sq SearchQuery, limit int) ([]ContentHit, error) {
 	out := []ContentHit{}
-	match := matchQuery(q)
-	if match == "" {
+	match := matchQuery(sq.Q)
+	if d.postgres {
+		match = tsQuery(sq.Q)
+	}
+	if match == "" || sq.Category == SearchFolders { // a folder holds no text
 		return out, nil
 	}
-	query := `SELECT ` + prefixed("n.", nodeCols) + `, snippet(content_fts, 0, '', '', '…', 16)
+	narrowed, look := sq.Filtered() || sq.NoHidden, limit*4
+	if narrowed {
+		look = max(look, searchLook)
+	}
+	query, args := `SELECT `+prefixed("n.", nodeCols)+`
 		FROM content_fts JOIN content_index c ON c.doc = content_fts.rowid JOIN nodes n ON n.id = c.node_id
 		WHERE content_fts MATCH ? AND n.owner_id = ? AND n.trashed_at IS NULL AND c.rev = n.rev
-		ORDER BY rank LIMIT ?`
+		ORDER BY rank LIMIT ?`, []any{match, userID, look}
 	if d.postgres {
-		match = tsQuery(q)
-		if match == "" {
-			return out, nil
-		}
-		query = `SELECT ` + prefixed("n.", nodeCols) + `, ts_headline('simple', f.body, to_tsquery('simple', ?),
-			'MaxWords=16, MinWords=6, StartSel="", StopSel="", MaxFragments=1, FragmentDelimiter=…')
+		query, args = `SELECT `+prefixed("n.", nodeCols)+`
 		FROM content_fts f JOIN content_index c ON c.doc = f.doc JOIN nodes n ON n.id = c.node_id
 		WHERE f.words @@ to_tsquery('simple', ?) AND n.owner_id = ? AND n.trashed_at IS NULL AND c.rev = n.rev
-		ORDER BY ts_rank(f.words, to_tsquery('simple', ?)) DESC LIMIT ?`
+		ORDER BY ts_rank(f.words, to_tsquery('simple', ?)) DESC LIMIT ?`, []any{match, userID, match, look}
 	}
-	args := []any{match, userID, limit * 4}
-	if d.postgres {
-		args = []any{match, match, userID, match, limit * 4}
-	}
-	rows, err := d.db.QueryContext(ctx, query, args...)
+	found, err := scanNodes(d.db.QueryContext(ctx, query, args...))
 	if err != nil {
 		return nil, err
 	}
-	var hits []ContentHit
-	for rows.Next() {
-		var h ContentHit
-		n := &h.Node
-		if err := rows.Scan(&n.ID, &n.OwnerID, &n.ParentID, &n.Name, &n.Kind, &n.Size, &n.ContentHash, &n.Mime,
-			&n.Rev, &n.Mtime, &n.CreatedAt, &n.TrashedAt, &n.EditedFrom, &h.Snippet); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		hits = append(hits, h)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for _, h := range hits {
+	// The text around the words only of those that are shown, and of what the file says now: it may be a megabyte each.
+	body := `SELECT f.body FROM content_index c JOIN content_fts f ON f.` + d.docKey() + ` = c.doc WHERE c.node_id = ? AND c.rev = ?`
+	words := wordsOf(sq.Q)
+	for _, n := range found {
 		if len(out) == limit {
 			break
 		}
-		// No trashed ancestor, and not in the vault: read before it went in, its words are still indexed.
-		if in, err := d.InVault(ctx, userID, h.Node.ID); err == nil && !in {
-			out = append(out, h)
+		if narrowed && !d.searchMatch(ctx, userID, sq, n) {
+			continue
 		}
+		// No trashed ancestor, and not in the vault: read before it went in, its words are still indexed.
+		if in, err := d.InVault(ctx, userID, n.ID); err != nil || in {
+			continue
+		}
+		var text string
+		if err := d.db.QueryRowContext(ctx, body, n.ID, n.Rev).Scan(&text); errors.Is(err, sql.ErrNoRows) {
+			continue // changed or gone since
+		} else if err != nil {
+			return nil, err
+		}
+		out = append(out, ContentHit{n, around(text, words)})
 	}
 	return out, nil
 }

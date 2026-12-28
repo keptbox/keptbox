@@ -290,6 +290,7 @@ var catalogs = map[string]map[string]string{
 		"Sync now":                "Şimdi eşitle",
 		"This folder was deleted on the server. Bring it back from the trash there, or stop keeping it here and add it again. Nothing is deleted on this computer.": "Bu klasör sunucuda silindi. Oradaki çöp kutusundan geri getirin ya da eşitlemeyi durdurup yeniden ekleyin. Bu bilgisayarda hiçbir şey silinmez.",
 		"The server sends on to another address. If it is yours, sign in with that one:":                                                                            "Sunucu başka bir adrese yönlendiriyor. Size aitse o adresle giriş yapın:",
+		"Another device answers at the server's address. It was sent nothing. If your server is new, sign in again.":                                                "Sunucunun adresinde başka bir cihaz yanıt veriyor. Ona hiçbir şey gönderilmedi. Sunucunuz yeniyse yeniden giriş yapın.",
 		"The server cannot be reached. Check its address.":                                                                                                          "Sunucuya ulaşılamıyor. Adresini kontrol edin.",
 		"Too many tries. Wait a minute and try again.":                                                                                                              "Çok fazla deneme. Bir dakika bekleyip yeniden deneyin.",
 		"Up to date":                                              "Güncel",

@@ -254,7 +254,10 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 	asked := func(work func(ending context.Context)) { // what somebody asked for, once
 		background.Go(func() { work(ctx) })
 	}
-	inBackground(func() { maintenance(ctx, log, cfg, database, authSvc, drv, prev, newRounds(), time.Minute) })
+	ages, booted := &clock{db: database, drive: drv, log: log}, sinceBoot()
+	inBackground(func() {
+		maintenance(ctx, log, cfg, database, authSvc, drv, prev, ages, booted, newRounds(), time.Minute)
+	})
 	drv.OnDeleted = func(ids []string) { prev.Forget(ids...) }
 	inBackground(func() { drv.DeleteLoop(ctx) })
 	inBackground(func() { drv.NewScanner(cfg.ScanInterval, cfg.Watch).Run(ctx) })
@@ -313,6 +316,7 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 		}
 	}
 	backups := api.NewBackup(api.Deps{DB: database, Config: cfg, Log: log, Drive: drv})
+	backups.Settled = func() bool { return ages.believed(time.Now(), sinceBoot()-booted) }
 	inBackground(func() { backups.Loop(ctx) })
 
 	restart := make(chan struct{}, 1)
@@ -356,21 +360,24 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 			return err
 		}
 	case <-restart:
-		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancelShutdown()
-		if err := srv.Shutdown(shutdownCtx); err != nil {
-			return err
-		}
+		letGo(srv, 5*time.Second, log)
 		return errRestart
 	case <-ctx.Done():
 		log.Info("shutting down")
-		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancelShutdown()
-		if err := srv.Shutdown(shutdownCtx); err != nil {
-			return err
-		}
+		letGo(srv, 30*time.Second, log)
 	}
 	return nil
+}
+
+// letGo ends the server: what is being answered has this long to be taken, the rest is cut off. A paused film or a phone out of reach holds its
+// connection for as long as it likes. The server took that for a failure: it ended, where it was to start again.
+func letGo(srv *http.Server, within time.Duration, log *slog.Logger) {
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		log.Info("connections were still open and are cut off", "after", within)
+		srv.Close()
+	}
 }
 
 // backgroundEnds is how long a stopping server waits for its background work. It is asked to stop, and
@@ -515,9 +522,8 @@ func restore(args []string, stdout, stderr io.Writer) error {
 
 // maintenance does housekeeping in-process, so no cron job is needed. It looks every so often whether a round is due.
 func maintenance(ctx context.Context, log *slog.Logger, cfg config.Config, database *sql.DB, a *auth.Service, d *drive.Drive, p *preview.Service,
-	due *rounds, look time.Duration) {
+	ages *clock, began time.Duration, due *rounds, look time.Duration) {
 	var forgot time.Time
-	ages, began := &clock{db: database, drive: d, log: log}, sinceBoot()
 	run := func() {
 		// With the disk gone, cleaning up would only record a world without files.
 		if err := d.StorageProblem(); err != nil {

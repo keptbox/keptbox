@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { signedIn } from './helpers.ts';
 import { resolve } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test.ts';
 import { cropOf, dragCrop, turnCrop, whole, type Crop } from '../src/lib/crop.ts';
 
 test.describe.configure({ mode: 'serial' });

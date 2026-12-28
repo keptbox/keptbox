@@ -128,6 +128,7 @@ func (s *server) facePicture(w http.ResponseWriter, r *http.Request) {
 	// A face's id changes with its photo: what it shows never does.
 	w.Header().Set("Content-Type", "image/jpeg")
 	w.Header().Set("Cache-Control", "private, max-age="+strconv.Itoa(int((30*24*time.Hour).Seconds()))+", immutable")
+	w.Header().Add("Vary", "Cookie") // as with a photo's small picture
 	w.Write(data)
 }
 

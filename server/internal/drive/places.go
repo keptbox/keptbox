@@ -259,8 +259,11 @@ func (d *Drive) BrowsePlaces(path string) ([]Place, error) {
 		raw, _ := os.ReadFile("/proc/self/mountinfo") // off Linux there is none, and folders are chosen
 		return d.startPlaces(mountsIn(string(raw))), nil
 	}
+	if !filepath.IsAbs(path) { // before following it: a hundred thousand times "../" kept the processor busy for ten seconds
+		return nil, ErrPlaceNotAllowed
+	}
 	real, err := filepath.EvalSymlinks(filepath.Clean(path))
-	if !filepath.IsAbs(path) || err != nil || !d.mayLookAt(real) {
+	if err != nil || !d.mayLookAt(real) {
 		return nil, ErrPlaceNotAllowed
 	}
 	entries, err := os.ReadDir(real)

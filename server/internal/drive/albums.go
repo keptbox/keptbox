@@ -700,17 +700,32 @@ func (d *Drive) AlbumItem(ctx context.Context, userID, albumID, nodeID string) (
 // OpenAlbumItem opens an item of an album for anyone in it, to see or download. Every condition of
 // what the album shows is checked again here, not taken from a list seen earlier.
 func (d *Drive) OpenAlbumItem(ctx context.Context, userID, albumID, nodeID string) (*os.File, Node, error) {
-	if _, _, err := d.albumFor(ctx, userID, albumID); err != nil {
-		return nil, Node{}, err
-	}
-	items, err := d.albumItems(ctx, userID, albumID, nodeID)
+	from, err := d.albumItemOf(ctx, userID, albumID, nodeID)
 	if err != nil {
 		return nil, Node{}, err
 	}
+	return d.Open(ctx, from, nodeID)
+}
+
+// InAlbum is nil while userID is let into the album and nodeID is in it.
+func (d *Drive) InAlbum(ctx context.Context, userID, albumID, nodeID string) error {
+	_, err := d.albumItemOf(ctx, userID, albumID, nodeID)
+	return err
+}
+
+// albumItemOf is who put nodeID in the album, for somebody who is let into it.
+func (d *Drive) albumItemOf(ctx context.Context, userID, albumID, nodeID string) (string, error) {
+	if _, _, err := d.albumFor(ctx, userID, albumID); err != nil {
+		return "", err
+	}
+	items, err := d.albumItems(ctx, userID, albumID, nodeID)
+	if err != nil {
+		return "", err
+	}
 	for _, it := range items {
 		if it.ID == nodeID {
-			return d.Open(ctx, it.AddedBy, nodeID)
+			return it.AddedBy, nil
 		}
 	}
-	return nil, Node{}, ErrNotFound
+	return "", ErrNotFound
 }

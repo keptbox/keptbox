@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from './test.ts';
 import { MeshoptEncoder } from 'meshoptimizer/encoder';
 import { lookBeside, modelKind } from '../src/lib/model-files.ts';
 import { wholeGltf, type Gltf } from '../src/lib/model-gltf.ts';

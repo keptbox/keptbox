@@ -20,7 +20,7 @@ object BackgroundSettings {
         if (!open(activity, direct)) open(activity, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
     }
 
-    /** Makers that stop apps on top of what Android does. These pages move between versions. */
+    /** Makers that stop apps on top of what Android does. These pages move between versions. SendRules has the same names: there the backup listens for new photos itself. */
     private val pages = mapOf(
         "xiaomi" to listOf("com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity"),
         "huawei" to listOf(

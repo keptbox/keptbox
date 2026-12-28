@@ -338,22 +338,22 @@ class _FreeUpScreenState extends State<FreeUpScreen> {
           if (mounted) setState(() => going = (done, held.length + files.length));
         }
 
-        final sure = <String>[];
+        final sure = <String>[], looks = phone.begin();
         if (held.isNotEmpty) {
           // For good, so that the room is there at once: both sides have read the file before it goes.
-          final states = await phone.compare(widget.api, held, twins: twins, known: false, onProgress: said, stop: () => stopped);
+          final states = await phone.compare(widget.api, held, twins: twins, known: false, onProgress: said, stop: () => stopped, looks: looks);
           if (stopped) return;
           if (states.values.contains(PhoneSame.away)) {
             wrong = t('KeptBox did not answer. Nothing was deleted.');
             return;
           }
-          final changed = await phone.changedSince([for (final e in states.entries) if (e.value.kept) held[e.key]!]);
+          final changed = await phone.changedSince([for (final e in states.entries) if (e.value.kept) held[e.key]!], looks);
           sure.addAll([for (final e in states.entries) if (e.value.kept && !changed.contains(held[e.key])) held[e.key]!]);
           stayed += states.length - sure.length;
         }
         for (final (assets, toTrash) in [(sure, false), (alone, trash)]) {
           if (assets.isEmpty) continue;
-          final went = await phone.remove(assets, toTrash), still = await phone.present(assets);
+          final went = await phone.take(assets, toTrash, looks), still = await phone.present(assets);
           gone.addAll([for (final a in assets) if (still == null ? went == assets.length : !still.containsKey(a) && !phone.renumbered.containsKey(a)) 'media:$a']);
         }
         if (files.isNotEmpty && !stopped) {

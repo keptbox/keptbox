@@ -18,6 +18,7 @@ import 'package:keptbox/screens/vault.dart';
 import 'package:keptbox/screens/viewer.dart';
 import 'package:keptbox/share_in.dart' show platform;
 import 'package:keptbox/ui/theme.dart';
+import 'package:keptbox/ui/widgets.dart' show SecretText;
 import 'package:keptbox/vault.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -221,6 +222,34 @@ void main() {
     final now = await tester.runAsync(() async => [for (final id in ['d', 'in']) await openMeta(keys, metas[id]!)]);
     expect(now!.first['name'], 'Travel');
     expect(now.last['folder'], 'Travel');
+  });
+
+  testWidgets('the recovery key is copied as a secret, by its button and by hand', (tester) async {
+    await open(tester);
+    final copied = <String, List<String>>{'plain': [], 'secret': []};
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(platform, (call) async {
+      if (call.method == 'copySecret') copied['secret']!.add((call.arguments as Map)['text'] as String);
+      return null;
+    });
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied['plain']!.add((call.arguments as Map)['text'] as String);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.tap(find.widgetWithIcon(PopupMenuButton<String>, LucideIcons.ellipsisVertical));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New recovery key'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => tester.tap(find.text('Make a new key')));
+    await until(tester, () => find.text('Save your recovery key').evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
+    final key = tester.widget<SecretText>(find.byType(SecretText)).text;
+    expect(key.length, greaterThan(20));
+    await tester.tap(find.text('Copy'));
+    await tester.pump();
+    expect(copied, {'plain': <String>[], 'secret': [key]});
+    await tester.pump(const Duration(seconds: 3));
   });
 
   testWidgets('photos and films open in the viewer all have, with what the vault can do at the bottom', (tester) async {

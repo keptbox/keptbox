@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { signedIn } from './helpers.ts';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test.ts';
 import { safeNext } from '../src/lib/safeNext.ts';
 
 // The server allows inline script only by the hashes of index.html's own

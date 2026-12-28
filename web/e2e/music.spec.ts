@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test.ts';
 import { signedIn } from './helpers.ts';
 import { readFileSync } from 'node:fs';
 import { albumOf, albumsOf, arranged, artistsOf, byArtist, foldersOf, pick, soundByName } from '../src/lib/songs.ts';

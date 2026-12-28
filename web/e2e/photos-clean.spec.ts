@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test.ts';
 import { signedIn } from './helpers.ts';
 
 // Photos to clean up (ADR 0068). What the server finds is told by its own tests (Go), as it looks every few minutes;

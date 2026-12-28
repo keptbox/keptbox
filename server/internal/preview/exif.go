@@ -2,10 +2,12 @@ package preview
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"image"
 	"io"
+	"time"
 )
 
 // maxJPEGHeaderBytes bounds how much of a JPEG we scan before the first scan (SOS)
@@ -280,10 +282,23 @@ const (
 	guardDone
 )
 
-// jpegPostSOSGuard wraps a JPEG stream during image.Decode so a crafted APP0 or APP14 marker
+// mostScans is how often a JPEG may walk through its whole picture. Those that are shown coarse at first have about ten walks, the most tightly
+// packed about twenty. A walk that changes nothing takes a few bytes of the file and as long as any other.
+const mostScans = 64
+
+// decodeTime is how long a picture may take: the largest one on a small computer takes a fraction of it.
+var decodeTime = 2 * time.Minute // a variable for tests
+
+// decodeGuard is what a decoder reads a picture through. It ends with the one who asked, or when it has taken too long: a decoder cannot be
+// told to stop, but it goes on reading to the end. A JPEG may have only so many walks. And with narrow, a crafted APP0 or APP14 marker
 // placed after SOS cannot flip image/jpeg into convertToRGB() (+4 B/px) past our memory limit.
-type jpegPostSOSGuard struct {
-	r         io.Reader
+type decodeGuard struct {
+	ctx          context.Context
+	until        time.Time
+	r            io.Reader
+	jpeg, narrow bool
+	scans        int
+
 	state     jpegGuardState
 	sawSOS    bool
 	curMarker byte
@@ -292,12 +307,29 @@ type jpegPostSOSGuard struct {
 	tripped   bool
 }
 
-func (g *jpegPostSOSGuard) Read(p []byte) (int, error) {
-	if g.tripped {
+func (g *decodeGuard) Read(p []byte) (int, error) {
+	if err := g.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if g.tripped = g.tripped || time.Now().After(g.until); g.tripped {
 		return 0, ErrTooLarge
 	}
 	n, err := g.r.Read(p)
-	for i := range n {
+	for i := 0; g.jpeg && i < n; i++ {
+		switch g.state {
+		case guardScan: // most of a photo, and only 0xFF says anything there
+			next := bytes.IndexByte(p[i:n], 0xFF)
+			if next < 0 {
+				return n, err
+			}
+			i += next
+		case guardSkip:
+			past := min(g.skip, n-i) - 1
+			g.skip -= past
+			i += past
+		case guardDone:
+			return n, err
+		}
 		if !g.step(p[i]) {
 			g.tripped = true
 			return 0, ErrTooLarge
@@ -306,7 +338,7 @@ func (g *jpegPostSOSGuard) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (g *jpegPostSOSGuard) step(b byte) bool {
+func (g *decodeGuard) step(b byte) bool {
 	switch g.state {
 	case guardSOI0:
 		if b == 0xFF {
@@ -331,7 +363,7 @@ func (g *jpegPostSOSGuard) step(b byte) bool {
 		case b == 0xD9:
 			g.state = guardDone
 		default:
-			if g.sawSOS && (b == 0xE0 || b == 0xEE) {
+			if g.narrow && g.sawSOS && (b == 0xE0 || b == 0xEE) {
 				return false
 			}
 			g.curMarker = b
@@ -344,6 +376,9 @@ func (g *jpegPostSOSGuard) step(b byte) bool {
 		g.segLen |= int(b)
 		if g.curMarker == 0xDA {
 			g.sawSOS = true
+			if g.scans++; g.scans > mostScans {
+				return false
+			}
 		}
 		if g.segLen <= 2 {
 			g.state = guardScan

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test.ts';
 import { signedIn } from './helpers.ts';
 
 // The text in photos (ADR 0071). Reading them needs a model the tests do not fetch: what it found is given by hand, about

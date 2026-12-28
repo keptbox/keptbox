@@ -34,3 +34,9 @@ become, so two names do not turn into one. The server's rule stays as it is. The
 in e2e/mobile.spec.ts), and the server's, which checks that every changed name is one it takes as it is.
 What a backup remembers is the phone's own name, so nothing is sent twice. Downloading such a file to a
 phone gives it the changed name.
+
+## Addendum, 2026-12-27: KeptBox's own folder
+
+`.keptbox` is the folder of KeptBox's own things on an attached disk and in a folder kept on a computer. It is refused under every name a
+system opens it by: in any capitals, under the short name Windows gives it (`KEPTBO~1`), and with joiners or marks of direction in it, which an
+old Mac disk (HFS+) does not see. Joiners in all other names stay: Persian and emoji need them.

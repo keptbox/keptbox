@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -88,6 +89,18 @@ func TestHealth(t *testing.T) {
 	var v map[string]string
 	if err := json.Unmarshal(body, &v); err != nil || v["status"] != "ok" {
 		t.Fatalf("body %s, err %v", body, err)
+	}
+}
+
+// The app lets go of a question as soon as the server has answered at its other address. That is no fault of the database.
+func TestHealthOfOneWhoHungUpIsNoError(t *testing.T) {
+	var log bytes.Buffer
+	srv, _ := newServerDeps(t, nil, func(d *api.Deps) { d.Log = slog.New(slog.NewTextHandler(&log, nil)) })
+	ctx, hangUp := context.WithCancel(t.Context())
+	hangUp()
+	srv.Config.Handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/v1/health", nil).WithContext(ctx))
+	if strings.Contains(log.String(), "database") {
+		t.Fatalf("the log blames the database: %s", log.String())
 	}
 }
 

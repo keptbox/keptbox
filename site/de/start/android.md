@@ -27,9 +27,15 @@ Adressen angeben: die im Heimnetz, zum Beispiel `http://192.168.1.20:8080`, und 
 nutzt die App die Heimadresse, wann immer es geht. Vorher muss der Server dort beweisen, dass er deiner ist – so meldet
 sich die App in einem fremden Netzwerk nicht an einem fremden Rechner an.
 
+Ist dein Server nur über [Tailscale](https://tailscale.com) erreichbar, aktiviere auf derselben Seite **Tailscale bei Bedarf einschalten**.
+Antwortet der Server beim Öffnen von KeptBox nicht, bittet die App Tailscale, die Verbindung herzustellen. Sobald sie steht,
+macht KeptBox von selbst weiter. KeptBox schaltet Tailscale nie aus. Für diese Funktion brauchst du die Tailscale-App auf deinem Telefon.
+
 ## Mehr in der App {#more-in-the-app}
 
 - **Auf diesem Telefon** (*Einstellungen*): Dateien, die auf dem Telefon liegen und sich auch ohne Verbindung öffnen lassen.
 - **App sperren** (*Einstellungen → Sicherheit*): fragt beim Öffnen nach deinem Fingerabdruck oder der Displaysperre.
+- **Startseite** (*Einstellungen → Darstellung*): Wähle, was die App beim Öffnen zeigt. Zur Wahl stehen „Start“, „Meine Dateien“, alle Fotos und Videos,
+  nur Fotos, nur Videos, Alben oder Musik. Ein Punkt bei „Start“ in der Leiste zeigt dir, dass dort etwas auf dich wartet.
 - **Stil** und **Start** (*Einstellungen → Darstellung*): wie die App aussieht und was die Startseite zeigt.
 - **Protokolle** (*Einstellungen*): was die App getan hat, falls eine Sicherung oder ein Upload nicht wie erwartet klappt.

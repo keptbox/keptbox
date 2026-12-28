@@ -46,3 +46,4 @@ believed before a film (`ftyp`) stands at that place, within the file. The app d
 - Versions are thinned out as for every file: the three newest stay, others for 90 days.
 - A photo only on the phone is not edited here, nor one in the locked folder or in the vault.
 - An iPhone keeps the film of a Live Photo as a file of its own beside the photo. The two are not joined.
+

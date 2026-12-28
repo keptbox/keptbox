@@ -168,6 +168,12 @@ func TestAttachingADiskCannotReachWhatItShouldNot(t *testing.T) {
 	for _, p := range []string{filepath.Join(base, "secret"), "/etc", filepath.Join(f.root, "d", "way-out"), "relative"} {
 		f.admin.expect(f.admin.do("GET", "/api/v1/admin/folders?path="+p, ""), 403)
 	}
+	// Followed from the server's own folder, each step looked at the whole way again: ten seconds of the processor.
+	began := time.Now()
+	f.admin.expect(f.admin.do("GET", "/api/v1/admin/folders?path="+strings.Repeat("../", 100_000), ""), 403)
+	if took := time.Since(began); took > time.Second {
+		t.Errorf("a long way up took %v", took)
+	}
 }
 
 func TestAttachingADiskAsksAndChecks(t *testing.T) {

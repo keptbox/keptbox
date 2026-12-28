@@ -50,7 +50,7 @@ bool _is(Uint8List b, int at, String word) {
 }
 
 final _micro = RegExp(r'MicroVideoOffset(?:="|>)(\d{1,12})');
-final _item = RegExp(r'<[A-Za-z]*:?Item\b[^>]*>');
+final _item = RegExp(r'<[A-Za-z]*:?Item\b[^<>]*>'); // never over the next <, so that each part is read once
 final _length = RegExp(r'Length="(\d{1,12})"');
 final _padding = RegExp(r'Padding="(\d{1,12})"');
 

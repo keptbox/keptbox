@@ -42,6 +42,27 @@ func newClockTest(t *testing.T) *clockTest {
 	return &clockTest{t, ctx, db, func() *clock { return &clock{db: db, drive: drive.New(db, cfg, log), log: log} }}
 }
 
+// What goes for its age in the backups, asked at any moment between the rounds.
+func TestBetweenTheRoundsTheClockIsBelievedOnlyWhileItRunsOn(t *testing.T) {
+	c := newClockTest(t)
+	k, at, day := c.new(), time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC), 24*time.Hour
+	if k.believed(at, 0) {
+		t.Fatal("believed before the first round has looked")
+	}
+	if !k.settled(c.ctx, at, 0) || !k.believed(at.Add(time.Hour), time.Hour) {
+		t.Fatal("a clock that runs as it should is not believed")
+	}
+	if k.believed(at.Add(60*day), time.Hour) || k.believed(at.Add(-60*day), time.Hour) {
+		t.Fatal("believed right after it was set by two months")
+	}
+	if k.settled(c.ctx, at.Add(60*day), time.Hour) || k.believed(at.Add(60*day+time.Hour), 2*time.Hour) {
+		t.Fatal("believed while the rounds still wait")
+	}
+	if !k.settled(c.ctx, at.Add(61*day+2*time.Hour), 27*time.Hour) || !k.believed(at.Add(61*day+3*time.Hour), 28*time.Hour) {
+		t.Fatal("not believed again after it stayed so for a day")
+	}
+}
+
 func (c *clockTest) trashed(id string, ms int64) {
 	c.Helper()
 	if _, err := c.db.Exec(`INSERT INTO nodes (id, owner_id, parent_id, kind, name, name_key, size, rev, mtime, created_at, trashed_at) VALUES (?, 'u', 'root', 'dir', ?, ?, 0, 1, 1, 1, ?)`, id, id, id, ms); err != nil {

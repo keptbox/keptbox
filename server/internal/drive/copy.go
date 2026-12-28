@@ -56,7 +56,7 @@ func (d *Drive) CopyAcross(ctx context.Context, fromUser, toUser, id, parentID s
 	}
 	defer h.Release()
 	made := map[string]madeOf{}
-	n, err := d.copyNode(WithHold(ctx, h), fromUser, userID, src, parentID, made)
+	n, err := d.copyNode(context.WithValue(WithHold(ctx, h), copyTopKey{}, id), fromUser, userID, src, parentID, made)
 	if err != nil {
 		if n.ID != "" { // a folder by half looks like the whole one
 			d.takeBack(ctx, userID, n.ID, made)
@@ -68,6 +68,8 @@ func (d *Drive) CopyAcross(ctx context.Context, fromUser, toUser, id, parentID s
 
 type copyKey struct{}
 
+type copyTopKey struct{} // the item a copy is made of
+
 // CopyWhile has a copy made with this context ask before each item, and once more when the bytes of a file are there, whether it may go
 // on: a folder takes long, and who copies it may have been put out of it meanwhile. Else what was made is taken back. That is not what
 // WhileAllowed asks: a copy goes on to its end when its person signs out.
@@ -75,11 +77,23 @@ func CopyWhile(ctx context.Context, still func(context.Context) error) context.C
 	return context.WithValue(ctx, copyKey{}, still)
 }
 
-func mayCopy(ctx context.Context) error {
+// mayCopy asks that, and whether fromUser's id is still inside what is being copied: a folder that is taken out of a shared one meanwhile
+// is known from the list, and is not followed to where it is now.
+func (d *Drive) mayCopy(ctx context.Context, fromUser, id string) error {
 	if still, ok := ctx.Value(copyKey{}).(func(context.Context) error); ok {
-		return still(ctx)
+		if err := still(ctx); err != nil {
+			return err
+		}
 	}
-	return nil
+	top, ok := ctx.Value(copyTopKey{}).(string)
+	if !ok {
+		return nil
+	}
+	_, anc, err := d.live(ctx, d.db, fromUser, id)
+	if err == nil && !slices.ContainsFunc(anc, func(n Node) bool { return n.ID == top }) {
+		err = ErrNotFound
+	}
+	return err
 }
 
 // madeOf is what a copy was made of: its ID, its revision when it was copied, and the revision of the copy then.
@@ -201,7 +215,7 @@ func (d *Drive) strangers(ctx context.Context, tx *sql.Tx, id, dir string) (bool
 // copyNode copies src and what it holds into parentID. made is what was made so far, each with what it is a copy of: the
 // folder the copy goes to can be moved into what is copied while that goes on, and the copy would then be copied without end.
 func (d *Drive) copyNode(ctx context.Context, fromUser, userID string, src Node, parentID string, made map[string]madeOf) (Node, error) {
-	if err := mayCopy(ctx); err != nil {
+	if err := d.mayCopy(ctx, fromUser, src.ID); err != nil {
 		return Node{}, err
 	}
 	if !src.IsDir() {
@@ -302,7 +316,7 @@ func (d *Drive) copyFile(ctx context.Context, fromUser, userID string, src Node,
 	if sum != hex.EncodeToString(read.Sum(nil)) || (src.ContentHash != nil && *src.ContentHash != sum) {
 		return Node{}, ErrCopyDiffers
 	}
-	if err := mayCopy(ctx); err != nil {
+	if err := d.mayCopy(ctx, fromUser, src.ID); err != nil {
 		return Node{}, err
 	}
 	u := Upload{ID: ids.New(), UserID: userID, ParentID: parentID, Name: src.Name, Size: size, OnConflict: "rename", Mtime: src.Mtime}

@@ -21,6 +21,8 @@ var reserved = map[string]bool{
 	"CON": true, "PRN": true, "AUX": true, "NUL": true,
 	"COM1": true, "COM2": true, "COM3": true, "COM4": true, "COM5": true, "COM6": true, "COM7": true, "COM8": true, "COM9": true,
 	"LPT1": true, "LPT2": true, "LPT3": true, "LPT4": true, "LPT5": true, "LPT6": true, "LPT7": true, "LPT8": true, "LPT9": true,
+	"COM¹": true, "COM²": true, "COM³": true, "LPT¹": true, "LPT²": true, "LPT³": true, // to Windows the same as 1, 2 and 3
+	"CONIN$": true, "CONOUT$": true,
 }
 
 // Clean normalises name to NFC and checks it can exist on every platform
@@ -57,7 +59,7 @@ func Clean(name string) (string, error) {
 	}
 	// On an attached disk this is KeptBox's own folder: its trash and the uploads on their way. No one else
 	// gets to make, rename or fill it.
-	if strings.EqualFold(name, ".keptbox") {
+	if own(name) {
 		return "", fmt.Errorf("%w: %q is KeptBox's own", ErrInvalid, name)
 	}
 	// Windows reserves these names with any extension: "con.txt", "con.tar.gz".
@@ -66,6 +68,20 @@ func Clean(name string) (string, error) {
 		return "", fmt.Errorf("%w: %q is reserved on Windows", ErrInvalid, name)
 	}
 	return name, nil
+}
+
+// own says whether a system would open KeptBox's own folder under this name. Windows has a short name for it beside its own, and an old Mac
+// disk (HFS+) does not see joiners and marks of direction.
+func own(name string) bool {
+	if n, ok := strings.CutPrefix(strings.ToLower(name), "keptbo~"); ok && n != "" && strings.Trim(n, "0123456789") == "" {
+		return true
+	}
+	return strings.EqualFold(strings.Map(func(r rune) rune {
+		if r >= 0x200c && r <= 0x200f || r >= 0x206a && r <= 0x206f {
+			return -1
+		}
+		return r
+	}, name), ".keptbox")
 }
 
 // Key is the comparison key for uniqueness within a folder: names that

@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'connection.dart';
+import 'proven_line.dart';
 import 'i18n.dart';
 
 /// The server address and token, in the phone's keystore. Never the password.
@@ -25,6 +26,15 @@ class Session {
 
   Future<void> clear() async {
     await _storage.delete(key: 'token');
+  }
+}
+
+/// Where the server is, for Android's side, which asks whether it answers before it wakes the app. None: not known.
+Future<List<String>> serverAddresses([FlutterSecureStorage? storage]) async {
+  try {
+    return await Connection.addresses(() => (storage ?? const FlutterSecureStorage()).read(key: 'server'));
+  } on Exception {
+    return const [];
   }
 }
 
@@ -83,7 +93,7 @@ Future<Opening> openSession(Session session, {void Function(bool)? onSession, vo
     if (another) {
       // Not whose phone this is. What is here (what was sent, what is still to go) stays that person's, and nothing of it goes to
       // the other: who it is to be from here on is said at the sign-in, which clears it for someone else ([useAccount]).
-      if (saved.atHome && way.proofKey == null) return await _away(saved, way, null);
+      if (_anyone(saved, way)) return await _away(saved, way, null);
       await session.clear();
       onSession?.call(false);
       await forgetMe();
@@ -98,7 +108,7 @@ Future<Opening> openSession(Session session, {void Function(bool)? onSession, vo
     // from the server (the owner, 2026-12-12).
     // And only from an address that is surely the server: at a home address with no proof anything may answer
     // so, and the sign-in shown next would hand it the password.
-    if (e.status == 401 && e.code == 'unauthenticated' && !(saved.atHome && way.proofKey == null)) {
+    if (e.status == 401 && e.code == 'unauthenticated' && !_anyone(saved, way)) {
       await session.clear();
       onSession?.call(false);
       await forgetMe();
@@ -111,6 +121,9 @@ Future<Opening> openSession(Session session, {void Function(bool)? onSession, vo
     return _away(saved, way, null);
   }
 }
+
+/// Whether anyone may have answered: at an address of a home network or of Tailscale, with nothing learned yet that proves the server.
+bool _anyone(Api saved, Connection way) => way.proofKey == null && (saved.atHome || needsProof(saved.base));
 
 /// Out of reach: what is remembered opens, offline; a disk away ([diskAway], the server's words) or nothing
 /// remembered says so.

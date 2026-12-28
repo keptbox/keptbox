@@ -137,6 +137,7 @@ func (d *Drive) checkDiskSpace(ctx context.Context, userID, person string, m mou
 		if err != nil {
 			return err
 		}
+		d.sawLimit(diskLimitOf(m.DiskID, person), limit)
 		if limit != nil {
 			top, err := d.diskTop(ctx, d.db, userID, name)
 			if err != nil {

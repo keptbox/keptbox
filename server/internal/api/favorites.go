@@ -72,6 +72,9 @@ func (s *server) withFavorites(r *http.Request, items []drive.Node, err error) (
 // limit is against reading out the whole list.
 const searchPage, searchMost = 5, 50
 
+// longestName is the longest user name or display name there is, in bytes: anything longer finds nobody, and SQLite refuses to look.
+const longestName = 100
+
 func (s *server) searchUsers(w http.ResponseWriter, r *http.Request) {
 	me := userFrom(r.Context())
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -81,7 +84,7 @@ func (s *server) searchUsers(w http.ResponseWriter, r *http.Request) {
 		DisplayName string `json:"display_name"`
 	}
 	out := []found{}
-	if len([]rune(q)) < 2 {
+	if len([]rune(q)) < 2 || len(q) > longestName {
 		writeJSON(w, http.StatusOK, map[string]any{"items": out})
 		return
 	}

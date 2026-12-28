@@ -44,13 +44,14 @@ func (d *Drive) compare(ctx context.Context, userID string, c Content, known boo
 	n, _, err := d.live(ctx, d.db, userID, c.ID)
 	if errors.Is(err, ErrNotFound) {
 		// In a folder somebody shares with them: read as its owner, as everything else there is.
-		owner, _, ok, err := d.SharedScope(ctx, userID, c.ID)
+		owner, root, ok, err := d.SharedScope(ctx, userID, c.ID)
 		if err != nil {
 			return "", err
 		}
 		if !ok {
 			return CompareGone, nil
 		}
+		ctx = WithinFolder(WithActor(ctx, userID), root) // of its earlier versions only those they could get back
 		userID = owner
 		if n, _, err = d.live(ctx, d.db, userID, c.ID); errors.Is(err, ErrNotFound) {
 			return CompareGone, nil

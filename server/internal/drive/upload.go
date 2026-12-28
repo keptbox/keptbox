@@ -49,6 +49,12 @@ const MaxUploadSize = 1 << 50 // 1 PiB: effectively unlimited, but bounded
 // time: each is a row and a file, and strangers start them.
 const MaxLinkUploads = 50
 
+// An upload link takes this many files, and one more for each 64 KB that came through it. Guests who send their photos never meet that. Files
+// that take no room are held back by no other limit: somebody with the link could have sent millions a day.
+var linkFiles int64 = 10_000 // a variable for tests
+
+const linkFileBytes = 64 << 10
+
 // sessionLive is true for an upload session that did not come through a
 // link, or whose link still works (not revoked, not expired, owner not
 // disabled, uploads still allowed). Sessions of a link that stopped working reserve nothing and
@@ -319,6 +325,12 @@ func (d *Drive) createUpload(ctx context.Context, userID, parentID, name string,
 		if open >= MaxLinkUploads {
 			return Upload{}, ErrTooManyUploads
 		}
+		var full bool
+		if err := d.db.QueryRowContext(ctx, `SELECT uploaded_files >= ? + uploaded_bytes / ? FROM share_links WHERE id = ?`, linkFiles, linkFileBytes, linkID).Scan(&full); err != nil {
+			return Upload{}, err
+		} else if full {
+			return Upload{}, ErrLinkFull
+		}
 	}
 	if m, onDisk := d.diskAt(filepath.Join(dirPath, name)); onDisk {
 		// A disk has its own room, and a limit per person (ADR 0044); KeptBox's quota does not count it.
@@ -440,12 +452,16 @@ func (d *Drive) WriteUpload(ctx context.Context, userID, id string, offset int64
 	}
 
 	refused := func(err error) (Upload, *Node, error) {
-		if errors.Is(err, ErrStale) || errors.Is(err, ErrFileKind) || errors.Is(err, ErrFileFalse) {
+		if errors.Is(err, ErrStale) || errors.Is(err, ErrFileKind) || errors.Is(err, ErrFileFalse) || noRoom(err) {
 			d.dropUpload(ctx, id) // it can never finish: release its quota
 			// What is still on its way of this part is read and thrown away: a sender cut off in the middle does not hear why.
 			io.CopyN(io.Discard, h, 32<<20)
 		}
 		return u, nil, err
+	}
+	fits := d.uploadFits(ctx, u)
+	if err := fits(); err != nil {
+		return refused(err)
 	}
 	// Through a link, the beginning says whether the file can be what its name says: that is asked before the rest is taken,
 	// not only after gigabytes. A short file is asked as it is finished.
@@ -468,9 +484,9 @@ func (d *Drive) WriteUpload(ctx context.Context, userID, id string, offset int64
 		if rh != nil {
 			w = io.MultiWriter(f, rh.h)
 		}
-		first := int64(0)
+		first, body := int64(0), fitting{h, fits}
 		if ask {
-			first, copyErr = io.Copy(w, io.LimitReader(h, filetypes.HeadLen-u.Received))
+			first, copyErr = io.Copy(w, io.LimitReader(body, filetypes.HeadLen-u.Received))
 			if copyErr == nil && u.Received+first == filetypes.HeadLen {
 				notTaken = d.linkTakesBeginning(ctx, u)
 			}
@@ -478,7 +494,7 @@ func (d *Drive) WriteUpload(ctx context.Context, userID, id string, offset int64
 		n := first
 		if copyErr == nil && notTaken == nil {
 			var rest int64
-			rest, copyErr = io.Copy(w, io.LimitReader(h, u.Size-u.Received-first))
+			rest, copyErr = io.Copy(w, io.LimitReader(body, u.Size-u.Received-first))
 			n += rest
 		}
 		if serr := f.Sync(); serr != nil && copyErr == nil {
@@ -494,6 +510,9 @@ func (d *Drive) WriteUpload(ctx context.Context, userID, id string, offset int64
 	if notTaken != nil {
 		return refused(notTaken)
 	}
+	if noRoom(copyErr) {
+		return refused(copyErr)
+	}
 	if copyErr != nil {
 		if d.uploads.wasEnded(h) {
 			return u, nil, ErrUploadBusy
@@ -502,6 +521,9 @@ func (d *Drive) WriteUpload(ctx context.Context, userID, id string, offset int64
 	}
 	if u.Received < u.Size {
 		return u, nil, nil
+	}
+	if err := fits(); err != nil {
+		return refused(err)
 	}
 	n, err := d.finishUpload(ctx, u)
 	if err != nil {
@@ -845,8 +867,9 @@ func (d *Drive) commitFile(ctx context.Context, u Upload, tmp, sum, mimeType str
 		}
 		if u.LinkID != "" {
 			// What the link may take is asked again: it may have been lowered meanwhile.
-			res, err := tx.ExecContext(ctx, `UPDATE share_links SET uploaded_bytes = uploaded_bytes + ?
-				WHERE id = ? AND (max_upload_bytes IS NULL OR uploaded_bytes + ? <= max_upload_bytes)`, u.Size, u.LinkID, u.Size)
+			res, err := tx.ExecContext(ctx, `UPDATE share_links SET uploaded_bytes = uploaded_bytes + ?, uploaded_files = uploaded_files + 1
+				WHERE id = ? AND (max_upload_bytes IS NULL OR uploaded_bytes + ? <= max_upload_bytes) AND uploaded_files < ? + uploaded_bytes / ?`,
+				u.Size, u.LinkID, u.Size, linkFiles, linkFileBytes)
 			if err != nil {
 				return nil, err
 			}
@@ -862,6 +885,9 @@ func (d *Drive) commitFile(ctx context.Context, u Upload, tmp, sum, mimeType str
 			case len(kinds) > 0 && !u.asNamed:
 				return nil, ErrFileFalse
 			}
+		}
+		if err := d.roomAtLast(ctx, u, parentPath); err != nil {
+			return nil, err
 		}
 		now := d.now().UnixMilli()
 		if u.locked {
@@ -1141,6 +1167,7 @@ func (d *Drive) spaceLeft(ctx context.Context, userID, linkID string) ([]spaceLi
 	if err := d.db.QueryRowContext(ctx, `SELECT quota_bytes FROM users WHERE id = ?`, userID).Scan(&quota); err != nil {
 		return nil, err
 	}
+	d.sawLimit(quotaOf(userID), quota)
 	if quota != nil {
 		used, err := d.Usage(ctx, userID)
 		if err != nil {

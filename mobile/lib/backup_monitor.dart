@@ -387,6 +387,7 @@ class BackupMonitor extends ChangeNotifier {
       if (_again == null && ((p.getStringList(_foldersAskedKey)?.isNotEmpty ?? false) || (p.getBool(_askedKey) ?? false) || _resume)) {
         _again = () => run(api, rootId, phone: phone, folderPhone: folderPhone);
       }
+      if (_again == null) unawaited(photosMeanwhile());
       _goAgain();
     }
   }
@@ -1175,7 +1176,10 @@ Future<String?> sendByHand(Api api, String rootId, List<({String asset, String a
     // A backup that was cut off before this, and waits for its next try, keeps it.
     if (told) await runEnds(lock.token, soon: kept || ((await loadPhotoState())?.open ?? false));
     lock.release();
-    if (told) await armBackup();
+    if (told) {
+      await armBackup();
+      await photosMeanwhile();
+    }
     up.forget(left); // those that went stay said as through, until the page has read it
     all.done(item);
   }

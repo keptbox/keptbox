@@ -27,9 +27,15 @@ endereços: o de casa, como `http://192.168.1.20:8080`, e o de fora. Com *Autom�
 usa o endereço de casa sempre que puder. Antes disso, o servidor precisa provar que é o seu, para o aplicativo não
 entrar na máquina de um desconhecido em outra rede.
 
+Se você só consegue acessar o servidor pelo [Tailscale](https://tailscale.com), marque **Ativar o Tailscale quando necessário** nessa mesma página. Se você abrir
+o KeptBox e o servidor não responder, o aplicativo pede ao Tailscale que se conecte e continua sozinho assim que a conexão é feita. O KeptBox nunca
+desativa o Tailscale. Para isso funcionar, você precisa ter o aplicativo do Tailscale no celular.
+
 ## Mais no aplicativo {#more-in-the-app}
 
 - **Neste telefone** (*Configurações*): arquivos guardados no celular, para abrir sem conexão.
 - **Bloquear o app** (*Configurações → Segurança*): pede sua digital ou o bloqueio de tela ao abrir.
+- **Página inicial** (*Configurações → Aparência*): escolha o que aparece ao abrir o aplicativo. Pode ser Início, Meus arquivos, todas as fotos e vídeos, só fotos, só vídeos, álbuns
+  ou músicas. Um pontinho em Início na barra indica que há algo esperando por você lá.
 - **Estilo** e **Início** (*Configurações → Aparência*): como o aplicativo fica e o que a página Início mostra.
 - **Registros** (*Configurações*): o que o aplicativo fez, caso um backup ou envio não saia como deveria.

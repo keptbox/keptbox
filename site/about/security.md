@@ -18,6 +18,8 @@ you allow it.
 ## What protects it
 
 - Passwords are stored as Argon2id hashes, and guessing is slowed down. There are [passkeys and two-factor sign-in](/use/signing-in).
+- On a home network without HTTPS, the phone app and the computer program make sure that it is really your server before they send anything. On another Wi-Fi, a stranger's device can have
+  the address your server has at home.
 - The database is copied before every upgrade, and a disk that is missing is never taken for files that were deleted.
 - Updates are installed only if they are signed with the project's key.
 

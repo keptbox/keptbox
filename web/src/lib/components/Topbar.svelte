@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { locale, t } from '#lib/i18n/index.svelte.ts';
-	import { afterNavigate, goto } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { Check, CircleHelp, Keyboard, LogOut, Menu as MenuIcon, Monitor, Moon, Palette, Search, Settings, ShieldCheck, SlidersHorizontal, Sun } from '@lucide/svelte';
 	import { session } from '#lib/session.svelte.ts';
@@ -71,8 +71,24 @@
 		}, 250);
 	}
 
+	/** Enter searches at once, also for a single letter, and only once. */
+	function onenter() {
+		const q = search.value.trim();
+		if (!q) return;
+		clearTimeout(typing);
+		const searching = page.url.pathname === '/search';
+		if (!searching) searchFrom = page.url.pathname + page.url.search;
+		goto(searchURL(q, filters), { replace: searching, reset: false });
+	}
+
+	// Whoever goes somewhere else is not taken back by a search that still waited for more letters.
+	beforeNavigate(({ to }) => {
+		if (to?.url.pathname !== '/search') clearTimeout(typing);
+	});
+
 	function filter(f: Filters) {
 		filtering = false;
+		clearTimeout(typing);
 		const q = search.value.trim();
 		if (!q && !narrows(f)) {
 			if (page.url.pathname === '/search') goto(searchFrom, { reset: false });
@@ -115,7 +131,7 @@
 			bind:this={search}
 			oninput={onsearchinput}
 			onkeydown={(e) => {
-				if (e.key === 'Enter' && search.value.trim()) goto(searchURL(search.value.trim(), filters));
+				if (e.key === 'Enter') onenter();
 			}}
 			type="search"
 			placeholder={t('Search in KeptBox')}

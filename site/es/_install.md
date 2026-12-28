@@ -324,6 +324,8 @@ vuelven en una carpeta nueva dentro de Mis archivos, sin tocar nada de lo que ya
 servidor nuevo o tras reinstalar: añade el mismo lugar, abre la ventana de Copia de seguridad, elige
 Recuperar una copia anterior y escribe la frase de contraseña. Una copia en la nube solo se puede abrir
 con su frase de contraseña: guárdala en un sitio distinto de este servidor.
+Una copia normal en disco no la necesita. Tras reinstalar KeptBox, encontrarás los archivos en la carpeta `<your username>/files` del disco
+y podrás volver a copiarlos a mano. KeptBox deja esa carpeta intacta y guarda la copia de la cuenta nueva junto a ella.
 
 Una copia de seguridad de tus archivos no incluye cuentas, elementos compartidos, papelera ni versiones
 antiguas. Para eso, guarda también una copia de la base de datos (`kept backup`).
@@ -381,7 +383,9 @@ sudo systemctl start keptbox
 
 Si la nueva versión actualizó la base de datos, esto se detiene y te explica por qué. Añade
 `--restore-database` para restaurar la copia hecha antes de actualizar: las cuentas, los elementos
-compartidos y los ajustes cambiados desde entonces también vuelven atrás. Los archivos añadidos desde
+compartidos y los ajustes cambiados desde entonces también vuelven atrás. Se reactivan las sesiones que cerraste desde entonces en tus dispositivos.
+Vuelven a funcionar tu contraseña anterior y los enlaces y contraseñas de aplicación que eliminaste. Las personas que quitaste de una carpeta vuelven a tener acceso.
+Revisa todo esto cuando arranque el servidor. Los archivos añadidos desde
 entonces siguen en el disco y el siguiente escaneo los detecta. La base de datos actual se guarda al lado
 como `.before-rollback-<time>`.
 
@@ -626,6 +630,8 @@ hace esto tras errores de disco: comprueba el disco con `fsck`.
 y no se ven afectados. El mensaje indica la copia diaria más reciente en `.kept/backups`: cópiala sobre
 `.kept/db.sqlite` y borra los archivos `-wal` y `-shm` que están junto a él. Se conservan siete copias
 diarias.
+Todo queda como estaba ese día. Se reactivan las sesiones que cerraste desde entonces en tus dispositivos.
+Los enlaces y las contraseñas de aplicación que eliminaste vuelven a funcionar. Si cambiaste tu contraseña, vuelve a valer la anterior. Revisa todo esto.
 
 **El disco está completamente lleno.** Todavía puedes iniciar sesión: KeptBox reserva 64 MB para ello y
 los libera cuando el disco se llena. Elimina archivos y vacía la papelera, y ese espacio volverá a quedar

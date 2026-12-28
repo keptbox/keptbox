@@ -58,6 +58,13 @@ class PictureLine {
     _go();
   }
 
+  /// The server is reached another way now: those on their way are asked for anew there, and do not wait for a line that is gone.
+  void again() {
+    for (final f in [..._going]) {
+      f._giveUp();
+    }
+  }
+
   /// This one is not to be kept any more, also if it is on its way now.
   void forget(String key) => _all.remove(key)?._forgotten = true;
 

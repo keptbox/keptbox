@@ -95,6 +95,10 @@ func (s *server) backupFolders(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	if len(in.Folders) > maxListFolders {
+		writeError(w, http.StatusBadRequest, "bad_request", "too many folders")
+		return
+	}
 	id := userFrom(r.Context()).ID
 	for _, folder := range in.Folders {
 		if _, err := s.Drive.Get(r.Context(), id, folder); err != nil {

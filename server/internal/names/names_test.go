@@ -18,7 +18,7 @@ func TestClean(t *testing.T) {
 		}
 	}
 	bad := []string{"", ".", "..", "a/b", `a\b`, "a:b", "why?", "star*", "trail.", "trail ", " lead",
-		"CON", "con.txt", "con.tar.gz", "LPT1.log", "tab\there", strings.Repeat("x", 256), "\xff",
+		"CON", "con.txt", "con.tar.gz", "LPT1.log", "COM¹", "lpt³.txt", "conin$", "CONOUT$.log", "tab\there", strings.Repeat("x", 256), "\xff",
 		"invoice\u202efdp.exe", "a\u2066b", "zero\u200bwidth", "\ufeffbom"} // marks that change how a name reads (review L3)
 	for _, n := range bad {
 		if _, err := Clean(n); !errors.Is(err, ErrInvalid) {

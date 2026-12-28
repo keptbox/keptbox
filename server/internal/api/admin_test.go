@@ -688,6 +688,8 @@ func TestPlainCopyThroughTheAPI(t *testing.T) {
 	other.expect(other.do("PUT", "/api/v1/me/backup", `{"target":"disk","passphrase":""}`), 204)
 	other.expect(other.do("PUT", "/api/v1/me/backup/folders", `{"target":"disk","folders":["`+notMine.ID+`"]}`), 404)
 	c.expect(c.do("PUT", "/api/v1/me/backup/folders", `{"target":"disk","folders":["`+notMine.ID+`"]}`), 204)
+	// Each one is looked for: a list without end would keep the server looking.
+	c.expect(c.do("PUT", "/api/v1/me/backup/folders", `{"target":"disk","folders":["`+strings.Repeat(notMine.ID+`","`, 1000)+notMine.ID+`"]}`), 400)
 	var s backup.Status
 	c.expect(c.do("GET", "/api/v1/me/backup", ""), 200).json(&s)
 	if f := placeOf(s, "disk").Backup.Folders; len(f) != 1 || f[0] != notMine.ID {

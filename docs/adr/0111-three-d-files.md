@@ -28,6 +28,7 @@ opened in another app, or turned in the phone's browser.
 the options before a picture's name and looks for it beside the shapes only, and mixes up points that lie among others and are put right in another place. Those are put in order before it reads them. Names are
 compared without capitals and with ü as one sign or two. Left out: the shine and height pictures of an `.mtl`, animations of materials.
 
+
 **Pictures are unpacked beside the page** (`createImageBitmap`), for a list no larger than 1024 pixels: one of 8,300 × 8,300 stopped the page for six seconds. What a browser breaks down over while it makes a small picture is
 written down before it begins, and not tried again at the next visit.
 

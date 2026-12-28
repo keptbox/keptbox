@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test.ts';
 import { byDay } from '../src/lib/days.ts';
 
 // A place's photos come in the map's order, not by date (K1101): grouped by day, each day once, or the page

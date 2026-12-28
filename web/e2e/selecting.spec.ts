@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test.ts';
 import { signedIn } from './helpers.ts';
 
 // With a mouse, the list works like a file manager. Runs after drive.spec.ts.

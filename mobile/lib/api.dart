@@ -478,18 +478,54 @@ class _KnownServer extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (api.stranger) throw http.ClientException('not this server');
-    return line.send(request);
+    // Only a question, which does no harm asked twice; and not in a backup, which has a patience of its own.
+    if (request.method != 'GET' || request is! http.Request || request is http.Abortable || Patience.now != null) return line.send(request);
+    final asked = '${request.url}', from = api.base;
+    for (var times = 1;; times++) {
+      final over = Completer<void>(), turned = Completer<http.StreamedResponse?>();
+      void turn() => turned.complete(null);
+      final going = line.send(http.AbortableRequest('GET', asked.startsWith(from) ? Uri.parse('${api.base}${asked.substring(from.length)}') : request.url, abortTrigger: over.future)
+        ..headers.addAll(request.headers)
+        ..followRedirects = request.followRedirects
+        ..persistentConnection = request.persistentConnection);
+      if (times < 5) api._asking.add(turn);
+      try {
+        if (await Future.any([going, turned.future]) case final answer?) return answer;
+      } finally {
+        api._asking.remove(turn);
+      }
+      // The way changed and no answer had come: there will be none, or not for long. It is let go and asked again.
+      going.then((late) => late.stream.listen(null, onError: (_) {}).cancel()).ignore();
+      over.complete();
+      if (api.stranger) throw http.ClientException('not this server');
+    }
   }
 }
 
 /// The KeptBox server. Same API as the web app, with a session token as a
 /// Bearer token instead of a cookie.
 class Api {
-  Api(String server, {this.token, http.Client? client}) : base = normalize(server), _line = PatientClient(client ?? lineClient());
+  Api(String server, {this.token, http.Client? client}) : base = normalize(server) {
+    _line = PatientClient(client ?? lineClient(() => proofKey));
+  }
+
+  /// What the server proves itself with at an address anyone can have (set by Connection). None in signing in.
+  String? proofKey;
 
   /// Changes with the connection in use: the same server, reached at home or away.
   String base;
-  final http.Client _line;
+
+  final _asking = <void Function()>{};
+
+  /// The server is reached another way now, or not at all (told by Connection). A question on its way goes on waiting on a line
+  /// that is gone, for twenty seconds and more; it is asked again instead.
+  void newWay() {
+    for (final turn in [..._asking]) {
+      turn();
+    }
+  }
+
+  late final http.Client _line;
   late final http.Client _http = _KnownServer(this, _line);
   String? token;
 

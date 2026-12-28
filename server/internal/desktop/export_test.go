@@ -169,3 +169,10 @@ func (e *Engine) LockedNow() *LockedAway {
 func (e *Engine) RemoveLockedNow(ctx context.Context, shown *LockedAway) error {
 	return e.removeLockedAway(ctx, shown)
 }
+
+// ProofWithin makes the wait for the proof short, for one test.
+func ProofWithin(t *testing.T, d time.Duration) {
+	was := proofWithin
+	proofWithin = d
+	t.Cleanup(func() { proofWithin = was })
+}

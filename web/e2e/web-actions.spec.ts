@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test.ts';
 import { signedIn } from './helpers.ts';
 
 // What the owner's second test asked for, on the web.
@@ -433,6 +433,39 @@ test('Word, Excel and PowerPoint are previewed in the browser, safely, with thei
 	await expect(slides.getByRole('listitem')).toHaveCount(2);
 	await expect(slides.getByRole('listitem').first()).toContainText('Slide title K1743');
 	await expect(slides.getByRole('listitem').nth(1)).toContainText('the second slide');
+	await page.keyboard.press('Escape');
+});
+
+// Anybody can have made the file: one of 300 KB that unpacks to 300 MB, and a workbook whose sheets each have one cell far out.
+test('an Office file made to fill the browser is not read, and a workbook draws only the sheet that is looked at', async () => {
+	const JSZip = (await import('jszip')).default;
+	const z = new JSZip();
+	z.file('word/document.xml', Buffer.alloc(300 << 20, ' '));
+	const bomb = await z.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+	expect(bomb.length).toBeLessThan(1 << 20);
+	const XLSX = await import('xlsx'), book = XLSX.utils.book_new();
+	for (let i = 0; i < 200; i++) {
+		const far = XLSX.utils.aoa_to_sheet([[`first of ${i}`]]);
+		if (i !== 0 && i !== 7) {
+			far['CV2000'] = { t: 's', v: 'far' };
+			far['!ref'] = 'A1:CV2000';
+		}
+		XLSX.utils.book_append_sheet(book, far, `S${i}`);
+	}
+	await putBytes('zz-bomb.docx', bomb);
+	await putBytes('zz-far.xlsx', Buffer.from(XLSX.write(book, { type: 'buffer', bookType: 'xlsx', compression: true })));
+	const openFile = async (name: string) => {
+		await page.goto('/');
+		await row(name).getByRole('button', { name: /More actions/ }).click();
+		await page.getByRole('menuitem', { name: 'Preview' }).click();
+	};
+	const viewer = page.locator('dialog[open]');
+	await openFile('zz-bomb.docx');
+	await expect(viewer.getByRole('alert')).toContainText('This file is too large to read here');
+	await openFile('zz-far.xlsx');
+	await expect(viewer.getByText('first of 0', { exact: true })).toBeVisible({ timeout: 12_000 });
+	await viewer.getByRole('tab', { name: 'S7', exact: true }).click();
+	await expect(viewer.getByText('first of 7', { exact: true })).toBeVisible({ timeout: 12_000 });
 	await page.keyboard.press('Escape');
 });
 
@@ -1457,8 +1490,9 @@ test('with no view chosen, folders are chips over the files\' tiles, and a list 
 	const place = await folder(`Not chosen ${Date.now()}`);
 	await page.request.post(`/api/v1/nodes/${place}/children`, { data: { name: 'Inner', kind: 'dir' } });
 	await put('tile.txt', 'a tile', place);
-	const { cookies } = await page.context().storageState();
-	const ctx = await browser.newContext({ storageState: { cookies, origins: [] } });
+	const { cookies, origins } = await page.context().storageState();
+	const signedInOnly = origins.map((o) => ({ ...o, localStorage: o.localStorage.filter((x) => x.name === 'kept-page-key') })); // nothing chosen yet
+	const ctx = await browser.newContext({ storageState: { cookies, origins: signedInOnly } });
 	const fresh = await ctx.newPage();
 	await fresh.goto(`/folder/${place}`);
 	await expect(fresh.locator('[data-chip]').filter({ hasText: 'Inner' })).toBeVisible();

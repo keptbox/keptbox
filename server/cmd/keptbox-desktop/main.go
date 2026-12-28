@@ -512,6 +512,8 @@ func said(err error) string {
 		return T("That folder is not there.")
 	case errors.Is(err, desktop.ErrDiskAway):
 		return T("The disk of this folder is not connected to the server.")
+	case desktop.Stranger(err):
+		return T("Another device answers at the server's address. It was sent nothing. If your server is new, sign in again.") // desktop.StrangerWords
 	case desktop.NotThere(err):
 		return T("The server cannot be reached. Check its address.") // desktop.NotThereWords
 	}

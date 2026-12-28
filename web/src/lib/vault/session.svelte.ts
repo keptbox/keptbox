@@ -1,6 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { ApiError, api, hasThumbnail, previewKind, type FileSource, type Node, type Refused } from '#lib/api.ts';
 import { t } from '#lib/i18n/index.svelte.ts';
+import { pageFetch } from '#lib/page-key.ts';
 import { session } from '#lib/session.svelte.ts';
 import { makeFragment } from './link.ts';
 import { uploads as myUploads } from '#lib/uploads.svelte.ts';
@@ -615,7 +616,7 @@ class Vault {
 
 	private async abandon(p: Pending) {
 		this.dropPending(p);
-		await fetch(p.url, { method: 'DELETE', headers: { 'Tus-Resumable': '1.0.0' } }).catch(() => {});
+		await pageFetch(p.url, { method: 'DELETE', headers: { 'Tus-Resumable': '1.0.0' } }).catch(() => {});
 	}
 
 	// One at a time: encrypting already keeps the browser busy.
@@ -661,7 +662,7 @@ class Vault {
 
 	/** Where the server is with an upload: its offset, or null if it has no such upload. */
 	private async offsetOf(p: Pending): Promise<number | null> {
-		const res = await fetch(p.url, { method: 'HEAD', headers: { 'Tus-Resumable': '1.0.0' } });
+		const res = await pageFetch(p.url, { method: 'HEAD', headers: { 'Tus-Resumable': '1.0.0' } });
 		if (res.status === 404) return null;
 		if (!res.ok) throw new Error(t('Upload failed ({status})', { status: res.status }));
 		return Number(res.headers.get('Upload-Offset') ?? 0);
@@ -677,7 +678,7 @@ class Vault {
 		const folder = await api.mkdir(session.me!.root_id, FOLDER, true);
 		const sealer = await sealFile(keys);
 		const name = `${crypto.randomUUID()}.kbv`;
-		const res = await fetch('/api/v1/uploads', {
+		const res = await pageFetch('/api/v1/uploads', {
 			method: 'POST',
 			headers: {
 				'Tus-Resumable': '1.0.0',
@@ -828,7 +829,7 @@ class Vault {
 				// Not kept: then nothing of it may be taken up again by a later visit, which could not check it.
 				if (!this.keepPending(job.p) && !this.dropPending(job.p) && this.pending().some((x) => x.url === job!.p.url)) throw new Permanent(t('Upload failed'));
 				const started = performance.now();
-				const res = await fetch(job.p.url, {
+				const res = await pageFetch(job.p.url, {
 					method: 'PATCH',
 					signal: abort.signal,
 					headers: { 'Tus-Resumable': '1.0.0', 'Upload-Offset': String(offset), 'Content-Type': 'application/offset+octet-stream' },

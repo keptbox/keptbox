@@ -28,6 +28,8 @@ app, the Android app and the desktop program, in two rounds ([what it found](rev
 Done before 0.10.0: fuzzing, a scan with ZAP, many accounts at once and every route as every asker
 ([what it found](reviews/2026-12-before-0.10.md)).
 
+Done before 0.10.6: three more rounds, on 27 December 2026. What they found is told here about a month after the release, when most servers have it.
+
 Still open, also in the [threat model](threat-model.md):
 
 1. **An outside review**, above all of the vault. So far it was read and attacked by us and by AI models only

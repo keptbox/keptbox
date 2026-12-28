@@ -112,6 +112,40 @@ void main() {
     expect(removed.single.$2, isTrue);
   });
 
+  // Two at once: one waits for KeptBox while the next is chosen on another page. Each knows what it read itself.
+  testWidgets('another delete begun meanwhile does not make this one forget what it read', (tester) async {
+    for (final version in [33, 28]) {
+      sdk = version;
+      late BuildContext at;
+      HowFar? how;
+      await tester.pumpWidget(MaterialApp(
+        key: UniqueKey(),
+        theme: themeOf(KB.dark, Brightness.dark),
+        home: Scaffold(body: Builder(builder: (c) {
+          at = c;
+          return TextButton(onPressed: () async => how = await beforeDelete(c, [photo('here1'), photo('here2')], api: api), child: const Text('delete'));
+        })),
+      ));
+      await tester.tap(find.text('delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('delete-both')));
+      await tester.pumpAndSettle();
+      expect(how!.phone, hasLength(2));
+      // KeptBox is still deleting. The photo is edited, and something else is deleted meanwhile.
+      onPhone['asset-here1'] = ('edited', 10);
+      PhoneDelete.instance.touched = (assets) async => {for (final a in assets) a: a == 'asset-here1' ? 'now' : 'then'};
+      await beforeDelete(at, [photo('b')], api: api);
+      if (!at.mounted) return;
+      final went = afterDelete(at, how!, {'here1', 'here2'});
+      await tester.pumpAndSettle();
+      expect(await went, (went: 1, left: 1), reason: 'Android $version');
+      expect(removed.removeLast().$1, ['asset-here2']);
+      expect(find.text('Changed on this phone just now, so it stays: 1'), findsOneWidget);
+      onPhone.clear();
+      PhoneDelete.instance.touched = (assets) async => {for (final a in assets) a: 'then'};
+    }
+  });
+
   // KeptBox's delete waits for the server, and the phone may be used meanwhile (the security round before 0.10.0).
   testWidgets('one edited on the phone while KeptBox was deleting stays there, and that is said', (tester) async {
     for (final version in [33, 28]) {
@@ -395,7 +429,7 @@ void main() {
       if (a == 'asset-here2') await hold.future;
       return read(a);
     };
-    HowFar? how = (phone: {'never': 'set'}, toTrash: true);
+    HowFar? how = (phone: {'never': 'set'}, toTrash: true, looks: {});
     await tester.pumpWidget(MaterialApp(
       theme: themeOf(KB.dark, Brightness.dark),
       home: Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () async => how = await beforeDelete(c, [photo('here1'), photo('here2')], api: api), child: const Text('ask')))),
@@ -432,7 +466,7 @@ void main() {
   // 2026-12-23, the owner: from the largest files, only the phone's copy is to go.
   testWidgets('from this phone only: KeptBox keeps them, and only what it surely has goes', (tester) async {
     onPhone = {'asset-here2': ('edited', 10)};
-    HowFar? how = (phone: {'never': 'set'}, toTrash: true);
+    HowFar? how = (phone: {'never': 'set'}, toTrash: true, looks: {});
     Future<void> ask(List<Node> nodes) async {
       await tester.pumpWidget(MaterialApp(
         theme: themeOf(KB.dark, Brightness.dark),
@@ -949,6 +983,21 @@ void main() {
       expect((asked.last.arguments as Map)['ids'], ['asset-b']);
     });
 
+    test('and another delete begun while it asked changes nothing of that', () async {
+      sdk = 28;
+      final p = PhoneDelete.instance, looks = p.begin();
+      await p.compare(api, {'a': 'asset-a', 'b': 'asset-b'}, known: false, looks: looks);
+      await p.compare(api, {'c': 'asset-c'}, known: false); // one before the phone asked
+      meanwhile = () {
+        onPhone['asset-a'] = ('another', 10);
+        p.touched = (assets) async => {for (final a in assets) a: a == 'asset-a' ? 'now' : 'then'};
+        p.begin(); // and one while it asks
+      };
+      gone = {'gone': ['asset-b'], 'now': <String, String>{}};
+      expect(await p.take(['asset-a', 'asset-b'], false, looks), 1);
+      expect((asked.last.arguments as Map)['ids'], ['asset-b']);
+    });
+
     testWidgets('not let, or nothing went: said in words, and never that it is deleted', (tester) async {
       sdk = 29;
       for (final (yes, why) in [(false, 'Allow access to photos in the phone settings.'), (true, 'Something went wrong')]) {
@@ -957,7 +1006,7 @@ void main() {
         await tester.pumpWidget(MaterialApp(
           key: UniqueKey(),
           theme: themeOf(KB.dark, Brightness.dark),
-          home: Scaffold(body: Builder(builder: (context) => TextButton(onPressed: () => afterDelete(context, (phone: {'n': '1'}, toTrash: false), {'n'}, alone: true), child: const Text('go')))),
+          home: Scaffold(body: Builder(builder: (context) => TextButton(onPressed: () => afterDelete(context, (phone: {'n': '1'}, toTrash: false, looks: {}), {'n'}, alone: true), child: const Text('go')))),
         ));
         await tester.tap(find.text('go'));
         await tester.pump();

@@ -17,6 +17,8 @@ Dein Browser oder Telefon lädt die Bilder der [Karte](/use/photos#the-map) von 
 ## Was schützt {#what-protects-it}
 
 - Passwörter werden als Argon2id-Hashes gespeichert, und Durchprobieren wird verlangsamt. Es gibt [Passkeys und Zwei-Faktor-Anmeldung](/use/signing-in).
+- Im Heimnetz ohne HTTPS prüfen die App auf dem Telefon und das Programm auf dem Computer, ob es wirklich dein Server ist, bevor sie etwas senden. In einem anderen WLAN kann ein fremdes Gerät
+  dieselbe Adresse haben wie dein Server zu Hause.
 - Vor jedem Upgrade wird die Datenbank kopiert, und wenn eine Festplatte fehlt, hält KeptBox das niemals für gelöschte Dateien.
 - Updates werden nur installiert, wenn sie mit dem Schlüssel des Projekts signiert sind.
 

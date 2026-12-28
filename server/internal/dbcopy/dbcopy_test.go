@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -213,6 +214,8 @@ func TestAForgedCopyIsRefused(t *testing.T) {
 			d, _ := sqlite(t)
 			if _, err := dbcopy.Load(context.Background(), d, v, r); err == nil {
 				t.Fatal("taken")
+			} else if strings.Contains(err.Error(), "not in the copy") {
+				t.Fatalf("refused for something else: %v", err)
 			}
 			var nodes, settings int
 			if err := d.QueryRow(`SELECT count(*) FROM nodes`).Scan(&nodes); err != nil {
@@ -276,10 +279,17 @@ func numbersStay(t *testing.T, src *sql.DB, version int, into func() *sql.DB) {
 func TestADamagedEndIsSeen(t *testing.T) {
 	ctx := context.Background()
 	d, version := sqlite(t)
+	var others []string
+	for _, line := range strings.Split(text(t, d), "\n") {
+		if strings.HasPrefix(line, `{"table":`) && !strings.HasPrefix(line, `{"table":"server_settings"`) {
+			others = append(others, line)
+		}
+	}
 	pack := func(end string) []byte {
 		var buf bytes.Buffer
 		gz := gzip.NewWriter(&buf)
 		fmt.Fprintf(gz, `{"kept_dump":1,"schema":%d,"from":"sqlite"}`+"\n", version)
+		fmt.Fprintln(gz, strings.Join(others, "\n")) // each without a row
 		fmt.Fprintln(gz, `{"table":"server_settings","columns":["key","value"]}`)
 		fmt.Fprintln(gz, `["k1","v1"]`)
 		fmt.Fprintln(gz, end)
@@ -306,5 +316,55 @@ func TestADamagedEndIsSeen(t *testing.T) {
 	}
 	if _, err := dbcopy.Load(ctx, d, version, bytes.NewReader(good)); err != nil {
 		t.Errorf("a whole one: %v", err)
+	}
+}
+
+// text is what a copy of a database says.
+func text(t *testing.T, d *sql.DB) string {
+	t.Helper()
+	var whole bytes.Buffer
+	if err := dbcopy.Dump(context.Background(), d, &whole); err != nil {
+		t.Fatal(err)
+	}
+	gz, err := gzip.NewReader(&whole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := io.ReadAll(gz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(all)
+}
+
+// A copy names every table, one without rows too. If one is not in it the copy is not whole, however well its numbers add up: what was in that
+// table would be gone, and the move said to have gone well.
+func TestACopyWithoutOneOfTheTablesIsRefused(t *testing.T) {
+	src, version := sqlite(t)
+	said := text(t, src)
+	load := func(keep func(line string) bool) error {
+		var buf bytes.Buffer
+		w := gzip.NewWriter(&buf)
+		for _, line := range strings.SplitAfter(said, "\n") {
+			if keep(line) {
+				io.WriteString(w, line)
+			}
+		}
+		w.Close()
+		d, _ := sqlite(t)
+		_, err := dbcopy.Load(context.Background(), d, version, &buf)
+		return err
+	}
+	if err := load(func(string) bool { return true }); err != nil {
+		t.Fatalf("the whole of it: %v", err)
+	}
+	if !strings.Contains(said, `{"table":"share_links"`) {
+		t.Fatal("this test looks for another line")
+	}
+	if err := load(func(l string) bool { return !strings.HasPrefix(l, `{"table":"share_links"`) }); err == nil || !strings.Contains(err.Error(), "share_links") {
+		t.Fatalf("without the links: %v", err)
+	}
+	if err := load(func(l string) bool { return !strings.HasPrefix(l, `{"table":`) && !strings.HasPrefix(l, "[") }); err == nil {
+		t.Fatal("without any table")
 	}
 }

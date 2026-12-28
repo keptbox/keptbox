@@ -19,6 +19,8 @@ type Hold struct {
 	scratch        bool   // a working file that is gone again after: it takes room on the disk, and of nobody's quota or limit
 	left           atomic.Int64
 	written        atomic.Int64 // of left, what is in a file already and so no longer free on the disk
+	asked          atomic.Int64 // when stillThere asked last
+	began          int64
 }
 
 // holdStep is how much a hold grows by at a time when nobody said how much is coming.
@@ -96,7 +98,10 @@ func (d *Drive) holdScratch(ctx context.Context, userID, dirPath string, size in
 }
 
 func (d *Drive) emptyHold(ctx context.Context, userID, dirPath string) *Hold {
-	return &Hold{d: d, userID: userID, person: actorOf(ctx, userID), dirPath: dirPath, disk: d.diskKey(filepath.Join(dirPath, "x"))}
+	h := &Hold{d: d, userID: userID, person: actorOf(ctx, userID), dirPath: dirPath, disk: d.diskKey(filepath.Join(dirPath, "x"))}
+	h.began = d.now().UnixMilli()
+	h.asked.Store(d.now().UnixNano())
+	return h
 }
 
 // Release gives back what was not used. More than once does no harm; nor does a nil one.
@@ -111,6 +116,9 @@ func (h *Hold) Release() {
 
 // Count says n more bytes were written, or are about to be, and grows the hold when it was not for so much.
 func (h *Hold) Count(ctx context.Context, n int64) error {
+	if err := h.stillThere(ctx); err != nil {
+		return err
+	}
 	if err := h.atLeast(ctx, h.written.Load()+n); err != nil {
 		return err
 	}

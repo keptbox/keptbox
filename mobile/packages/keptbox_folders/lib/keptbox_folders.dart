@@ -141,6 +141,9 @@ class Folders {
   /// The run ended in order. Null: whichever it was. [soon]: for the connection, and is to be tried again soon.
   static Future<void> runEnds(String? token, {bool soon = false}) => _call('runEnds', {'token': token, 'soon': soon}, () {});
 
+  /// A run of the app's own is over: a photo taken while it went on asked in vain for one, and gets it now.
+  static Future<void> meanwhile() => _call('meanwhile', null, () {});
+
   /// Removes the channels of earlier versions from Android's list.
   static Future<void> tidyChannels() => _call('tidyChannels', null, () {});
 
@@ -194,10 +197,10 @@ class Folders {
   /// Tells Android what should start a backup. [watch]: new photos. [waitWifi]: something waits for
   /// Wi-Fi. [alarmAt]: the next set time, in milliseconds. [instant]: a quiet service that hears all
   /// of it at once. [chargerOnly]: nothing starts by itself without a charger. [pending]: a run left
-  /// something. [paused]: the person stopped it, which holds until the charger is on. [hot]: it stopped for the heat, so look again until the phone has cooled.
+  /// something. [stoppedAt]: when the person stopped it, in milliseconds, which holds for a while or until the charger is on. [hot]: it stopped for the heat, so look again until the phone has cooled.
   /// [checkMinutes]: how often the net under all this looks. [albums]: a photo elsewhere starts nothing; null: all. The charger is always listened for. Null
   /// texts stay as they were.
-  static Future<void> arm({required bool watch, required bool waitWifi, int? alarmAt, required bool instant, bool chargerOnly = false, bool wantsCharger = false, bool pending = false, bool paused = false, bool hot = false, int checkMinutes = 60, List<String>? albums, String? title, String? text, String? hint, String? sending, String? progressName, String? readyName, String? tileName}) => _call('arm', {
+  static Future<void> arm({required bool watch, required bool waitWifi, int? alarmAt, required bool instant, bool chargerOnly = false, bool wantsCharger = false, bool pending = false, int? stoppedAt, bool hot = false, int checkMinutes = 60, List<String>? albums, List<String> addresses = const [], bool dataToo = true, bool leftForWifi = false, String? title, String? text, String? hint, String? sending, String? progressName, String? readyName, String? tileName}) => _call('arm', {
         'watch': watch,
         'waitWifi': waitWifi,
         'alarmAt': alarmAt,
@@ -205,10 +208,13 @@ class Folders {
         'chargerOnly': chargerOnly,
         'wantsCharger': wantsCharger,
         'pending': pending,
-        'paused': paused,
+        'stoppedAt': stoppedAt,
         'hot': hot,
         'checkMinutes': checkMinutes,
         'albums': albums,
+        'addresses': addresses,
+        'dataToo': dataToo,
+        'leftForWifi': leftForWifi,
         'title': title,
         'text': text,
         'hint': hint,

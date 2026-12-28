@@ -165,6 +165,8 @@ type Manager struct {
 	NewHash func() hash.Hash
 	Log     *slog.Logger
 	Now     func() time.Time
+	// Settled says whether the server's clock can be believed. While it cannot, nothing goes for its age. Nil: it can.
+	Settled func() bool
 	// Staging is a folder for sending to clouds in batches.
 	Staging string
 	// RestoreFolder makes the folder a restore goes into, and Restored says it is done.
@@ -183,7 +185,8 @@ type Manager struct {
 	slot  chan struct{}
 	once  sync.Once
 
-	turning sync.Map // by person and place: one turning on or off at a time, else two leave a backup nobody has
+	claiming sync.Mutex // the folders of plain copies: whose is whose
+	turning  sync.Map   // by person and place: one turning on or off at a time, else two leave a backup nobody has
 }
 
 func key(userID, target string) string { return userID + "\x00" + target }
@@ -369,18 +372,26 @@ func (m *Manager) Enable(ctx context.Context, userID, target, passphrase string)
 		if !ok {
 			return ErrShortPassphrase // a cloud always gets encrypted data
 		}
-		var username string
-		if err := m.DB.QueryRowContext(ctx, `SELECT username FROM users WHERE id = ?`, userID).Scan(&username); err != nil {
+		var username, has string
+		var since int64
+		if err := m.DB.QueryRowContext(ctx, `SELECT username, created_at FROM users WHERE id = ?`, userID).Scan(&username, &since); err != nil {
 			return err
 		}
-		if err := PrepareMirror(dir, username); err != nil {
+		if err := m.DB.QueryRowContext(ctx, `SELECT repo FROM backup_jobs WHERE user_id = ? AND target = ?`, userID, target).Scan(&has); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		has, _ = strings.CutPrefix(has, plainPrefix)
+		m.claiming.Lock() // one folder for one account, also when two ask at once
+		name, err := claimMirror(dir, username, userID, has, time.UnixMilli(since))
+		m.claiming.Unlock()
+		if err != nil {
 			return err
 		}
 		if t, err := Open(spec); err == nil {
 			m.dropUnused(ctx, userID, target, t)
 		}
-		_, err := m.DB.ExecContext(ctx, `INSERT INTO backup_jobs (user_id, target, repo, key) VALUES (?, ?, ?, '') ON CONFLICT (user_id, target) DO UPDATE SET `+jobReset,
-			userID, target, plainPrefix+username)
+		_, err = m.DB.ExecContext(ctx, `INSERT INTO backup_jobs (user_id, target, repo, key) VALUES (?, ?, ?, '') ON CONFLICT (user_id, target) DO UPDATE SET `+jobReset,
+			userID, target, plainPrefix+name)
 		return err
 	}
 	if len([]rune(passphrase)) < 10 {
@@ -605,7 +616,7 @@ func (m *Manager) run(ctx context.Context, userID, target string, t *task) (Resu
 			return Result{}, ErrNoSuchTarget
 		}
 		m.report(t)(Progress{Phase: "sending"})
-		return Mirror(ctx, dir, name, m.Source(userID, folders), m.NewHash, m.Now())
+		return m.mirror(ctx, dir, name, userID, folders)
 	}
 	target2, err := m.open(spec)
 	if err != nil {
@@ -626,6 +637,13 @@ func (m *Manager) run(ctx context.Context, userID, target string, t *task) (Resu
 	}
 	e := &Engine{Target: target2, Repo: repo, Keys: keys, NewHash: m.NewHash, Now: m.Now, Report: m.report(t)}
 	return e.Run(ctx, m.Source(userID, folders))
+}
+
+func (m *Manager) mirror(ctx context.Context, dir, name, userID string, folders []string) (Result, error) {
+	if err := ownMirror(dir, name, userID); err != nil {
+		return Result{}, err
+	}
+	return mirrorTo(ctx, dir, name, m.Source(userID, folders), m.NewHash, m.Now(), m.Settled == nil || m.Settled())
 }
 
 func (m *Manager) finish(userID, target string, res Result, err error) {
@@ -778,15 +796,21 @@ func (m *Manager) restore(ctx context.Context, userID, target, snapshot, passphr
 	label := "Restored " + m.Now().Format("2006-01-02 15-04")
 	e, err := m.engineFor(ctx, userID, target, passphrase)
 	if errors.Is(err, errPlainCopy) {
+		spec, _ := m.spec(target)
+		dir, _ := folderOf(spec)
+		var repo string
+		if err := m.DB.QueryRowContext(ctx, `SELECT repo FROM backup_jobs WHERE user_id = ? AND target = ?`, userID, target).Scan(&repo); err != nil {
+			return "", err
+		}
+		name := strings.TrimPrefix(repo, plainPrefix)
+		if err := ownMirror(dir, name, userID); err != nil {
+			return "", err
+		}
 		dest, shown, err := m.RestoreFolder(ctx, userID, label)
 		if err != nil {
 			return "", err
 		}
-		spec, _ := m.spec(target)
-		dir, _ := folderOf(spec)
-		var repo string
-		m.DB.QueryRowContext(ctx, `SELECT repo FROM backup_jobs WHERE user_id = ? AND target = ?`, userID, target).Scan(&repo)
-		err = copyPlain(ctx, filepath.Join(dir, strings.TrimPrefix(repo, plainPrefix), mirrorFiles), dest, room, m.report(t))
+		err = copyPlain(ctx, filepath.Join(dir, name, mirrorFiles), dest, room, m.report(t))
 		return unlessNoRoom(dest, shown, err), err
 	}
 	if err != nil {

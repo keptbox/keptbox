@@ -109,6 +109,9 @@ class MediaRules {
   /// Which folder each goes to (ADR 0107).
   final PhotoLayout layout;
 
+  /// Whether anything may go on mobile data.
+  bool get onData => photosOnData || videos && videosOnData;
+
   /// [edited]: it went before, and is another photo since: it goes again however old it is.
   bool wanted(MediaItem m, {bool edited = false}) => wants(m.isVideo, m.taken, edited: edited);
   bool wants(bool isVideo, int? taken, {bool edited = false}) => (videos || !isVideo) && (edited || from == null || taken == null || taken >= from!.millisecondsSinceEpoch);

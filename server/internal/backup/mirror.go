@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -45,8 +46,110 @@ func PrepareMirror(dir, name string) error {
 	return os.WriteFile(filepath.Join(p, mirrorMark), []byte("KeptBox copy\n"), 0o640)
 }
 
+// ErrNotYours means the folder a copy goes to holds somebody else's by now: another disk is at its place, or a name was given again.
+var ErrNotYours = errors.New("the copy at this place belongs to another account: turn this backup off and on again to start one of your own beside it")
+
+const markWords = "KeptBox copy\n"
+
+// notWhole stands for whose copy it is where the mark is being written by another server right now, or was cut off as it was.
+const notWhole = "?"
+
+// whoseMirror reads the mark of a folder: whose copy it is, "" where the mark says nobody, as those before 0.10.6. A folder with something
+// in it and no mark is somebody's too, and not ours to write in.
+func whoseMirror(dir, name string) (account string, marked, empty bool, err error) {
+	p := filepath.Join(dir, name)
+	b, err := os.ReadFile(filepath.Join(p, mirrorMark))
+	if err == nil {
+		of, whole := strings.CutPrefix(string(b), markWords)
+		if !whole {
+			return notWhole, true, false, nil
+		}
+		return strings.TrimSpace(of), true, false, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", false, false, err
+	}
+	list, err := os.ReadDir(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, true, nil
+	}
+	return "", false, err == nil && len(list) == 0, err
+}
+
+// claimMirror finds the folder for an account's plain copy, marks it as theirs and answers its name: their username, or that with a number
+// where somebody else's copy is. An account can be deleted and its name given to another person, and a server set up afresh: what is there
+// is then neither shown to the new one nor put aside by their first run. since is when the account was made, for marks that say nobody; has
+// is the folder they have been using, if any.
+func claimMirror(dir, username, account, has string, since time.Time) (string, error) {
+	for n := 1; n <= 1000; n++ {
+		name := username
+		if n > 1 {
+			name = fmt.Sprintf("%s-%d", username, n)
+		}
+		whose, marked, empty, err := whoseMirror(dir, name)
+		if err != nil {
+			return "", err
+		}
+		mine := empty || marked && whose == account
+		switch {
+		case marked && whose == notWhole:
+			mine = name == has
+		case marked && whose == "":
+			fi, err := os.Stat(filepath.Join(dir, name, mirrorMark))
+			mine = name == has || err == nil && !fi.ModTime().Before(since)
+		}
+		if !mine {
+			continue
+		}
+		err = markMirror(dir, name, account, empty)
+		if errors.Is(err, fs.ErrExist) {
+			continue // another server with its backups on this disk was faster
+		}
+		return name, err
+	}
+	return "", ErrNotYours
+}
+
+// markMirror says in a folder whose copy it is; first, only if nobody has said it yet.
+func markMirror(dir, name, account string, first bool) error {
+	p := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Join(p, mirrorFiles), 0o750); err != nil {
+		return err
+	}
+	how := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	if first {
+		how |= os.O_EXCL
+	}
+	f, err := os.OpenFile(filepath.Join(p, mirrorMark), how, 0o640)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(markWords + account + "\n")
+	return cmp.Or(err, f.Sync(), f.Close())
+}
+
+// ownMirror says whether the copy an account has been using is there and theirs. A mark that says nobody is given their name: only the
+// account it was made for has a backup that goes there.
+func ownMirror(dir, name, account string) error {
+	whose, marked, _, err := whoseMirror(dir, name)
+	switch {
+	case err != nil || !marked:
+		return ErrTargetGone
+	case whose == "" || whose == notWhole:
+		return markMirror(dir, name, account, false)
+	case whose != account:
+		return ErrNotYours
+	}
+	return nil
+}
+
 // Mirror brings the copy up to date.
 func Mirror(ctx context.Context, dir, name string, src Source, newHash func() hash.Hash, now time.Time) (Result, error) {
+	return mirrorTo(ctx, dir, name, src, newHash, now, true)
+}
+
+// mirrorTo brings it up to date, and lets what was set aside go for its age only if byAge: when the clock can be believed.
+func mirrorTo(ctx context.Context, dir, name string, src Source, newHash func() hash.Hash, now time.Time, byAge bool) (Result, error) {
 	var res Result
 	base := filepath.Join(dir, name)
 	if _, err := os.Stat(filepath.Join(base, mirrorMark)); err != nil {
@@ -61,17 +164,24 @@ func Mirror(ctx context.Context, dir, name string, src Source, newHash func() ha
 	if err != nil {
 		return res, err
 	}
+	holds := readSums(root)
+	defer holds.close(nil)
 	// Before touching anything: a copy that stops halfway helps nobody.
 	var need int64
 	for _, e := range entries {
-		if fi, err := root.Lstat(filepath.Join(mirrorFiles, filepath.FromSlash(e.Path))); !e.Dir && (err != nil || fi.Size() != e.Size || fi.ModTime().UnixMilli() != e.Mtime) {
+		if e.Dir {
+			continue
+		}
+		fi, err := root.Lstat(filepath.Join(mirrorFiles, filepath.FromSlash(e.Path)))
+		if held := holds.of[e.Path]; err != nil || !looksLike(fi, e) || held != "" && e.Hash != "" && held != e.Hash {
 			need += e.Size
 		}
 	}
 	if free, ok := freeSpace(base); ok && need > free {
 		return res, tooBig(need, free)
 	}
-	stamp := now.UTC().Format(mirrorStamp)
+	stamp := freeStamp(root, now)
+	begun := time.Now()
 	wanted := map[string]bool{}
 	for _, e := range entries {
 		if err := ctx.Err(); err != nil {
@@ -95,15 +205,30 @@ func Mirror(ctx context.Context, dir, name string, src Source, newHash func() ha
 			continue
 		}
 		fi, err := root.Lstat(target)
-		if err == nil && fi.Mode().IsRegular() && fi.Size() == e.Size && fi.ModTime().UnixMilli() == e.Mtime {
-			res.Files++
-			continue
+		if err == nil && looksLike(fi, e) {
+			held := holds.of[e.Path]
+			if e.Hash == "" || held == e.Hash || held == "" && time.Since(begun) >= mirrorReading {
+				res.Files++
+				continue
+			}
+			// Nothing is known of it, or something else: the last run may have been cut off before it was in place.
+			held, err := sumOf(ctx, root, target, newHash())
+			if ctx.Err() != nil {
+				return res, ctx.Err()
+			}
+			if err == nil && held == e.Hash {
+				if err := holds.put(e.Path, held); err != nil {
+					return res, fullError(diskError{err})
+				}
+				res.Files++
+				continue
+			}
 		}
 		if e.Hash == "" {
 			res.Skipped++ // not hashed yet: keep what the copy has
 			continue
 		}
-		if err := copyIn(ctx, root, target, e, src, newHash, stamp); err != nil {
+		if err := copyIn(ctx, root, target, e, src, newHash, stamp, holds); err != nil {
 			if isDiskError(err) || errors.Is(fullError(err), ErrTargetFull) {
 				return res, fullError(err)
 			}
@@ -143,7 +268,18 @@ func Mirror(ctx context.Context, dir, name string, src Source, newHash func() ha
 			return res, err
 		}
 	}
+	if err := holds.close(wanted); err != nil {
+		return res, fullError(err)
+	}
+	if !byAge {
+		return res, nil
+	}
 	return res, pruneDeleted(root, now)
+}
+
+// looksLike says whether a file of the copy has the size and the date of the person's.
+func looksLike(fi fs.FileInfo, e Entry) bool {
+	return fi.Mode().IsRegular() && fi.Size() == e.Size && fi.ModTime().UnixMilli() == e.Mtime
 }
 
 type diskError struct{ error }
@@ -158,7 +294,7 @@ func isDiskError(err error) bool {
 // copyIn writes a file on the same disk, checks it against its hash, and only
 // then puts it in place. The file it replaces goes among the deleted ones first: under a name beside its own it
 // could take the place of a file that is called so.
-func copyIn(ctx context.Context, root *os.Root, target string, e Entry, src Source, newHash func() hash.Hash, stamp string) error {
+func copyIn(ctx context.Context, root *os.Root, target string, e Entry, src Source, newHash func() hash.Hash, stamp string, holds *sums) error {
 	in, err := src.Open(ctx, e)
 	if err != nil {
 		return err
@@ -196,10 +332,25 @@ func copyIn(ctx context.Context, root *os.Root, target string, e Entry, src Sour
 			return diskError{err}
 		}
 	}
+	if err := holds.put(e.Path, e.Hash); err != nil { // first: said of a file that is not in place yet, it is only copied again
+		return diskError{err}
+	}
 	if err := root.Rename(tmp, target); err != nil {
 		return diskError{err}
 	}
 	return nil
+}
+
+// freeStamp is the time of a run as a folder of .deleted that is not there yet: what an earlier one put aside in the same second is not
+// written over.
+func freeStamp(root *os.Root, now time.Time) string {
+	for {
+		stamp := now.UTC().Format(mirrorStamp)
+		if _, err := root.Lstat(filepath.Join(mirrorDeleted, stamp)); err != nil {
+			return stamp
+		}
+		now = now.Add(time.Second)
+	}
 }
 
 func keepDeleted(root *os.Root, rel, stamp string) error {

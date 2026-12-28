@@ -1,5 +1,6 @@
 import { api, type Me } from './api.ts';
 import { disconnectEvents } from './events.ts';
+import { endSession, nothingOwed } from './page-key.ts';
 import { textDrafts } from './text-drafts.ts';
 
 class Session {
@@ -38,6 +39,7 @@ class Session {
 		// again and finds them. They go when that person signs out (logout), or when someone else signs in
 		// here, even after a reload (2026-12-20).
 		if (next) textDrafts.clearOthers(next.user.id);
+		if (next && next.user.id !== before) nothingOwed();
 		if (next && next.user.id !== before) this.#tabs?.postMessage(next.user.id);
 	}
 
@@ -47,8 +49,7 @@ class Session {
 	}
 
 	async load() {
-		this.me = await api.me();
-		return this.me;
+		return (this.me = await api.me());
 	}
 
 	set(me: Me) {
@@ -65,7 +66,7 @@ class Session {
 	async logout() {
 		const account = this.#me?.user.id;
 		try {
-			await api.logout();
+			await endSession();
 		} finally {
 			if (account) textDrafts.clear(account); // the person was asked first (Topbar)
 			disconnectEvents();

@@ -10,6 +10,13 @@ public class BackupAlarmReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (!BackupTriggers.ACTION_ALARM.equals(intent.getAction())) return;
         BackupTriggers.note(context, "the set time came");
-        BackupTriggers.send(context, "time");
+        PendingResult until = goAsync(); // the server is asked first, and the phone stays awake for that
+        new Thread(() -> {
+            try {
+                BackupTriggers.send(context.getApplicationContext(), "time");
+            } finally {
+                until.finish();
+            }
+        }, "keptbox-time").start();
     }
 }

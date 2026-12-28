@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test.ts';
 import { signedIn } from './helpers.ts';
 import { mkdtempSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -586,6 +586,31 @@ test('search by name', async () => {
 	await page.keyboard.press('Enter');
 	await expect(page.getByText('Nothing found')).toBeVisible();
 	await page.getByRole('link', { name: 'My files' }).click();
+});
+
+// Found by the test above on a busy computer: the search that waited for more letters went off after Enter as well, and took back the click on a result.
+test('Enter searches once, and going somewhere else is not taken back by a search that still waited', async () => {
+	await page.goto('/');
+	let asked = 0;
+	const count = (r: { url(): string }) => { if (r.url().includes('/api/v1/search?')) asked++; };
+	page.on('request', count);
+	await page.getByPlaceholder('Search in KeptBox').fill('INDEX');
+	await page.keyboard.press('Enter');
+	await expect(row('index.md')).toBeVisible();
+	await page.waitForTimeout(500); // the time the box waits for more letters, twice
+	expect(asked).toBe(1);
+	page.off('request', count);
+	// A page that takes a moment to come, and letters typed just before going there.
+	await page.goto('/');
+	const slow = '**/_app/immutable/nodes/*.js';
+	await page.route(slow, async (route) => { await new Promise((r) => setTimeout(r, 600)); await route.continue(); });
+	await page.getByPlaceholder('Search in KeptBox').fill('IND');
+	await page.getByRole('link', { name: 'Trash' }).first().click();
+	await expect(page).toHaveURL(/\/trash$/);
+	await page.waitForTimeout(500);
+	await expect(page).toHaveURL(/\/trash$/);
+	await page.unroute(slow);
+	await page.goto('/');
 });
 
 test('app password, then a file arrives over WebDAV', async ({ playwright }) => {

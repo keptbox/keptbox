@@ -1272,11 +1272,11 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
       ]);
 
   Widget _recoveryPage() => _gate(LucideIcons.lifeBuoy, t('Save your recovery key'), t('If you forget the vault password, this key is the only way in. Keep it somewhere safe, away from this server. It will not be shown again.'), [
-        Panel(child: SelectableText(recovery!, style: context.type.bodyLarge?.copyWith(fontFeatures: const [FontFeature.tabularFigures()], height: 1.6))),
+        Panel(child: SecretText(recovery!, style: context.type.bodyLarge?.copyWith(fontFeatures: const [FontFeature.tabularFigures()], height: 1.6))),
         const SizedBox(height: 12),
         // Copy, into a password manager or anywhere safe: the button that asked a manager to save it did not
         // work reliably (Bitwarden did not offer to), so it went (K709).
-        CopyButton(text: recovery!),
+        CopyButton(text: recovery!, secret: true),
         const SizedBox(height: 16),
         Tap(
           onTap: () => setState(() => saved = !saved),

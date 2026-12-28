@@ -105,3 +105,4 @@ to add, nothing of a stranger's; the People tab's list (nobody else's, not what 
 shared photo in Photos only when chosen, the owner's list unchanged, gone after leaving.
 
 *A folder in the trash is shared with nobody, and an inner shared folder is moved or renamed by its owner only, since 2026-12-13, and members see only what was deleted since it is shared, if they may delete, since 2026-12-14: [ADR 0062](0062-what-the-review-before-the-release-changed.md).*
+

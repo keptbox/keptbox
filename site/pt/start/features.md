@@ -71,6 +71,7 @@ gratuito e já vem na versão que você pode baixar hoje.
 
 - Um **[cofre criptografado](/use/vault)**. A criptografia é feita no seu aparelho antes do envio, então nem o seu servidor consegue ler o conteúdo.
 - **[Chaves de acesso e login em duas etapas](/use/signing-in)**, uma lista dos seus aparelhos e uma senha de aplicativo para cada programa.
+- Em uma rede doméstica sem HTTPS, o aplicativo do celular e o programa do computador verificam se é mesmo o seu servidor que responde antes de enviar qualquer coisa.
 - **Sem telemetria, sem anúncios e sem conta com a gente.** [O que sai do seu servidor](/about/security)
 
 ## Para quem administra o servidor {#for-whoever-runs-the-server}

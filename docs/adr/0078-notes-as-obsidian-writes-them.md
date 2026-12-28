@@ -19,6 +19,7 @@ note, then anywhere, and only among what that person may open. What is not found
 
 A picture with a web address is not fetched: opening a note must not tell another server that it was opened. The address stays there as a link.
 
+
 ## What this costs
 
 A note is read, not edited, in this view; the text editor is where it is changed. Mathematics, diagrams, queries and what Obsidian's plugins

@@ -90,9 +90,10 @@ class PhotoSource {
 }
 
 class PhotosScreen extends StatefulWidget {
-  const PhotosScreen({super.key, required this.app, this.source});
+  const PhotosScreen({super.key, required this.app, this.source, this.first = 'all'});
   final App app;
   final PhotoSource? source;
+  final String first; // the tab it opens on
   @override
   State<PhotosScreen> createState() => _PhotosScreenState();
 }
@@ -121,7 +122,7 @@ class _PhotosScreenState extends State<PhotosScreen> with SingleTickerProviderSt
   List<Node>? images, videos;
   bool stale = false; // the server is away: the newest of what was here last time
   List<Memory> memories = [];
-  String filter = 'all';
+  late String filter = widget.source == null && _tabOrder.contains(widget.first) ? widget.first : 'all';
   String _before = 'all'; // the tab before the map, to go back to
   String get _zoomKey => source?.zoomKey ?? 'photo-columns';
   late final zoom = PhotoZoom(_zoomKey);

@@ -51,3 +51,11 @@ Status: accepted · 2026-11-05
   protects the server.
 
 *Room is held while something is on its way in, and an address the account is signed in from goes on when others used up its tries, since 2026-12-13: [ADR 0062](0062-what-the-review-before-the-release-changed.md).*
+
+## A quota made smaller during an upload (2026-12-27)
+
+Whether a file fits was asked before its first byte. A big one is on its way for hours, and went on to its end though an administrator had made the quota smaller than it meanwhile.
+The server now asks again every five seconds, and once more as it puts the file in its place, when nothing else can come between: of several
+on their way as many get there as fit. What has no room any more ends there, the half of it is deleted at once, and
+the person reads that their space is full. The same goes for a person's limit on a disk (ADR 0044), for the limit of an upload link (ADR 0007), and for copies, unpacking and
+WebDAV. Nothing that is there already is deleted by a smaller quota.

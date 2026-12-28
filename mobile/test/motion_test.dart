@@ -56,6 +56,12 @@ void main() {
     });
   }
 
+  test('a photo full of beginnings is not gone through from each of them', () async {
+    final photo = file([0xff, 0xd8, ...ascii.encode('<a:Item ' * 130000)]), watch = Stopwatch()..start();
+    expect(await findMotion(photo), isNull);
+    expect(watch.elapsedMilliseconds, lessThan(3000));
+  });
+
   test('believes no file that names a film it has not', () async {
     for (final bytes in [
       <int>[],

@@ -17,6 +17,8 @@ Tu navegador o teléfono descarga las imágenes del [mapa](/use/photos#the-map) 
 ## Qué lo protege {#what-protects-it}
 
 - Las contraseñas se guardan como hashes Argon2id y se frena cualquier intento de adivinarlas. Hay [claves de acceso e inicio de sesión en dos pasos](/use/signing-in).
+- Si la red de casa no usa HTTPS, la aplicación del teléfono y el programa del ordenador comprueban que quien responde es tu servidor antes de enviar nada. En otra red Wi-Fi, el dispositivo de un desconocido puede tener
+  la misma dirección que tu servidor en casa.
 - La base de datos se copia antes de cada actualización y, si falta un disco, nunca se interpreta como archivos borrados.
 - Las actualizaciones solo se instalan si están firmadas con la clave del proyecto.
 

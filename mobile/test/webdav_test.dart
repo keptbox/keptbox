@@ -9,21 +9,27 @@ import 'package:keptbox/api.dart';
 import 'package:keptbox/connection.dart';
 import 'package:keptbox/screens/shell.dart';
 import 'package:keptbox/screens/webdav.dart';
+import 'package:keptbox/share_in.dart' show platform;
 import 'package:keptbox/ui/theme.dart';
+import 'package:keptbox/ui/widgets.dart' show SecretText;
 
 void main() {
   late List<Map<String, dynamic>> held;
   late List<String> calls;
-  String? copied;
+  String? copied, secret;
   var twoFactor = false;
 
   setUp(() {
     held = [];
     calls = [];
-    copied = null;
+    copied = secret = null;
     twoFactor = false;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'];
+      return null;
+    });
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(platform, (call) async {
+      if (call.method == 'copySecret') secret = (call.arguments as Map)['text'];
       return null;
     });
   });
@@ -98,13 +104,15 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Copy Password'));
     await tester.pump();
-    expect(copied, 'SECRET-CODE');
+    expect((copied, secret), (null, 'SECRET-CODE'), reason: 'the password is copied as a secret');
+    expect(find.widgetWithText(SecretText, 'SECRET-CODE'), findsOneWidget, reason: 'chosen by hand too');
+    secret = null;
     await tester.tap(find.byTooltip('Copy Address'));
     await tester.pump();
     expect(copied, 'https://k/dav/');
     await tester.tap(find.byTooltip('Copy User name'));
     await tester.pump();
-    expect(copied, 'robin');
+    expect((copied, secret), ('robin', null));
     await tester.pump(const Duration(seconds: 3));
     await tester.pump(const Duration(seconds: 1));
   });

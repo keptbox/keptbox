@@ -176,6 +176,7 @@ func (s *server) sendThumbnail(w http.ResponseWriter, r *http.Request, n drive.N
 	// thumbnail can be cached for good. Without it, revalidate.
 	if r.URL.Query().Get("v") == strconv.FormatInt(n.Rev, 10) {
 		h.Set("Cache-Control", "private, max-age=31536000, immutable")
+		h.Add("Vary", "Cookie") // for this session only: after signing out the browser asks again, and is told no
 	} else {
 		h.Set("Cache-Control", "private, no-cache")
 	}

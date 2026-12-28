@@ -58,4 +58,18 @@ void main() {
     expect(t('Trash'), 'Trash');
     expect(t('{n} of them', {'n': 3}), '3 of them');
   });
+
+  // The app may have been started days before somebody opens it (window_opens.dart), and the phone speaks another language by then.
+  test('loaded again, nothing of the language before stays', () async {
+    addTearDown(() => I18n.use({}));
+    await I18n.load('tr');
+    expect((I18n.language, t('Trash')), ('tr', 'Çöp kutusu'));
+    await I18n.load('de');
+    expect((I18n.language, t('Trash')), ('de', read('../web/src/lib/i18n/de.json')['Trash']));
+    for (final other in ['en', 'nl']) {
+      await I18n.load('tr');
+      await I18n.load(other);
+      expect((I18n.language, t('Trash'), t('Keep offline')), ('en', 'Trash', 'Keep offline'), reason: other);
+    }
+  });
 }

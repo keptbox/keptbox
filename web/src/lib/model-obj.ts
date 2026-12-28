@@ -6,10 +6,16 @@ import { counter, pictureOf, tooMuch, type Limits } from './model-limits.ts';
 /** One line for each thing said: Windows ends lines in its own way, and a \ at the end goes on in the next. */
 export const joined = (text: string) => text.replace(/\r\n?/g, '\n').replace(/\\\n/g, ' ');
 
+// Each looks for the beginning of its own line only: `^\s*` goes on over the empty lines below, and from each of them anew.
+const AT = String.raw`^[^\S\n\r\u2028\u2029]*`;
+export const PARTS = new RegExp(String.raw`${AT}(?:[og]|usemtl)\s`, 'gm');
+const FACE = new RegExp(String.raw`${AT}f\s`, 'm');
+const LIBRARY = new RegExp(String.raw`${AT}mtllib[^\S\n\r\u2028\u2029]+(\S.*)$`, 'gm');
+
 /** The library draws a face of many corners as a fan from its first one, which fills whatever notch it has: such faces are cut into
- * triangles here. And one loose line makes it draw all faces of its part as lines: where there are faces, lines and points go. */
-export function facesOf(text: string): string {
-	const hasFaces = /^\s*f\s/m.test(text), points: number[] = [], out: string[] = [];
+ * triangles here, as long as [notches] allows: it takes the square of their corners, and one face can have a million. And one loose line makes it draw all faces of its part as lines: where there are faces, lines and points go. */
+export function facesOf(text: string, notches = Infinity): string {
+	const room = { notches }, hasFaces = FACE.test(text), points: number[] = [], out: string[] = [];
 	let changed = false;
 	for (const line of text.split('\n')) {
 		const said = line.trimStart(), kind = said.slice(0, 2).replace('\t', ' ');
@@ -20,7 +26,7 @@ export function facesOf(text: string): string {
 			changed = true;
 			continue;
 		} else if (kind === 'f ') {
-			const cut = notched(said.trimEnd().split(/\s+/).slice(1), points);
+			const cut = notched(said.trimEnd().split(/\s+/).slice(1), points, room);
 			if (cut) {
 				changed = true;
 				out.push(...cut);
@@ -33,7 +39,7 @@ export function facesOf(text: string): string {
 }
 
 /** A face with a notch as triangles, seen from the same side; null for all others. */
-function notched(corners: string[], points: number[]): string[] | null {
+function notched(corners: string[], points: number[], room: { notches: number }): string[] | null {
 	const n = corners.length;
 	if (n < 4) return null;
 	const at = corners.map((c) => {
@@ -55,6 +61,7 @@ function notched(corners: string[], points: number[]): string[] | null {
 	const flat = at.map((i) => new Vector2(points[i + ((k + 1) % 3)], points[i + ((k + 2) % 3)])), side = Math.sign(way[k]);
 	const turn = (a: Vector2, b: Vector2, c: Vector2) => ((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)) * side;
 	if (flat.every((p, i) => turn(p, flat[(i + 1) % n], flat[(i + 2) % n]) >= -1e-9 * most[k])) return null;
+	if ((room.notches -= n * n) < 0) return null;
 	const cut = ShapeUtils.triangulateShape(flat.map((p) => p.clone()), []);
 	if (!cut.length) return null;
 	return cut.map(([a, b, c]) => `f ${(turn(flat[a], flat[b], flat[c]) < 0 ? [a, c, b] : [a, b, c]).map((i) => corners[i]).join(' ')}`);
@@ -108,7 +115,7 @@ export async function coloursOf(text: string, find: FindBeside | undefined, limi
 		if (!file) return false;
 		const folder = library.replace(/[^/\\]*$/, '');
 		for (const line of joined(new TextDecoder().decode(file)).split('\n')) {
-			const map = /^\s*(map_\w+|bump|norm|disp|decal|refl)\s+(.*)$/i.exec(line);
+			const map = /^\s*(map_\w+|bump|norm|disp|decal|refl)\s+(.*)$/is.exec(line);
 			if (!map) {
 				out.push(line);
 				continue;
@@ -124,7 +131,7 @@ export async function coloursOf(text: string, find: FindBeside | undefined, limi
 		}
 		return true;
 	};
-	const named = new Set([...text.matchAll(/^\s*mtllib\s+(.+?)\s*$/gm)].map((m) => m[1]));
+	const named = new Set([...text.matchAll(LIBRARY)].map((m) => m[1].trimEnd()));
 	if (named.size > 100) throw tooMuch();
 	for (const said of named) {
 		if (await read(said)) continue; // one name, also with spaces in it

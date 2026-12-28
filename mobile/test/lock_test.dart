@@ -90,6 +90,9 @@ void main() {
     const line = MethodChannel('dev.fluttercommunity.plus/connectivity');
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(line, (_) async => ['mobile']);
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(line, null));
+    const changes = EventChannel('dev.fluttercommunity.plus/connectivity_status');
+    tester.binding.defaultBinaryMessenger.setMockStreamHandler(changes, MockStreamHandler.inline(onListen: (_, _) {}));
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockStreamHandler(changes, null));
     final api = Api('https://box.example.org', token: 't', client: MockClient((r) async {
       requests.add(r.url);
       if (r.url.path.endsWith('/me')) {
@@ -538,6 +541,24 @@ void main() {
     expect(all, isNot(contains('203.0.113.7')));
     expect(all, contains('/api/v1/nodes/1/content'), reason: 'what was asked is still there');
     expect(all, contains('Connection refused'));
+  });
+
+  /// A log is pasted where everybody can read it. Whoever knows the server from elsewhere would have the shared files with that, and
+  /// a film of the vault is played from an address with its name.
+  test('the log gives no link away, and nothing of the vault', () async {
+    final dir = await Directory.systemTemp.createTemp('log');
+    addTearDown(() => dir.delete(recursive: true));
+    BackupLog.place = () async => dir;
+    await BackupLog.error('a transfer', http.ClientException('no answer in time', Uri.parse('https://box.example.org/api/v1/public/Zq7-secret_Link/nodes/n1/content?download=1')));
+    await BackupLog.add('opened https://box.example.org:8443/s/Zq7-secret_Link');
+    await BackupLog.add('opened https://[2001:db8::5]:8443/s/Zq7-secret_Link?x=1');
+    await BackupLog.add('ExoPlaybackException: Unable to connect to http://127.0.0.1:41234/f00dcafe/Divorce%20papers.mp4, code 2');
+    final all = await BackupLog.read();
+    expect(all, isNot(contains('secret_Link')));
+    expect(all, isNot(contains('Divorce')));
+    expect(all, isNot(contains('f00dcafe')));
+    expect(all, contains('/api/v1/public/…/nodes/n1/content'), reason: 'what was asked is still there');
+    expect(all, allOf(contains('ExoPlaybackException'), contains('code 2')));
   });
 }
 

@@ -499,6 +499,17 @@ void main() {
     }
 
     await wait();
+    // Only for photos and videos (the owner, 2026-12-28): a song goes into an album too, but never onto Photos.
+    final nav = Navigator.of(tester.element(find.byType(HomeScreen)), rootNavigator: true);
+    for (final (name, mime, offered) in [('song.mp3', 'audio/mpeg', false), ('list.pdf', 'application/pdf', false), ('film.mp4', 'video/mp4', true)]) {
+      unawaited(showFileSheet(nav.context, api, Node.fromJson(file('s', name, mime, 3)), app: app, trash: () async {}));
+      await wait();
+      expect(find.byKey(const ValueKey('sheet-in-photos')), offered ? findsOneWidget : findsNothing, reason: name);
+      expect(find.text('Add to album'), name.endsWith('.pdf') ? findsNothing : findsOneWidget, reason: name);
+      nav.pop();
+      await wait();
+    }
+
     final marked = find.byWidgetPredicate((w) => w is DecoratedBox && w.decoration is BoxDecoration && (w.decoration as BoxDecoration).border != null && (w.decoration as BoxDecoration).border!.top.width == 3);
     await ask(Node.fromJson(file('i3', 'p3.jpg', 'image/jpeg', 3)));
     expect(marked, findsOneWidget);
@@ -664,6 +675,9 @@ void main() {
       const net = MethodChannel('dev.fluttercommunity.plus/connectivity');
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(net, (_) async => ['mobile']);
       addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(net, null));
+      const changes = EventChannel('dev.fluttercommunity.plus/connectivity_status');
+      tester.binding.defaultBinaryMessenger.setMockStreamHandler(changes, MockStreamHandler.inline(onListen: (_, _) {}));
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockStreamHandler(changes, null));
       final api = server(), m = BackupMonitor.instance;
       final app = App(api: api, me: Me('robin', 'root', 103 << 30), connection: Connection(api, remote: api.base), signOut: () async {});
       await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: Shell(app: app)));

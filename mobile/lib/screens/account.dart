@@ -10,7 +10,9 @@ import '../backup_monitor.dart';
 import '../connection.dart';
 import '../i18n.dart';
 import '../offline.dart';
+import '../phone.dart' show armBackup;
 import '../phone_words.dart';
+import '../start_page.dart';
 import '../tailnet.dart';
 import '../transfers.dart';
 import '../main.dart' show AppTheme, themeChoice;
@@ -72,6 +74,34 @@ class _AccountScreenState extends State<AccountScreen> {
 
   // The Style page (K910): a page of its own, not a sheet; it holds three families of accents.
   void _chooseTheme() => Navigator.push(context, MaterialPageRoute(builder: (_) => const StyleScreen()));
+
+  static final _startPages = <StartPage, (IconData, String) Function()>{
+    StartPage.home: () => (LucideIcons.house, t('Home')),
+    StartPage.files: () => (LucideIcons.folder, t('My files')),
+    StartPage.all: () => (LucideIcons.images, t('Photos and videos')),
+    StartPage.photos: () => (LucideIcons.image, t('Photos')),
+    StartPage.videos: () => (LucideIcons.film, t('Videos')),
+    StartPage.albums: () => (LucideIcons.bookImage, t('Albums')),
+    StartPage.music: () => (LucideIcons.music, t('Music')),
+  };
+
+  Future<void> _chooseStartPage() async {
+    final to = await showPanel<StartPage>(
+      context,
+      (c) => SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(padding: const EdgeInsets.fromLTRB(22, 2, 22, 8), child: Text(t('Start page'), style: c.type.titleMedium)),
+          for (final MapEntry(key: page, value: words) in _startPages.entries)
+            Semantics(
+              selected: startPage.value == page,
+              child: SheetItem(key: ValueKey('start-${page.name}'), icon: startPage.value == page ? LucideIcons.check : words().$1, label: words().$2, onTap: () => Navigator.pop(c, page)),
+            ),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+    if (to != null) await chooseStartPage(to);
+  }
 
   /// The project's page on asking and reporting, in the browser. Nothing of the server or the account goes with it.
   Future<void> _help() async {
@@ -264,6 +294,10 @@ class _AccountScreenState extends State<AccountScreen> {
             valueListenable: themeChoice,
             builder: (_, theme, _) => Row2(icon: LucideIcons.palette, title: t('Style'), subtitle: t(appThemes[theme]!.$1), onTap: _chooseTheme),
           ),
+          ValueListenableBuilder(
+            valueListenable: startPage,
+            builder: (_, page, _) => Row2(key: const ValueKey('account-start-page'), icon: LucideIcons.logIn, title: t('Start page'), subtitle: t('The app opens with: {page}', {'page': _startPages[page]!().$2}), onTap: _chooseStartPage),
+          ),
           // What Home shows, next to how the app looks (K1744).
           Row2(key: const ValueKey('account-home'), icon: LucideIcons.layoutDashboard, title: t('Home'), subtitle: t('What it shows, and Mine\'s tiles'), onTap: () => _open(const HomeSettingsScreen())),
           Row2(key: const ValueKey('account-albums'), icon: LucideIcons.bookImage, title: t('Albums'), subtitle: t('Choose what Albums shows'), onTap: () => _open(const AlbumsSettingsScreen())),
@@ -329,7 +363,7 @@ class _AccountScreenState extends State<AccountScreen> {
           ),
           Row2(key: const ValueKey('account-photos'), icon: LucideIcons.images, title: t('Photos'), subtitle: t('Which folders it shows, and memories'), onTap: _photos),
           Row2(key: const ValueKey('account-security'), icon: LucideIcons.shieldCheck, title: t('Security'), subtitle: t('App lock, vault, devices'), onTap: _security),
-          Row2(key: const ValueKey('account-appearance'), icon: LucideIcons.palette, title: t('Appearance'), subtitle: t('Theme, and what Home shows'), onTap: _appearance),
+          Row2(key: const ValueKey('account-appearance'), icon: LucideIcons.palette, title: t('Appearance'), subtitle: t('Theme, start page, and what Home shows'), onTap: _appearance),
           Row2(icon: LucideIcons.hardDrive, title: t('WebDAV'), subtitle: t('Connect file managers and players'), onTap: () => _open(WebDavScreen(app: app))),
         ]),
         const SizedBox(height: 18),
@@ -410,6 +444,7 @@ class _AddressesState extends State<ServerAddresses> {
     final h = home.text.trim(), r = remote.text.trim();
     final answer = await Future.wait([h.isEmpty ? Future.value(true) : c.reaches(h), r.isEmpty ? Future.value(true) : c.reaches(r)]);
     await c.setAddresses(remote: remote.text, home: home.text);
+    unawaited(armBackup()); // what notices a new photo asks at these
     if (!mounted) return;
     final (homeAnswers, remoteAnswers) = (answer[0], answer[1]);
     if (!remoteAnswers) {

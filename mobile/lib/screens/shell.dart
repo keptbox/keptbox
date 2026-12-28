@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart' show ValueListenable, setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/services.dart';
@@ -12,7 +13,10 @@ import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../alarm.dart' show AlarmWatch;
 import '../api.dart';
+import '../app_update.dart' show AppUpdate;
+import '../arrivals.dart' show ArrivalWatch;
 import '../phone_delete.dart' show PhoneWent;
 import '../phone_words.dart';
 import '../text_drafts.dart';
@@ -28,6 +32,7 @@ import '../network_wait.dart' show unreachable;
 import '../offline.dart';
 import '../phone.dart' show realName;
 import '../songs.dart';
+import '../start_page.dart';
 import '../put_where.dart';
 import '../share_in.dart' show askSameNames, platform;
 import '../shared_place.dart' show SharedPlace;
@@ -44,6 +49,7 @@ import 'files.dart';
 import 'my_files.dart';
 import 'new_text.dart';
 import 'home.dart';
+import 'music.dart' show MusicScreen;
 import 'search.dart';
 import 'photos.dart';
 import 'transfers_screen.dart';
@@ -743,10 +749,12 @@ class Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> with WidgetsBindingObserver {
-  int tab = 0;
+  final _from = startPage.value; // the page it opens with: another one chosen meanwhile is for the next time
+  late int tab = _from.tab;
   // Home, Files, Photos, Settings.
   final navigators = List.generate(4, (_) => GlobalKey<NavigatorState>());
-  final seen = <int>{0}; // a tab is built when first opened
+  late final seen = <int>{tab}; // a tab is built when first opened
+  final _homeUnder = _Covered(); // a page of its tab lies over Home
   final dock = ValueNotifier(0.0); // how tall the bar at the bottom is, measured; 0 until it is
 
   @override
@@ -763,6 +771,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       if (mounted) unawaited(leftByCamera(context, widget.app));
     });
     ServerWorks.instance.over = _saidOver;
+    unawaited(_watchNetworks());
   }
 
   Future<void> _restoreText() async {
@@ -781,7 +790,48 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     }
   }
 
+  // What Home asks for as it is built, when another page is the first: its place in the bar shows that there is something.
+  bool _askedForHome = false;
+  void _askForHome() {
+    if (seen.contains(0)) return;
+    final api = widget.app.api;
+    unawaited(AlarmWatch.instance.look(api));
+    unawaited(ArrivalWatch.instance.look(api));
+    if (!_askedForHome) unawaited(AppUpdate.instance.check(api).catchError((_) => false));
+    _askedForHome = true;
+  }
+
+  // Another network under the same app: asked at once whether the server is there, not when the app is next opened. Android tells
+  // it by itself of Tailscale; this is any change, on every phone.
+  StreamSubscription<List<ConnectivityResult>>? _networks;
+  Future<void> _watchNetworks() async {
+    try {
+      var was = {...await Connectivity().checkConnectivity()};
+      if (!mounted) return;
+      _networks = Connectivity().onConnectivityChanged.listen((kinds) {
+        final now = {...kinds};
+        final other = !setEquals(now, was) && kinds.any((k) => k != ConnectivityResult.none);
+        was = now;
+        if (other && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) unawaited(widget.app.connection.newLine());
+      }, onError: (_) {});
+    } on Object {
+      // Not told on this phone, or no phone at all: it is asked when the app is opened, and now and then.
+    }
+  }
+
   Timer? _asking;
+  // Away only a moment ago: often it is there again in a few seconds, as when one leaves the house.
+  void _askNowAndThen() {
+    _asking = OnScreenTimer.periodic(const Duration(seconds: 3), (t) {
+      if (t.tick >= 20) {
+        t.cancel();
+        _asking = OnScreenTimer.periodic(const Duration(seconds: 15), (_) => widget.app.connection.apply(), away: const Duration(minutes: 5)); // a transfer may wait for it
+      }
+      unawaited(widget.app.connection.apply());
+    }, away: const Duration(minutes: 5));
+  }
+
+  late int _ways = widget.app.connection.ways;
   bool _wasAway = false;
   DateTime? _left; // when the app went from the screen
   bool _begun = false;
@@ -802,14 +852,18 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       // Home says it (K1401), and nothing else does (the owner, 2026-12-24): the app goes on with what is on the phone.
       _wasAway = true;
       if (_asking == null) {
-        _asking = OnScreenTimer.periodic(const Duration(seconds: 15), (_) => c.apply(), away: const Duration(minutes: 5)); // a transfer may wait for it
+        _askNowAndThen();
         unawaited(c.apply()); // once more at once, with more time to answer
       }
       return;
     }
     _asking?.cancel();
     _asking = null;
-    if (_wasAway) {
+    final another = c.ways != _ways; // reached another way: what was asked before may have got lost, also if nobody saw it break
+    _ways = c.ways;
+    if (another) picturesAgain();
+    if (_wasAway || another || !_askedForHome) _askForHome();
+    if (_wasAway || another) {
       _wasAway = false;
       Transfers.instance.arrived.value++;
       BackupMonitor.instance.reached(); // a backup that waited for the server
@@ -819,6 +873,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   @override
   void dispose() {
     _asking?.cancel();
+    unawaited(_networks?.cancel());
     if (Shell.ask == _asked) Shell.ask = null;
     _leaveOff(widget.app);
     WidgetsBinding.instance.removeObserver(this);
@@ -845,6 +900,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     _leaveOff(old.app);
     _asking?.cancel(); // it asks the way there was before
     _asking = null;
+    _ways = widget.app.connection.ways;
     _listen(widget.app);
     _lineChanged();
   }
@@ -941,6 +997,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   void _asked(String what) {
     switch (what) {
       case 'home':
+        navigators[0].currentState?.popUntil((r) => r.isFirst); // Home itself, not a page opened over it
         if (tab != 0) _go(0);
       case 'search':
         openSearch(context, widget.app);
@@ -960,8 +1017,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   Future<void> _back() async {
     if (await navigators[tab].currentState?.maybePop() ?? false) return;
-    if (tab != 0) {
-      setState(() => tab = 0);
+    if (tab != _from.tab) {
+      setState(() => seen.add(tab = _from.tab));
     } else {
       await SystemNavigator.pop();
     }
@@ -970,7 +1027,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   Widget _page(int i) => switch (i) {
         0 => HomeScreen(app: widget.app, openTab: _go),
         1 => MyFilesTab(app: widget.app), // with disks, their tabs (ADR 0044)
-        2 => PhotosScreen(app: widget.app),
+        2 => PhotosScreen(app: widget.app, first: _from.tab == 2 ? _from.name : 'all'),
         _ => AccountScreen(app: widget.app),
       };
 
@@ -999,17 +1056,37 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                       child: TickerMode(
                         enabled: tab == i,
                         child: seen.contains(i)
-                            ? Navigator(key: navigators[i], observers: [PopupWatch()], onGenerateRoute: (s) => MaterialPageRoute(settings: s, builder: (_) => _page(i)))
+                            ? Navigator(
+                                key: navigators[i],
+                                observers: [PopupWatch(), if (i == 0) _homeUnder],
+                                onGenerateRoute: (s) => MaterialPageRoute(settings: s, builder: (_) => _page(i)),
+                                onGenerateInitialRoutes: (_, _) => [
+                                  MaterialPageRoute<void>(builder: (_) => _page(i)),
+                                  if (i == 0 && _from == StartPage.music) MaterialPageRoute<void>(builder: (_) => MusicScreen(app: widget.app)),
+                                ],
+                              )
                             : const SizedBox(),
                       ),
                     ),
                 ]),
               ),
             ),
-            Positioned(left: 0, right: 0, bottom: 0, child: Measured(onHeight: (h) => dock.value = h, child: _Dock(key: const ValueKey('dock'), tab: tab, onTab: _go, onAdd: _add))),
+            Positioned(left: 0, right: 0, bottom: 0, child: Measured(onHeight: (h) => dock.value = h, child: _Dock(key: const ValueKey('dock'), tab: tab, homeUnder: _homeUnder.now, onTab: _go, onAdd: _add))),
           ]),
         ),
       );
+}
+
+/// Whether a page lies over the first one of a tab. Said after the frame: the first pages come while the tab is being built.
+class _Covered extends NavigatorObserver {
+  final now = ValueNotifier(false);
+  void _look() => WidgetsBinding.instance.addPostFrameCallback((_) => now.value = this.navigator?.canPop() ?? false);
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previous) => _look();
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previous) => _look();
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previous) => _look();
 }
 
 /// Says how tall its child is laid out, after each change.
@@ -1038,15 +1115,19 @@ class _MeasuredBox extends RenderProxyBox {
 
 /// The bottom of the screen: what is on its way, the music, and the navigation.
 class _Dock extends StatelessWidget {
-  const _Dock({super.key, required this.tab, required this.onTab, required this.onAdd});
+  const _Dock({super.key, required this.tab, required this.homeUnder, required this.onTab, required this.onAdd});
   final int tab;
+  final ValueListenable<bool> homeUnder;
   final void Function(int) onTab;
   final VoidCallback onAdd;
 
   @override
   Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ListenableBuilder(listenable: Music.instance, builder: (_, _) => Music.instance.shown == null ? const SizedBox() : MiniPlayer(key: ValueKey(Music.instance.playing))),
-        _Nav(tab: tab, onTab: onTab, onAdd: onAdd),
+        ListenableBuilder(
+          listenable: Listenable.merge([AlarmWatch.instance, ArrivalWatch.instance, homeUnder]),
+          builder: (_, _) => _Nav(tab: tab, waits: tab == 0 && !homeUnder.value ? null : AlarmWatch.instance.now?.title ?? ArrivalWatch.instance.now?.title, onTab: onTab, onAdd: onAdd),
+        ),
       ]);
 }
 
@@ -1106,20 +1187,30 @@ class _Glass extends StatelessWidget {
 
 /// Sits on the edge of the screen. Adding is in the middle, because it is wanted from everywhere.
 class _Nav extends StatelessWidget {
-  const _Nav({required this.tab, required this.onTab, required this.onAdd});
+  const _Nav({required this.tab, required this.onTab, required this.onAdd, this.waits});
   final int tab;
+  final String? waits; // what Home has to say, while it is not on screen
   final void Function(int) onTab;
   final VoidCallback onAdd;
 
   Widget _item(BuildContext context, int i, IconData icon, String label) {
-    final on = i == tab, color = on ? context.kb.text : context.kb.faint;
+    final on = i == tab, color = on ? context.kb.text : context.kb.faint, news = i == 0 ? waits : null;
     return Expanded(
       child: Tap(
         onTap: () => onTab(i),
-        label: label,
+        label: news == null ? label : '$label. $news',
         child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
           AnimatedContainer(duration: const Duration(milliseconds: 200), width: on ? 18 : 0, height: 2, margin: const EdgeInsets.only(bottom: 7), color: context.kb.accent),
-          Icon(icon, size: 22, color: color),
+          Stack(clipBehavior: Clip.none, children: [
+            Icon(icon, size: 22, color: color),
+            if (news != null)
+              PositionedDirectional(
+                key: const ValueKey('home-waits'),
+                top: -2,
+                end: -5,
+                child: Container(width: 9, height: 9, decoration: BoxDecoration(color: context.kb.danger, shape: BoxShape.circle, border: Border.all(color: context.kb.bg, width: 1.5))),
+              ),
+          ]),
           const SizedBox(height: 4),
           // A long word in a narrow place is drawn smaller, not cut.
           FittedBox(fit: BoxFit.scaleDown, child: Text(label, maxLines: 1, style: context.type.labelSmall?.copyWith(color: color, fontWeight: on ? FontWeight.w600 : FontWeight.w500))),

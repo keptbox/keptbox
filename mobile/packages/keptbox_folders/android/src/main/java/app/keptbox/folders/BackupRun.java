@@ -89,7 +89,8 @@ final class BackupRun {
 
     static void begins(Context c, String token, boolean byHand, boolean onScreen) {
         BackupTriggers.prefs(c).edit().putString("run", token).putBoolean("byHand", byHand).putBoolean("pending", true).remove("away").apply();
-        if (!onScreen) SendWorker.begun(c);
+        if (onScreen) BackupTriggers.prefs(c).edit().remove(SendWorker.DIED).apply(); // the app is open and works
+        else SendWorker.begun(c);
         BackupTile.refresh(c);
         look(c, LOOK_MINUTES, ExistingWorkPolicy.REPLACE);
         if (!keep.begins(token, onScreen)) return;
@@ -121,6 +122,20 @@ final class BackupRun {
         }
     }
 
+    /**
+     * The server was asked without a run, and did not answer: as after a run that could not reach it. [anew]: on a new Wi-Fi the
+     * tries begin from the first. [next]: this was the one whose turn it was, and the one after it waits longer. Else what is
+     * set already stays.
+     */
+    static void stillAway(Context c, boolean anew, boolean next) {
+        SharedPreferences p = BackupTriggers.prefs(c);
+        int cutOff = anew ? 0 : p.getInt("cutOff", 0);
+        p.edit().putBoolean("again", true).putInt("cutOff", anew || next ? cutOff + 1 : cutOff).apply();
+        ExistingWorkPolicy policy = anew || next ? ExistingWorkPolicy.REPLACE : ExistingWorkPolicy.KEEP;
+        look(c, nextLook(cutOff), policy);
+        BackupTriggers.listen(c, policy);
+    }
+
     /** The engine a run was in is gone, and the run with it. Its lock goes too, or it would look alive for a while. */
     static void died(Context c, String token, boolean onScreen) {
         SharedPreferences p = BackupTriggers.prefs(c);
@@ -142,7 +157,7 @@ final class BackupRun {
             return;
         }
         keep.handsOver();
-        if (!BackupTriggers.send(c, "continue")) {
+        if (!BackupTriggers.send(c, "continue", true)) {
             BackupRunService.done();
             return;
         }

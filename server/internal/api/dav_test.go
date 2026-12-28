@@ -325,6 +325,52 @@ func TestWebDAVNeverRendersFilesAsPages(t *testing.T) {
 	}
 }
 
+// A proxy in front may keep pictures for everybody by the ending of their address, whoever asked: Nginx Proxy Manager does with "Cache
+// Assets" on, for half an hour, and leaves Cache-Control out of account. Addresses over WebDAV end so, and are the same for each account:
+// a stranger then got a picture without a password, another account got it in place of its own, and one refusal held for everybody (tried
+// with nginx, 2026-12-28). It does heed "Vary: *". What is refused must say it too.
+func TestWhatGoesOverWebDAVIsKeptByNoProxy(t *testing.T) {
+	c := newClient(t)
+	c.setup()
+	user, secret, _ := c.appPassword("pc")
+	d := davClient{t: t, url: c.url, user: user, pass: secret}
+	d.expect(201, "PUT", "/one.jpg", "\xff\xd8\xffpicture")
+	first, _ := d.do("GET", "/one.jpg", "")
+	stranger := davClient{t: t, url: c.url}
+	guess := davClient{t: t, url: c.url, user: user, pass: "aaaa-bbbb-cccc-dddd-eeee-ffff-gggg-hhhh"}
+	for _, try := range []struct {
+		who          davClient
+		method, path string
+		status       int
+		headers      []string
+	}{
+		{d, "GET", "/one.jpg", 200, nil},
+		{d, "HEAD", "/one.jpg", 200, nil},
+		{d, "GET", "/one.jpg", 206, []string{"Range", "bytes=0-1"}},
+		{d, "GET", "/one.jpg", 416, []string{"Range", "bytes=900-"}},
+		{d, "GET", "/one.jpg", 304, []string{"If-None-Match", first.Header.Get("ETag")}},
+		{d, "GET", "/none.jpg", 404, nil},
+		{d, "GET", "/one.jpg", 403, []string{"Origin", "https://evil.example"}},
+		{d, "PROPFIND", "/one.jpg", 207, []string{"Depth", "0"}},
+		{stranger, "GET", "/one.jpg", 401, nil},
+		{stranger, "HEAD", "/one.jpg", 401, nil},
+		{guess, "GET", "/one.jpg", 401, nil},
+		{guess, "GET", "/one.jpg", 429, nil},
+	} {
+		res, _ := try.who.do(try.method, try.path, "", try.headers...)
+		for i := 0; try.status == 429 && res.StatusCode != 429 && i < 20; i++ {
+			res, _ = try.who.do(try.method, try.path, "")
+		}
+		if res.StatusCode != try.status {
+			t.Errorf("%s %s %v: status %d, want %d", try.method, try.path, try.headers, res.StatusCode, try.status)
+		}
+		// Go takes Cache-Control off a 416, which holds nothing of the file.
+		if got := res.Header.Values("Vary"); len(got) != 1 || got[0] != "*" || !strings.HasPrefix(res.Header.Get("Cache-Control"), "private") && try.status != 416 {
+			t.Errorf("%s %s, %d: a proxy may keep it: Vary %q, Cache-Control %q", try.method, try.path, res.StatusCode, got, res.Header.Get("Cache-Control"))
+		}
+	}
+}
+
 // rawPut sends a PUT whose body ends after sent of the declared bytes (the
 // connection is half-closed, as when a network drops), and returns the
 // status line of the server's answer.

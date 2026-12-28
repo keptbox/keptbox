@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test.ts';
 import { signedIn } from './helpers.ts';
 
 // The locked folder (ADR 0064): in from Photos, seen nowhere else, open for the password only, closed on leaving.

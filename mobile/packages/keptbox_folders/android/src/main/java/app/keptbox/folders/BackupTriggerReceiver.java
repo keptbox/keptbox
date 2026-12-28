@@ -23,6 +23,14 @@ public class BackupTriggerReceiver extends BroadcastReceiver {
         if (action == null || !FROM_THE_SYSTEM.contains(action)) return;
         BackupTriggers.note(context, "phone event: " + action);
         BackupTriggers.reapply(context);
-        if (Intent.ACTION_BOOT_COMPLETED.equals(action)) BackupTriggers.sendIfWaiting(context, "restart");
+        if (!Intent.ACTION_BOOT_COMPLETED.equals(action)) return;
+        PendingResult until = goAsync();
+        new Thread(() -> {
+            try {
+                BackupTriggers.sendIfWaiting(context.getApplicationContext(), "restart");
+            } finally {
+                until.finish();
+            }
+        }, "keptbox-restart").start();
     }
 }

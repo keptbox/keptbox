@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { bothHalves, expect, goOnWith, test, type Page, type SignedIn } from './test.ts';
 import { pdf, signedIn } from './helpers.ts';
 import { readFileSync } from 'node:fs';
 import { serverName } from '../src/lib/names.ts';
@@ -10,16 +10,17 @@ test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 780 }
 const account = { username: 'alice', email: 'alice@example.com', password: 'correct horse battery' };
 
 // Sign-ins are rate limited, so the tests here share one session.
-let cookies: Awaited<ReturnType<ReturnType<Page['context']>['cookies']>> = [];
+let was: SignedIn | null = null;
 
 async function signIn(page: Page) {
-	if (cookies.length) {
-		await page.context().addCookies(cookies);
+	if (was) {
+		await goOnWith(page.context(), was);
 	} else {
 		await page.request.post('/api/v1/setup', { data: account }); // refused once set up
 		const res = await signedIn(page.request, account);
 		expect(res.ok()).toBeTruthy();
-		cookies = await page.context().cookies();
+		was = await bothHalves(page.context());
+		await goOnWith(page.context(), was);
 	}
 	const me = await (await page.request.get('/api/v1/me')).json();
 	return me.root_id as string;

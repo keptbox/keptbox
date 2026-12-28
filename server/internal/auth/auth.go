@@ -2,9 +2,12 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -30,6 +33,7 @@ var (
 	ErrUsernameTaken   = errors.New("username is already taken")
 	ErrEmailTaken      = errors.New("email is already in use")
 	ErrSessionNotFound = errors.New("session not found or expired")
+	ErrPageKeyTaken    = errors.New("this session belongs to another page; sign in again")
 	ErrDisabled        = errors.New("this account is disabled; ask your administrator")
 	ErrLastAdmin       = errors.New("there must always be at least one active administrator")
 	ErrWrongPassword   = errors.New("the current password is wrong")
@@ -344,6 +348,8 @@ type SessionMeta struct {
 	// App: made by the app's own sign-in, not by a browser (review F1). It decides what "only in the
 	// app" lets through, whatever way a later request carries the token.
 	App bool
+	// PageKey is the key of the page that signs in (ADR 0114), or empty.
+	PageKey string
 }
 
 func hashToken(token string) string {
@@ -427,10 +433,14 @@ func (s *Service) CreateSession(ctx context.Context, userID string, by Proof, me
 			return "", time.Time{}, err
 		}
 	}
+	var page sql.NullString
+	if meta.PageKey != "" {
+		page = sql.NullString{String: hashToken(meta.PageKey), Valid: true}
+	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO sessions (token_hash, user_id, user_agent, ip, created_at, last_seen_at, expires_at, app)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		hashToken(token), userID, ua, meta.IP, now.UnixMilli(), now.UnixMilli(), expires.UnixMilli(), meta.App); err != nil {
+		`INSERT INTO sessions (token_hash, user_id, user_agent, ip, created_at, last_seen_at, expires_at, app, page_key)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		hashToken(token), userID, ua, meta.IP, now.UnixMilli(), now.UnixMilli(), expires.UnixMilli(), meta.App, page); err != nil {
 		return "", time.Time{}, err
 	}
 	return token, expires, tx.Commit()
@@ -443,30 +453,69 @@ func (s *Service) Authenticate(ctx context.Context, token string) (User, error) 
 	return u, err
 }
 
-// AuthenticateSession is Authenticate, saying also whether the session is the app's.
-func (s *Service) AuthenticateSession(ctx context.Context, token string) (User, bool, error) {
+// Session is what is known of the session a token opened.
+type Session struct {
+	App bool // the app's own
+	// page is the hash of the key of the page it belongs to, or empty.
+	page string
+}
+
+// HasPage reports whether this session belongs to a page: its token alone is not the account then (ADR 0114).
+func (s Session) HasPage() bool { return s.page != "" }
+
+// PageIs reports whether key is that page's.
+func (s Session) PageIs(key string) bool {
+	return s.page != "" && len(key) == sessionTokenLen && subtle.ConstantTimeCompare([]byte(hashToken(key)), []byte(s.page)) == 1
+}
+
+// PageKeyFormed reports whether key is one a page makes: 32 random bytes in base64url.
+func PageKeyFormed(key string) bool {
+	b, err := base64.RawURLEncoding.Strict().DecodeString(key)
+	return err == nil && len(b) == 32
+}
+
+// SetPageKey notes the key of the page a browser's session belongs to. It is noted once: with another one ErrPageKeyTaken is returned, and with
+// the same nothing happens, as the page may not have heard the answer.
+func (s *Service) SetPageKey(ctx context.Context, token, key string) error {
+	if !PageKeyFormed(key) {
+		return ErrPageKeyTaken
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET page_key = ? WHERE token_hash = ? AND app = 0 AND (page_key IS NULL OR page_key = ?)`,
+		hashToken(key), hashToken(token), hashToken(key))
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return cmp.Or(err, ErrPageKeyTaken)
+	}
+	return nil
+}
+
+// AuthenticateSession is Authenticate, saying also what is known of the session.
+func (s *Service) AuthenticateSession(ctx context.Context, token string) (User, Session, error) {
 	if len(token) != sessionTokenLen {
-		return User{}, false, ErrSessionNotFound
+		return User{}, Session{}, ErrSessionNotFound
 	}
 	h := hashToken(token)
 	now := s.now()
 	var userID string
 	var lastSeen, expires int64
 	var app bool
+	var page sql.NullString
 	err := s.db.QueryRowContext(ctx,
-		`SELECT user_id, last_seen_at, expires_at, app FROM sessions WHERE token_hash = ?`, h).Scan(&userID, &lastSeen, &expires, &app)
+		`SELECT user_id, last_seen_at, expires_at, app, page_key FROM sessions WHERE token_hash = ?`, h).Scan(&userID, &lastSeen, &expires, &app, &page)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && expires <= now.UnixMilli()) {
-		return User{}, false, ErrSessionNotFound
+		return User{}, Session{}, ErrSessionNotFound
 	}
 	if err != nil {
-		return User{}, false, err
+		return User{}, Session{}, err
 	}
 	s.note(used{session: h}, now, now.Sub(time.UnixMilli(lastSeen)) > touchInterval)
 	u, err := s.User(ctx, userID)
 	if errors.Is(err, ErrNotFound) || (err == nil && u.Disabled) {
-		return User{}, false, ErrSessionNotFound
+		return User{}, Session{}, ErrSessionNotFound
 	}
-	return u, app, err
+	return u, Session{App: app, page: page.String}, err
 }
 
 // SessionLives reports whether a token still opens its session, for an answer that goes on for hours. It is no

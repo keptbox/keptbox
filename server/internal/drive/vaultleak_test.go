@@ -18,12 +18,14 @@ func TestVaultStaysOutOfSearchAndPhotos(t *testing.T) {
 	deep := e.mkdir(vault, "Sub")
 	before := e.upload(e.root, "before.txt", "needle-moved", "")
 	shot := e.upload(e.root, "before.jpg", drive.PhotoTaken("2023:11:07 10:00:00"), "")
+	papers := e.mkdir(e.root, "Papers") // what is in a folder that goes in stays as it was read
+	e.upload(papers, "paper.txt", "needle-folder", "")
 	e.index()
 	e.readPhotos()
-	if len(e.searchInside("needle-moved")) != 1 || len(e.memories(11, 7, 2026)) != 1 {
+	if len(e.searchInside("needle-moved")) != 1 || len(e.searchInside("needle-folder")) != 1 || len(e.memories(11, 7, 2026)) != 1 {
 		t.Fatal("not indexed before it went in")
 	}
-	for _, n := range []drive.Node{before, shot} {
+	for _, n := range []drive.Node{before, shot, papers} {
 		if _, err := e.d.Update(e.ctx, e.user.ID, n.ID, n.Rev, drive.Change{ParentID: &vault.ID}); err != nil {
 			t.Fatal(err)
 		}
@@ -34,7 +36,7 @@ func TestVaultStaysOutOfSearchAndPhotos(t *testing.T) {
 	e.upload(deep, "deep.jpg", drive.PhotoTaken("2022:11:07 10:00:00"), "")
 	e.index()
 	e.readPhotos()
-	for _, q := range []string{"needle-moved", "needle-inside", "needle-deep"} {
+	for _, q := range []string{"needle-moved", "needle-folder", "needle-inside", "needle-deep"} {
 		if hits := e.searchInside(q); len(hits) != 0 {
 			t.Errorf("%s found in the vault: %v", q, hits[0].Node.Name)
 		}

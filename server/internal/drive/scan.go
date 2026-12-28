@@ -228,6 +228,9 @@ func (d *Drive) stillAt(ctx context.Context, tx *sql.Tx, anc []Node, path string
 	return err == nil && now == path
 }
 
+// senseless is a size, 70 TB, that no file here has. One full of holes can say any, and a few of the largest add up to more than a number holds.
+const senseless = 1 << 46
+
 // listDisk returns the indexable entries of a directory, grouped by name key.
 // When several names share a key (only possible on case-sensitive disks),
 // the one KeptBox already tracks wins, and the others are reported.
@@ -278,6 +281,10 @@ func (d *Drive) listDisk(dirPath string, preferred map[string]string, p *plan) (
 			continue
 		}
 		if !fi.IsDir() && !fi.Mode().IsRegular() {
+			continue
+		}
+		if !fi.IsDir() && fi.Size() > senseless {
+			p.skip(path, "it says it is larger than any disk")
 			continue
 		}
 		if clean, err := names.Clean(name); err != nil {

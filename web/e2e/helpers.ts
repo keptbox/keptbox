@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import { expect, test, type APIRequestContext } from './test.ts';
 
 /** Signs in. The server takes ten sign-ins a minute for one account from one place, and the tests are all in one: a test that comes
     after many others waits its turn. */

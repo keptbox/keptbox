@@ -4,6 +4,7 @@ import { t } from '#lib/i18n/index.svelte.ts';
 // the same folder again continues where it stopped).
 
 import { ApiError, api, type Node } from './api.ts';
+import { pageFetch, pageHeader } from './page-key.ts';
 import { session } from './session.svelte.ts';
 import { FIRST_CHUNK, nextChunk } from './chunks.ts';
 import { serverName } from '#lib/names.ts';
@@ -249,7 +250,7 @@ export class Uploads {
 		job.xhr?.abort();
 		job.waiter?.reject(new Error(t('Upload failed')));
 		if (job.url) {
-			fetch(job.url, { method: 'DELETE', headers: { 'Tus-Resumable': '1.0.0' } }).catch(() => {});
+			pageFetch(job.url, { method: 'DELETE', headers: { 'Tus-Resumable': '1.0.0' } }).catch(() => {});
 			this.forget(job);
 		}
 		if (!wasRunning) this.jobs.delete(id);
@@ -320,7 +321,8 @@ export class Uploads {
 				return;
 			} catch (e) {
 				if (job.item.status !== 'uploading') return;
-				const permanent = e instanceof HttpError && e.status >= 400 && e.status < 500 && e.status !== 409 && e.status !== 423;
+				// 507: no room on the disk, or for this person on it. Trying on would only hide why.
+				const permanent = e instanceof HttpError && ((e.status >= 400 && e.status < 500 && e.status !== 409 && e.status !== 423) || e.status === 507);
 				if (permanent || ++failures > MAX_RETRIES) {
 					job.item.status = 'error';
 					job.item.error = e instanceof Error ? e.message : t('Upload failed');
@@ -342,7 +344,7 @@ export class Uploads {
 	private async prepare(job: Job): Promise<number> {
 		job.url ??= this.persist ? loadStore()[job.fingerprint] : this.localUrls.get(job.fingerprint);
 		if (job.url) {
-			const res = await fetch(job.url, { method: 'HEAD', headers: { 'Tus-Resumable': '1.0.0' } });
+			const res = await pageFetch(job.url, { method: 'HEAD', headers: { 'Tus-Resumable': '1.0.0' } });
 			if (res.ok) {
 				const offset = Number(res.headers.get('Upload-Offset') ?? 0);
 				job.item.sent = offset;
@@ -352,7 +354,7 @@ export class Uploads {
 			this.forget(job);
 		}
 		const create = (date: string) =>
-			fetch(this.endpoint, {
+			pageFetch(this.endpoint, {
 				method: 'POST',
 				headers: {
 					'Tus-Resumable': '1.0.0',
@@ -400,6 +402,7 @@ export class Uploads {
 			const xhr = new XMLHttpRequest();
 			job.xhr = xhr;
 			xhr.open('PATCH', job.url!);
+			for (const [name, value] of Object.entries(pageHeader())) xhr.setRequestHeader(name, value);
 			xhr.setRequestHeader('Tus-Resumable', '1.0.0');
 			xhr.setRequestHeader('Upload-Offset', String(offset));
 			xhr.setRequestHeader('Content-Type', 'application/offset+octet-stream');

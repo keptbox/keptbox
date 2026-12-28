@@ -34,7 +34,7 @@ func (d *Drive) BringIn(ctx context.Context, userID, parentID, name string, r io
 	var h *Hold // a disk's limit too (K1785)
 	if size >= 0 {
 		if h, err = d.HoldIn(ctx, userID, parentID, size); err == nil {
-			r = io.LimitReader(r, size+1)
+			r = fitting{io.LimitReader(r, size+1), func() error { return h.stillThere(ctx) }}
 		}
 	} else if h, err = d.HoldAsItComes(ctx, userID, parentID); err == nil {
 		r = h.Reader(ctx, r) // and no more than there is room for, whatever the other side goes on to send

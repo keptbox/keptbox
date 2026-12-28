@@ -22,6 +22,10 @@ import 'screens/shell.dart' show Notice, say, saidTrashed;
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 
+/// What one delete read in each phone file, and what the phone said of it before that. Each delete has its own: the next can be chosen on another
+/// page while one waits for the server.
+typedef Looks = Map<String, ({String sha256, int? length, String? touched})>;
+
 /// Deleting from KeptBox and from this phone (K1765, the owner): when what is deleted has its original
 /// on this phone, the delete asks once how far it goes. The phone's copy goes to the phone's own trash
 /// where Android has one (11 and later), and is deleted for good on older ones, which is said. Deleting
@@ -171,11 +175,16 @@ class PhoneDelete {
   /// Once a look is over: Android may have made copies to read from.
   Future<void> Function() release = forgetPhoneFiles;
 
-  // What the last look read in each phone file, and what the phone said of it before that.
-  final _looked = <String, ({String sha256, int? length, String? touched})>{};
+  Looks _looked = {};
 
-  /// A delete begins: nothing an earlier one looked at says anything of it.
-  void begin() => _looked.clear();
+  /// A delete begins: nothing an earlier one looked at says anything of it, and that one, if it still waits for the server, keeps its own.
+  Looks begin() => _looked = {};
+
+  /// [remove], for the delete that read these.
+  Future<int> take(List<String> assets, bool toTrash, Looks looks) {
+    _looked = looks; // read by remove before it waits for anything
+    return remove(assets, toTrash);
+  }
 
   // Read and compared while the person still chose, and what the phone said of each before that.
   final _ahead = <String, ({String node, String sha256, int size, int length, String? touched, DateTime at})>{};
@@ -232,12 +241,12 @@ class PhoneDelete {
 
   /// Which of these are not what they were when they were looked at: KeptBox's delete waits for the server, and the
   /// phone may be used meanwhile. One that was not looked at is not among them.
-  Future<Set<String>> changedSince(Iterable<String> assets) async {
-    final looked = [for (final a in assets) if (_looked.containsKey(a)) a];
+  Future<Set<String>> changedSince(Iterable<String> assets, [Looks? looks]) async {
+    final own = looks ?? _looked, looked = [for (final a in assets) if (own.containsKey(a)) a];
     if (looked.isEmpty) return {};
     final now = await present(looked), times = await touched(looked), out = <String>{};
     await eachAtOnce(looked, FreeUp.readers, (a) async {
-      final was = _looked[a]!, known = now != null && (was.length ?? 0) > 0; // 0: Android has not written it down yet
+      final was = own[a]!, known = now != null && (was.length ?? 0) > 0; // 0: Android has not written it down yet
       if (known && !now.containsKey(a)) return; // gone from the phone
       if (known && now[a] != was.length) {
         out.add(a);
@@ -254,8 +263,8 @@ class PhoneDelete {
   /// (ADR 0085). [known]: the server's word for what it wrote down will do, where the phone's trash keeps the file too;
   /// without it the server reads its own copy again. One that is not on the phone any more is left out. [twins]: of the
   /// keys that are no server file themselves, which one it is: two photos of the phone can be one file there.
-  Future<Map<String, PhoneSame>> compare(Api api, Map<String, String> originals, {required bool known, Map<String, String> twins = const {}, void Function(int done)? onProgress, bool Function()? stop}) async {
-    final out = <String, PhoneSame>{};
+  Future<Map<String, PhoneSame>> compare(Api api, Map<String, String> originals, {required bool known, Map<String, String> twins = const {}, void Function(int done)? onProgress, bool Function()? stop, Looks? looks}) async {
+    final out = <String, PhoneSame>{}, own = looks ?? begin();
     var batch = <({String id, String sha256, int size})>[], bytes = 0, done = 0, away = false;
     final ready = <({String id, String sha256, int size})>[]; // read ahead, by both sides
     Future<void> ask(List<({String id, String sha256, int size})> asking, bool known) async {
@@ -283,7 +292,7 @@ class PhoneDelete {
     }
 
     bool over() => away || (stop?.call() ?? false);
-    begin();
+    own.clear();
     _wanted = null; // from here on this reads them
     if (_going case final g?) await g; // the one it is at is one less here
     final all = originals.values.toSet().toList();
@@ -291,7 +300,7 @@ class PhoneDelete {
     await eachAtOnce(originals.entries.toList(), FreeUp.readers, (e) async {
       if (_known(twins[e.key] ?? e.key, e.value, lengths?[e.value], times?[e.value])) {
         final a = _ahead[e.value]!;
-        _looked[e.value] = (sha256: a.sha256, length: lengths?[e.value], touched: times?[e.value]);
+        own[e.value] = (sha256: a.sha256, length: lengths?[e.value], touched: times?[e.value]);
         ready.add((id: e.key, sha256: a.sha256, size: a.size));
         onProgress?.call(++done);
         return;
@@ -300,7 +309,7 @@ class PhoneDelete {
       if (now == null || now.size <= 0) {
         out[e.key] = PhoneSame.unread;
       } else {
-        _looked[e.value] = (sha256: now.sha256, length: lengths?[e.value], touched: times?[e.value]);
+        own[e.value] = (sha256: now.sha256, length: lengths?[e.value], touched: times?[e.value]);
         batch.add((id: e.key, sha256: now.sha256, size: now.size));
         bytes += now.size;
       }
@@ -403,6 +412,7 @@ class PhoneDelete {
   /// Takes these phone files away: to the phone's trash, or for good. How many went; the phone asks first.
   /// On iOS a delete from the library always goes to its "Recently Deleted", after iOS's own question.
   Future<int> Function(List<String> assets, bool toTrash) remove = (assets, toTrash) async {
+    final looks = PhoneDelete.instance._looked;
     if (!toTrash || Platform.isIOS) {
       final version = await PhoneDelete.instance.sdk();
       // Up to Android 10 the app does it itself, and looks whether the file is gone: 10 only took it off its list.
@@ -412,7 +422,7 @@ class PhoneDelete {
         if (assets.isEmpty) return 0;
         if (await platform.invokeMethod<bool>('mayDeleteMedia') != true) throw PhoneKept(t('Allow access to photos in the phone settings.'));
         // Its question may have stood there for long. What was compared before it and is another photo now stays.
-        final changed = await it.changedSince(assets), go = [for (final a in assets) if (!changed.contains(a)) a];
+        final changed = await it.changedSince(assets, looks), go = [for (final a in assets) if (!changed.contains(a)) a];
         if (go.isEmpty) return 0;
         final said = await platform.invokeMapMethod<String, Object?>('deleteMedia', {'ids': go});
         it.renumbered.addAll(((said?['now'] as Map?) ?? const {}).cast<String, String>());
@@ -503,12 +513,12 @@ Future<PhotoDelete?> askHowFar(BuildContext context, {required int here, require
 
 /// How far a delete goes on the phone: the files to take away after KeptBox's (empty for none), and whether they
 /// go to the phone's trash.
-typedef HowFar = ({Map<String, String> phone, bool toTrash});
+typedef HowFar = ({Map<String, String> phone, bool toTrash, Looks looks});
 
-const HowFar _onlyKeptBox = (phone: {}, toTrash: true);
+const HowFar _onlyKeptBox = (phone: {}, toTrash: true, looks: {});
 
 /// [PhoneDelete.compare], saying how far it is when that takes a while. Null: the person stopped it.
-Future<Map<String, PhoneSame>?> checkedOnServer(BuildContext context, Api api, Map<String, String> originals, {required bool known, Map<String, String> twins = const {}}) async {
+Future<Map<String, PhoneSame>?> checkedOnServer(BuildContext context, Api api, Map<String, String> originals, {required bool known, required Looks looks, Map<String, String> twins = const {}}) async {
   final done = ValueNotifier(0), answer = Completer<Map<String, PhoneSame>?>();
   final nav = Navigator.of(context, rootNavigator: true);
   Route<void>? shown;
@@ -534,7 +544,7 @@ Future<Map<String, PhoneSame>?> checkedOnServer(BuildContext context, Api api, M
       if (!answer.isCompleted) answer.complete();
     }));
   });
-  unawaited(PhoneDelete.instance.compare(api, originals, known: known, twins: twins, onProgress: (n) => done.value = n, stop: () => answer.isCompleted).then((s) {
+  unawaited(PhoneDelete.instance.compare(api, originals, known: known, twins: twins, onProgress: (n) => done.value = n, stop: () => answer.isCompleted, looks: looks).then((s) {
     if (!answer.isCompleted) answer.complete(s);
   }, onError: (_) {
     if (!answer.isCompleted) answer.complete({for (final id in originals.keys) id: PhoneSame.away}); // never left waiting
@@ -548,8 +558,8 @@ Future<Map<String, PhoneSame>?> checkedOnServer(BuildContext context, Api api, M
 /// Which phone files of a delete may go, once they are compared with what KeptBox has. What it surely has goes; of the
 /// rest the person is told why, and decides. Null: nothing is to be deleted at all. [alone]: phone files shown as backed
 /// up whose copy was found to be gone or changed already.
-Future<Set<String>?> mayGo(BuildContext context, Api api, Map<String, String> originals, {required bool toTrash, Map<String, PhoneSame> alone = const {}, Map<String, String> twins = const {}, int others = 0}) async {
-  final states = originals.isEmpty ? const <String, PhoneSame>{} : await checkedOnServer(context, api, originals, known: toTrash, twins: twins);
+Future<Set<String>?> mayGo(BuildContext context, Api api, Map<String, String> originals, {required bool toTrash, required Looks looks, Map<String, PhoneSame> alone = const {}, Map<String, String> twins = const {}, int others = 0}) async {
+  final states = originals.isEmpty ? const <String, PhoneSame>{} : await checkedOnServer(context, api, originals, known: toTrash, twins: twins, looks: looks);
   if (states == null || !context.mounted) return null;
   if (states.values.contains(PhoneSame.away)) {
     say(context, t('KeptBox did not answer. Nothing was deleted.'), kind: Notice.warning);
@@ -590,7 +600,7 @@ Future<bool?> _askRest(BuildContext context, Iterable<PhoneSame> rest, {required
 /// folder shared with me ([shared]) nothing is asked: my own copies are no business of theirs, nor of that folder's.
 Future<HowFar?> beforeDelete(BuildContext context, List<Node> nodes, {required Api api, bool shared = false, VoidCallback? onPhone}) async {
   if (shared || nodes.any((n) => n.ofOthers)) return _onlyKeptBox;
-  PhoneDelete.instance.begin();
+  final looks = PhoneDelete.instance.begin();
   // Many: said at once, so that the press is seen to have done something (K1765, 2700 photos).
   if (nodes.length > 50) say(context, t('Moving {n} to the trash…', {'n': nodes.length}));
   final originals = await originalsOnPhone(nodes);
@@ -606,9 +616,9 @@ Future<HowFar?> beforeDelete(BuildContext context, List<Node> nodes, {required A
   if (far == null) return null;
   if (far == PhotoDelete.keptBox) return _onlyKeptBox;
   if (!context.mounted) return null;
-  final go = await mayGo(context, api, originals, toTrash: toTrash, others: far == PhotoDelete.both ? nodes.length - originals.length : 0);
+  final go = await mayGo(context, api, originals, toTrash: toTrash, looks: looks, others: far == PhotoDelete.both ? nodes.length - originals.length : 0);
   if (go == null || !context.mounted) return null;
-  final how = (phone: {for (final e in originals.entries) if (go.contains(e.key)) e.key: e.value}, toTrash: toTrash);
+  final how = (phone: {for (final e in originals.entries) if (go.contains(e.key)) e.key: e.value}, toTrash: toTrash, looks: looks);
   if (far == PhotoDelete.both) return how;
   if ((await afterDelete(context, how, go, alone: true)).went > 0) onPhone?.call();
   return null;
@@ -632,9 +642,9 @@ Future<PhoneWent> afterDelete(BuildContext context, HowFar how, Set<String> gone
   if (assets.isEmpty) return (went: 0, left: 0);
   PhoneDelete.instance.forgetExpected();
   try {
-    final changed = await PhoneDelete.instance.changedSince(assets);
+    final changed = await PhoneDelete.instance.changedSince(assets, how.looks);
     final go = assets.difference(changed).toList();
-    final went = go.isEmpty ? 0 : await PhoneDelete.instance.remove(go, how.toTrash);
+    final went = go.isEmpty ? 0 : await PhoneDelete.instance.take(go, how.toTrash, how.looks);
     if (alone && context.mounted && went > 0) {
       final n = {'n': went};
       say(context, how.toTrash ? t('Deleted from this phone only: {n}. Its trash keeps them for 30 days.', n) : t('Deleted from this phone only: {n}', n), kind: Notice.success);
@@ -764,7 +774,7 @@ Future<PhotoDelete?> choosePhotoDelete(BuildContext context, {required bool phon
 Future<bool> deletePhotos(BuildContext context, Api api, List<Node> server, Map<String, String> phone,
     {Map<String, ({String asset, PhoneSame why})> held = const {}, Map<String, String> twins = const {}, void Function(Set<String>)? onTrashed}) async {
   if (phone.isEmpty && server.isEmpty && held.isEmpty) return false;
-  PhoneDelete.instance.begin();
+  final looks = PhoneDelete.instance.begin();
   final toTrash = phone.isEmpty && held.isEmpty || await PhoneDelete.instance.hasTrash();
   if (!context.mounted) return false;
   final alone = {for (final e in held.entries) e.key: e.value.why};
@@ -775,7 +785,7 @@ Future<bool> deletePhotos(BuildContext context, Api api, List<Node> server, Map<
   final paired = {for (final n in server) n.id: ?phone[n.id], for (final id in twins.keys) id: ?phone[id]};
   final allowed = <String>{for (final id in phone.keys) if (!paired.containsKey(id)) id};
   if (choice != PhotoDelete.keptBox && (paired.isNotEmpty || alone.isNotEmpty)) {
-    final go = await mayGo(context, api, paired, toTrash: toTrash, alone: alone, twins: twins, others: choice == PhotoDelete.both ? server.length : allowed.length);
+    final go = await mayGo(context, api, paired, toTrash: toTrash, looks: looks, alone: alone, twins: twins, others: choice == PhotoDelete.both ? server.length : allowed.length);
     if (go == null || !context.mounted) return false;
     allowed.addAll(go);
   }
@@ -786,7 +796,7 @@ Future<bool> deletePhotos(BuildContext context, Api api, List<Node> server, Map<
     allowed.removeWhere((id) => stayed.contains(twins[id] ?? id));
   }
   final removed = choice != PhotoDelete.keptBox && context.mounted
-      ? await afterDelete(context, (phone: files, toTrash: toTrash), allowed, alone: result == null)
+      ? await afterDelete(context, (phone: files, toTrash: toTrash, looks: looks), allowed, alone: result == null)
       : (went: 0, left: 0);
   if (result != null) {
     // The same receipt can pair the originals again after any restore.

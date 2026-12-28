@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test.ts';
 import { signedIn } from './helpers.ts';
 
 // Moves, copies and deleting for good: something is seen while they go on, and it is said how they ended (ADR 0104).

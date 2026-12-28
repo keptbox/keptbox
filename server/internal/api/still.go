@@ -16,7 +16,7 @@ import (
 
 // Whether someone may is asked as a request comes in. What comes after can take as long as they like: they send a few
 // lines of JSON one letter a minute, a big file for hours, and take as long to fetch one. Signed out, put out of a folder
-// or a link turned off meanwhile, they would still get what they asked for. So each way in (authed, asMember, unlocked,
+// or a link turned off meanwhile, they would still get what they asked for. So each way in (authed, asMember, inAlbum, unlocked,
 // publicWith, WebDAV) also says with drive.WhileAllowed how to ask again, and it is asked again once the body is read
 // (readJSON, allowedStill), once a password was checked, before a file sent is put in its place, and every few seconds
 // while an answer is being fetched (watched).
@@ -85,6 +85,14 @@ func watched(w http.ResponseWriter, r *http.Request) (over func()) {
 		if cut { // it had all gone out just before: the connection is good for the next request
 			rc.SetWriteDeadline(time.Time{})
 		}
+	}
+}
+
+// inAlbum is for an item of an album: it goes out while who asks is in the album and the item is.
+func (s *server) inAlbum(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		me, album, id := userFrom(r.Context()).ID, r.PathValue("album"), r.PathValue("id")
+		h(w, r.WithContext(drive.WhileAllowed(r.Context(), func(ctx context.Context) error { return s.Drive.InAlbum(ctx, me, album, id) })))
 	}
 }
 

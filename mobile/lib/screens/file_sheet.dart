@@ -145,8 +145,9 @@ Future<void> showFileSheet(BuildContext context, Api api, Node n, {App? app, boo
             // On the phone's home screen, a folder as well as a file (K1202); it was only in the viewer.
             // iOS lets no app put one there.
             if (!onIOS) SheetItem(dense: true, icon: LucideIcons.smartphoneNfc, label: t('Add to home screen'), onTap: () => act(() => addToHomeScreen(context, n))),
-            // Among all the photos, by its day: from a folder, an album or a search (the owner, 2026-12-23).
-            if (album && inPhotos)
+            // Among all the photos, by its day: from a folder, an album or a search (the owner, 2026-12-23). Not a song, which has
+            // albums too but no place there.
+            if (album && inPhotos && kindOf(n) != Kind.audio)
               SheetItem(key: const ValueKey('sheet-in-photos'), dense: true, icon: LucideIcons.images, label: t('Show in Photos'), onTap: () => act(() async => app!.photo.value = n)),
             if (reveal != null && n.parentId != null) SheetItem(dense: true, icon: LucideIcons.folderOpen, label: t('Show in folder'), onTap: () => act(() => reveal(n))),
             // A photo or a video of one's own, into an album (K1714): from My files as from Photos.

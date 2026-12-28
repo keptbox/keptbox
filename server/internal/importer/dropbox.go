@@ -312,15 +312,22 @@ func (c *dropbox) call(ctx context.Context, client *http.Client, address string,
 	}
 }
 
+// mostListed is how much of Dropbox's list is kept in all, in bytes: a million entries with ordinary names.
+var mostListed = 256 << 20
+
 func (c *dropbox) listAll(ctx context.Context) ([]dropboxEntry, error) {
 	var all []dropboxEntry
 	body, _ := json.Marshal(map[string]any{"path": "", "recursive": true, "include_non_downloadable_files": true, "limit": 2000})
 	address := c.hosts.API + "/2/files/list_folder"
+	kept := 0
 	for {
-		res, err := c.call(ctx, c.client, address, body, "")
+		asked, cancel := context.WithCancel(ctx)
+		res, err := c.call(asked, c.client, address, body, "") // may wait for its turn
 		if err != nil {
+			cancel()
 			return nil, err
 		}
+		end := time.AfterFunc(answerWithin, cancel) // from here on it only has to be read
 		var page struct {
 			Entries []dropboxEntry `json:"entries"`
 			Cursor  string         `json:"cursor"`
@@ -328,15 +335,21 @@ func (c *dropbox) listAll(ctx context.Context) ([]dropboxEntry, error) {
 		}
 		err = json.NewDecoder(io.LimitReader(res.Body, 64<<20)).Decode(&page)
 		res.Body.Close()
+		late := !end.Stop()
+		cancel()
+		if late && ctx.Err() == nil {
+			return nil, errors.New("Dropbox's list did not come to its end")
+		}
 		if err != nil {
 			return nil, fmt.Errorf("Dropbox's list could not be read: %w", err)
 		}
 		for _, e := range page.Entries {
 			if e.Tag == "file" || e.Tag == "folder" {
 				all = append(all, e)
+				kept += len(e.ID) + len(e.Name) + len(e.PathLower) + 100
 			}
 		}
-		if len(all) > maxItems {
+		if len(all) > maxItems || kept > mostListed {
 			return nil, ErrTooMany
 		}
 		if !page.HasMore || page.Cursor == "" {

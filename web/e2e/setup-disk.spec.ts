@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test.ts';
 
 // A new server: the answers are made up, so these tests need no second disk and leave the real
 // server of the other tests alone.

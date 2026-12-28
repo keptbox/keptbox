@@ -70,7 +70,7 @@ class _Edited extends PhoneDelete {
   void ahead(Api api, Iterable<MapEntry<String, String>> Function() wanted) {} // nothing is known when the bin is pressed
 
   @override
-  Future<Set<String>> changedSince(Iterable<String> assets) async => {for (final a in assets) if (a == 'film') a};
+  Future<Set<String>> changedSince(Iterable<String> assets, [Looks? looks]) async => {for (final a in assets) if (a == 'film') a};
 }
 
 String _sum(String s) => s.codeUnits.map((c) => c.toRadixString(16)).join().padLeft(64, '0');

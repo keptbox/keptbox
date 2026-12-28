@@ -353,6 +353,22 @@ void main() {
     expect([for (final c in calls) if (c.method == 'runEnds' && (c.arguments as Map)['token'] == token) 1], [1]); // the run of the test before may end during this one
   });
 
+  // A photo taken while the app's own run went on asked Android for a run of its own in vain, and lay there for up to an hour (2026-12-27).
+  test('after its own run, once Android knows what is left, the app has it look for what came meanwhile', () async {
+    SharedPreferences.setMockInitialValues({enabledKey: true});
+    final calls = <String>[];
+    const channel = MethodChannel('keptbox/folders');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (c) async {
+      if (const {'runBegins', 'runEnds', 'arm', 'meanwhile'}.contains(c.method)) calls.add(c.method);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await BackupMonitor().run(quick([]), 'root', phone: _Phone([photo('a')]), allFolders: true);
+    await pumpEventQueue();
+    expect(calls, ['runBegins', 'runEnds', 'arm', 'meanwhile']);
+  });
+
   test('asked to look at all again: what the server lost is sent once more, and the week counts it', () async {
     SharedPreferences.setMockInitialValues({enabledKey: true, checkAgainKey: true});
     final phone = _Phone([photo('a'), photo('b')])..done = {'a', 'b'}; // sent by an older build: the server's id is not known

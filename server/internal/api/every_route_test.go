@@ -230,7 +230,8 @@ func TestEveryRouteAskedByAnotherAccount(t *testing.T) {
 	v := newVictim(admin)
 	_, eve, eveRoot := admin.addUser("eve", "")
 	before := v.state()
-	ends := []string{"POST /api/v1/auth/logout", "GET /api/v1/events"} // its own session's end; an answer that never ends
+	// Its own session's end; an answer that never ends; the key of its own session, without which nothing else answers it then (page_key_test.go).
+	ends := []string{"POST /api/v1/auth/logout", "GET /api/v1/events", "POST /api/v1/auth/page-key"}
 	for _, asker := range []struct {
 		name string
 		c    *client

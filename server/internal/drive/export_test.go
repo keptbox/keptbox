@@ -3,7 +3,9 @@ package drive
 import (
 	"context"
 	"io"
+	"slices"
 	"sync/atomic"
+	"testing"
 	"time"
 )
 
@@ -81,6 +83,9 @@ func (d *Drive) SizeWalks(owner string) (n int) {
 // SetBeforePutBack runs f between a scan's finding where a missing file waits and its putting it back, for tests.
 func (d *Drive) SetBeforePutBack(f func()) { d.beforePutBack = f }
 
+// SetZipReads has a zip read each file through f, for tests.
+func (d *Drive) SetZipReads(f func(name string, r io.Reader) io.Reader) { d.zipReads = f }
+
 // SetBeforeAlbumAdd runs f between the look at what may go in an album and its going in, for tests.
 func (d *Drive) SetBeforeAlbumAdd(f func()) { d.beforeAlbumAdd = f }
 
@@ -92,4 +97,35 @@ func SetMaxSameSizeSent(n int) func() {
 	was := maxSameSizeSent
 	maxSameSizeSent = n
 	return func() { maxSameSizeSent = was }
+}
+
+// FitsEvery has what comes in ask this often whether its room is still given to it, for one test.
+func FitsEvery(t *testing.T, d time.Duration) {
+	was := fitsEvery
+	fitsEvery = d
+	t.Cleanup(func() { fitsEvery = was })
+}
+
+// LinkFiles is how many files that take no room an upload link takes, for one test.
+func LinkFiles(t *testing.T, n int64) {
+	was := linkFiles
+	linkFiles = n
+	t.Cleanup(func() { linkFiles = was })
+}
+
+// SearchHits keeps the hits that pass the filters of a search, by the rule SearchInside goes by.
+func (d *Drive) SearchHits(ctx context.Context, userID string, sq SearchQuery, hits []ContentHit) []ContentHit {
+	return slices.DeleteFunc(slices.Clone(hits), func(h ContentHit) bool { return !d.searchMatch(ctx, userID, sq, h.Node) })
+}
+
+// ArrangeLooks is how many folders are gone through to put photos in order, each as often as that happens.
+func (d *Drive) ArrangeLooks(ctx context.Context, userID string, in Arrangement) (n int, err error) {
+	w, err := d.look(ctx, userID, in)
+	if err != nil {
+		return 0, err
+	}
+	for _, went := range w.went {
+		n += len(went)
+	}
+	return n, nil
 }

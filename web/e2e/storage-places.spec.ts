@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test.ts';
 import { signedIn } from './helpers.ts';
 
 const account = { username: 'alice', email: 'alice@example.com', password: 'correct horse battery' };

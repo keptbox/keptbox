@@ -23,7 +23,7 @@ job to a second disk gives most of what was wanted from it, with the same code.
   is for places run by someone else). `<target>/<username>/files/` holds ordinary files, readable
   without KeptBox. A copy that follows every change would also follow a mistake or ransomware,
   so a file deleted or replaced at the source moves to `.deleted/<time>/` there and goes after
-  30 days. A marker file proves the disk is there: an unmounted disk leaves an empty folder,
+  30 days (not while the server's clock cannot be believed, as with the trash). A marker file proves the disk is there: an unmounted disk leaves an empty folder,
   and nothing is written into it. A source that suddenly holds nothing changes nothing. Whoever
   holds the disk can read a plain copy, so encryption stays a choice for folders. Clouds
   are always encrypted.
@@ -102,3 +102,17 @@ also visible in the process list of the server.
 address format comes from running real rclone up to the point where Google is needed.
 
 *A backup is not turned on in the empty folder of a disk that is not mounted, and only its own cost for a passphrase is paid, since 2026-12-13: [ADR 0062](0062-what-the-review-before-the-release-changed.md).*
+
+
+## A plain copy knows what its files hold (2026-12-27)
+
+A run took a file for up to date when its size and date were those of the person's. Some programs keep both: an encrypted container is as large as before
+whatever is put in it, and its program puts the date back so as not to tell; editors of a photo's facts can do the same. The copy then stayed at what the file held first, without a
+word. The encrypted backup goes by the hash and was right.
+
+The copy has a list of hashes now, `.keptbox-sums` beside its files, one line for each file, and a run compares that as well. A file that nothing is known of is read, once. A copy
+from before can fill a disk, so one run reads for ten minutes at most, and the next goes on; what is known to have changed does not wait for that. The list is a help and nothing more: without
+it, or with one that cannot be read, the files are read again.
+
+Two places still go by size and date alone. The scanner takes a file that was changed on the server's disk, outside KeptBox, for the same when size, date and inode are ([ADR 0004](0004-changes-outside-keptbox.md)).
+The program on Windows does so as well; on Linux and macOS it looks at the time of the last change of any kind, which no program can put back.

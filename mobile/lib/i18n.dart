@@ -13,9 +13,9 @@ class I18n {
   static String language = 'en';
 
   static Future<void> load(String language) async {
-    if (!_languages.contains(language)) return;
-    I18n.language = language;
-    _messages = {for (final folder in ['assets/i18n', 'i18n']) ...jsonDecode(await rootBundle.loadString('$folder/$language.json'))};
+    final known = _languages.contains(language);
+    _messages = {if (known) for (final folder in ['assets/i18n', 'i18n']) ...jsonDecode(await rootBundle.loadString('$folder/$language.json'))};
+    I18n.language = known ? language : 'en';
   }
 
   static void use(Map<String, dynamic> messages) => _messages = messages;

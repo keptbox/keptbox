@@ -314,6 +314,8 @@ hiçbir şeyin disk olarak bağlanması gerekmez.
 yeni bir klasör olarak geri gelir ve orada hâlihazırda bulunan hiçbir şey değişmez. Yeni bir sunucuda ya da
 yeniden kurulumdan sonra: aynı yeri ekleyin, Yedekleme penceresini açın, Daha eski bir yedeği geri getir'i
 seçin ve parolayı girin. Buluttaki bir yedek yalnızca parolasıyla açılabilir: onu bu sunucudan başka bir yerde saklayın.
+Diskteki şifresiz yedek için parola gerekmez. Yeniden kurulumdan sonra dosyalarınızı diskteki `<your username>/files` klasöründen
+elle geri kopyalayabilirsiniz. KeptBox bu klasöre dokunmaz ve yeni hesabın yedeğini onun yanında ayrı bir klasöre kaydeder.
 
 Dosyalarınızın yedeği hesapları, paylaşımları, çöp kutusunu ya da eski sürümleri içermez. Bunlar için
 veritabanının bir kopyasını da (`kept backup`) saklayın.
@@ -370,7 +372,9 @@ sudo systemctl start keptbox
 
 Yeni sürüm veritabanını yükselttiyse bu komut durur ve durumu açıklar. Yükseltmeden önce alınan kopyayı
 geri koymak için `--restore-database` ekleyin: o zamandan beri değişen hesaplar, paylaşımlar ve ayarlar da
-geri döner. O zamandan beri eklenen dosyalar diskte kalır ve bir sonraki tarama onları bulur. Şu anki
+geri döner. O zamandan beri kapatılan cihaz oturumları, silinen uygulama parolaları ve bağlantılar ile eski parolanız
+yeniden geçerli olur. Klasörden çıkarılan kişiler de o klasöre yeniden erişebilir. Sunucu başladıktan sonra bunları
+gözden geçirin. O zamandan beri eklenen dosyalar diskte kalır ve bir sonraki tarama onları bulur. Şu anki
 veritabanı da yanında `.before-rollback-<time>` adıyla saklanır.
 
 Tek bir veri klasörü üzerinde iki sunucu çalışamaz: ikincisi başlamayı reddeder.
@@ -603,6 +607,8 @@ hatalarından sonra yapar: diski `fsck` ile denetleyin.
 **"veritabanı hasarlı".** Genellikle elektrik kesintisinden sonra olur. Dosyalarınız sıradan dosyalardır ve
 etkilenmez. Mesaj `.kept/backups` içindeki en yeni günlük kopyanın adını verir: onu `.kept/db.sqlite` üzerine
 kopyalayın ve yanındaki `-wal` ile `-shm` dosyalarını silin. Yedi günlük kopya saklanır.
+Her şey o günkü haline döner. O günden sonra kapatılan cihaz oturumları, silinen bağlantılar ve uygulama
+parolaları yeniden geçerli olur. Parolanızı değiştirdiyseniz eski parolanız da yeniden geçerli olur. Bunları gözden geçirin.
 
 **Disk tamamen dolu.** Yine de giriş yapabilirsiniz: KeptBox bunun için 64 MB ayırır ve disk dolduğunda bu
 alanı bırakır. Dosyaları silip çöp kutusunu boşalttığınızda bu alan yeniden ayrılır.

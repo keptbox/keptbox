@@ -79,7 +79,7 @@ func TestZipHoldsTheTreeWithoutTheTrash(t *testing.T) {
 	}
 	// The root stands for its contents: no folder for it.
 	entries, _ = e.d.ZipEntries(e.ctx, e.user.ID, []string{e.root.ID})
-	if entries[0].Name != "Docs/" {
+	if entries[0].Name() != "Docs/" {
 		t.Fatalf("root: %+v", entries[0])
 	}
 }

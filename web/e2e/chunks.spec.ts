@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test.ts';
 import { CHUNK, FIRST_CHUNK, MIN_CHUNK, nextChunk } from '../src/lib/chunks.ts';
 
 // Upload parts fitted to the connection, so the bar moves on a slow one too (K1107).

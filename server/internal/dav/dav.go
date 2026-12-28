@@ -70,7 +70,7 @@ func osErr(err error) error {
 		return &fs.PathError{Op: "find", Err: os.ErrNotExist}
 	case errors.Is(err, drive.ErrConflict), errors.Is(err, drive.ErrDiskConflict):
 		return os.ErrExist
-	case errors.Is(err, names.ErrInvalid), errors.Is(err, drive.ErrRoot), errors.Is(err, drive.ErrCycle):
+	case errors.Is(err, names.ErrInvalid), errors.Is(err, drive.ErrRoot), errors.Is(err, drive.ErrCycle), errors.Is(err, drive.ErrTooDeep):
 		return os.ErrPermission
 	}
 	return err

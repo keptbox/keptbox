@@ -11,14 +11,14 @@ import 'ui/widgets.dart';
 ///
 /// A release with something a person sees gets new [lines] and the next [number]. Small repairs do not.
 abstract final class WhatsNew {
-  static const number = 8;
+  static const number = 9;
   static const seenKey = 'whats-new-seen';
 
   static List<(IconData, String)> get lines => [
-        (LucideIcons.folderTree, t('A backed-up folder can leave out sub-folders, and shows what would go before it starts.')),
-        (LucideIcons.smartphone, t('A folder can empty itself on the phone, once your server has the very same files. It is off until you turn it on.')),
-        (LucideIcons.images, t('Photos that came from Immich go into the folders of their albums too. You see how it will look first.')),
-        (LucideIcons.shieldCheck, t('Many repairs that protect your files. Update the server and the program on your computer too.')),
+        (LucideIcons.shieldCheck, t('On another Wi-Fi, the app sends nothing until it has made sure that it is your server.')),
+        (LucideIcons.gauge, t('An upload that has no room any more stops at once, and says why.')),
+        (LucideIcons.logIn, t('Choose what the app opens with: Settings, Appearance, Start page.')),
+        (LucideIcons.monitorSmartphone, t('Update the server and the program on your computer too.')),
       ];
 
   /// Whether there is something the person has not been shown. An app nobody is signed in to was just installed, or is as good as:

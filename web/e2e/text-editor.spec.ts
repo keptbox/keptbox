@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { bothHalves, expect, goOnWith, test, type Page, type SignedIn } from './test.ts';
 import { signedIn } from './helpers.ts';
 
 const account = { username: 'alice', email: 'alice@example.com', password: 'correct horse battery' };
@@ -26,21 +26,21 @@ async function upload(page: Page, folder: string, name: string, text: string, re
 
 const signIn = (page: Page) => signedIn(page.request, account);
 
-let cookies: Awaited<ReturnType<BrowserContext['cookies']>>;
+let was: SignedIn;
 
 test.beforeAll(async ({ browser }) => {
 	const setup = await browser.newPage();
 	try {
 		await setup.request.post('/api/v1/setup', { data: account });
 		await signIn(setup);
-		cookies = await setup.context().cookies();
+		was = await bothHalves(setup.context());
 	} finally {
 		await setup.close();
 	}
 });
 
 test.beforeEach(async ({ page }, info) => {
-	await page.context().addCookies(cookies);
+	await goOnWith(page.context(), was);
 	const me = await page.request.get('/api/v1/me');
 	expect(me.ok()).toBeTruthy();
 	const { root_id } = await me.json();
@@ -445,4 +445,30 @@ test('a note shows its callouts, tables, code and the files it names', async ({ 
 	await expect(page.getByText('“Nowhere” was not found in your files.')).toBeVisible();
 	await note.getByRole('button', { name: 'the list' }).click();
 	await expect(page.locator('.note-preview h1')).toHaveText('Packing');
+});
+
+// A note can come from anyone, through an upload link too: opening it must not keep the server or this tab busy for minutes.
+test('a note that names thousands of pictures asks for a few hundred, a few at a time', async ({ page }) => {
+	const signed = await openEditor(page);
+	await signed.getByRole('button', { name: 'Close', exact: true }).click();
+	const root = (await (await page.request.get('/api/v1/me')).json()).root_id as string;
+	const b64 = (s: string) => Buffer.from(s).toString('base64');
+	const data = Buffer.from(Array.from({ length: 3000 }, (_, i) => `![[p${i}.png]]`).join(' '));
+	const made = await page.request.post('/api/v1/uploads', { headers: { 'Tus-Resumable': '1.0.0', 'Upload-Length': String(data.length), 'Upload-Metadata': `filename ${b64('Many.md')},parent_id ${b64(root)}` } });
+	await page.request.patch(made.headers()['location'], { headers: { 'Tus-Resumable': '1.0.0', 'Upload-Offset': '0', 'Content-Type': 'application/offset+octet-stream' }, data });
+	let asked = 0, running = 0, most = 0;
+	await page.route(/\/api\/v1\/search\?.*q=p\d+/, async (route) => {
+		asked++;
+		most = Math.max(most, ++running);
+		await new Promise((r) => setTimeout(r, 5));
+		running--;
+		await route.fulfill({ json: { items: [], inside: [] } });
+	});
+	await page.goto('/');
+	await page.getByRole('row').getByText('Many.md', { exact: true }).dblclick();
+	await expect(page.locator('.note-preview')).toContainText('p2999.png');
+	await expect.poll(() => asked).toBe(200);
+	await page.waitForTimeout(500);
+	expect(asked).toBe(200);
+	expect(most).toBeLessThanOrEqual(4);
 });

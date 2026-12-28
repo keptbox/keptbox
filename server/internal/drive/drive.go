@@ -21,6 +21,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -46,6 +47,7 @@ var (
 	ErrNotDir     = errors.New("not a folder")
 	ErrIsDir      = errors.New("is a folder")
 	ErrCycle      = errors.New("a folder cannot be moved into itself")
+	ErrTooDeep    = errors.New("the folders would lie too deep in each other")
 	ErrRoot       = errors.New("the root folder cannot be changed")
 	ErrNotInTrash = errors.New("the item is not in the trash")
 	// ErrRestoreOutside: a member may bring back into the shared folder only (WithinFolder).
@@ -102,8 +104,9 @@ type Drive struct {
 	after          []func()        // run after the current write commits; guarded by mu
 	changed        map[string]bool // owners whose journal grew in the current write; guarded by mu
 	uploads        uploadState
-	holds          map[*Hold]struct{} // room kept for what is on its way in; guarded by mu
-	marker         string             // a file that is only there when the disk is
+	holds          map[*Hold]struct{}   // room kept for what is on its way in; guarded by mu
+	limits         map[string]limitSeen // see sawLimit; guarded by mu
+	marker         string               // a file that is only there when the disk is
 	events         *Hub
 	statfs         func(path string) (free, total int64, ok bool)
 	disks          map[string]map[string]mountPoint         // attached disks: username, name, where and how
@@ -115,6 +118,7 @@ type Drive struct {
 	beforeInsert   func()                                   // tests: runs as each part of a listing goes in
 	beforeScan     func(user string, leave map[string]bool) // tests: whose folder is scanned, and which disks are left
 	beforeApply    func()                                   // tests: runs between a scan's look at the disk and what it does about it
+	zipReads       func(name string, r io.Reader) io.Reader // tests: what a zip reads of a file
 	beforeAlbumAdd func()                                   // tests: runs between what may go in an album and its going in
 	beforeVaultEnd func()                                   // tests: runs after the vault's files went, before its folder does
 	beforePutBack  func()
@@ -186,6 +190,7 @@ func New(db *sql.DB, cfg config.Config, log *slog.Logger) *Drive {
 		versionsDir:  filepath.Join(cfg.StateDir(), "versions"),
 		uploadsDir:   filepath.Join(cfg.StateDir(), "uploads"),
 		holds:        map[*Hold]struct{}{},
+		limits:       map[string]limitSeen{},
 		log:          log,
 		now:          time.Now,
 		uploads:      newUploadState(),
@@ -327,6 +332,47 @@ func scanNodes(rows *sql.Rows, err error) ([]Node, error) {
 // is not there for anyone who asks this way.
 func (d *Drive) node(ctx context.Context, q querier, userID, id string) (Node, error) {
 	return scanNode(q.QueryRowContext(ctx, `SELECT `+nodeCols+` FROM nodes WHERE id = ? AND owner_id = ? AND (trashed_at IS NULL OR trashed_at > 0)`, id, userID))
+}
+
+// LongestPath is how long the path of a folder may get inside a person's files, in bytes. No program opens a path of more than 4096, and whatever
+// lists a whole folder holds the path of each one in it: folders in each other without end would fill the memory.
+const LongestPath = 3500
+
+func pathLen(anc []Node) (n int) {
+	for _, a := range anc {
+		if a.ParentID != nil {
+			n += len(a.Name) + 1
+		}
+	}
+	return n
+}
+
+// fits says whether a folder may have this name below the folder of these ancestors; was is the one that is moved or renamed there with all that is
+// in it, nil if it is new. What lies too deep already, laid there by another program, may always be moved up.
+func (d *Drive) fits(ctx context.Context, q querier, parent []Node, name string, was []Node) error {
+	n := pathLen(parent) + len(name) + 1
+	if was == nil {
+		if n > LongestPath {
+			return ErrTooDeep
+		}
+		return nil
+	}
+	if !was[0].IsDir() || n <= pathLen(was) {
+		return nil
+	}
+	var below int
+	if err := q.QueryRowContext(ctx, `
+		WITH RECURSIVE t(id, len) AS (
+			SELECT id, 0 FROM nodes WHERE id = ?
+			UNION ALL
+			SELECT n.id, t.len + 1 + octet_length(n.name) FROM nodes n JOIN t ON n.parent_id = t.id WHERE n.kind = 'dir'
+		) SELECT max(len) FROM t`, was[0].ID).Scan(&below); err != nil {
+		return err
+	}
+	if n+below > LongestPath {
+		return ErrTooDeep
+	}
+	return nil
 }
 
 // ancestors returns the node and its ancestors, from the node up to the root. What is being deleted for good,
@@ -575,7 +621,7 @@ func (q SearchQuery) Filtered() bool {
 // SearchWith finds the user's items by letters of their name and the filters, outside the trash and the vault:
 // folders first, then by name.
 func (d *Drive) SearchWith(ctx context.Context, userID string, sq SearchQuery, limit int) ([]Node, error) {
-	key := names.Key(strings.TrimSpace(sq.Q))
+	key := names.Key(strings.TrimSpace(typed(sq.Q)))
 	out := []Node{}
 	if key == "" && !sq.Filtered() {
 		return out, nil
@@ -646,17 +692,6 @@ func (d *Drive) searchMatch(ctx context.Context, userID string, sq SearchQuery, 
 	return err == nil && !(sq.NoHidden && hiddenIn(n, anc))
 }
 
-// SearchHits keeps the hits inside files that pass the query's filters, so that both lists answer the same.
-func (d *Drive) SearchHits(ctx context.Context, userID string, sq SearchQuery, hits []ContentHit) []ContentHit {
-	out := []ContentHit{}
-	for _, h := range hits {
-		if d.searchMatch(ctx, userID, sq, h.Node) {
-			out = append(out, h)
-		}
-	}
-	return out
-}
-
 // hiddenIn says whether n is hidden: its name or a folder's above it begins with a dot.
 func hiddenIn(n Node, above []Node) bool {
 	if strings.HasPrefix(n.Name, ".") {
@@ -718,29 +753,38 @@ func (d *Drive) ListTrash(ctx context.Context, userID string) ([]Node, error) {
 
 // Open opens a file's current content for reading.
 func (d *Drive) Open(ctx context.Context, userID, id string) (*os.File, Node, error) {
-	n, anc, err := d.live(ctx, d.db, userID, id)
-	if err != nil {
-		return nil, Node{}, err
-	}
-	return d.open(ctx, n, anc)
+	return d.open(ctx, func() (Node, []Node, error) { return d.live(ctx, d.db, userID, id) })
 }
 
-func (d *Drive) open(ctx context.Context, n Node, anc []Node) (*os.File, Node, error) {
-	if n.IsDir() {
-		return nil, Node{}, ErrIsDir
-	}
-	p, err := d.diskPath(ctx, d.db, anc)
-	if err != nil {
-		return nil, Node{}, err
-	}
-	// Never follow a symlink someone put in place of the file or of a folder
-	// on the way: it could point anywhere on the server (see safefs.go).
-	f, err := d.openRead(p)
-	if err != nil {
+// open opens the file that find names, with its ancestors. A folder on the way may be getting another name at this very moment, and the disk
+// has it a little before the list does: what is not where the list says is looked up once more while nothing is being changed.
+func (d *Drive) open(ctx context.Context, find func() (Node, []Node, error)) (*os.File, Node, error) {
+	for again := false; ; again = true {
+		n, anc, err := find()
+		if err != nil {
+			return nil, Node{}, err
+		}
+		if n.IsDir() {
+			return nil, Node{}, ErrIsDir
+		}
+		p, err := d.diskPath(ctx, d.db, anc)
+		if err != nil {
+			return nil, Node{}, err
+		}
+		// Never follow a symlink someone put in place of the file or of a folder
+		// on the way: it could point anywhere on the server (see safefs.go).
+		f, err := d.openRead(p)
+		if err == nil {
+			return f, n, nil
+		}
+		if !again && errors.Is(err, fs.ErrNotExist) {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			continue
+		}
 		d.log.Warn("file missing, not a regular file, or reached through a link on disk", "node", n.ID, "path", p, "err", err)
 		return nil, Node{}, ErrNotFound
 	}
-	return f, n, nil
 }
 
 // Trashed is a file in the trash, or inside a folder there; for its picture, which needs no file.
@@ -762,18 +806,17 @@ func (d *Drive) Trashed(ctx context.Context, userID, id string) (Node, error) {
 // OpenTrashed opens a file that was moved to the trash itself, for its
 // thumbnail. Items inside a trashed folder are not listed, so not reachable.
 func (d *Drive) OpenTrashed(ctx context.Context, userID, id string) (*os.File, Node, error) {
-	n, err := d.node(ctx, d.db, userID, id)
-	if err != nil {
-		return nil, Node{}, err
-	}
-	anc, err := d.ancestors(ctx, d.db, id)
-	if err != nil {
-		return nil, Node{}, err
-	}
-	if trashedAt(anc) < 0 { // in the trash, or inside a folder there (K815)
-		return nil, Node{}, ErrNotInTrash
-	}
-	return d.open(ctx, n, anc)
+	return d.open(ctx, func() (Node, []Node, error) {
+		n, err := d.node(ctx, d.db, userID, id)
+		if err != nil {
+			return Node{}, nil, err
+		}
+		anc, err := d.ancestors(ctx, d.db, id)
+		if err == nil && trashedAt(anc) < 0 { // in the trash, or inside a folder there (K815)
+			err = ErrNotInTrash
+		}
+		return n, anc, err
+	})
 }
 
 // --- Access below a shared folder ---------------------------------------------
@@ -848,11 +891,10 @@ func (d *Drive) PathWithin(ctx context.Context, ownerID, rootID, id string) ([]N
 
 // OpenWithin opens a file inside the shared node rootID.
 func (d *Drive) OpenWithin(ctx context.Context, ownerID, rootID, id string) (*os.File, Node, error) {
-	n, anc, _, err := d.within(ctx, ownerID, rootID, id)
-	if err != nil {
-		return nil, Node{}, err
-	}
-	return d.open(ctx, n, anc)
+	return d.open(ctx, func() (Node, []Node, error) {
+		n, anc, _, err := d.within(ctx, ownerID, rootID, id)
+		return n, anc, err
+	})
 }
 
 // --- Writes ------------------------------------------------------------------
@@ -928,6 +970,9 @@ func (d *Drive) Mkdir(ctx context.Context, userID, parentID, name string, existO
 			}
 			return nil, ErrConflict
 		} else if !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+		if err := d.fits(ctx, tx, anc, name, nil); err != nil {
 			return nil, err
 		}
 		parentPath, err := d.diskPath(ctx, tx, anc)
@@ -1031,6 +1076,10 @@ func (d *Drive) updateTx(ctx context.Context, tx *sql.Tx, userID, id string, bas
 	if s, err := d.sibling(ctx, tx, parentID, name); err == nil && s.ID != n.ID {
 		return Node{}, nil, "", ErrConflict
 	} else if err != nil && !errors.Is(err, ErrNotFound) {
+		return Node{}, nil, "", err
+	}
+
+	if err := d.fits(ctx, tx, newParentAnc, name, anc); err != nil {
 		return Node{}, nil, "", err
 	}
 

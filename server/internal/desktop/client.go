@@ -59,7 +59,9 @@ type Settings struct {
 	InKeyring bool   `json:"token_in_keyring,omitempty"`
 	Username  string `json:"username,omitempty"`
 	// Root is the top folder of the person signed in, which no other person and no other server has: the kept folders are theirs.
-	Root    string `json:"root,omitempty"`
+	Root string `json:"root,omitempty"`
+	// HomeKey is what the server proves itself with (proof.go).
+	HomeKey string `json:"home_key,omitempty"`
 	Folders []Pair `json:"folders,omitempty"` // each kept the same as its folder on the server (K1806)
 	// LeftOut are folders of the server's not kept on this computer, by the kept folder they are in.
 	LeftOut map[string][]Out `json:"left_out,omitempty"`
@@ -223,6 +225,7 @@ func Open(path string) (*Client, error) {
 	}
 	if c.s.Token != "" {
 		c.remote = NewRemote(c.s.Server, c.s.Token, nil)
+		c.remote.ProvenBy(c.s.HomeKey)
 		c.applyLimits()
 	}
 	if c.pauseOver() {
@@ -342,6 +345,9 @@ func (c *Client) SignIn(ctx context.Context, server, login, password, code strin
 		return err
 	}
 	root := me.RootID
+	if err := r.learnProof(ctx); err != nil {
+		return err
+	}
 	c.work.Lock()
 	defer c.work.Unlock()
 	if err := c.stopFolders(); err != nil {
@@ -362,7 +368,7 @@ func (c *Client) SignIn(ctx context.Context, server, login, password, code strin
 		c.stored = ""
 	}
 	c.status.Storage = nil
-	c.remote, c.s.Server, c.s.Token, c.s.Username, c.s.Root = r, server, r.Token(), login, root
+	c.remote, c.s.Server, c.s.Token, c.s.Username, c.s.Root, c.s.HomeKey = r, r.address(), r.Token(), login, root, r.provenBy()
 	c.applyLimits()
 	err = c.save()
 	c.mu.Unlock()
@@ -687,6 +693,7 @@ func (c *Client) pass(ctx context.Context) {
 			c.mu.Unlock()
 		}
 	}
+	c.learnProof(ctx, remote)
 	if !paused {
 		c.set(func(s *Status) { s.State = Syncing })
 	}
@@ -813,6 +820,26 @@ func (c *Client) pass(ctx context.Context) {
 		c.save()
 		c.mu.Unlock()
 	}
+}
+
+// learnProof gets what the server proves itself with, for a program signed in before that was asked. A server that has none is
+// asked again with the next pass, as it may have been updated.
+func (c *Client) learnProof(ctx context.Context, r *Remote) {
+	if r.provenBy() != "" || r.learnProof(ctx) != nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key, at := r.provenBy(), r.address()
+	if c.remote != r || key == c.s.HomeKey && at == c.s.Server {
+		return
+	}
+	if at != c.s.Server && c.stored != "" { // the session is kept under the server's address
+		keyring.Delete(c.account())
+		c.stored = ""
+	}
+	c.s.HomeKey, c.s.Server = key, at
+	c.save()
 }
 
 // hearServer keeps a stream open to the server while there is something to sync, so that what changes there

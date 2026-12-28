@@ -21,9 +21,11 @@ import 'audio.dart';
 import 'offline.dart';
 import 'cache_limit.dart';
 import 'song_plays.dart';
+import 'start_page.dart';
 import 'transfers.dart';
 import 'backup_monitor.dart';
 import 'connection.dart';
+import 'proven_line.dart';
 import 'locked.dart' show LockedBackup, LockedMoves;
 import 'locked_phone.dart';
 import 'i18n.dart';
@@ -49,6 +51,7 @@ import 'ui/theme.dart';
 import 'phone_copies.dart';
 import 'ui/widgets.dart' show askSure, DragClosesMenus, PopupWatch, messenger, navigator, phonePicture, thumbCache;
 import 'whats_new.dart';
+import 'window_opens.dart';
 import 'on_screen_timer.dart';
 
 /// In this order, because the choice is stored by position.
@@ -99,6 +102,7 @@ Future<void> _forgetVaultLeftovers() async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  HttpOverrides.global = ProvenLines(); // before anything opens a connection
   await I18n.load(PlatformDispatcher.instance.locale.languageCode);
   // What an open vault decrypted, left by an app Android ended: gone at every start, not only when the
   // vault's screen is next opened (review F6). The vault is never open before this.
@@ -114,6 +118,7 @@ Future<void> main() async {
   final prefs = await SharedPreferences.getInstance();
   themeChoice.value = AppTheme.values[(prefs.getInt('theme') ?? 0).clamp(0, AppTheme.values.length - 1)];
   loadLook(prefs);
+  loadStartPage(prefs);
   await loadVideoChoices();
   unawaited(PhotoMarks.instance.kept()); // before Photos asks
   // A part of a screen that fails says so in few words, not in a grey block. What is wrong is in Logs.
@@ -131,9 +136,6 @@ Future<void> main() async {
   await Offline.instance.load();
   await AlbumsLayout.instance.load(); // before the page is first drawn: it does not change under the eye
   await HiddenFiles.instance.load(); // before the first list: Home's leaves them out as chosen
-  // Old copies go after a few days, and the whole cache keeps to its limit (K1403).
-  unawaited(Transfers.instance.prune().then((_) => CacheLimit.instance.enforce()));
-  unawaited(_dropOldPreviews());
   PaintingBinding.instance.imageCache
     ..maximumSize = 2000
     ..maximumSizeBytes = 200 << 20;
@@ -143,6 +145,14 @@ Future<void> main() async {
     builder: () => MusicControls(Music.instance),
     config: AudioServiceConfig(androidNotificationChannelId: 'app.keptbox.keptbox.player', androidNotificationChannelName: t('Music'), androidNotificationIcon: 'drawable/ic_stat_keptbox', androidNotificationOngoing: true),
   );
+  if (Platform.isAndroid && await windowOpens()) {
+    // That may have taken days: a backup in the background has written to these, and the phone may speak another language by now.
+    await prefs.reload();
+    await I18n.load(PlatformDispatcher.instance.locale.languageCode);
+  }
+  // Old copies go after a few days, and the whole cache keeps to its limit (K1403).
+  unawaited(Transfers.instance.prune().then((_) => CacheLimit.instance.enforce()));
+  unawaited(_dropOldPreviews());
   try {
     Api.device = await platform.invokeMethod<String>('deviceName') ?? Api.device;
     await phoneName();

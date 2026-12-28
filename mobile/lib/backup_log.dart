@@ -61,8 +61,11 @@ class BackupLog {
   }
 
   /// For whoever it is sent to: where the server is stays out. An error of the network names it, as the
-  /// address asked, the name looked up or the number called.
+  /// address asked, the name looked up or the number called. So does the secret part of a link, and all of an address on the
+  /// phone itself, where the vault plays its films under their names.
   static String withoutAddresses(String text) => text
+      .replaceAll(RegExp(r'''\bhttp://127\.0\.0\.1[^\s,;)"']*'''), 'http://…')
+      .replaceAllMapped(RegExp(r'''(/(?:s|public)/)[^/\s,;)?#"']+'''), (m) => '${m[1]}…')
       .replaceAllMapped(RegExp(r'\b(https?://)(\[[^\]\s]*\]|[^/\s,;)?#]+)'), (m) => '${m[1]}…')
       .replaceAllMapped(RegExp(r'''(host lookup: ')[^']*'''), (m) => '${m[1]}…')
       .replaceAllMapped(RegExp(r'''(resolve host "|onnect to |address = )[^",\s]+'''), (m) => '${m[1]}…');

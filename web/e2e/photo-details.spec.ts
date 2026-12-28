@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test.ts';
 
 const owner = { id: 'owner', username: 'robin', display_name: 'Robin' };
 const taken = Date.UTC(2025, 7, 12, 14, 30);

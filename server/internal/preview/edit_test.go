@@ -160,9 +160,146 @@ func TestACroppedPictureHoldsNothingOfWhatWasCutAway(t *testing.T) {
 		}
 		segs, _ := segments(out)
 		x := tiffOf(out[segs[0].from+4+len(exifName) : segs[0].to])
-		wide, high := x.entry(38, 0xa002), x.entry(38, 0xa003)
+		at := int(x.order.Uint32(x.entry(x.first(), 0x8769)[8:]))
+		wide, high := x.entry(at, 0xa002), x.entry(at, 0xa003)
 		if int(x.order.Uint32(wide[8:])) != w/2 || int(x.order.Uint16(high[8:])) != h/4 {
 			t.Errorf("it says it is %d by %d", x.order.Uint32(wide[8:]), x.order.Uint16(high[8:]))
+		}
+	}
+}
+
+// field is one of the camera's words, for a block a test makes.
+type field struct {
+	tag, kind uint16
+	n         uint32
+	data      []byte
+	below     []field // a list of its own
+}
+
+func text(tag uint16, s string) field {
+	return field{tag, 2, uint32(len(s) + 1), append([]byte(s), 0), nil}
+}
+
+type bothOrders interface {
+	binary.ByteOrder
+	binary.AppendByteOrder
+}
+
+// block writes lists as cameras do, the second one behind the first with next.
+func block(bo bothOrders, first, next []field) []byte {
+	b := []byte("MM\x00\x2a")
+	if bo.Uint16([]byte{1, 0}) == 1 {
+		b = []byte("II\x2a\x00")
+	}
+	b = bo.AppendUint32(b, 8)
+	var list func(fields []field) (next int)
+	list = func(fields []field) int {
+		b = bo.AppendUint16(b, uint16(len(fields)))
+		at := len(b)
+		b = append(b, make([]byte, 12*len(fields)+4)...)
+		for i, f := range fields {
+			e, v := at+12*i, make([]byte, 4)
+			switch {
+			case f.below != nil:
+				bo.PutUint32(v, uint32(len(b)))
+				list(f.below)
+			case len(f.data) <= 4:
+				copy(v, f.data)
+			default:
+				bo.PutUint32(v, uint32(len(b)))
+				b = append(b, f.data...)
+			}
+			bo.PutUint16(b[e:], f.tag)
+			bo.PutUint16(b[e+2:], f.kind)
+			bo.PutUint32(b[e+4:], f.n)
+			copy(b[e+8:], v)
+		}
+		return at + 12*len(fields)
+	}
+	end := list(first)
+	if next != nil {
+		bo.PutUint32(b[end:], uint32(len(b)))
+		list(next)
+	}
+	return b
+}
+
+// A camera keeps small pictures of the whole in more places than the one everybody knows: in its own notes, whose form only its maker
+// knows, as strips behind the second list, and in lists with a number of their own. What was cut away must be in none of them.
+func TestACroppedPhotoHoldsNoSmallPictureAnywhere(t *testing.T) {
+	const secret = "THE-FACE-THAT-WAS-CUT-AWAY"
+	short := func(bo bothOrders, tag uint16, v uint16) field {
+		return field{tag, 3, 1, bo.AppendUint16(nil, v), nil}
+	}
+	long := func(bo bothOrders, tag uint16, v uint32) field {
+		return field{tag, 4, 1, bo.AppendUint32(nil, v), nil}
+	}
+	for _, bo := range []bothOrders{binary.BigEndian, binary.LittleEndian} {
+		hidden := field{0x9999, 7, uint32(len(secret)), []byte(secret), nil}
+		facts := block(bo, []field{
+			text(0x010f, "Maker"), text(0x0110, "Model X"), short(bo, 0x0112, 6), text(0x0132, "2026:12:27 10:20:30"), hidden,
+			{0x014a, 4, 1, nil, []field{{0x0201, 7, uint32(len(secret)), []byte(secret), nil}}},
+			{0x8769, 4, 1, nil, []field{
+				{0x829a, 5, 1, bo.AppendUint32(bo.AppendUint32(nil, 1), 250), nil}, text(0x9003, "2026:12:27 10:20:31"), text(0x9011, "+03:00"),
+				{0x927c, 7, uint32(len(secret)), []byte(secret), nil}, long(bo, 0xa002, 128), long(bo, 0xa003, 64), text(0xa434, "Lens 50mm"),
+				{0xa005, 4, 1, nil, []field{hidden}},
+			}},
+			{0x8825, 4, 1, nil, []field{{0x0001, 2, 2, []byte("N\x00"), nil}, {0x0002, 5, 3, bytes.Repeat([]byte{0, 0, 0, 1}, 6), nil}, hidden}},
+			{0xc4a5, 7, uint32(len(secret)), []byte(secret), nil},
+		}, []field{{0x0111, 7, uint32(len(secret)), []byte(secret), nil}, long(bo, 0x0117, uint32(len(secret)))})
+		var b bytes.Buffer
+		if err := jpeg.Encode(&b, marked(128, 64), nil); err != nil {
+			t.Fatal(err)
+		}
+		file := append(append([]byte{0xff, 0xd8}, asSegment(0xe1, append([]byte(exifName), facts...))...), b.Bytes()[2:]...)
+		if !bytes.Contains(file, []byte(secret)) {
+			t.Fatal("the test shows nothing")
+		}
+		out, err := edit(file, 0, &Crop{0, 0, .5, .5})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := bytes.Count(out, []byte(secret)); n != 0 {
+			t.Errorf("%v: it is still there, %d times", bo, n)
+		}
+		segs, _ := segments(out)
+		x := tiffOf(out[segs[0].from+4+len(exifName) : segs[0].to])
+		at := func(tag uint16) int {
+			if e := x.entry(x.first(), tag); e != nil {
+				return int(x.order.Uint32(e[8:]))
+			}
+			t.Fatalf("%v: no list %x", bo, tag)
+			return 0
+		}
+		said := func(list int, tag uint16) string {
+			e := x.entry(list, tag)
+			if e == nil {
+				return ""
+			}
+			n, from := int(x.order.Uint32(e[4:])), int(x.order.Uint32(e[8:]))
+			if n <= 4 {
+				return string(e[8 : 8+n])
+			}
+			return string(x.b[from : from+n])
+		}
+		top, sub, gps := x.first(), at(0x8769), at(0x8825)
+		for _, w := range []struct {
+			list int
+			tag  uint16
+			want string
+		}{{top, 0x010f, "Maker\x00"}, {top, 0x0110, "Model X\x00"}, {top, 0x0132, "2026:12:27 10:20:30\x00"}, {sub, 0x9003, "2026:12:27 10:20:31\x00"}, {sub, 0x9011, "+03:00\x00"}, {sub, 0xa434, "Lens 50mm\x00"}, {gps, 0x0001, "N\x00"}} {
+			if got := said(w.list, w.tag); got != w.want {
+				t.Errorf("%v: %x is %q", bo, w.tag, got)
+			}
+		}
+		if e := x.entry(sub, 0x829a); e == nil || x.order.Uint32(x.b[x.order.Uint32(e[8:])+4:]) != 250 {
+			t.Errorf("%v: how long it was lit is lost", bo)
+		}
+		if e := x.entry(top, 0x0112); e == nil || x.order.Uint16(e[8:]) != 1 {
+			t.Errorf("%v: it asks to be turned again", bo)
+		}
+		if w, h := x.entry(sub, 0xa002), x.entry(sub, 0xa003); x.order.Uint32(w[8:]) != 32 || x.order.Uint32(h[8:]) != 64 {
+			t.Errorf("%v: it says it is %d by %d", bo, x.order.Uint32(w[8:]), x.order.Uint32(h[8:]))
 		}
 	}
 }

@@ -255,9 +255,8 @@ func withFacts(old, made []byte, size image.Point) []byte {
 		data := old[s.from+4 : s.to]
 		switch {
 		case s.kind == 0xe1 && !exif && bytes.HasPrefix(data, []byte(exifName)):
-			copied := bytes.Clone(data)
-			if upright(copied[len(exifName):], size) {
-				out, exif = append(out, asSegment(0xe1, copied)...), true
+			if facts := factsOf(data[len(exifName):], size); facts != nil {
+				out, exif = append(out, asSegment(0xe1, append([]byte(exifName), facts...))...), true
 			}
 		case s.kind == 0xe2 && bytes.HasPrefix(data, []byte("ICC_PROFILE\x00")):
 			out = append(out, old[s.from:s.to]...)
@@ -266,45 +265,135 @@ func withFacts(old, made []byte, size image.Point) []byte {
 	return append(out, made[2:]...)
 }
 
-// upright makes EXIF true of a picture written anew: nothing to turn, its own size, and no small picture of the old one,
-// which would still show what was cut away.
-func upright(b []byte, size image.Point) bool {
+// What of a camera's words goes along into a picture that was cut: these, and nothing else. A camera keeps small pictures of the whole
+// in places of its own, such as its maker's notes, whose form nobody else knows, and each would still show what was cut away.
+var (
+	factsTop = []uint16{0x010e, 0x010f, 0x0110, 0x0112, 0x011a, 0x011b, 0x0128, 0x0131, 0x0132, 0x013b, 0x0213, 0x8298}
+	factsSub = []uint16{0x829a, 0x829d, 0x8822, 0x8827, 0x8830, 0x8831, 0x8832, 0x9000, 0x9003, 0x9004, 0x9010, 0x9011, 0x9012, 0x9201, 0x9202, 0x9203,
+		0x9204, 0x9205, 0x9206, 0x9207, 0x9208, 0x9209, 0x920a, 0x9290, 0x9291, 0x9292, 0xa000, 0xa001, 0xa002, 0xa003, 0xa20e, 0xa20f, 0xa210, 0xa217,
+		0xa300, 0xa301, 0xa401, 0xa402, 0xa403, 0xa404, 0xa405, 0xa406, 0xa407, 0xa408, 0xa409, 0xa40a, 0xa40c, 0xa430, 0xa431, 0xa432, 0xa433, 0xa434, 0xa435}
+	factsPlace = []uint16{0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 14, 15, 16, 17, 18, 29, 31}
+)
+
+const (
+	subAt   = 0x8769 // where the list of how it was taken is
+	placeAt = 0x8825 // and that of where
+	// mostOfAFact is more than any of them is long. Longer is something else under its name.
+	mostOfAFact = 1 << 10
+)
+
+// kindSize is how long one of each kind of value is, by its number in TIFF.
+var kindSize = [13]int{1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8}
+
+type fact struct {
+	tag, kind uint16
+	n         uint32
+	data      []byte
+}
+
+// facts are those of the wanted tags in the list at.
+func (t tiffBlock) facts(at int, wanted []uint16) (out []fact) {
+	for _, tag := range wanted { // in order, as a list has to be
+		e := t.entry(at, tag)
+		if e == nil {
+			continue
+		}
+		f := fact{tag: tag, kind: t.order.Uint16(e[2:]), n: t.order.Uint32(e[4:])}
+		if f.kind == 0 || int(f.kind) >= len(kindSize) || f.n == 0 || f.n > mostOfAFact || int(f.n)*kindSize[f.kind] > mostOfAFact {
+			continue
+		}
+		long := int(f.n) * kindSize[f.kind]
+		if from := int(t.order.Uint32(e[8:])); long <= 4 {
+			f.data = e[8 : 8+long]
+		} else if from >= 8 && from <= len(t.b)-long {
+			f.data = t.b[from : from+long]
+		} else {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// factsOf is the camera's words written anew for a picture that is upright and of this size, or nil without any.
+func factsOf(b []byte, size image.Point) []byte {
 	t := tiffOf(b)
 	first := t.first()
 	if first == 0 {
-		return false
+		return nil
 	}
-	set := func(e []byte, v int) {
-		if e == nil {
-			return
+	below := func(tag, kind uint16, wanted []uint16) []fact {
+		if e := t.entry(first, tag); e != nil && t.order.Uint16(e[2:]) == kind {
+			return t.facts(int(t.order.Uint32(e[8:])), wanted)
 		}
-		if t.order.Uint16(e[2:]) == 3 {
-			t.order.PutUint16(e[8:], uint16(v))
-		} else {
-			t.order.PutUint32(e[8:], uint32(v))
-		}
+		return nil
 	}
-	set(t.entry(first, 0x0112), 1)
-	if sub := t.entry(first, 0x8769); sub != nil {
-		at := int(t.order.Uint32(sub[8:]))
-		set(t.entry(at, 0xa002), size.X)
-		set(t.entry(at, 0xa003), size.Y)
-	}
-	next := first + 2 + int(t.order.Uint16(b[first:]))*12
-	if next+4 > len(b) {
-		return true
-	}
-	if small := int(t.order.Uint32(b[next:])); small != 0 {
-		at, long := t.entry(small, 0x0201), t.entry(small, 0x0202)
-		if at != nil && long != nil {
-			from, n := int(t.order.Uint32(at[8:])), int(t.order.Uint32(long[8:]))
-			if from > 0 && n > 0 && from < len(b) && n <= len(b)-from {
-				clear(b[from : from+n])
+	top, sub, place := t.facts(first, factsTop), below(subAt, 4, factsSub), below(placeAt, 4, factsPlace)
+	set := func(list []fact, tag uint16, v int) {
+		for i := range list {
+			if f := &list[i]; f.tag == tag && f.n == 1 && (f.kind == 3 || f.kind == 4) {
+				f.data = make([]byte, kindSize[f.kind])
+				if f.kind == 3 {
+					t.order.PutUint16(f.data, uint16(v))
+				} else {
+					t.order.PutUint32(f.data, uint32(v))
+				}
 			}
 		}
-		t.order.PutUint32(b[next:], 0)
 	}
-	return true
+	set(top, 0x0112, 1)
+	set(sub, 0xa002, size.X)
+	set(sub, 0xa003, size.Y)
+	out := append(make([]byte, 0, 4<<10), b[:4]...)
+	out = append(out, 0, 0, 0, 8)
+	t.order.PutUint32(out[4:], 8)
+	// A list, then what is too long to stand in it. Pointers are filled in once it is known where they lead.
+	write := func(list []fact) (at int) {
+		at = len(out)
+		out = append(out, make([]byte, 2+12*len(list)+4)...)
+		t.order.PutUint16(out[at:], uint16(len(list)))
+		for i, f := range list {
+			e := at + 2 + 12*i
+			t.order.PutUint16(out[e:], f.tag)
+			t.order.PutUint16(out[e+2:], f.kind)
+			t.order.PutUint32(out[e+4:], f.n)
+			if len(f.data) <= 4 {
+				copy(out[e+8:], f.data)
+				continue
+			}
+			if len(out)%2 == 1 {
+				out = append(out, 0)
+			}
+			t.order.PutUint32(out[e+8:], uint32(len(out)))
+			out = append(out, f.data...)
+		}
+		if len(out)%2 == 1 {
+			out = append(out, 0)
+		}
+		return at
+	}
+	for _, more := range []struct {
+		tag  uint16
+		list []fact
+	}{{subAt, sub}, {placeAt, place}} {
+		if len(more.list) > 0 {
+			top = append(top, fact{more.tag, 4, 1, make([]byte, 4)})
+		}
+	}
+	if len(top) == 0 {
+		return nil
+	}
+	at := write(top)
+	for _, more := range []struct {
+		tag  uint16
+		list []fact
+	}{{subAt, sub}, {placeAt, place}} {
+		if len(more.list) > 0 {
+			to := write(more.list)
+			t.order.PutUint32(tiffBlock{out, t.order}.entry(at, more.tag)[8:], uint32(to))
+		}
+	}
+	return out
 }
 
 type tiffBlock struct {

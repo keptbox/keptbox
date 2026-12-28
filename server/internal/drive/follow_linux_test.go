@@ -2,6 +2,7 @@ package drive_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -493,8 +494,7 @@ func TestWhatWaitsIsScannedOnceADay(t *testing.T) {
 // The daily scan reads every folder, and came at the time of day the server was started, at night as well. Once half a day has
 // passed it comes right after somebody used KeptBox, while the disks are awake anyway.
 func TestTheDailyScanFollowsTheLastUse(t *testing.T) {
-	e, big, _ := twoDisks(t)
-	f := e.follow(func(s *drive.Scanner) { s.Unused, s.Rarely = 500*time.Millisecond, 6*time.Second })
+	const day = 6 * time.Second
 	whole := func(looks []drive.Look) (n int) {
 		for _, l := range looks {
 			if l.Left == "" {
@@ -503,27 +503,49 @@ func TestTheDailyScanFollowsTheLastUse(t *testing.T) {
 		}
 		return n
 	}
-	put(t, filepath.Join(big, "Films", "a.mkv"), "a") // it waits
-	time.Sleep(1200 * time.Millisecond)
-	e.d.Used() // less than half a day after the last one: only what waited
-	f.sees("Big/Films/a.mkv")
-	time.Sleep(1200 * time.Millisecond)
-	if n := whole(f.looks.Take()); n != 0 {
-		t.Fatalf("%d whole scans too early", n)
-	}
-	time.Sleep(1000 * time.Millisecond)
-	e.d.Used()
-	f.looks.Take()
-	time.Sleep(300 * time.Millisecond)
-	if n := whole(f.looks.Take()); n != 0 {
-		t.Fatal("a whole scan while somebody is there")
-	}
-	time.Sleep(900 * time.Millisecond)
-	if n := whole(f.looks.Take()); n != 1 {
-		t.Fatalf("%d whole scans after the last use, want one", n)
-	}
-	time.Sleep(2 * time.Second) // the day begins anew with it
-	if n := whole(f.looks.Take()); n != 0 {
-		t.Fatalf("%d more", n)
+	// The times are real ones. On a computer that stood still for a second in the middle they were others than these, and what was
+	// seen says nothing: it is done again.
+	for try := 1; ; try++ {
+		var began time.Time
+		until := func(at time.Duration) (inTime bool) {
+			time.Sleep(time.Until(began.Add(at)))
+			return time.Since(began) < at+300*time.Millisecond
+		}
+		wrong, inTime := func() (string, bool) {
+			e, big, _ := twoDisks(t)
+			began = time.Now()
+			f := e.follow(func(s *drive.Scanner) { s.Unused, s.Rarely = 500*time.Millisecond, day })
+			put(t, filepath.Join(big, "Films", "a.mkv"), "a") // it waits
+			ok := until(1200 * time.Millisecond)
+			e.d.Used() // less than half a day after the last one: only what waited
+			f.sees("Big/Films/a.mkv")
+			ok = until(2400*time.Millisecond) && ok
+			if n := whole(f.looks.Take()); n != 0 {
+				return fmt.Sprintf("%d whole scans too early", n), ok
+			}
+			ok = until(3400*time.Millisecond) && ok
+			e.d.Used()
+			f.looks.Take()
+			ok = until(3700*time.Millisecond) && ok
+			if n := whole(f.looks.Take()); n != 0 {
+				return "a whole scan while somebody is there", ok
+			}
+			ok = until(4600*time.Millisecond) && ok
+			if n := whole(f.looks.Take()); n != 1 {
+				return fmt.Sprintf("%d whole scans after the last use, want one", n), ok
+			}
+			ok = until(6600*time.Millisecond) && ok // the day begins anew with it
+			if n := whole(f.looks.Take()); n != 0 {
+				return fmt.Sprintf("%d more", n), ok
+			}
+			return "", ok
+		}()
+		if wrong == "" {
+			return
+		}
+		if inTime || try == 6 {
+			t.Fatalf("%s (try %d)", wrong, try)
+		}
+		t.Logf("%s, but this computer stood still in the middle: again", wrong)
 	}
 }

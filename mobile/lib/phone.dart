@@ -548,6 +548,16 @@ Future<void> runBegins(String token, {required bool photos, required bool byHand
   }
 }
 
+/// The app's own run is over, and Android has been told what is left: it looks whether a photo came meanwhile. One that Android
+/// started looks by itself.
+Future<void> photosMeanwhile() async {
+  try {
+    await Folders.meanwhile();
+  } catch (_) {
+    // Not on a phone, or it could not look: the regular check does.
+  }
+}
+
 /// It ended, and said how. Null: whichever it was, given up on. [soon]: for the connection, so Android tries
 /// again in a few minutes, and then less and less often.
 Future<void> runEnds(String? token, {bool soon = false}) async {
@@ -626,6 +636,7 @@ void backgroundTask() {
     if (!photos && !foldersDue && !asks) {
       await noteJobRan(now, 'nothing due');
       if (source != 'check') await BackupLog.add('nothing due');
+      if (wifi) await noteWaitsWifi(BackupResult()); // what waited for it is not wanted any more: it would start this again and again
       await armBackup();
       return true; // the usual case: costs next to nothing
     }
@@ -791,12 +802,17 @@ Future<void> armBackup({String? title, String? text, String? hint, String? sendi
       wantsCharger: (cameraOn && (p.getBool(chargingKey) ?? false)) || folders.any((f) => f.chargerOnly && !f.paused),
       // One cut off goes on whatever its time, and so do folders.
       pending: (cameraOn && state != null && (state.open || (timing == null && photosLeft(state)))) || folders.any((f) => f.goesOn && f.overAt == null && !f.paused),
-      paused: timing == null && state != null && state.paused,
+      stoppedAt: timing == null && state != null && state.paused ? state.at.millisecondsSinceEpoch : null,
       hot: await waitsToCool(),
       // A net under the rest, which looks at a few numbers on Android's side without waking Flutter. With
       // the service hearing everything, once an hour is enough.
       checkMinutes: instant ? 60 : 15,
       albums: p.getStringList(albumsKey),
+      // Asked by Android's side before it wakes the app: away from the server there is nothing to start.
+      addresses: await serverAddresses(),
+      dataToo: (cameraOn && (await loadRules()).onData) || folders.any((f) => !f.wifiOnly && !f.paused),
+      // On Wi-Fi this starts a run, so nothing that a run there would not take up.
+      leftForWifi: (p.getBool(_waitsWifiKey) ?? false) || (cameraOn && timing == null && state != null && !state.open && waitsForWifi(state.stopped)),
       title: title,
       text: text,
       hint: hint,

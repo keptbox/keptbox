@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"log/slog"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/keptbox/keptbox/server/internal/drive"
@@ -16,6 +17,7 @@ import (
 // day after the clock turned out to be wrong, or after a long time off, which looks the same; and what was
 // dated by the wrong clock gets its right date.
 type clock struct {
+	mu    sync.Mutex // the rounds ask it, and the backups
 	db    *sql.DB
 	drive *drive.Drive
 	log   *slog.Logger
@@ -35,6 +37,8 @@ const (
 // settled reports whether things may be removed for their age now. Asked once in each round, with the time and
 // with how long the server has been running, which no one can set.
 func (c *clock) settled(ctx context.Context, now time.Time, steady time.Duration) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	now = now.Round(0)
 	if c.last.IsZero() {
 		c.began = now
@@ -78,6 +82,15 @@ func (c *clock) settled(ctx context.Context, now time.Time, steady time.Duration
 		c.write(ctx, "round_hold", 0)
 	}
 	return true
+}
+
+// believed reports the same between two rounds, and changes nothing. A clock that was set a moment ago makes the nightly backup due at
+// once, before the next round has seen it.
+func (c *clock) believed(now time.Time, steady time.Duration) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	moved := now.Round(0).Sub(c.last) - (steady - c.lastSteady)
+	return !c.last.IsZero() && !c.held && moved.Abs() <= clockWrong
 }
 
 // number and write keep a number for the next start.

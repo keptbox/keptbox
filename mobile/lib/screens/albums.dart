@@ -743,7 +743,10 @@ class FaceCircle extends StatelessWidget {
           dimension: size,
           child: face.isEmpty
               ? ColoredBox(color: context.kb.line, child: Icon(LucideIcons.user, color: context.kb.faint))
-              : Image(image: facePicture(api, face), fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => ColoredBox(color: context.kb.line)),
+              : UntilThere((failed) => Image(image: facePicture(api, face), fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) {
+                    failed();
+                    return ColoredBox(color: context.kb.line);
+                  })),
         ),
       );
 }
@@ -829,11 +832,14 @@ class AlbumCover extends StatelessWidget {
         for (final id in album.coverItems.take(4)) picture(api, album, id, size: size),
       ]);
 
-  static Widget picture(Api api, ServerAlbum album, String id, {int size = 512}) => Image(
+  static Widget picture(Api api, ServerAlbum album, String id, {int size = 512}) => UntilThere((failed) => Image(
         image: NetworkImage(album.coverUrl(api, id, size: size), headers: api.auth),
         fit: BoxFit.cover,
-        errorBuilder: (c, _, _) => ColoredBox(color: c.kb.raised),
-      );
+        errorBuilder: (c, _, _) {
+          failed();
+          return ColoredBox(color: c.kb.raised);
+        },
+      ));
 
   final List<Widget> pictures;
   final double radius, emptySize;

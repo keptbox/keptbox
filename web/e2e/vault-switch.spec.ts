@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test.ts';
 import { signedIn } from './helpers.ts';
 
 // K1779 (audit A1): one person signs out and another signs in in the same tab. Nothing of the first one's

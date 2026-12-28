@@ -8,7 +8,7 @@
 
 	/** [find] looks for another file of these by its name; [show] opens it; [picture] is where its picture is. Without them the
 	 * files a note names are words. */
-	type Files = { find: (name: string) => Promise<Node | null>; show: (n: Node) => void; picture: (n: Node) => string };
+	type Files = { find: (name: string, picture?: boolean) => Promise<Node | null>; show: (n: Node) => void; picture: (n: Node) => string };
 	let { text, active = true, files }: { text: string; active?: boolean; files?: Files } = $props();
 	let parsed = $state.raw<{ source: string; blocks: Block[] | null }>();
 	const blocks = $derived(parsed?.source === text ? parsed?.blocks : undefined);
@@ -58,7 +58,7 @@
 		{:else if item.kind === 'file'}
 			{#if !files}<span class="text-accent">{item.text}</span>
 			{:else if item.embed}
-				{#await files.find(item.name).catch(() => null)}
+				{#await files.find(item.name, true).catch(() => null)}
 					<span class="text-muted">{item.text}</span>
 				{:then n}
 					{#if n?.mime?.startsWith('image/')}

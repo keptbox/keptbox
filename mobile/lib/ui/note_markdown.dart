@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math';
 
@@ -57,26 +59,28 @@ class Item {
 final _addressStart = RegExp(r'^https?://[^/?#]', caseSensitive: false);
 final _unsafe = RegExp(r'[\s\\\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]');
 final _escape = RegExp(r'\\([\\`*_~\[\]!|#=])');
+// A note can come from anyone. So every pattern here can match a line in one way only: the
+// time to read a note grows with its length and no faster.
 final _inlineMatch = RegExp([
   r'\\[\\`*_~\[\]!|#=]', // 1, 2, 3: [[file|words]]
   r'(!?)\[\[([^\[\]|\n]{1,300})(?:\\?\|([^\[\]\n]{0,300}))?\]\]', // 4: a footnote
   r'\[\^([^\]\s]{1,40})\]', // 5, 6: [words](address)
   r'!?\[((?:\\[^\n]|[^\[\]\\\n])*)\]\(([^()\s]+)\)', // 7, 8: code
-  r'(`)([^`\n]+)`', // 9, 10: bold and the like
-  r'(\*\*\*|___|\*\*|__|~~|==|\*|_)(?=\S)([\s\S]{0,2047}?\S)\9', // 11: an address as it is
-  r'''(https?:\/\/[^\s<>"'`|\\]{1,2000})''', // 12: a tag
+  r'(`)([^`\n]+)`', // 9: bold and the like begins; [_Endings] finds where it ends
+  r'(\*{1,3}|_{1,3}|~~|==)(?=\S)', // 10: an address as it is
+  r'''(https?:\/\/[^\s<>"'`|\\]{1,2000})''', // 11: a tag
   r'#([\p{L}\p{N}_\/\-]{1,80})',
 ].join('|'), unicode: true);
 final _word = RegExp(r'[\p{L}\p{N}]', unicode: true);
-final _heading = RegExp(r'^(#{1,6}) +(.*)$');
-final _fence = RegExp(r'^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`~]*)[^`]*$');
+final _heading = RegExp(r'^(#{1,6}) +(.*)$', dotAll: true);
+final _fence = RegExp(r'^ {0,3}(`{3,}|~{3,})(?![^`]*`)[ \t]*([^\s`~]*)');
 final _rule = RegExp(r'^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$');
-final _item = RegExp(r'^([ \t]*)(?:[-+*] |(\d{1,9})[.)] )(?:\[([ xX])\] )?(.*)$');
+final _item = RegExp(r'^([ \t]*)(?:[-+*] |(\d{1,9})[.)] )(?:\[([ xX])\] )?(.*)$', dotAll: true);
 final _quoted = RegExp(r'^ {0,3}>');
-final _callout = RegExp(r'^\[!([\p{L}\p{N}_\-]{1,40})\]([+\-]?)[ \t]*(.*)$', unicode: true);
-final _note = RegExp(r'^\[\^([^\]\s]{1,40})\]:[ \t]*(.*)$');
-final _property = RegExp(r'^([\p{L}\p{N}_ .\-]{1,60}):(?:[ \t]+(.*))?$', unicode: true);
-final _goesOn = RegExp(r'^(?: {2,}|\t)\s*\S');
+final _callout = RegExp(r'^\[!([\p{L}\p{N}_\-]{1,40})\]([+\-]?)[ \t]*(.*)$', unicode: true, dotAll: true);
+final _note = RegExp(r'^\[\^([^\]\s]{1,40})\]:[ \t]*(.*)$', dotAll: true);
+final _property = RegExp(r'^([\p{L}\p{N}_ .\-]{1,60}):(?:[ \t]+(.*))?$', unicode: true, dotAll: true);
+final _goesOn = RegExp(r'^(?:  |\t)\s*\S');
 
 String? _address(String raw) {
   if (!_addressStart.hasMatch(raw) || _unsafe.hasMatch(raw)) return null;
@@ -100,77 +104,118 @@ String? _fileName(String raw) {
 
 String _unescape(String text) => text.replaceAllMapped(_escape, (match) => match[1]!);
 
+/// Where the first mark from a place on stands that can end words, one after a letter that is no space. What was found is
+/// kept, so that a text full of marks is gone through once and not once for each of them.
+class _Endings {
+  _Endings(this.text);
+  final String text;
+  final _found = <String, (int, int)>{};
+  static final _space = RegExp(r'\s');
+
+  /// The place of the first [mark] from [first] on, null when there is none.
+  int? of(String mark, int first) {
+    if (_found[mark] case (final from, final at) when first >= from && first <= at) return at > text.length ? null : at;
+    var at = first > text.length ? -1 : text.indexOf(mark, first);
+    while (at >= 0 && _space.hasMatch(text[at - 1])) {
+      at = text.indexOf(mark, at + 1);
+    }
+    _found[mark] = (first, at < 0 ? text.length + 1 : at);
+    return at < 0 ? null : at;
+  }
+}
+
 List<Inline> _inline(String text, [int depth = 0]) {
   if (depth >= 8) return [Inline(InlineKind.text, text: text)];
-  final parts = <Inline>[];
-  void say(String words) {
-    if (words.isEmpty) return;
-    if (parts.lastOrNull case Inline(kind: InlineKind.text, text: final said)) {
-      parts.last = Inline(InlineKind.text, text: said + words);
-    } else {
-      parts.add(Inline(InlineKind.text, text: words));
-    }
+  final parts = <Inline>[], said = StringBuffer(), endings = _Endings(text);
+  void say(String words) => said.write(words);
+  void add(Inline part) {
+    if (said.isNotEmpty) parts.add(Inline(InlineKind.text, text: said.toString()));
+    said.clear();
+    parts.add(part);
   }
 
   bool isWord(String s) => s.isNotEmpty && _word.hasMatch(s);
-  var from = 0;
+  // What is said so far goes to [from]; the next is looked for at [next], further on after a mark that begins nothing.
+  var from = 0, next = 0;
   while (true) {
-    final match = _inlineMatch.allMatches(text, from).firstOrNull;
+    final match = _inlineMatch.allMatches(text, next).firstOrNull;
     if (match == null) break;
-    final start = match.start, whole = match[0]!, mark = match[9], bare = match[11], tag = match[12];
-    final before = start == 0 ? '' : text[start - 1], after = match.end == text.length ? '' : text[match.end];
+    final start = match.start, begins = match[9], bare = match[10], tag = match[11];
+    var whole = match[0]!, end = match.end, inside = '';
+    var mark = begins;
+    if (begins != null) {
+      // *** may be three marks, two or one: the longest that ends within 2048 letters.
+      for (mark = begins; mark!.isNotEmpty; mark = begins.startsWith(RegExp('[~=]')) ? '' : mark.substring(1)) {
+        final first = start + mark.length, at = endings.of(mark, first + 1);
+        if (at == null || at - first > 2048) continue;
+        inside = text.substring(first, at);
+        end = at + mark.length;
+        whole = text.substring(start, end);
+        break;
+      }
+      if (mark.isEmpty) {
+        next = start + 1; // a letter like any other
+        continue;
+      }
+    }
+    final before = start == 0 ? '' : text[start - 1], after = end == text.length ? '' : text[end];
     // Inside a word an underscore is a letter, and a # or an address is no beginning.
     if (mark != null && mark.startsWith('_') && (isWord(before) || isWord(after)) ||
         (tag != null || bare != null) && (isWord(before) || const ['/', '&', '#'].contains(before)) ||
         tag != null && !tag.contains(RegExp(r'[^\p{N}]', unicode: true))) {
       final skip = mark ?? whole[0];
       say(text.substring(from, start) + skip);
-      from = start + skip.length;
+      from = next = start + skip.length;
       continue;
     }
     say(text.substring(from, start));
-    from = match.end;
+    from = next = end;
     if (match[2] case final target?) {
       final embeds = match[1]!.isNotEmpty, alias = match[3]?.trim() ?? '';
       final name = _fileName(target.replaceFirst(RegExp(r'\\$'), '')), size = embeds ? RegExp(r'^(\d{1,4})(?:x\d{1,4})?$').firstMatch(alias) : null;
       if (name != null) {
-        parts.add(Inline(InlineKind.file, name: name, text: size == null && alias.isNotEmpty ? alias : target.trim(), embed: embeds, width: size == null ? null : double.parse(size[1]!)));
+        add(Inline(InlineKind.file, name: name, text: size == null && alias.isNotEmpty ? alias : target.trim(), embed: embeds, width: size == null ? null : double.parse(size[1]!)));
       } else {
         say(alias.isNotEmpty ? alias : target.replaceFirst(RegExp('^#'), ''));
       }
     } else if (match[4] case final foot?) {
-      parts.add(Inline(InlineKind.foot, text: foot));
+      add(Inline(InlineKind.foot, text: foot));
     } else if (match[5] case final label?) {
       final raw = match[6]!, address = _address(raw), name = address == null ? _fileName(raw) : null, words = _unescape(label);
       // A picture from elsewhere is not fetched: that would tell the other server who reads this note, and when.
       if (address != null) {
-        parts.add(Inline(InlineKind.link, text: words.isEmpty ? address : words, address: address));
+        add(Inline(InlineKind.link, text: words.isEmpty ? address : words, address: address));
       } else if (name != null) {
-        parts.add(Inline(InlineKind.file, name: name, text: words.isEmpty ? name : words, embed: whole.startsWith('!')));
+        add(Inline(InlineKind.file, name: name, text: words.isEmpty ? name : words, embed: whole.startsWith('!')));
       } else {
         say(raw.startsWith('#') ? words : whole);
       }
     } else if (match[7] != null) {
-      parts.add(Inline(InlineKind.code, text: match[8]!));
+      add(Inline(InlineKind.code, text: match[8]!));
     } else if (mark != null) {
       final kind = mark == '~~' ? InlineKind.strike : mark == '==' ? InlineKind.mark : mark.length == 1 ? InlineKind.italic : InlineKind.bold;
-      final children = _inline(match[10]!, depth + 1);
-      parts.add(Inline(kind, children: mark.length == 3 ? [Inline(InlineKind.italic, children: children)] : children));
+      final children = _inline(inside, depth + 1);
+      add(Inline(kind, children: mark.length == 3 ? [Inline(InlineKind.italic, children: children)] : children));
     } else if (bare != null) {
-      final clean = bare.replaceFirst(RegExp(r'[.,;:!?)\]*_~]+$'), ''), address = _address(clean);
+      var length = bare.length;
+      while (length > 0 && '.,;:!?)]*_~'.contains(bare[length - 1])) {
+        length--;
+      }
+      final clean = bare.substring(0, length), address = _address(clean);
       if (address != null) {
-        parts.add(Inline(InlineKind.link, text: clean, address: address));
+        add(Inline(InlineKind.link, text: clean, address: address));
       } else {
         say(clean);
       }
-      from = start + clean.length;
+      from = next = start + clean.length;
     } else if (tag != null) {
-      parts.add(Inline(InlineKind.tag, text: tag));
+      add(Inline(InlineKind.tag, text: tag));
     } else {
       say(_unescape(whole));
     }
   }
   say(text.substring(from));
+  if (said.isNotEmpty) parts.add(Inline(InlineKind.text, text: said.toString()));
   return parts;
 }
 
@@ -217,7 +262,7 @@ String _bare(String value) => value.replaceFirstMapped(RegExp(r'''^(["'])(.*)\1$
   for (var i = 1; i < lines.length && i < 200; i++) {
     final line = lines[i].trimRight();
     if (line == '---') return values.isEmpty ? null : (values, i + 1);
-    final own = _property.firstMatch(line), more = RegExp(r'^\s*-\s+(.*)$').firstMatch(line);
+    final own = _property.firstMatch(line), more = RegExp(r'^\s*-\s+(.*)$', dotAll: true).firstMatch(line);
     if (own != null) {
       values.add((own[1]!.trim(), _bare((own[2] ?? '').replaceFirstMapped(RegExp(r'^\[(.*)\]$'), (m) => m[1]!))));
     } else if (more != null && values.isNotEmpty) {
@@ -232,11 +277,18 @@ String _bare(String value) => value.replaceFirstMapped(RegExp(r'''^(["'])(.*)\1$
 
 List<Block> readMarkdown(String text) {
   final lines = text.split(RegExp(r'\r\n?|\n'));
-  if (_properties(lines) case (final values, final next)) return [Block(BlockKind.properties, values: values), ..._read(lines.sublist(next), 0)];
-  return _read(lines, 0);
+  final room = _Room();
+  if (_properties(lines) case (final values, final next)) return [Block(BlockKind.properties, values: values), ..._read(lines.sublist(next), 0, room)];
+  return _read(lines, 0, room);
 }
 
-List<Block> _read(List<String> lines, int depth) {
+/// What there is still room for. [empty]: cells that a table's rows leave out and that are added in a note, as two letters could
+/// else ask for sixty. [widgets]: links and the like made within one run of words.
+class _Room {
+  int empty = 10000, widgets = 3 * _mostWithin;
+}
+
+List<Block> _read(List<String> lines, int depth, _Room room) {
   final blocks = <Block>[], paragraph = <String>[];
   final stack = <(int, Block)>[];
   void flush() {
@@ -302,13 +354,20 @@ List<Block> _read(List<String> lines, int depth) {
       if (box != null) {
         final type = box[1]!, title = box[3]!.trim(), folds = box[2]!;
         blocks.add(Block(BlockKind.callout, type: type.toLowerCase(), parts: _inline(title.isNotEmpty ? title : type[0].toUpperCase() + type.substring(1).toLowerCase()),
-            open: folds.isEmpty ? null : folds == '+', blocks: _read(within.sublist(1), depth + 1)));
+            open: folds.isEmpty ? null : folds == '+', blocks: _read(within.sublist(1), depth + 1, room)));
       } else {
-        blocks.add(Block(BlockKind.quote, blocks: _read(within, depth + 1)));
+        blocks.add(Block(BlockKind.quote, blocks: _read(within, depth + 1, room)));
       }
     } else if (align != null && head!.length == align.length) {
       flush();
-      List<List<Inline>> row(List<String> words) => [for (var c = 0; c < align.length; c++) _inline(c < words.length ? words[c] : '')];
+      List<List<Inline>> row(List<String> words) {
+        final own = [for (final w in words.take(align.length)) _inline(w)];
+        while (own.length < align.length && room.empty-- > 0) {
+          own.add(const []);
+        }
+        return own;
+      }
+
       final rows = [row(head)];
       for (i += 2; i < lines.length && lines[i].contains('|'); i++) {
         rows.add(row(_cells(lines[i])));
@@ -339,7 +398,7 @@ List<(CodeKind, String)> coloredCode(String text, String language) {
   final name = language.toLowerCase();
   if (name.isEmpty || RegExp(r'^(text|txt|plain|md|markdown|mermaid)$').hasMatch(name) || text.length > 20000) return [(CodeKind.plain, text)];
   final comment = _hashComments.hasMatch(name) ? r'#[^\n]*' : _dashComments.hasMatch(name) ? r'--[^\n]*' : r'//[^\n]*|/\*[\s\S]{0,4000}?\*/';
-  final find = RegExp('($comment)' r'''|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(\b\d[\w.]*)|\b(''' '$_words)' r'\b', caseSensitive: !_dashComments.hasMatch(name));
+  final find = RegExp('($comment)' r'''|("(?:\\.|[^"\\\n]){0,1000}"|'(?:\\.|[^'\\\n]){0,1000}')|(\b\d[\w.]*)|\b(''' '$_words)' r'\b', caseSensitive: !_dashComments.hasMatch(name));
   final out = <(CodeKind, String)>[];
   var from = 0;
   for (final m in find.allMatches(text)) {
@@ -360,9 +419,38 @@ class NoteFiles {
   final void Function(BuildContext, Node) show;
   final _found = <String, Future<Node?>>{};
 
-  Future<Node?> find(String name) {
+  // Pictures are looked for as the note is read, without anyone asking: each is a search on the server, and a note of 200 KB can
+  // name twenty thousand. So only this many, a few at a time.
+  static const _pictures = 200, _atOnce = 4;
+  final _named = <String>{}, _waiting = Queue<Completer<void>>();
+  var _running = 0;
+  static final _none = Future<Node?>.value();
+
+  Future<Node?> picture(String name) {
+    if (!_named.contains(name) && _named.length >= _pictures) return _none;
+    _named.add(name);
+    return find(name, _inTurn);
+  }
+
+  Future<T> _inTurn<T>(Future<T> Function() ask) async {
+    if (_running < _atOnce) {
+      _running++;
+    } else {
+      final turn = Completer<void>();
+      _waiting.add(turn);
+      await turn.future; // the place of the one before is handed on
+    }
+    try {
+      return await ask();
+    } finally {
+      _waiting.isEmpty ? _running-- : _waiting.removeFirst().complete();
+    }
+  }
+
+  Future<Node?> find(String name, [Future<Node?> Function(Future<Node?> Function())? through]) {
     final wanted = name.toLowerCase();
-    return _found[wanted] ??= _look(name, [if (RegExp(r'\.[a-z0-9]{1,8}$').hasMatch(wanted)) wanted, '$wanted.md']).then<Node?>((n) => n, onError: (Object _) {
+    Future<Node?> look() => _look(name, [if (RegExp(r'\.[a-z0-9]{1,8}$').hasMatch(wanted)) wanted, '$wanted.md']);
+    return _found[wanted] ??= (through == null ? look() : through(look)).then<Node?>((n) => n, onError: (Object _) {
       _found.remove(wanted); // no line: asked again the next time
       return null;
     });
@@ -375,6 +463,112 @@ class NoteFiles {
 }
 
 const _maxPreviewBytes = 200 * 1024;
+
+/// One line or block to draw; [goesOn] when the next row is the rest of the same paragraph.
+typedef _Row = ({int depth, Block? block, Item? item, bool goesOn});
+
+// Links, tags and the like are widgets within the words, and a note can hold tens of thousands of them. So many are made for one
+// row; where a row cannot be cut the rest are words in their colour.
+const _mostWithin = 100, _mostLetters = 4000;
+
+int _within(List<Inline> parts) {
+  var sum = 0;
+  for (final p in parts) {
+    sum += switch (p.kind) {
+      InlineKind.link || InlineKind.file || InlineKind.tag || InlineKind.foot => 1,
+      _ => _within(p.children),
+    };
+  }
+  return sum;
+}
+
+/// About how much there is to make for a block.
+int _weight(_Row row) => row.item != null ? 1 + _within(row.item!.parts) : _blockWeight(row.block!);
+int _blockWeight(Block block) {
+  var sum = 1 + _within(block.parts);
+  for (final row in block.rows) {
+    for (final cell in row) {
+      sum += 1 + _within(cell);
+    }
+  }
+  for (final b in block.blocks) {
+    sum += _blockWeight(b);
+  }
+  for (final i in block.items) {
+    sum += 1 + _within(i.parts);
+    for (final c in i.children) {
+      sum += _blockWeight(c);
+    }
+  }
+  return sum;
+}
+
+/// A long paragraph in pieces: at the end of a line, or where its widgets are too many for one.
+List<List<Inline>> _pieces(List<Inline> parts) {
+  final out = <List<Inline>>[];
+  var piece = <Inline>[], widgets = 0, letters = 0;
+  void end() {
+    if (piece.isNotEmpty) out.add(piece);
+    piece = [];
+    widgets = letters = 0;
+  }
+
+  for (final part in parts) {
+    if (part.kind != InlineKind.text) {
+      final more = _within([part]);
+      if (widgets > 0 && widgets + more > _mostWithin) end();
+      piece.add(part);
+      widgets += more;
+      letters += part.text.length;
+      continue;
+    }
+    var rest = part.text;
+    while (widgets >= _mostWithin ~/ 2 || letters + rest.length > _mostLetters) {
+      final line = rest.indexOf('\n', widgets >= _mostWithin ~/ 2 ? 0 : min(rest.length, max(0, _mostLetters - letters)));
+      if (line < 0) break;
+      if (line > 0) piece.add(Inline(InlineKind.text, text: rest.substring(0, line)));
+      end();
+      rest = rest.substring(line + 1);
+    }
+    if (rest.isNotEmpty) piece.add(Inline(InlineKind.text, text: rest));
+    letters += rest.length;
+  }
+  end();
+  return out;
+}
+
+// Rows, so that only what is on the screen is made. A long table or paragraph goes on in pieces for the same reason.
+Iterable<_Row> _flatten(List<Block> blocks, int depth) sync* {
+  const most = 60;
+  for (final block in blocks) {
+    if (block.kind == BlockKind.table && _blockWeight(block) > most * 3) {
+      var rows = [block.rows.first], weight = 0;
+      for (final row in block.rows.skip(1)) {
+        rows.add(row);
+        for (final cell in row) {
+          weight += 1 + _within(cell);
+        }
+        if (rows.length > most || weight > most * 10) {
+          yield (depth: depth, block: Block(BlockKind.table, align: block.align, rows: rows), item: null, goesOn: false);
+          (rows, weight) = ([block.rows.first], 0);
+        }
+      }
+      if (rows.length > 1 || block.rows.length == 1) yield (depth: depth, block: Block(BlockKind.table, align: block.align, rows: rows), item: null, goesOn: false);
+    } else if (block.kind == BlockKind.paragraph) {
+      final pieces = _pieces(block.parts);
+      for (final (i, parts) in pieces.indexed) {
+        yield (depth: depth, block: pieces.length == 1 ? block : Block(BlockKind.paragraph, parts: parts), item: null, goesOn: i < pieces.length - 1);
+      }
+    } else if (block.kind != BlockKind.list) {
+      yield (depth: depth, block: block, item: null, goesOn: false);
+    } else {
+      for (final item in block.items) {
+        yield (depth: depth, block: null, item: item, goesOn: false);
+        yield* _flatten(item.children, depth + 1);
+      }
+    }
+  }
+}
 
 class NoteMarkdown extends StatefulWidget {
   const NoteMarkdown(this.text, {super.key, this.padding, this.footer, this.files});
@@ -398,12 +592,12 @@ class _NoteMarkdownState extends State<NoteMarkdown> {
     if (oldWidget.text != widget.text) _rows = _preview(widget.text);
   }
 
-  List<({int depth, Block? block, Item? item})> _preview(String text) {
+  List<_Row> _preview(String text) {
     if (text.length > _maxPreviewBytes || utf8.encode(text).length > _maxPreviewBytes) {
       // Lay out plain text in small pieces, including files with very long lines.
       return [
         for (final part in _plainChunks(text))
-          (depth: 0, block: Block(BlockKind.paragraph, text: part), item: null),
+          (depth: 0, block: Block(BlockKind.paragraph, text: part), item: null, goesOn: false),
       ];
     }
     return _flatten(readMarkdown(text), 0).toList();
@@ -431,25 +625,6 @@ class _NoteMarkdownState extends State<NoteMarkdown> {
     }
   }
 
-  // Rows, so that only what is on the screen is made. A long table goes on in pieces for the same reason.
-  static Iterable<({int depth, Block? block, Item? item})> _flatten(List<Block> blocks, int depth) sync* {
-    const most = 60;
-    for (final block in blocks) {
-      if (block.kind == BlockKind.table && block.rows.length > most + 1) {
-        for (var i = 1; i < block.rows.length; i += most) {
-          yield (depth: depth, block: Block(BlockKind.table, align: block.align, rows: [block.rows.first, ...block.rows.sublist(i, min(i + most, block.rows.length))]), item: null);
-        }
-      } else if (block.kind != BlockKind.list) {
-        yield (depth: depth, block: block, item: null);
-      } else {
-        for (final item in block.items) {
-          yield (depth: depth, block: null, item: item);
-          yield* _flatten(item.children, depth + 1);
-        }
-      }
-    }
-  }
-
   @override
   Widget build(BuildContext context) => SelectionArea(
     child: ListView.builder(
@@ -458,7 +633,7 @@ class _NoteMarkdownState extends State<NoteMarkdown> {
       itemBuilder: (context, index) {
         if (index == _rows.length) return widget.footer!;
         final row = _rows[index];
-        return _NoteRow(block: row.block, item: row.item, depth: row.depth, first: index == 0, files: widget.files);
+        return _NoteRow(row, first: index == 0, files: widget.files);
       },
     ),
   );
@@ -466,10 +641,8 @@ class _NoteMarkdownState extends State<NoteMarkdown> {
 
 /// One block of a note, or one line of a list.
 class _NoteRow extends StatelessWidget {
-  const _NoteRow({this.block, this.item, this.depth = 0, this.first = false, this.files});
-  final Block? block;
-  final Item? item;
-  final int depth;
+  const _NoteRow(this.row, {this.first = false, this.files});
+  final _Row row;
   final bool first;
   final NoteFiles? files;
 
@@ -497,51 +670,50 @@ class _NoteRow extends StatelessWidget {
     say(context, t('“{name}” was not found in your files.', {'name': name}), kind: Notice.warning);
   }
 
-  InlineSpan _within(Widget child) => WidgetSpan(alignment: PlaceholderAlignment.baseline, baseline: TextBaseline.alphabetic, child: child);
+  InlineSpan _inWords(Widget child) => WidgetSpan(alignment: PlaceholderAlignment.baseline, baseline: TextBaseline.alphabetic, child: child);
 
-  List<InlineSpan> _spans(BuildContext context, List<Inline> parts) {
+  List<InlineSpan> _spans(BuildContext context, List<Inline> parts, _Room room) {
     final kb = context.kb;
     return [
       for (final part in parts)
         switch (part.kind) {
-          InlineKind.link => _within(Semantics(
+          InlineKind.link || InlineKind.file || InlineKind.tag || InlineKind.foot when room.widgets-- <= 0 =>
+            TextSpan(text: part.kind == InlineKind.tag ? '#${part.text}' : part.text, style: TextStyle(color: kb.ink)),
+          InlineKind.link => _inWords(Semantics(
             link: true,
             child: InkWell(onTap: () => _open(context, part.address!), child: Text(part.text, style: TextStyle(color: kb.ink, decoration: TextDecoration.underline, decorationColor: kb.ink))),
           )),
           InlineKind.file when files == null => TextSpan(text: part.text, style: TextStyle(color: kb.ink)),
           InlineKind.file when part.embed => WidgetSpan(child: _NotePicture(key: ValueKey(part.name), files: files!, part: part)),
-          InlineKind.file => _within(Semantics(
+          InlineKind.file => _inWords(Semantics(
             link: true,
             child: InkWell(onTap: () => _show(context, part.name), child: Text(part.text, style: TextStyle(color: kb.ink, fontWeight: FontWeight.w500))),
           )),
-          InlineKind.tag => _within(Container(
+          InlineKind.tag => _inWords(Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
             decoration: BoxDecoration(color: kb.accentSoft, borderRadius: BorderRadius.circular(20)),
             child: Text('#${part.text}', style: TextStyle(fontSize: 13.5, color: kb.ink)),
           )),
           InlineKind.foot => WidgetSpan(alignment: PlaceholderAlignment.top, child: Text(part.text, style: TextStyle(fontSize: 11, color: kb.ink))),
-          InlineKind.bold => TextSpan(style: const TextStyle(fontWeight: FontWeight.bold), children: _spans(context, part.children)),
-          InlineKind.italic => TextSpan(style: const TextStyle(fontStyle: FontStyle.italic), children: _spans(context, part.children)),
-          InlineKind.strike => TextSpan(style: const TextStyle(decoration: TextDecoration.lineThrough), children: _spans(context, part.children)),
-          InlineKind.mark => TextSpan(style: const TextStyle(backgroundColor: Color(0x61FFD400)), children: _spans(context, part.children)),
+          InlineKind.bold => TextSpan(style: const TextStyle(fontWeight: FontWeight.bold), children: _spans(context, part.children, room)),
+          InlineKind.italic => TextSpan(style: const TextStyle(fontStyle: FontStyle.italic), children: _spans(context, part.children, room)),
+          InlineKind.strike => TextSpan(style: const TextStyle(decoration: TextDecoration.lineThrough), children: _spans(context, part.children, room)),
+          InlineKind.mark => TextSpan(style: const TextStyle(backgroundColor: Color(0x61FFD400)), children: _spans(context, part.children, room)),
           InlineKind.code => TextSpan(text: part.text, style: TextStyle(fontFamily: 'monospace', fontSize: 14.5, backgroundColor: kb.raised)),
           InlineKind.text => TextSpan(text: part.text),
         },
     ];
   }
 
-  Widget _rich(BuildContext context, List<Inline> parts, {TextStyle? style, double height = 1.6, TextAlign? align}) =>
-      Text.rich(TextSpan(children: _spans(context, parts)), textAlign: align, style: (style ?? context.type.bodyLarge)?.copyWith(height: height));
+  Widget _rich(BuildContext context, List<Inline> parts, {TextStyle? style, double height = 1.6, TextAlign? align, _Room? room}) =>
+      Text.rich(TextSpan(children: _spans(context, parts, room ?? _Room())), textAlign: align, style: (style ?? context.type.bodyLarge)?.copyWith(height: height));
 
-  Widget _all(List<Block> blocks) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    for (final (i, row) in _NoteMarkdownState._flatten(blocks, 0).indexed)
-      _NoteRow(block: row.block, item: row.item, depth: row.depth, first: i == 0, files: files),
-  ]);
+  Widget _all(List<Block> blocks) => _Within(blocks, files: files);
 
   Widget _line(BuildContext context, Item item) {
     final kb = context.kb, done = item.checked == true;
     return Padding(
-      padding: EdgeInsetsDirectional.only(start: 2 + depth * 22.0, bottom: 5),
+      padding: EdgeInsetsDirectional.only(start: 2 + row.depth * 22.0, bottom: 5),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (item.checked case final checked?)
           Padding(padding: const EdgeInsetsDirectional.only(end: 10, top: 3),
@@ -570,7 +742,7 @@ class _NoteRow extends StatelessWidget {
       case BlockKind.callout:
         return _Callout(block, title: (style) => _rich(context, block.parts, style: style, height: 1.35), body: block.blocks.isEmpty ? null : _all(block.blocks));
       case BlockKind.table:
-        final side = BorderSide(color: kb.line);
+        final side = BorderSide(color: kb.line), room = _Room();
         return Align(
           alignment: AlignmentDirectional.centerStart,
           child: SingleChildScrollView(
@@ -581,11 +753,11 @@ class _NoteRow extends StatelessWidget {
               children: [
                 for (final (r, row) in block.rows.indexed)
                   TableRow(decoration: r == 0 ? BoxDecoration(color: kb.raised, borderRadius: const BorderRadius.vertical(top: Radius.circular(8))) : null, children: [
-                    for (final (c, cell) in row.indexed)
+                    for (var c = 0; c < block.align.length; c++)
                       Container(
                         constraints: const BoxConstraints(minWidth: 72, maxWidth: 280),
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        child: _rich(context, cell, height: 1.4, align: block.align[c], style: type.bodyMedium?.copyWith(fontWeight: r == 0 ? FontWeight.w600 : null)),
+                        child: _rich(context, c < row.length ? row[c] : const [], room: room, height: 1.4, align: block.align[c], style: type.bodyMedium?.copyWith(fontWeight: r == 0 ? FontWeight.w600 : null)),
                       ),
                   ]),
               ],
@@ -627,14 +799,52 @@ class _NoteRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (item case final item?) return _line(context, item);
-    final block = this.block!;
+    if (row.item case final item?) return _line(context, item);
+    final block = row.block!;
     if (block.kind == BlockKind.paragraph && block.parts.isEmpty) {
       return Text(block.text, style: context.type.bodyLarge?.copyWith(height: 1.55));
     }
     final heading = block.kind.index >= BlockKind.h1.index && block.kind.index <= BlockKind.h6.index;
-    return Padding(padding: EdgeInsets.only(top: heading && !first ? 14 : 0, bottom: heading ? 8 : 13), child: _block(context, block));
+    return Padding(padding: EdgeInsets.only(top: heading && !first ? 14 : 0, bottom: row.goesOn ? 0 : heading ? 8 : 13), child: _block(context, block));
   }
+}
+
+/// What stands in a quote or a box: it is drawn at once and not row by row, so of a long one the beginning, and more when asked.
+class _Within extends StatefulWidget {
+  const _Within(this.blocks, {this.files});
+  final List<Block> blocks;
+  final NoteFiles? files;
+  @override
+  State<_Within> createState() => _WithinState();
+}
+
+class _WithinState extends State<_Within> {
+  static const _most = 400;
+  late var _rows = _flatten(widget.blocks, 0).toList();
+  late var _shown = _further(0);
+
+  int _further(int from) {
+    var weight = 0;
+    while (from < _rows.length && weight < _most) {
+      weight += _weight(_rows[from++]);
+    }
+    return from;
+  }
+
+  @override
+  void didUpdateWidget(_Within oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.blocks, widget.blocks)) return;
+    _rows = _flatten(widget.blocks, 0).toList();
+    _shown = _further(0);
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    for (var i = 0; i < _shown; i++) _NoteRow(_rows[i], first: i == 0, files: widget.files),
+    if (_shown < _rows.length)
+      TextButton(onPressed: () => setState(() => _shown = _further(_shown)), child: Text(t('Show more ({n} left)', {'n': _rows.length - _shown}))),
+  ]);
 }
 
 /// Code: its language and a button to copy it over the lines, which go on to the side rather than break.
@@ -741,7 +951,7 @@ class _NotePicture extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => FutureBuilder(
-    future: files.find(part.name),
+    future: files.picture(part.name),
     builder: (context, found) {
       final n = found.data, words = Text(part.text, style: context.type.bodyMedium?.copyWith(color: n == null ? context.kb.muted : context.kb.ink));
       if (n == null) return words;

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test.ts';
 import { ed25519, x25519 } from '@noble/curves/ed25519.js';
 import { createCipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
@@ -1127,8 +1127,10 @@ test('a vault set to open only in the app: the browser says so, never offers to 
 	const origin = new URL(page.url()).origin;
 	const token = (await page.context().cookies()).find((c) => c.name === 'kept_session')!.value;
 	const ctx = await page.context().browser()!.newContext();
-	const stolen = await ctx.request.put(`${origin}/api/v1/me/vault/app-only`, { data: { on: false }, headers: { Authorization: `Bearer ${token}`, 'User-Agent': 'KeptBox Android (e2e)' } });
-	expect(stolen.status()).toBe(403);
+	const key = await page.evaluate(() => localStorage.getItem('kept-page-key')!);
+	const stolen = (headers: Record<string, string>) => ctx.request.put(`${origin}/api/v1/me/vault/app-only`, { data: { on: false }, headers: { Authorization: `Bearer ${token}`, 'User-Agent': 'KeptBox Android (e2e)', ...headers } });
+	expect((await stolen({})).status()).toBe(401); // the cookie alone is nobody (ADR 0114)
+	expect((await stolen({ 'X-KeptBox-Page': key })).status()).toBe(403);
 	// The app turns it off, with a session of its own sign-in.
 	const app = await ctx.request.post(`${origin}/api/v1/auth/login`, { data: { login: account.username, password: account.password }, headers: { 'User-Agent': 'KeptBox Android (e2e)' } });
 	expect(app.status()).toBe(200);

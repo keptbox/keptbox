@@ -37,7 +37,7 @@ func (s *server) sendZipOf(w http.ResponseWriter, r *http.Request, owner string,
 	}
 	headers()
 	defer watched(w, r)()
-	if err := s.Drive.WriteZip(r.Context(), entries, w, ""); err != nil {
+	if err := s.Drive.SendZip(r.Context(), entries, w); err != nil {
 		s.Log.Warn("zip stream failed", "err", err)
 		panic(http.ErrAbortHandler)
 	}

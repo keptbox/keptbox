@@ -71,6 +71,7 @@ gratis, y todo está en la versión que descargas hoy.
 
 - Una **[caja fuerte cifrada](/use/vault)**: se cifra en tu dispositivo antes de enviarse, así que ni tu servidor puede leerla.
 - **[Claves de acceso e inicio de sesión en dos pasos](/use/signing-in)**, una lista de tus dispositivos y una contraseña de aplicación para cada programa.
+- Si la red de casa no usa HTTPS, la aplicación del teléfono y el programa del ordenador comprueban que quien responde es tu servidor antes de enviar nada.
 - **Sin telemetría, sin anuncios, sin cuenta con nosotros.** [Qué sale de tu servidor](/about/security)
 
 ## Para quien administra el servidor {#for-whoever-runs-the-server}

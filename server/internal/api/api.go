@@ -76,6 +76,8 @@ type server struct {
 	Deps
 	started      time.Time
 	appCodes     appCodes
+	exports      exportTickets
+	mute         muteProxies
 	logins       *auth.Limiter // per IP + account name
 	loginIPs     *auth.Limiter // per IP, against guessing across many accounts
 	unlocks      *auth.Limiter // share-link passwords, per IP + link
@@ -157,6 +159,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/v1/setup/location", s.setupLocation)
 	mux.HandleFunc("POST /api/v1/setup/database", s.setupDatabase) // K1730
 	mux.HandleFunc("POST /api/v1/auth/login", s.login)
+	mux.Handle("POST /api/v1/auth/page-key", s.authed(s.setPageKey)) // ADR 0114
 	mux.Handle("POST /api/v1/auth/app-code", s.authed(s.appCode))
 	mux.HandleFunc("POST /api/v1/auth/app-token", s.appToken)
 	mux.Handle("POST /api/v1/auth/app-confirm", s.authed(s.confirmApp))
@@ -358,6 +361,7 @@ func New(d Deps) http.Handler {
 	mux.Handle("GET /api/v1/me/timeline", s.authed(s.timeline))
 	mux.Handle("GET /api/v1/zip", s.authed(s.zipDownload))
 	mux.Handle("GET /api/v1/me/export", s.authed(s.exportAll))
+	mux.Handle("POST /api/v1/me/export", s.authed(s.exportTicket)) // ADR 0114
 	mux.Handle("POST /api/v1/nodes/{id}/compress", s.authed(s.sharedWith(canAdd, "add", s.compress)))
 	mux.Handle("POST /api/v1/nodes/{id}/copy", s.authed(s.copyNode))
 	mux.Handle("POST /api/v1/nodes/copy", s.authed(s.copyMany))          // ADR 0104
@@ -394,9 +398,9 @@ func New(d Deps) http.Handler {
 	mux.Handle("PUT /api/v1/albums/{album}/order", s.authed(s.arrangeAlbum))
 	mux.Handle("DELETE /api/v1/albums/{album}/items/{id}", s.authed(s.removeFromAlbum))
 	mux.Handle("POST /api/v1/albums/{album}/items/remove", s.authed(s.removeManyFromAlbum)) // K1774
-	mux.Handle("GET /api/v1/albums/{album}/items/{id}/content", s.authed(s.content(s.albumOpen, noCount)))
-	mux.Handle("GET /api/v1/albums/{album}/items/{id}/thumbnail", s.authed(s.thumbnail(s.albumOpen, s.albumNode)))
-	mux.Handle("GET /api/v1/albums/{album}/items/{id}/details", s.authed(s.details(s.albumOpen)))
+	mux.Handle("GET /api/v1/albums/{album}/items/{id}/content", s.authed(s.inAlbum(s.content(s.albumOpen, noCount))))
+	mux.Handle("GET /api/v1/albums/{album}/items/{id}/thumbnail", s.authed(s.inAlbum(s.thumbnail(s.albumOpen, s.albumNode))))
+	mux.Handle("GET /api/v1/albums/{album}/items/{id}/details", s.authed(s.inAlbum(s.details(s.albumOpen))))
 	mux.Handle("POST /api/v1/albums/{album}/members", s.authed(s.shareAlbum))
 	mux.Handle("DELETE /api/v1/albums/{album}/members/{member}", s.authed(s.leaveAlbum))
 	mux.Handle("POST /api/v1/files/verify", s.authed(s.verifyContents))
@@ -416,7 +420,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /custom.css", s.customCSS)
 	mux.Handle("/", web.Handler())
 
-	return s.recoverer(s.present(s.logRequests(s.hsts(securityHeaders(appCSP(web.InlineScriptHashes()), textGuard(s.storageGuard(mux)))))))
+	return strangers(s.recoverer(s.present(s.logRequests(s.hsts(securityHeaders(appCSP(web.InlineScriptHashes()), textGuard(s.storageGuard(mux))))))))
 }
 
 // textGuard refuses an address with what no text can hold, a zero byte or broken UTF-8: the database cannot take
@@ -475,6 +479,9 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.DB.PingContext(ctx); err != nil {
+		if r.Context().Err() != nil {
+			return // whoever asked is gone, which says nothing of the database
+		}
 		s.Log.Error("health check: database unreachable", "err", err)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "error", "error": "database unreachable"})
 		return
@@ -663,6 +670,12 @@ func securityHeaders(csp string, next http.Handler) http.Handler {
 			h.Set("Referrer-Policy", "no-referrer")
 			h.Set("X-Robots-Tag", "noindex, nofollow")
 		}
+		if strings.HasPrefix(r.URL.Path, "/dav") {
+			// The only private addresses that end with a file's name, and the same for each account. A proxy that keeps pictures by that
+			// ending, whoever asks, keeps none that says this (Nginx Proxy Manager's "Cache Assets" heeds no other word of ours).
+			h.Set("Cache-Control", "private, no-cache")
+			h.Set("Vary", "*")
+		}
 		h.Set("Content-Security-Policy", csp)
 		next.ServeHTTP(w, r)
 	})
@@ -684,8 +697,12 @@ func (s *server) hsts(next http.Handler) http.Handler {
 // slowAnswer is how long a list may take before the log says so. A test makes it nothing.
 var slowAnswer = time.Second
 
-// logPath is a request's path as it may be in a log: the token of a share link opens it, so it stays out.
+// logPath is a request's path as it may be in a log: the token of a share link opens it, so it stays out. So do the names of files, which are
+// in the path over WebDAV: a log is put into a report of a problem, where anybody reads it.
 func logPath(r *http.Request) string {
+	if strings.HasPrefix(r.URL.Path, "/dav/") {
+		return "/dav/…"
+	}
 	for _, prefix := range []string{"/api/v1/public/", "/s/"} {
 		if rest, ok := strings.CutPrefix(r.URL.Path, prefix); ok {
 			_, rest, _ = strings.Cut(rest, "/")

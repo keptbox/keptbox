@@ -92,7 +92,7 @@ func (s *server) authed(h http.HandlerFunc) http.Handler {
 			writeError(w, http.StatusForbidden, "cross_origin", "cross-site request refused")
 			return
 		}
-		u, app, err := s.Auth.AuthenticateSession(r.Context(), token)
+		u, sess, err := s.Auth.AuthenticateSession(r.Context(), token)
 		if errors.Is(err, auth.ErrSessionNotFound) {
 			if viaCookie {
 				s.clearCookie(w, r)
@@ -104,10 +104,17 @@ func (s *server) authed(h http.HandlerFunc) http.Handler {
 			s.fail(w, r, err)
 			return
 		}
+		if !s.fromItsPage(r, token, sess) {
+			// The cookie stays: this may be another program on the machine asking, not the person's page.
+			writeError(w, http.StatusUnauthorized, "unauthenticated", "your session has ended; sign in again")
+			return
+		}
+		known(r)
+		s.learnMute(r)
 		if !onlyWaits(r) {
 			s.Drive.Used()
 		}
-		ctx := context.WithValue(context.WithValue(r.Context(), ctxKey{}, u), appKey{}, app && !viaCookie)
+		ctx := context.WithValue(context.WithValue(r.Context(), ctxKey{}, u), appKey{}, sess.App && !viaCookie)
 		ctx = context.WithValue(ctx, tokenKey{}, token)
 		ctx = drive.WhileAllowed(ctx, func(ctx context.Context) error {
 			if lives, err := s.Auth.SessionLives(ctx, token); err != nil || !lives {
@@ -180,7 +187,11 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, u auth.Use
 
 // startSessionAs starts a session of the kind given: the app's only for the app's own sign-in.
 func (s *server) startSessionAs(w http.ResponseWriter, r *http.Request, u auth.User, by auth.Proof, status int, app bool) {
-	token, expires, err := s.Auth.CreateSession(r.Context(), u.ID, by, auth.SessionMeta{UserAgent: r.UserAgent(), IP: s.clientIP(r), App: app})
+	key := r.Header.Get(pageHeader)
+	if app || !auth.PageKeyFormed(key) {
+		key = ""
+	}
+	token, expires, err := s.Auth.CreateSession(r.Context(), u.ID, by, auth.SessionMeta{UserAgent: r.UserAgent(), IP: s.clientIP(r), App: app, PageKey: key})
 	if errors.Is(err, auth.ErrSessionNotFound) {
 		err = errAppCode // the session that vouched has ended
 	}
@@ -193,8 +204,29 @@ func (s *server) startSessionAs(w http.ResponseWriter, r *http.Request, u auth.U
 		s.fail(w, r, err)
 		return
 	}
+	if r.Header.Get(owedHeader) != "" {
+		s.endBefore(r, token)
+	}
 	s.setCookie(w, r, token, expires)
 	writeJSON(w, status, me)
+}
+
+// owedHeader is how a page says with a sign-in that somebody signed out there before, and the server did not hear of it. Only then: the same cookie
+// can be in use in another place, as an iPhone may copy it for an app on the home screen.
+const owedHeader = "X-KeptBox-Owed"
+
+// endBefore ends the page's session whose cookie the new one takes the place of.
+func (s *server) endBefore(r *http.Request, token string) {
+	before := s.cookieToken(r)
+	if before == "" || before == token {
+		return
+	}
+	if _, sess, err := s.Auth.AuthenticateSession(r.Context(), before); err != nil || !sess.HasPage() {
+		return
+	}
+	if err := s.Auth.DeleteSession(r.Context(), before); err != nil {
+		s.Log.Warn("the session before this sign-in could not be ended", "err", err)
+	}
 }
 
 func (s *server) setupStatus(w http.ResponseWriter, r *http.Request) {
@@ -448,14 +480,33 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 	// The app's token ends too: signing out must not leave its session alive on the server (review A1).
 	// No same-origin check for it: a page cannot send another site's Bearer token.
 	if v, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-		s.Auth.DeleteSession(r.Context(), strings.TrimSpace(v))
+		if err := s.Auth.DeleteSession(r.Context(), strings.TrimSpace(v)); err != nil {
+			s.fail(w, r, err) // it would live on, and nobody would know
+			return
+		}
 	}
 	if v := s.cookieToken(r); v != "" {
 		if !sameOrigin(r) {
 			writeError(w, http.StatusForbidden, "cross_origin", "cross-site request refused")
 			return
 		}
-		s.Auth.DeleteSession(r.Context(), v)
+		// A page whose sign-out did not come through says so again later, with the key it took since. Somebody may have signed in with that one
+		// meanwhile, in another tab: the cookie is theirs then, and the session that was meant ended as they did.
+		if r.URL.Query().Has("earlier") {
+			_, sess, err := s.Auth.AuthenticateSession(r.Context(), v)
+			if err != nil && !errors.Is(err, auth.ErrSessionNotFound) {
+				s.fail(w, r, err)
+				return
+			}
+			if err == nil && sess.PageIs(r.Header.Get(pageHeader)) {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		if err := s.Auth.DeleteSession(r.Context(), v); err != nil {
+			s.fail(w, r, err)
+			return
+		}
 	}
 	s.clearCookie(w, r)
 	w.WriteHeader(http.StatusNoContent)

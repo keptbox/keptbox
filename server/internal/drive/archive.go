@@ -29,11 +29,29 @@ import (
 
 // ZipEntry is one file or folder of a zip being made.
 type ZipEntry struct {
-	Name  string // path inside the zip, with forward slashes; folders end in "/"
-	disk  string
+	in    *zipFolder
+	id    string
+	base  string // its own name; folders end in "/"
 	Size  int64
 	mtime int64
 }
+
+// zipFolder is what the entries of one folder share. With whole paths in each of them, 60,000 files at the end of a long one took 800 MB.
+type zipFolder struct {
+	name string // inside the zip, "" or ending in "/"
+	of   *zipChosen
+}
+
+// zipChosen is an item that was chosen, and where it was then.
+type zipChosen struct {
+	owner string
+	above []Node // from itself up to the root
+}
+
+// Name is the path inside the zip, with forward slashes; folders end in "/".
+func (e ZipEntry) Name() string { return e.in.name + e.base }
+
+func (e ZipEntry) IsDir() bool { return strings.HasSuffix(e.base, "/") }
 
 // ZipEntries lists what a zip of the given items holds: the items themselves
 // and, for folders, everything inside them that is not in the trash. The
@@ -41,22 +59,22 @@ type ZipEntry struct {
 // that is chosen too, it is in there already, and a thousand names of one big folder would be a thousand of it.
 func (d *Drive) ZipEntries(ctx context.Context, userID string, nodeIDs []string) ([]ZipEntry, error) {
 	var out []ZipEntry
-	var walk func(dirID, prefix, dir string) error
-	walk = func(dirID, prefix, dir string) error {
+	var walk func(dirID, prefix string, of *zipChosen) error
+	walk = func(dirID, prefix string, of *zipChosen) error {
 		children, err := scanNodes(d.db.QueryContext(ctx,
 			`SELECT `+nodeCols+` FROM nodes WHERE parent_id = ? AND trashed_at IS NULL ORDER BY kind, name_key`, dirID))
 		if err != nil {
 			return err
 		}
+		in := &zipFolder{prefix, of}
 		for _, c := range children {
-			p, name := filepath.Join(dir, c.Name), prefix+c.Name
 			if c.IsDir() {
-				out = append(out, ZipEntry{Name: name + "/", mtime: c.Mtime})
-				if err := walk(c.ID, name+"/", p); err != nil {
+				out = append(out, ZipEntry{in: in, id: c.ID, base: c.Name + "/", mtime: c.Mtime})
+				if err := walk(c.ID, prefix+c.Name+"/", of); err != nil {
 					return err
 				}
 			} else {
-				out = append(out, ZipEntry{Name: name, disk: p, Size: c.Size, mtime: c.Mtime})
+				out = append(out, ZipEntry{in: in, id: c.ID, base: c.Name, Size: c.Size, mtime: c.Mtime})
 			}
 		}
 		return nil
@@ -77,18 +95,15 @@ func (d *Drive) ZipEntries(ctx context.Context, userID string, nodeIDs []string)
 		if slices.ContainsFunc(anc[1:], func(a Node) bool { return chosen[a.ID] }) {
 			continue
 		}
-		p, err := d.diskPath(ctx, d.db, anc)
-		if err != nil {
-			return nil, err
-		}
+		of := &zipChosen{userID, anc}
 		switch {
 		case n.ParentID == nil:
-			err = walk(n.ID, "", p)
+			err = walk(n.ID, "", of)
 		case n.IsDir():
-			out = append(out, ZipEntry{Name: n.Name + "/", mtime: n.Mtime})
-			err = walk(n.ID, n.Name+"/", p)
+			out = append(out, ZipEntry{in: &zipFolder{of: of}, id: n.ID, base: n.Name + "/", mtime: n.Mtime})
+			err = walk(n.ID, n.Name+"/", of)
 		default:
-			out = append(out, ZipEntry{Name: n.Name, disk: p, Size: n.Size, mtime: n.Mtime})
+			out = append(out, ZipEntry{in: &zipFolder{of: of}, id: n.ID, base: n.Name, Size: n.Size, mtime: n.Mtime})
 		}
 		if err != nil {
 			return nil, err
@@ -110,39 +125,87 @@ func worthCompressing(name string) bool {
 // unreadableList names the files that could not be added, inside the zip.
 const unreadableList = "_files that could not be read.txt"
 
+// longestInZip is how long a name can be in a zip: its length is written in two bytes.
+const longestInZip = 1<<16 - 1
+
+// openEntry opens a file for a zip that may have begun hours ago. It is the file that was listed, by its number, not whatever has its name by now:
+// another folder could have got the name of a shared one. It has to be inside what was chosen still, and that where it was: what is taken out
+// of a shared folder meanwhile is not followed.
+func (d *Drive) openEntry(ctx context.Context, e ZipEntry) (*os.File, error) {
+	f, _, err := d.open(ctx, func() (Node, []Node, error) {
+		n, anc, err := d.live(ctx, d.db, e.in.of.owner, e.id)
+		was := e.in.of.above
+		if err == nil && (len(anc) < len(was) || !slices.EqualFunc(anc[len(anc)-len(was):], was, func(a, b Node) bool { return a.ID == b.ID })) {
+			err = ErrNotFound
+		}
+		return n, anc, err
+	})
+	return f, err
+}
+
 // WriteZip writes the entries to w as a zip, encrypted with AES-256 if a
 // password is given. A file that cannot be read (changed on disk, reached
 // through a link: see safefs.go) is left out and named in a list in the zip;
 // only a failure of w itself is an error.
 func (d *Drive) WriteZip(ctx context.Context, entries []ZipEntry, w io.Writer, password string) error {
+	return d.writeZip(ctx, entries, w, password, false)
+}
+
+// SendZip is WriteZip for a download. People download everything when a disk begins to die, and one file with a bad place in it is no reason
+// to have nothing: what can be read of it is in the zip, and the list says so.
+func (d *Drive) SendZip(ctx context.Context, entries []ZipEntry, w io.Writer) error {
+	return d.writeZip(ctx, entries, w, "", true)
+}
+
+func (d *Drive) writeZip(ctx context.Context, entries []ZipEntry, w io.Writer, password string, torn bool) error {
 	zw := zip.NewWriter(w)
 	var unreadable []string
+	tooLong := "" // the folder left out last: what is in it is not named one by one
 	for _, e := range entries {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		h := &zip.FileHeader{Name: e.Name, Modified: time.UnixMilli(e.mtime)}
-		if strings.HasSuffix(e.Name, "/") {
+		name := e.Name()
+		if len(name) > longestInZip {
+			if tooLong == "" || !strings.HasPrefix(name, tooLong) {
+				tooLong = name
+				unreadable = append(unreadable, strings.ToValidUTF8(name[:500], "")+"… (lies too deep)")
+			}
+			continue
+		}
+		h := &zip.FileHeader{Name: name, Modified: time.UnixMilli(e.mtime)}
+		if e.IsDir() {
 			if _, err := zw.CreateHeader(h); err != nil {
 				return err
 			}
 			continue
 		}
-		if worthCompressing(e.Name) {
+		if worthCompressing(e.base) {
 			h.Method = zip.Deflate
 		}
-		f, err := d.openRead(e.disk)
-		if err != nil {
-			d.log.Warn("zip: file left out", "path", e.disk, "err", err)
-			unreadable = append(unreadable, e.Name)
+		f, err := d.openEntry(ctx, e)
+		if errors.Is(err, ErrNotFound) {
+			unreadable = append(unreadable, name)
 			continue
 		}
+		if err != nil {
+			return err
+		}
+		var from io.Reader = f
+		if d.zipReads != nil {
+			from = d.zipReads(name, f)
+		}
 		if password != "" {
-			err = d.addEncrypted(ctx, zw, h, f, password)
+			err = d.addEncrypted(ctx, zw, h, from, password)
 		} else {
 			var dst io.Writer
 			if dst, err = zw.CreateHeader(h); err == nil {
-				_, err = io.Copy(dst, f)
+				read := &faulty{r: from}
+				if _, err = io.Copy(dst, read); err != nil && read.err != nil && torn && ctx.Err() == nil {
+					d.log.Warn("zip: a file could not be read to its end", "node", e.id, "read", read.n, "err", err)
+					unreadable = append(unreadable, fmt.Sprintf("%s (only the first %d of %d bytes)", name, read.n, e.Size))
+					err = nil
+				}
 			}
 		}
 		f.Close()
@@ -160,6 +223,22 @@ func (d *Drive) WriteZip(ctx context.Context, entries []ZipEntry, w io.Writer, p
 		}
 	}
 	return zw.Close()
+}
+
+// faulty is r, and remembers whether it was r that failed, and where.
+type faulty struct {
+	r   io.Reader
+	n   int64
+	err error
+}
+
+func (f *faulty) Read(b []byte) (int, error) {
+	n, err := f.r.Read(b)
+	f.n += int64(n)
+	if err != nil && err != io.EOF {
+		f.err = err
+	}
+	return n, err
 }
 
 // WinZip AES encryption, version AE-2 (https://www.winzip.com/en/support/aes-encryption/),

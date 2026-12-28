@@ -149,6 +149,18 @@ func SocketDir(stateDir string) string {
 	return filepath.Join(os.TempDir(), "keptbox-pg-"+hex.EncodeToString(sum[:6]))
 }
 
+// makeSocketDir makes the folder of the socket, for this user alone. In the temporary folder anybody on the machine can be there first, with a folder
+// or a link of that name, and answer in the database's place.
+func makeSocketDir(sock string) error {
+	if err := os.MkdirAll(sock, 0o700); err != nil {
+		return err
+	}
+	if fi, err := os.Lstat(sock); err != nil || !fi.IsDir() || !ownedByMe(fi) {
+		return fmt.Errorf("the folder for the database's socket (%s) is not this user's", sock)
+	}
+	return os.Chmod(sock, 0o700)
+}
+
 // Database and User are the database and the role KeptBox makes and uses.
 const (
 	Database = "kept"
@@ -194,14 +206,8 @@ func Start(ctx context.Context, stateDir string, log *slog.Logger) (*Server, err
 		}
 	}
 	sock := SocketDir(stateDir)
-	if err := os.MkdirAll(sock, 0o700); err != nil {
+	if err := makeSocketDir(sock); err != nil {
 		return nil, err
-	}
-	if err := os.Chmod(sock, 0o700); err != nil {
-		return nil, err
-	}
-	if fi, err := os.Stat(sock); err != nil || !ownedByMe(fi) {
-		return nil, fmt.Errorf("the folder for the database's socket (%s) is not this user's", sock)
 	}
 	stopLeftOver(ctx, progs, cluster, log)
 	logFile, err := openLog(filepath.Join(stateDir, "postgres.log"))

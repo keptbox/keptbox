@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { signedIn } from './helpers.ts';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test.ts';
 import { filmPlace, noteFilmPlace } from '../src/lib/film-places.ts';
 
 const account = { username: 'alice', email: 'alice@example.com', password: 'correct horse battery' };

@@ -17,6 +17,7 @@ public class CheckWorker extends Worker {
     @NonNull
     @Override
     public Result doWork() {
+        BackupTriggers.heard(getApplicationContext(), true); // one that nothing else said: this phone's jobs do not come
         BackupTriggers.sendIfWaiting(getApplicationContext(), "check");
         return Result.success();
     }

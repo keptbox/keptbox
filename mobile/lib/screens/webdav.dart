@@ -1,10 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../api.dart';
+import '../clipboard.dart';
 import '../i18n.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -124,7 +124,7 @@ class _WebDavScreenState extends State<WebDavScreen> {
               const SizedBox(height: 10),
               CopyField(label: t('Address'), value: '${api.base}/dav/'),
               CopyField(label: t('User name'), value: widget.app.me.username),
-              CopyField(label: t('Password'), value: fresh, strong: true),
+              CopyField(label: t('Password'), value: fresh, secret: true),
             ]),
           ),
           const SizedBox(height: 16),
@@ -144,9 +144,9 @@ class _WebDavScreenState extends State<WebDavScreen> {
 
 /// A name, its value, and a copy button for just that: nobody has to guess what is being copied.
 class CopyField extends StatefulWidget {
-  const CopyField({super.key, required this.label, required this.value, this.strong = false});
+  const CopyField({super.key, required this.label, required this.value, this.secret = false});
   final String label, value;
-  final bool strong;
+  final bool secret; // see copyText
   @override
   State<CopyField> createState() => _CopyFieldState();
 }
@@ -162,7 +162,7 @@ class _CopyFieldState extends State<CopyField> {
   }
 
   Future<void> _copy() async {
-    await Clipboard.setData(ClipboardData(text: widget.value));
+    await copyText(widget.value, secret: widget.secret);
     back?.cancel();
     if (!mounted) return;
     setState(() => done = true);
@@ -178,7 +178,9 @@ class _CopyFieldState extends State<CopyField> {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(widget.label, style: context.type.labelSmall?.copyWith(color: context.kb.muted)),
-              SelectableText(widget.value, style: (widget.strong ? context.type.titleSmall : context.type.bodyMedium)?.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+              widget.secret
+                  ? SecretText(widget.value, style: context.type.titleSmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]))
+                  : SelectableText(widget.value, style: context.type.bodyMedium?.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
             ]),
           ),
           IconButton(

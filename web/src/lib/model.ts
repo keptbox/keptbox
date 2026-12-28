@@ -12,7 +12,8 @@ import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import type { FindBeside, ModelKind } from './model-files.ts';
 import { counter, pictureOf, tooMuch, type Limits } from './model-limits.ts';
-import { coloursOf, facesOf, joined } from './model-obj.ts';
+import { coloursOf, facesOf, joined, PARTS } from './model-obj.ts';
+import { stlIsText, textStl } from './model-stl.ts';
 import { wholeGltf } from './model-gltf.ts';
 
 export type Model = { object: Object3D; animations: AnimationClip[]; triangles: number; missing: string[] };
@@ -43,7 +44,7 @@ export async function readModel(kind: ModelKind, data: ArrayBuffer, find: FindBe
 const plain = () => new MeshStandardMaterial({ color: 0xb9c0ca, roughness: 0.6, side: DoubleSide });
 
 function stl(data: ArrayBuffer): Omit<Model, 'triangles'> {
-	const shape = new STLLoader().parse(data);
+	const shape = stlIsText(data) ? textStl(new TextDecoder().decode(data)) : new STLLoader().parse(data);
 	if (!shape.attributes.normal) shape.computeVertexNormals();
 	const material = plain();
 	if ((shape as { hasColors?: boolean }).hasColors) {
@@ -62,7 +63,7 @@ async function obj(data: ArrayBuffer, find: FindBeside | undefined, limits: Limi
 	const raw = new TextDecoder().decode(data);
 	if (raw.includes('\0')) throw new Error('another kind of .obj'); // what compilers make has the same ending
 	const text = joined(raw), parts = counter(limits.parts);
-	for (const _ of text.matchAll(/^\s*(?:[og]|usemtl)\s/gm)) parts(1);
+	for (const _ of text.matchAll(PARTS)) parts(1);
 	const loader = new OBJLoader(), { mtl, pictures, missing } = await coloursOf(text, find, limits, data.byteLength);
 	const ready = new Map<string, Texture>();
 	for (const [place, { name, file }] of pictures) await textureOf(file, limits.side, true).then((x) => ready.set(place, x), () => missing.push(name));
@@ -74,7 +75,7 @@ async function obj(data: ArrayBuffer, find: FindBeside | undefined, limits: Limi
 		materials.preload();
 		loader.setMaterials(materials);
 	}
-	const object = loader.parse(facesOf(text));
+	const object = loader.parse(facesOf(text, limits.notches));
 	object.traverse((o) => {
 		const mesh = o as Mesh;
 		if (mesh.isMesh) mesh.material = Array.isArray(mesh.material) ? mesh.material.map(asGltf) : asGltf(mesh.material);

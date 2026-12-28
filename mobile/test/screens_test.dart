@@ -855,9 +855,12 @@ void main() {
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(platform, (c) async => c.method == 'takeShared' ? shared : null);
       const net = MethodChannel('dev.fluttercommunity.plus/connectivity');
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(net, (_) async => ['wifi']);
+      const changes = EventChannel('dev.fluttercommunity.plus/connectivity_status');
+      tester.binding.defaultBinaryMessenger.setMockStreamHandler(changes, MockStreamHandler.inline(onListen: (_, _) {}));
       addTearDown(() {
         tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(platform, null);
         tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(net, null);
+        tester.binding.defaultBinaryMessenger.setMockStreamHandler(changes, null);
       });
       http.Response server(http.Request r) => r.url.path == '/api/v1/me'
           ? http.Response(jsonEncode({'user': {'username': 'ada'}, 'root_id': 'root'}), 200)

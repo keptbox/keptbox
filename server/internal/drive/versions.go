@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,7 +34,37 @@ type Version struct {
 	CreatedAt   int64  `json:"created_at"` // when it stopped being the current content
 }
 
-// Versions lists a file's previous contents, newest first.
+// seenSince is from when on the one asking may see what a file held: 0, always, for its owner, and for a member of a shared
+// folder (WithinFolder, WithActor) since they were let in and the file, or a folder it is in, came there. What was cut out of
+// a photo or a letter before it was shared is not shared with it; as with what went to the trash before (SharedScopeRole).
+func (d *Drive) seenSince(ctx context.Context, q querier, userID, nodeID string) (int64, error) {
+	member := actorOf(ctx, userID)
+	if _, within := ctx.Value(withinKey{}).(string); !within || member == userID {
+		return 0, nil
+	}
+	rows, err := q.QueryContext(ctx, `WITH RECURSIVE up(id, parent_id, depth) AS (
+			SELECT id, parent_id, 0 FROM nodes WHERE id = ?
+			UNION ALL
+			SELECT n.id, n.parent_id, up.depth + 1 FROM nodes n JOIN up ON n.id = up.parent_id
+		)
+		SELECT s.created_at, COALESCE((SELECT MAX(w.moved_at) FROM up way JOIN nodes w ON w.id = way.id WHERE way.depth < up.depth), 0)
+		FROM shared_folders s JOIN up ON up.id = s.node_id WHERE s.user_id = ?`, nodeID, member)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	since := int64(math.MaxInt64) // in no folder with them any more
+	for rows.Next() {
+		var letIn, came int64
+		if err := rows.Scan(&letIn, &came); err != nil {
+			return 0, err
+		}
+		since = min(since, max(letIn, came)) // of folders shared one in the other, whichever shows more
+	}
+	return since, rows.Err()
+}
+
+// Versions lists a file's previous contents, newest first: to a member of a shared folder those they could have seen.
 func (d *Drive) Versions(ctx context.Context, userID, nodeID string) ([]Version, error) {
 	n, _, err := d.live(ctx, d.db, userID, nodeID)
 	if err != nil {
@@ -42,8 +73,12 @@ func (d *Drive) Versions(ctx context.Context, userID, nodeID string) ([]Version,
 	if n.IsDir() {
 		return nil, ErrIsDir
 	}
+	since, err := d.seenSince(ctx, d.db, userID, nodeID)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT id, rev, size, content_hash, created_at FROM node_versions WHERE node_id = ? ORDER BY rev DESC`, nodeID)
+		`SELECT id, rev, size, content_hash, created_at FROM node_versions WHERE node_id = ? AND created_at > ? ORDER BY rev DESC`, nodeID, since)
 	if err != nil {
 		return nil, err
 	}
@@ -64,9 +99,13 @@ func (d *Drive) version(ctx context.Context, userID, nodeID, versionID string) (
 	if err != nil {
 		return Node{}, Version{}, err
 	}
+	since, err := d.seenSince(ctx, d.db, userID, nodeID)
+	if err != nil {
+		return Node{}, Version{}, err
+	}
 	var v Version
 	err = d.db.QueryRowContext(ctx,
-		`SELECT id, rev, size, content_hash, created_at FROM node_versions WHERE id = ? AND node_id = ?`, versionID, nodeID).
+		`SELECT id, rev, size, content_hash, created_at FROM node_versions WHERE id = ? AND node_id = ? AND created_at > ?`, versionID, nodeID, since).
 		Scan(&v.ID, &v.Rev, &v.Size, &v.ContentHash, &v.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Node{}, Version{}, ErrVersionNotFound

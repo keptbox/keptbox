@@ -40,6 +40,7 @@
 		td { border: 1px solid #d0d7de; padding: 2px 6px; white-space: nowrap; max-width: 24rem; overflow: hidden; text-overflow: ellipsis; }`;
 
 	const MOST = 40 * 1024 * 1024; // larger is downloaded, not read here
+	const UNPACKED = 400 * 1024 * 1024, TEXTS = 64 * 1024 * 1024; // the same for what is in it; the texts of a document become a page
 	export const ROWS = 2000;
 	export const COLUMNS = 100;
 </script>
@@ -47,6 +48,7 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { onDestroy } from 'svelte';
+	import { unpacksToMore } from '#lib/zip-size.ts';
 
 	// bytes: for what cannot fetch its address (the vault's).
 	let { url, name, size, bytes }: { url: string; name: string; size: number; bytes?: () => Promise<ArrayBuffer> } = $props();
@@ -55,7 +57,7 @@
 	let box = $state<HTMLDivElement>();
 	let failed = $state('');
 	let busy = $state(true);
-	let sheets = $state<{ name: string; html: string; cut: boolean }[]>([]);
+	let sheets = $state<{ name: string; html: () => string; cut: boolean }[]>([]);
 	let sheetAt = $state(0);
 	let slides = $state<{ texts: { text: string; big: boolean }[]; pictures: string[] }[]>([]);
 	const made: string[] = []; // picture addresses to let go of
@@ -81,6 +83,11 @@
 				const res = await fetch(at, { credentials: 'same-origin' });
 				if (!res.ok) throw new Error(res.statusText);
 				data = await res.arrayBuffer();
+			}
+			if (gone) return;
+			if (await unpacksToMore(data, UNPACKED, what === 'sheet' ? UNPACKED : TEXTS)) {
+				failed = t('This file is too large to read here. Download it to open it.');
+				return;
 			}
 			if (gone) return;
 			if (what === 'word') await word(data);
@@ -114,13 +121,14 @@
 			range.e.c = Math.min(range.e.c, COLUMNS - 1);
 			ws['!ref'] = XLSX.utils.encode_range(range);
 			// The cells' text is escaped by the reader; what it makes is cleaned again when it is drawn.
-			return { name: sheetName, html: XLSX.utils.sheet_to_html(ws, { header: '', footer: '' }), cut };
+			// Each only when it is looked at: one cell far out makes 200,000 of them, in every sheet of a thousand.
+			return { name: sheetName, html: () => XLSX.utils.sheet_to_html(ws, { header: '', footer: '' }), cut };
 		});
 	}
 	$effect(() => {
 		const s = sheets[sheetAt];
 		if (!s || !box) return;
-		const holder = new DOMParser().parseFromString(s.html, 'text/html').body; // a page of its own, where nothing loads or runs
+		const holder = new DOMParser().parseFromString(s.html(), 'text/html').body; // a page of its own, where nothing loads or runs
 		cleanUp(holder);
 		drawIn(box, holder, sheetStyle);
 	});

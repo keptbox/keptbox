@@ -60,7 +60,7 @@ class Tailnet with WidgetsBindingObserver {
 
   /// How long a server at home, and one on the internet, may take to answer. At home it takes a few milliseconds.
   static const nearby = Duration(seconds: 1), faraway = Duration(seconds: 3);
-  bool _up = false;
+  bool _up = false, _worked = false; // it is up now; it was, since it was last asked for
   bool _disposed = false;
   int? _attempted, _answered, _asking; // networks: where it was sent, where the server answers, where it is being asked
   int _revision = 0;
@@ -75,6 +75,12 @@ class Tailnet with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) _answered = null;
+    // Left, and not only covered by the panel of quick settings, where one may just have turned it off. The next time the app is
+    // opened it may ask again: a phone keeps its mobile network for days, and once for each network was once for all of them.
+    if (state == AppLifecycleState.paused && _worked) {
+      _worked = false;
+      _attempted = null;
+    }
     check();
   }
 
@@ -128,6 +134,8 @@ class Tailnet with WidgetsBindingObserver {
     final id = network['id'];
     if (id is! int) return;
     if (network['vpn'] == true) {
+      _worked = true;
+      _sentAt = null; // it came: the wait between two sends is for one that does not
       if (!_up) {
         _up = true;
         onLine?.call();

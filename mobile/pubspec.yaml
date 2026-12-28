@@ -103,3 +103,6 @@ flutter:
 dependency_overrides:
   video_player_android:
     path: third_party/video_player_android
+  # The same for one change more: a backup in the background does not start the whole app beside it, see its KEPTBOX.md.
+  audio_service:
+    path: third_party/audio_service

@@ -323,6 +323,8 @@ reviennent dans un nouveau dossier dans Mes fichiers, sans toucher à ce qui s'y
 serveur ou après une réinstallation : ajoutez le même emplacement, ouvrez la fenêtre Sauvegarde, choisissez
 Récupérer une ancienne sauvegarde et saisissez la phrase secrète. Une sauvegarde dans le cloud ne peut être
 ouverte qu'avec sa phrase secrète : conservez-la ailleurs que sur ce serveur.
+Une copie ordinaire sur disque n'en a pas besoin. Après une réinstallation, vous trouverez les fichiers dans le dossier `<your username>/files` du disque.
+Vous pouvez les recopier à la main. KeptBox laisse ce dossier intact et crée la copie du nouveau compte à côté.
 
 Une sauvegarde de vos fichiers ne contient ni les comptes, ni les partages, ni la corbeille, ni les anciennes
 versions. Pour ceux-là, gardez aussi une copie de la base de données (`kept backup`).
@@ -381,7 +383,9 @@ sudo systemctl start keptbox
 
 Si la nouvelle version a mis à niveau la base de données, la commande s'arrête et explique la situation.
 Ajoutez `--restore-database` pour remettre la copie faite avant la mise à niveau : les comptes, partages et
-réglages modifiés depuis reviennent aussi à cet état. Les fichiers ajoutés entre-temps restent sur le disque
+réglages modifiés depuis reviennent aussi à cet état. Les appareils déconnectés depuis sont de nouveau
+connectés et les personnes retirées d'un dossier y ont de nouveau accès. Les mots de passe d'application
+et les liens supprimés depuis fonctionnent à nouveau, tout comme l'ancien mot de passe. Vérifiez ces accès après le redémarrage. Les fichiers ajoutés entre-temps restent sur le disque
 et la prochaine analyse les retrouve. La base de données actuelle est gardée à côté sous le nom
 `.before-rollback-<time>`.
 
@@ -624,6 +628,8 @@ marqué comme en cours d'utilisation : désactivez le Démarrage rapide, éteign
 sont des fichiers ordinaires et ne sont pas touchés. Le message indique la copie quotidienne la plus récente
 dans `.kept/backups` : copiez-la sur `.kept/db.sqlite` et supprimez les fichiers `-wal` et `-shm` à côté.
 Sept copies quotidiennes sont conservées.
+Tout revient à l'état du jour de la copie. Les appareils déconnectés depuis retrouvent leur accès. Les liens et les mots de passe d'application
+supprimés depuis fonctionnent à nouveau, tout comme l'ancien mot de passe si vous l'avez changé depuis. Vérifiez ces accès.
 
 **Le disque est complètement plein.** Vous pouvez toujours vous connecter : KeptBox garde 64 Mo en réserve
 pour cela et les libère lorsque le disque se remplit. Supprimez des fichiers et videz la corbeille, et cette

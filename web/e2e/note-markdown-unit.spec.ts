@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test.ts';
 import { colored, noteMarkdown, type Block, type Inline } from '../src/lib/note-markdown.ts';
 
 // Notes as Obsidian writes them (the owner, 2026-12-23). The app reads them the same way: mobile/test/note_markdown_test.dart.
@@ -9,6 +9,11 @@ test('words: highlight, tags, addresses, notes at the foot, and files by name', 
 	expect(only('a ==bright **b**== c')).toBe('a <mark>bright <bold>b</></> c');
 	expect(only('see #work/plan, not a#b, #12 or issue/#x')).toBe('see <tag>work/plan</>, not a#b, #12 or issue/#x');
 	expect(only('at https://example.test/a?b=1. And (https://example.test)')).toBe('at <link>https://example.test/a?b=1</>. And (<link>https://example.test</>)');
+	// The longest mark that ends counts, and what ends within 2048 letters.
+	expect(only('***a** b')).toBe('<bold>*a</> b');
+	expect(only('***a***')).toBe('<bold><italic>a</></>');
+	expect(only(`*${'a'.repeat(2048)}*`)).toBe(`<italic>${'a'.repeat(2048)}</>`);
+	expect(only(`*${'a'.repeat(2049)}*`)).toBe(`*${'a'.repeat(2049)}*`);
 	expect(only('one[^1]')).toBe('one<foot>1</>');
 	expect(only('snake_case_name and _this_ and __that__')).toBe('snake_case_name and <italic>this</> and <bold>that</>');
 	const parts = (noteMarkdown('[[Plans/Trip#Day 1|the trip]] [[Home]] ![[map.png|300]] ![m](img/a%20b.png) [n](../note.md)')[0] as Extract<Block, { parts: Inline[] }>).parts.filter((p) => p.kind === 'file');
@@ -65,4 +70,31 @@ test('text made to be slow is read quickly', () => {
 	const from = performance.now();
 	colored('/*'.repeat(9_000), 'js');
 	expect(performance.now() - from).toBeLessThan(1500);
+});
+
+// A note can come from anyone: through an upload link, in a shared folder. Each of these once held the tab for up to minutes.
+test('no line of a note holds the reader up, at the full size of a note', () => {
+	const n = 190_000, spaces = ' '.repeat(n), wide = `|${'a|'.repeat(60)}\n|${'-|'.repeat(60)}\n`;
+	const slow = {
+		'a fence, spaces, a tick': '```' + spaces + '`', 'a fence, letters, a tick': '~~~' + 'a'.repeat(n) + '`', 'spaces under an item': '- a\n' + spaces,
+		'a heading with a line separator': '# ' + spaces + 'x\u2028', 'a footnote with one': '[^a]:' + spaces + 'x\u2028', 'a callout with one': '> [!a]' + spaces + 'x\u2028', 'about the note, with one': '---\na: b\n- ' + spaces + 'x\u2028y\n---',
+		'marks that never end': '*😀 '.repeat(n / 4), 'marks within words': '_a '.repeat(n / 3) + 'a_b', 'addresses with a long end': `https://a.b/${'.'.repeat(1900)}x `.repeat(n / 1913),
+		'rows without their cells': wide + '|\n'.repeat(n / 2), 'tables without their cells': (wide + '|\n'.repeat(200)).repeat(n / 700)
+	};
+	for (const [name, text] of Object.entries(slow)) {
+		const from = performance.now();
+		noteMarkdown(text);
+		expect(performance.now() - from, name).toBeLessThan(1500);
+	}
+	const from = performance.now();
+	for (let i = 0; i < 10; i++) colored('"\\'.repeat(10_000), 'js');
+	expect(performance.now() - from, 'strings that never end').toBeLessThan(1500);
+});
+
+test('a table is not made larger than the note that holds it', () => {
+	const blocks = noteMarkdown(`|${'a|'.repeat(60)}\n|${'-|'.repeat(60)}\n` + '|\n'.repeat(50_000));
+	const { rows } = blocks[0] as Extract<Block, { kind: 'table' }>;
+	expect(rows).toHaveLength(50_000);
+	expect(rows[0]).toHaveLength(60); // a usual table has all its cells
+	expect(rows.reduce((sum, r) => sum + r.length, 0)).toBeLessThan(70_000);
 });

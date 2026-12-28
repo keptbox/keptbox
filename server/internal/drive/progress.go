@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"io"
 	"os"
-	"strings"
 	"sync/atomic"
 
 	"github.com/zeebo/blake3"
@@ -66,7 +65,7 @@ func (d *Drive) Expect(ctx context.Context, userID string, ids []string) {
 			continue
 		}
 		for _, e := range entries {
-			if !strings.HasSuffix(e.Name, "/") {
+			if !e.IsDir() {
 				p.files.Add(1)
 				p.bytes.Add(e.Size)
 			}

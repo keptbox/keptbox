@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 type sharedEnv struct {
@@ -404,7 +405,7 @@ func TestFindingPeopleByName(t *testing.T) {
 		}
 		return out
 	}
-	for _, q := range []string{"", "b", " b "} {
+	for _, q := range []string{"", "b", " b ", strings.Repeat("ber", 20_000), strings.Repeat("%", 60_000)} { // a pasted page is nobody's name
 		if got := find(q); len(got) != 0 {
 			t.Fatalf("%q: %q", q, got)
 		}
@@ -1000,4 +1001,85 @@ func TestAMembersUploadStopsWhenTheirRightsGo(t *testing.T) {
 	// Given back, it goes on.
 	o.expect(o.do("POST", "/api/v1/nodes/"+e.folder.ID+"/members", `{"username":"member"}`), 204)
 	m.expect(send(replace), 204)
+}
+
+// What a file held before somebody was let in is not theirs to see: a photo is cut or a line taken out of a letter, and only
+// then the folder is shared. As with what went to the trash before (SharedScopeRole).
+func TestAMemberSeesNoVersionFromBeforeTheyWereLetIn(t *testing.T) {
+	o := newClient(t)
+	root := o.setup()
+	_, m, _ := o.addUser("member", "")
+	versions := func(c *client, id string) []string {
+		t.Helper()
+		var got struct{ Items []struct{ ID string } }
+		c.expect(c.do("GET", "/api/v1/nodes/"+id+"/versions", ""), 200).json(&got)
+		var out []string
+		for _, v := range got.Items {
+			out = append(out, v.ID)
+		}
+		return out
+	}
+	folder := o.mkdir(root, "Team")
+	id := o.tusUpload(folder.ID, "letter.txt", "with the secret line")
+	o.tusUploadReplace(folder.ID, "letter.txt", "without it")
+	before := versions(o, id)
+	if len(before) != 1 {
+		t.Fatalf("the owner has %d versions", len(before))
+	}
+	time.Sleep(3 * time.Millisecond)
+	o.expect(o.do("POST", "/api/v1/nodes/"+folder.ID+"/members", `{"username":"member"}`), 204)
+	if got := versions(m, id); len(got) != 0 {
+		t.Errorf("the member is shown %d versions from before", len(got))
+	}
+	for _, path := range []string{"/content", "/thumbnail"} {
+		if r := m.do("GET", "/api/v1/nodes/"+id+"/versions/"+before[0]+path, ""); r.StatusCode != 404 {
+			t.Errorf("%s of a version from before: %d %q", path, r.StatusCode, r.body)
+		}
+	}
+	if r := m.do("POST", "/api/v1/nodes/"+id+"/versions/"+before[0]+"/restore", "", "If-Match", m.rev(id)); r.StatusCode != 404 {
+		t.Errorf("bringing back a version from before: %d %s", r.StatusCode, r.body)
+	}
+	// What was replaced since then they saw as it was, and may look at and bring back.
+	time.Sleep(3 * time.Millisecond)
+	o.tusUploadReplace(folder.ID, "letter.txt", "a third time")
+	since := versions(m, id)
+	if len(since) != 1 {
+		t.Fatalf("the member is shown %d versions, not the one since", len(since))
+	}
+	if got := string(m.expect(m.do("GET", "/api/v1/nodes/"+id+"/versions/"+since[0]+"/content", ""), 200).body); got != "without it" {
+		t.Fatalf("the version since: %q", got)
+	}
+	m.expect(m.do("POST", "/api/v1/nodes/"+id+"/versions/"+since[0]+"/restore", "", "If-Match", m.rev(id)), 200)
+	if got := versions(o, id); len(got) != 3 {
+		t.Fatalf("the owner has %d versions, not all three", len(got))
+	}
+
+	// Nor of a file, or a folder of files, that came into the shared folder with its history.
+	private := o.mkdir(root, "Private")
+	late := o.tusUpload(private.ID, "plan.txt", "what nobody was to know")
+	o.tusUploadReplace(private.ID, "plan.txt", "what they may")
+	time.Sleep(3 * time.Millisecond)
+	o.expect(o.do("PATCH", "/api/v1/nodes/"+private.ID, `{"parent_id":"`+folder.ID+`"}`, "If-Match", o.rev(private.ID)), 200)
+	if got := versions(m, late); len(got) != 0 {
+		t.Errorf("a file moved in shows the member %d versions from before", len(got))
+	}
+	if got := versions(o, late); len(got) != 1 {
+		t.Errorf("its owner sees %d", len(got))
+	}
+
+	// A phone deletes its copy of what is still here as an earlier version. It must be one its owner can get back.
+	compare := func(c *client, content string) string {
+		t.Helper()
+		return string(c.expect(c.do("POST", "/api/v1/files/compare", fmt.Sprintf(`{"items":[{"id":"%s","sha256":"%x","size":%d}]}`, late, sha256.Sum256([]byte(content)), len(content))), 200).body)
+	}
+	if got := compare(m, "what nobody was to know"); !strings.Contains(got, `"other"`) {
+		t.Errorf("a phone is told that a version its owner cannot see is a copy: %s", got)
+	}
+	if got := compare(o, "what nobody was to know"); !strings.Contains(got, `"edited"`) {
+		t.Errorf("the owner's phone: %s", got)
+	}
+	o.tusUploadReplace(private.ID, "plan.txt", "and since then")
+	if got := compare(m, "what they may"); !strings.Contains(got, `"edited"`) {
+		t.Errorf("a version since then: %s", got)
+	}
 }

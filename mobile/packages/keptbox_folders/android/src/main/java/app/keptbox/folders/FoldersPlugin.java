@@ -161,10 +161,11 @@ public class FoldersPlugin implements FlutterPlugin, MethodChannel.MethodCallHan
                 off(result, () -> read(call.argument("key"), ((Number) call.argument("offset")).longValue(), call.argument("count")));
                 break;
             case "arm": {
-                Number alarm = call.argument("alarmAt");
+                Number alarm = call.argument("alarmAt"), stopped = call.argument("stoppedAt");
                 Number check = call.argument("checkMinutes");
                 PhotoNews.choose(context, call.argument("albums"));
-                BackupTriggers.arm(context, Boolean.TRUE.equals(call.argument("watch")), Boolean.TRUE.equals(call.argument("waitWifi")), alarm == null ? 0 : alarm.longValue(), Boolean.TRUE.equals(call.argument("instant")), Boolean.TRUE.equals(call.argument("chargerOnly")), Boolean.TRUE.equals(call.argument("wantsCharger")), Boolean.TRUE.equals(call.argument("pending")), Boolean.TRUE.equals(call.argument("paused")), Boolean.TRUE.equals(call.argument("hot")), check == null ? 60 : check.longValue(), call.argument("title"), call.argument("text"), call.argument("hint"), call.argument("sending"), call.argument("progressName"), call.argument("readyName"), call.argument("tileName"));
+                BackupTriggers.knows(context, call.argument("addresses"), !Boolean.FALSE.equals(call.argument("dataToo")), Boolean.TRUE.equals(call.argument("leftForWifi")));
+                BackupTriggers.arm(context, Boolean.TRUE.equals(call.argument("watch")), Boolean.TRUE.equals(call.argument("waitWifi")), alarm == null ? 0 : alarm.longValue(), Boolean.TRUE.equals(call.argument("instant")), Boolean.TRUE.equals(call.argument("chargerOnly")), Boolean.TRUE.equals(call.argument("wantsCharger")), Boolean.TRUE.equals(call.argument("pending")), stopped == null ? 0 : stopped.longValue(), Boolean.TRUE.equals(call.argument("hot")), check == null ? 60 : check.longValue(), call.argument("title"), call.argument("text"), call.argument("hint"), call.argument("sending"), call.argument("progressName"), call.argument("readyName"), call.argument("tileName"));
                 result.success(null);
                 break;
             }
@@ -224,6 +225,12 @@ public class FoldersPlugin implements FlutterPlugin, MethodChannel.MethodCallHan
                 result.success(null);
                 break;
             }
+            case "meanwhile":
+                off(result, () -> {
+                    BackupTriggers.meanwhile(context);
+                    return null;
+                });
+                break;
             case "photoNews": {
                 String key = call.argument("key");
                 boolean whole = Boolean.TRUE.equals(call.argument("whole")), week = Boolean.TRUE.equals(call.argument("week"));

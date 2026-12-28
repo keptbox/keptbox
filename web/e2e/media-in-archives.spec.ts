@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test.ts';
 import { signedIn } from './helpers.ts';
 import { crc32 } from 'node:zlib';
 

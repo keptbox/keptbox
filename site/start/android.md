@@ -27,9 +27,15 @@ addresses: the one at home, such as `http://192.168.1.20:8080`, and the one from
 uses the home address when it can. Before it does, the server there has to prove that it is yours, so the app does
 not sign in to a stranger's machine on another network.
 
+If your server is only in [Tailscale](https://tailscale.com), switch on **Turn on Tailscale when needed** on the same page. When you open
+KeptBox and the server does not answer, the app asks Tailscale to connect, and goes on by itself as soon as it has. It never turns Tailscale
+off. This needs the Tailscale app on your phone.
+
 ## More in the app
 
 - **On this phone** (*Settings*): files kept on the phone, to open without a connection.
 - **Lock the app** (*Settings → Security*): ask for your fingerprint or screen lock when it opens.
+- **Start page** (*Settings → Appearance*): what the app opens with. Home, My files, all photos and videos, only photos, only videos, albums
+  or music. A dot on Home in the bar says that something waits there.
 - **Style** and **Home** (*Settings → Appearance*): how it looks, and what the Home page shows.
 - **Logs** (*Settings*): what the app did, if a backup or upload does not go as it should.

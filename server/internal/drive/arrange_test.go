@@ -209,6 +209,49 @@ Wedding/w.jpg`
 
 // The albums of whoever never had folders by date are asked for without what lies below them. Emptied they go to the trash all the
 // same, but one with a folder in it that nobody looked into stays, empty as that is.
+// One folder named two thousand times kept the server reading the same photos for minutes. That skipping it changes nothing else was tried
+// once with 260 random trees, each put in order with and without.
+func TestAFolderNamedAgainIsGoneThroughOnce(t *testing.T) {
+	e := setup(t)
+	camera := e.mkdir(e.root, "Camera")
+	year := e.mkdir(camera, "2024")
+	trip := e.mkdir(camera, "Trip")
+	for i, in := range []drive.Node{camera, year, trip} {
+		e.at(in, fmt.Sprintf("IMG_%d.jpg", i), fmt.Sprint(i), "2024-05-17 10:00")
+	}
+	to := e.mkdir(e.root, "Photos")
+	looks := func(from ...drive.ArrangeFrom) int {
+		t.Helper()
+		n, err := e.d.ArrangeLooks(e.ctx, e.user.ID, drive.Arrangement{From: from, Albums: []string{"Trip"}, Date: "yyyy"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	all, flat, album := drive.ArrangeFrom{ID: camera.ID, Into: to.ID}, drive.ArrangeFrom{ID: camera.ID, Into: to.ID, Flat: true}, drive.ArrangeFrom{ID: camera.ID, Into: to.ID, Album: "Camera"}
+	for _, c := range []struct {
+		what string
+		want int
+		from []drive.ArrangeFrom
+	}{
+		{"once", 3, []drive.ArrangeFrom{all}},
+		{"again and again", 3, slices.Repeat([]drive.ArrangeFrom{all}, 2000)},
+		{"with what lies in it", 3, []drive.ArrangeFrom{all, {ID: year.ID, Into: to.ID, Flat: true}}},
+		{"its own files first, then those by date, then everything: each goes further", 1 + 2 + 3, []drive.ArrangeFrom{flat, album, all}},
+		{"the other way round", 3, []drive.ArrangeFrom{all, album, flat}},
+	} {
+		if got := looks(c.from...); got != c.want {
+			t.Errorf("%s: %d folders gone through, want %d", c.what, got, c.want)
+		}
+	}
+	if went := e.arrange(drive.Arrangement{From: []drive.ArrangeFrom{all, all, flat}, Albums: []string{"Trip"}, Date: "yyyy"}); went != 3 {
+		t.Errorf("%d went", went)
+	}
+	if got := e.paths(); got != "Photos/2024/IMG_0.jpg\nPhotos/2024/IMG_1.jpg\nPhotos/2024/IMG_2.jpg" {
+		t.Error(got)
+	}
+}
+
 func TestAnEmptiedFlatFolderGoes(t *testing.T) {
 	e := setup(t)
 	photos, trip, camera := e.mkdir(e.root, "Photos"), e.mkdir(e.root, "Trip"), e.mkdir(e.root, "Camera")

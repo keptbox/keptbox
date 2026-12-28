@@ -207,6 +207,7 @@ func (s *server) dav(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	known(r)
 	s.Drive.Used()
 	r = r.WithContext(drive.WhileAllowed(drive.Through(r.Context(), "webdav"), func(ctx context.Context) error { // a program, not a hand (ADR 0070)
 		_, err := s.Auth.AuthenticateApp(ctx, login, secret)
@@ -314,7 +315,7 @@ func (s *server) dav(w http.ResponseWriter, r *http.Request) {
 		LockSystem: locks,
 		Logger: func(r *http.Request, err error) {
 			if err != nil {
-				s.Log.Debug("webdav", "method", r.Method, "path", r.URL.Path, "err", err)
+				s.Log.Debug("webdav", "method", r.Method, "path", logPath(r), "err", err)
 			}
 		},
 	}

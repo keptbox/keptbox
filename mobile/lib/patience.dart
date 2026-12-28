@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
 import 'api.dart' show Cancelled;
+import 'proven_line.dart';
 
 /// How long a request is waited for, and who may end it. For work that goes on with nobody looking: a
 /// connection can end without a word (the phone slept, Wi-Fi changed), and a request with no limit then waits
@@ -123,21 +124,12 @@ class PatientClient extends http.BaseClient {
 
 /// The app's connections to the server. The phone's own network code can tell a dead one from a slow server,
 /// if asked: what was sent and is not heard of in [_unheard] ends it, and so does silence while waiting.
-http.Client lineClient() {
-  final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
-  client.connectionFactory = (uri, proxyHost, proxyPort) async {
-    final ConnectionTask<Socket> task = proxyHost != null
-        ? await Socket.startConnect(proxyHost, proxyPort!)
-        : uri.isScheme('https')
-            ? await SecureSocket.startConnect(uri.host, uri.port)
-            : await Socket.startConnect(uri.host, uri.port);
-    return ConnectionTask.fromSocket(task.socket.then((s) {
-      watchLine(s);
-      return s;
-    }), task.cancel);
-  };
-  return IOClient(client);
-}
+///
+/// [proof] is what the server proves itself with at an address anyone can have (proven_line.dart).
+http.Client lineClient([String? Function()? proof]) =>
+    IOClient(HttpClient()
+      ..connectionTimeout = const Duration(seconds: 20)
+      ..connectionFactory = provenLine(proof ?? () => lineProof, opened: watchLine));
 
 const _unheard = Duration(seconds: 45);
 

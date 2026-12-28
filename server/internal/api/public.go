@@ -60,6 +60,7 @@ func (s *server) publicWith(h http.HandlerFunc, receipts bool) http.Handler {
 			s.fail(w, r, err)
 			return
 		}
+		known(r)
 		s.Drive.Used()
 		ctx := drive.WhileAllowed(drive.Through(r.Context(), "link"), s.stillLinked(r, l))
 		h(w, r.WithContext(context.WithValue(ctx, linkKey{}, l)))

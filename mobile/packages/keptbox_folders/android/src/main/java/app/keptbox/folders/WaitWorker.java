@@ -28,10 +28,15 @@ public class WaitWorker extends Worker {
             return Result.success();
         }
         boolean charger = BackupTriggers.isCharger(name);
+        // A run that goes on may have begun before this Wi-Fi, and stop for want of it: looked at when it is over.
+        if (!charger && BackupRun.going(c)) {
+            BackupTriggers.waitFor(c, name, BackupTriggers.SOON_MINUTES, ExistingWorkPolicy.REPLACE);
+            return Result.success();
+        }
         BackupTriggers.note(c, charger ? "Android says the charger is on" : "Android says Wi-Fi is on");
         BackupTriggers.sendIfWaiting(c, charger ? "charger" : "wifi");
-        // Still plugged in, the same would fire at once: not for a while.
-        if (charger || BackupTriggers.stillWaitingForWifi(c)) BackupTriggers.waitFor(c, name, BackupTriggers.instant(c) ? 60 : BackupTriggers.AGAIN_MINUTES, ExistingWorkPolicy.REPLACE);
+        // Still plugged in, the same would fire at once: not for a while. A Wi-Fi that does not lead to the server is listened to for its end.
+        if (charger || BackupTriggers.stillWaitingForWifi(c) && !BackupTriggers.away(c)) BackupTriggers.waitFor(c, name, BackupTriggers.instant(c) ? 60 : BackupTriggers.AGAIN_MINUTES, ExistingWorkPolicy.REPLACE);
         return Result.success();
     }
 }

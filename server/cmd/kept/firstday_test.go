@@ -40,7 +40,7 @@ func TestNoCopyOfTheDatabaseBeforeTheSetup(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			maintenance(ctx, log, cfg, database, a, d, preview.New(filepath.Join(cfg.StateDir(), "thumbs"), 1, log), &rounds{every: time.Hour, quiet: time.Hour, apart: time.Hour, rest: time.Hour}, time.Hour)
+			maintenance(ctx, log, cfg, database, a, d, preview.New(filepath.Join(cfg.StateDir(), "thumbs"), 1, log), &clock{db: database, drive: d, log: log}, sinceBoot(), &rounds{every: time.Hour, quiet: time.Hour, apart: time.Hour, rest: time.Hour}, time.Hour)
 		}()
 		time.Sleep(700 * time.Millisecond)
 		cancel()

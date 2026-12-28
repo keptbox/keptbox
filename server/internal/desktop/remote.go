@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -73,8 +74,9 @@ func IsStatus(err error, status int) bool {
 
 // Remote is a signed-in session on a KeptBox server.
 type Remote struct {
-	base  string // https://host[:port], without the trailing slash
-	token string // the session, as the kept_session cookie carries it
+	base  atomic.Pointer[string] // see address
+	key   atomic.Pointer[string] // see provenBy
+	token string                 // the session, as the kept_session cookie carries it
 	http  *http.Client
 	up    limit // what is sent, all files together
 	down  limit // what is brought
@@ -107,7 +109,16 @@ func NewRemote(base, token string, hc *http.Client) *Remote {
 	}
 	own := *hc
 	own.CheckRedirect = sameServer
-	return &Remote{base: strings.TrimRight(base, "/"), token: token, http: &own}
+	r := &Remote{token: token, http: &own}
+	base = strings.TrimRight(base, "/")
+	r.base.Store(&base)
+	if own.Transport == nil {
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.DialContext = r.dial
+		t.MaxIdleConnsPerHost = 8 // kept for the next question: each new one has to prove itself
+		own.Transport = t
+	}
+	return r
 }
 
 // sameServer follows a server to its own https address, as a proxy before it sends everybody on, and nowhere else, also to no name below
@@ -205,7 +216,7 @@ func (r *Remote) do(ctx context.Context, method, path string, body io.Reader, he
 	if r == nil { // signed out while a window was still asking
 		return nil, errors.New("not signed in")
 	}
-	req, err := http.NewRequestWithContext(ctx, method, r.base+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, r.address()+path, body)
 	if err != nil {
 		return nil, err
 	}

@@ -434,15 +434,11 @@ func decodeUpright(ctx context.Context, src io.ReadSeeker) (img image.Image, ori
 			whileBig()
 		}
 	}
-	var decSrc io.Reader = src
-	var guard *jpegPostSOSGuard
-	if format == "jpeg" && hdr.comps == 3 && !hdr.isRGB() && need+px*4 > activeLimit {
-		guard = &jpegPostSOSGuard{r: src}
-		decSrc = guard
-	}
-	img, _, err = image.Decode(decSrc)
+	guard := &decodeGuard{ctx: ctx, until: time.Now().Add(decodeTime), r: src, jpeg: format == "jpeg"}
+	guard.narrow = guard.jpeg && hdr.comps == 3 && !hdr.isRGB() && need+px*4 > activeLimit
+	img, _, err = image.Decode(guard)
 	if err != nil {
-		if guard != nil && guard.tripped {
+		if guard.tripped {
 			return nil, 0, done, ErrTooLarge
 		}
 		return nil, 0, done, ErrUnsupported

@@ -1,5 +1,7 @@
 // Markdown as people write it in their notes, Obsidian's additions with it (ADR 0078): read into blocks that are drawn as
 // text, never as HTML. mobile/lib/ui/note_markdown.dart reads the same way.
+// A note can come from anyone. So every pattern here can match a line in one way only: the
+// time to read a note grows with its length and no faster.
 export type Inline = { kind: 'text' | 'code' | 'tag' | 'foot'; text: string }
 	| { kind: 'bold' | 'italic' | 'strike' | 'mark'; children: Inline[] }
 	| { kind: 'link'; text: string; address: string }
@@ -43,12 +45,27 @@ const inlineMatch = new RegExp([
 	String.raw`(!?)\[\[([^\[\]|\n]{1,300})(?:\\?\|([^\[\]\n]{0,300}))?\]\]`, // 4: a footnote
 	String.raw`\[\^([^\]\s]{1,40})\]`, // 5, 6: [words](address)
 	String.raw`!?\[((?:\\[^\n]|[^\[\]\\\n])*)\]\(([^()\s]+)\)`, // 7, 8: code
-	'(`)([^`\\n]+)`', // 9, 10: bold and the like
-	String.raw`(\*\*\*|___|\*\*|__|~~|==|\*|_)(?=\S)([\s\S]{0,2047}?\S)\9`, // 11: an address as it is
-	'(https?:\\/\\/[^\\s<>"\'`|\\\\]{1,2000})', // 12: a tag
+	'(`)([^`\\n]+)`', // 9: bold and the like begins; [ending] finds where it ends
+	String.raw`(\*{1,3}|_{1,3}|~~|==)(?=\S)`, // 10: an address as it is
+	'(https?:\\/\\/[^\\s<>"\'`|\\\\]{1,2000})', // 11: a tag
 	String.raw`#([\p{L}\p{N}_\/\-]{1,80})`
 ].join('|'), 'gu');
 const word = /[\p{L}\p{N}]/u;
+
+/** Where the first [mark] from [first] on stands that can end words, one after a letter that is no space. What was found is
+ * kept, so that a text full of marks is gone through once and not once for each of them. */
+function ending(text: string) {
+	const found = new Map<string, { from: number; at: number }>();
+	return (mark: string, first: number): number => {
+		const known = found.get(mark);
+		if (known && first >= known.from && first <= known.at) return known.at;
+		let at = text.indexOf(mark, first);
+		while (at >= 0 && /\s/.test(text[at - 1])) at = text.indexOf(mark, at + 1);
+		if (at < 0) at = Infinity;
+		found.set(mark, { from: first, at });
+		return at;
+	};
+}
 
 function inline(text: string, depth = 0): Inline[] {
 	if (depth >= 8) return [{ kind: 'text', text }];
@@ -60,10 +77,26 @@ function inline(text: string, depth = 0): Inline[] {
 		else parts.push({ kind: 'text', text: words });
 	};
 	const find = new RegExp(inlineMatch.source, inlineMatch.flags); // its place is its own: this calls itself
+	const end = ending(text);
 	let from = 0;
 	for (let match = find.exec(text); match; match = find.exec(text)) {
-		const start = match.index, whole = match[0];
-		const [, embeds, target, alias, foot, label, raw, tick, literal, mark, inside, bare, tag] = match;
+		const start = match.index;
+		const [, embeds, target, alias, foot, label, raw, tick, literal, begins, bare, tag] = match;
+		let whole = match[0], mark = begins, inside = '';
+		if (begins) {
+			// *** may be three marks, two or one: the longest that ends within 2048 letters.
+			for (; mark; mark = begins.length === mark.length && /^[~=]/.test(mark) ? '' : mark.slice(1)) {
+				const first = start + mark.length, at = end(mark, first + 1);
+				if (at - first > 2048) continue;
+				inside = text.slice(first, at);
+				whole = text.slice(start, at + mark.length);
+				break;
+			}
+			if (!mark) {
+				find.lastIndex = start + 1; // a letter like any other
+				continue;
+			}
+		}
 		const before = text[start - 1] ?? '', after = text[start + whole.length] ?? '';
 		// Inside a word an underscore is a letter, and a # or an address is no beginning.
 		if ((mark?.startsWith('_') && (word.test(before) || word.test(after))) || ((tag || bare) && (word.test(before) || /[/&#]/.test(before))) || (tag && !/[^\p{N}]/u.test(tag))) {
@@ -90,8 +123,11 @@ function inline(text: string, depth = 0): Inline[] {
 			const kind = mark === '~~' ? 'strike' : mark === '==' ? 'mark' : mark.length === 1 ? 'italic' : 'bold';
 			const children = inline(inside, depth + 1);
 			parts.push({ kind, children: mark.length === 3 ? [{ kind: 'italic', children }] : children });
+			find.lastIndex = from;
 		} else if (bare) {
-			const clean = bare.replace(/[.,;:!?)\]*_~]+$/, ''), address = linkAddress(clean);
+			let length = bare.length;
+			while (length && '.,;:!?)]*_~'.includes(bare[length - 1])) length--;
+			const clean = bare.slice(0, length), address = linkAddress(clean);
 			if (address) parts.push({ kind: 'link', text: clean, address });
 			else say(clean);
 			find.lastIndex = from = start + clean.length;
@@ -102,14 +138,14 @@ function inline(text: string, depth = 0): Inline[] {
 	return parts;
 }
 
-const heading = /^(#{1,6}) +(.*)$/;
-const fence = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`~]*)[^`]*$/;
+const heading = /^(#{1,6}) +(.*)$/s;
+const fence = /^ {0,3}(`{3,}|~{3,})(?![^`]*`)[ \t]*([^\s`~]*)/;
 const rule = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
-const listItem = /^([ \t]*)(?:[-+*] |(\d{1,9})[.)] )(?:\[([ xX])\] )?(.*)$/;
+const listItem = /^([ \t]*)(?:[-+*] |(\d{1,9})[.)] )(?:\[([ xX])\] )?(.*)$/s;
 const quoted = /^ {0,3}>/;
-const callout = /^\[!([\p{L}\p{N}_-]{1,40})\]([+-]?)[ \t]*(.*)$/u;
-const note = /^\[\^([^\]\s]{1,40})\]:[ \t]*(.*)$/;
-const property = /^([\p{L}\p{N}_ .-]{1,60}):(?:[ \t]+(.*))?$/u;
+const callout = /^\[!([\p{L}\p{N}_-]{1,40})\]([+-]?)[ \t]*(.*)$/su;
+const note = /^\[\^([^\]\s]{1,40})\]:[ \t]*(.*)$/s;
+const property = /^([\p{L}\p{N}_ .-]{1,60}):(?:[ \t]+(.*))?$/su;
 
 /** The cells of a line of a table; a | in code or after a \ is a letter. */
 function cells(line: string): string[] {
@@ -143,7 +179,7 @@ function properties(lines: string[]): { values: [string, string][]; next: number
 	for (let i = 1; i < lines.length && i < 200; i++) {
 		const line = lines[i].trimEnd();
 		if (line === '---') return values.length ? { values, next: i + 1 } : undefined;
-		const own = property.exec(line), more = /^\s+-\s+(.*)$|^-\s+(.*)$/.exec(line);
+		const own = property.exec(line), more = /^\s+-\s+(.*)$|^-\s+(.*)$/s.exec(line);
 		if (own) values.push([own[1].trim(), (own[2] ?? '').replace(/^\[(.*)\]$/, '$1').replace(/^(["'])(.*)\1$/, '$2')]);
 		else if (more && values.length) {
 			const last = values.at(-1)!;
@@ -154,10 +190,12 @@ function properties(lines: string[]): { values: [string, string][]; next: number
 
 export function noteMarkdown(text: string): Block[] {
 	const lines = text.split(/\r\n?|\n/), about = properties(lines);
-	return about ? [{ kind: 'properties', values: about.values }, ...read(lines.slice(about.next), 0)] : read(lines, 0);
+	const room = { empty: 10_000 };
+	return about ? [{ kind: 'properties', values: about.values }, ...read(lines.slice(about.next), 0, room)] : read(lines, 0, room);
 }
 
-function read(lines: string[], depth: number): Block[] {
+/** [room] is how many cells that a table's rows leave out are still added in this note: two letters could else ask for sixty. */
+function read(lines: string[], depth: number, room: { empty: number }): Block[] {
 	const blocks: Block[] = [];
 	let paragraph: string[] = [];
 	let stack: { depth: number; block: Extract<Block, { kind: 'list' }> }[] = [];
@@ -190,7 +228,7 @@ function read(lines: string[], depth: number): Block[] {
 		}
 		const opening = fence.exec(line), title = heading.exec(line), foot = note.exec(line);
 		// The words of an item go on under it, set in.
-		if (stack.length && /^(?: {2,}|\t)\s*\S/.test(line) && !opening) {
+		if (stack.length && /^(?:  |\t)\s*\S/.test(line) && !opening) {
 			const last = stack.at(-1)!.block.items.at(-1)!;
 			last.parts.push({ kind: 'text', text: '\n' }, ...inline(line.trim()));
 			continue;
@@ -218,11 +256,15 @@ function read(lines: string[], depth: number): Block[] {
 			for (; i < lines.length && quoted.test(lines[i]); i++) within.push(lines[i].replace(/^ {0,3}> ?/, ''));
 			i--;
 			const box = callout.exec(within[0]);
-			if (box) blocks.push({ kind: 'callout', type: box[1].toLowerCase(), title: inline(box[3].trim() || box[1][0].toUpperCase() + box[1].slice(1).toLowerCase()), open: box[2] ? box[2] === '+' : undefined, blocks: read(within.slice(1), depth + 1) });
-			else blocks.push({ kind: 'quote', blocks: read(within, depth + 1) });
+			if (box) blocks.push({ kind: 'callout', type: box[1].toLowerCase(), title: inline(box[3].trim() || box[1][0].toUpperCase() + box[1].slice(1).toLowerCase()), open: box[2] ? box[2] === '+' : undefined, blocks: read(within.slice(1), depth + 1, room) });
+			else blocks.push({ kind: 'quote', blocks: read(within, depth + 1, room) });
 		} else if (align && head!.length === align.length) {
 			flush();
-			const row = (words: string[]) => align.map((_, c) => inline(words[c] ?? ''));
+			const row = (words: string[]) => {
+				const own = words.slice(0, align.length).map((w) => inline(w));
+				while (own.length < align.length && room.empty-- > 0) own.push([]);
+				return own;
+			};
 			const rows: Inline[][][] = [];
 			for (i += 2; i < lines.length && lines[i].includes('|') && lines[i].trim(); i++) rows.push(row(cells(lines[i])));
 			i--;
@@ -247,7 +289,7 @@ export function colored(text: string, language: string): Colored[] {
 	const name = language.toLowerCase();
 	if (!name || /^(text|txt|plain|md|markdown|mermaid)$/.test(name) || text.length > 20_000) return [{ kind: 'plain', text }];
 	const comment = hashComments.test(name) ? '#[^\\n]*' : dashComments.test(name) ? '--[^\\n]*' : '\\/\\/[^\\n]*|\\/\\*[\\s\\S]{0,4000}?\\*\\/';
-	const find = new RegExp(`(${comment})|("(?:\\\\.|[^"\\\\\\n])*"|'(?:\\\\.|[^'\\\\\\n])*')|(\\b\\d[\\w.]*)|\\b(${words})\\b`, dashComments.test(name) ? 'gi' : 'g');
+	const find = new RegExp(`(${comment})|("(?:\\\\.|[^"\\\\\\n]){0,1000}"|'(?:\\\\.|[^'\\\\\\n]){0,1000}')|(\\b\\d[\\w.]*)|\\b(${words})\\b`, dashComments.test(name) ? 'gi' : 'g');
 	const out: Colored[] = [];
 	let from = 0;
 	for (const m of text.matchAll(find)) {

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './test.ts';
 import { signedIn } from './helpers.ts';
 import { paced } from '../src/lib/events.ts';
 import { allTaken, newestFirst } from '../src/lib/pages.ts';

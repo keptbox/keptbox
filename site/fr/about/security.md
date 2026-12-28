@@ -18,6 +18,8 @@ vous l'avez autorisé.
 ## Ce qui le protège {#what-protects-it}
 
 - Les mots de passe sont stockés sous forme d'empreintes Argon2id, et les tentatives répétées sont ralenties. Les [clés d'accès et la connexion à deux facteurs](/use/signing-in) sont prises en charge.
+- Si vous n'utilisez pas HTTPS sur votre réseau domestique, l'application sur votre téléphone et le programme sur votre ordinateur vérifient qu'il s'agit bien de votre serveur avant tout envoi. Sur un autre réseau Wi-Fi, l'appareil d'un inconnu peut avoir
+  la même adresse que votre serveur chez vous.
 - La base de données est copiée avant chaque mise à niveau, et un disque manquant n'est jamais pris pour des fichiers supprimés.
 - Les mises à jour ne sont installées que si elles sont signées avec la clé du projet.
 

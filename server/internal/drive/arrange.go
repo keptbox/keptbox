@@ -102,6 +102,7 @@ type arrangeWalk struct {
 	in     Arrangement
 	albums map[string]bool            // by names.Key
 	seen   map[string]bool            // files, each once
+	looked map[string]int             // folders, and how far down from there
 	went   [][]string                 // the folders looked through, by entry
 	from   []*string                  // by entry: where its folder lies below the one everything goes to, nil when elsewhere
 	places map[string]string          // target to its folder's ID, "" when there is none yet
@@ -129,7 +130,7 @@ func (d *Drive) look(ctx context.Context, userID string, in Arrangement) (*arran
 	if len(in.From) > maxArranged || len(in.Albums) > maxArranged || len(in.Apart) > maxArranged || in.Offset < -14*60 || in.Offset > 14*60 {
 		return nil, fmt.Errorf("%w: too many folders, or no such clock", names.ErrInvalid)
 	}
-	w := &arrangeWalk{d: d, userID: userID, in: in, albums: map[string]bool{}, seen: map[string]bool{}, places: map[string]string{}, stems: map[string]map[string]bool{}, apart: map[string]string{}, then: map[[2]string]int{}, went: make([][]string, len(in.From))}
+	w := &arrangeWalk{d: d, userID: userID, in: in, albums: map[string]bool{}, seen: map[string]bool{}, looked: map[string]int{}, places: map[string]string{}, stems: map[string]map[string]bool{}, apart: map[string]string{}, then: map[[2]string]int{}, went: make([][]string, len(in.From))}
 	for _, a := range in.Albums {
 		w.albums[names.Key(a)] = true
 	}
@@ -261,6 +262,18 @@ type lying struct {
 // folder looks through one, and those by date and of albums below it. With only, it has the name of no album of the phone:
 // what is known to be of an album called so was put there by this, and everything else in it by hand.
 func (w *arrangeWalk) folder(ctx context.Context, entry int, dir Node, album, shown string, dated, only bool) error {
+	// Its own files, those by date below too, or everything below. A folder named twice, or that lies in another one named, holds
+	// nothing new the second time: one name two thousand times over kept the server reading the same photos for minutes.
+	far := 3
+	if w.in.From[entry].Flat {
+		far = 1
+	} else if album != "" {
+		far = 2
+	}
+	if w.looked[dir.ID] >= far {
+		return nil
+	}
+	w.looked[dir.ID] = max(w.looked[dir.ID], far)
 	before := len(w.out)
 	if !only {
 		w.went[entry] = append(w.went[entry], dir.ID)

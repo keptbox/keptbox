@@ -3,6 +3,7 @@ package drive_test
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"fmt"
 	"github.com/keptbox/keptbox/server/internal/db/dbtest"
 	"io/fs"
@@ -183,6 +184,115 @@ func TestSearchInsideTakesAnyInput(t *testing.T) {
 	}
 	if len(e.searchInside(`"hello"`)) != 1 {
 		t.Error("quotes around a word")
+	}
+}
+
+// Somebody pastes a whole letter into the search box, or sends half a megabyte of words on purpose: that took the index 79 seconds with not
+// one file on the server (2026-12-28), and a few of them at once everybody else's turn.
+func TestALongSearchTakesNoLongerThanAShortOne(t *testing.T) {
+	e := setup(t)
+	letter := strings.Repeat("Eine Rechnung über zwanzig Stühle und einen Tisch, geliefert am Montag. ", 200)
+	e.upload(e.root, "letter.txt", letter, "")
+	e.upload(e.root, "other.txt", "nothing of it", "")
+	if old := e.upload(e.root, "old.txt", "old", ""); e.d.Trash(e.ctx, e.user.ID, old.ID, old.Rev) != nil {
+		t.Fatal("not in the trash")
+	}
+	e.index()
+	if hits := e.searchInside(letter); len(hits) != 1 || hits[0].Node.Name != "letter.txt" {
+		t.Errorf("a letter pasted whole finds its file: %d hits", len(hits))
+	}
+	for name, q := range map[string]string{
+		"half a megabyte of words": strings.Repeat("ab ", 170_000),
+		"the shortest words":       strings.Repeat("a ", 200_000),
+		"one word without end":     strings.Repeat("a", 500_000),
+		"a language without gaps":  strings.Repeat("請求書", 60_000),
+		"quotes":                   strings.Repeat(`"`, 200_000),
+		"percent signs":            strings.Repeat("%", 200_000),
+		"accents on one letter":    "a" + strings.Repeat("\u0301", 100_000),
+		"broken letters":           strings.Repeat("\xff", 200_000),
+	} {
+		for where, search := range map[string]func() error{
+			"inside": func() error { _, err := e.d.SearchContent(e.ctx, e.user.ID, q, 50); return err },
+			"names":  func() error { _, err := e.d.SearchWith(e.ctx, e.user.ID, drive.SearchQuery{Q: q}, 50); return err },
+			"trash":  func() error { _, err := e.d.SearchTrash(e.ctx, e.user.ID, q, 50); return err },
+		} {
+			began := time.Now()
+			if err := search(); err != nil {
+				t.Errorf("%s, %s: %.200v", name, where, err)
+			}
+			if took := time.Since(began); took > 2*time.Second {
+				t.Errorf("%s, %s: took %v", name, where, took.Round(time.Second))
+			}
+		}
+	}
+}
+
+// A book, a log or a long chat among the files: one letter typed into the search box held the server up for half a minute, a common word for
+// eight seconds, and each letter typed asked again. What took so long was the piece of text around the words, not finding the file.
+func TestSearchInsideALongTextIsQuick(t *testing.T) {
+	e := setup(t)
+	common := strings.Fields("the of and a to in is you that it he was for on are as with his they at be this have from or one had by word but not what all were we when your can said there use an each which she do how their if will up other about out many then them these so some")
+	var book strings.Builder
+	for i := 0; book.Len() < 1_000_000; i++ {
+		book.WriteString(common[(i*i+i/7)%len(common)])
+		if book.WriteByte(' '); i == 120_000 {
+			book.WriteString("the captain's lantern went out. ")
+		}
+	}
+	for _, name := range []string{"book.txt", "book 2.txt", "book 3.txt"} {
+		e.upload(e.root, name, book.String(), "")
+	}
+	e.upload(e.root, "small.txt", "tea at the harbour", "")
+	e.index()
+	page := book.String()[500_000:503_000]
+	for q, want := range map[string]struct {
+		files int
+		piece string
+	}{
+		"t":                {4, "t"},
+		"the":              {4, "the"},
+		"the of and a":     {3, "the"},
+		"lantern the":      {3, "the captain's lantern went out. "},
+		"went the lantern": {3, "captain's lantern went out"},
+		page:               {3, strings.Fields(page)[1]},
+	} {
+		began := time.Now()
+		hits := e.searchInside(q)
+		if took := time.Since(began); took > 3*time.Second {
+			t.Errorf("%.30q took %v", q, took.Round(time.Millisecond))
+		} else {
+			t.Logf("%.30q: %v", q, took.Round(time.Millisecond))
+		}
+		if len(hits) != want.files {
+			t.Errorf("%.30q: %d files, want %d", q, len(hits), want.files)
+		}
+		for _, h := range hits {
+			if !strings.Contains(h.Snippet, want.piece) && h.Node.Name != "small.txt" {
+				t.Errorf("%.30q, %s: %q", q, h.Node.Name, h.Snippet)
+			}
+		}
+	}
+}
+
+// With a filter more files are looked at than are asked for, and for folders none.
+func TestSearchInsideGoesOnPastWhatAFilterLeavesOut(t *testing.T) {
+	e := setup(t)
+	for i := range 12 {
+		e.upload(e.root, fmt.Sprintf("%d.txt", i), "a lantern", "")
+	}
+	e.upload(e.root, "last.md", "a lantern, and many more words so that it comes after the others in the list of what fits best", "")
+	e.index()
+	hits, err := e.d.SearchInside(e.ctx, e.user.ID, drive.SearchQuery{Q: "lantern", Ext: []string{"md"}}, 1)
+	if err != nil || len(hits) != 1 || hits[0].Node.Name != "last.md" || !strings.Contains(hits[0].Snippet, "a lantern") {
+		t.Errorf("the only one of its kind: %+v %v", hits, err)
+	}
+	if hits, err := e.d.SearchInside(e.ctx, e.user.ID, drive.SearchQuery{Q: "lantern"}, 5); err != nil || len(hits) != 5 {
+		t.Errorf("no more than asked for: %d %v", len(hits), err)
+	}
+	gone, cancel := context.WithCancel(e.ctx)
+	cancel()
+	if hits, err := e.d.SearchInside(gone, e.user.ID, drive.SearchQuery{Q: "lantern", Category: drive.SearchFolders}, 5); err != nil || len(hits) != 0 {
+		t.Errorf("folders have no text, and the index is not asked: %v %v", hits, err)
 	}
 }
 

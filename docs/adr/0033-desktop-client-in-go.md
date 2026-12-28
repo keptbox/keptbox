@@ -56,3 +56,4 @@ on to another one. The place of an upload is only taken when it is one, on this 
 path. A folder made there has to be the one asked for, and a list with two entries of one name is not used. The kept folders belong to the
 person whose top folder was noted down at sign-in (`root` in the settings): when a session ended and somebody else signs in, or on
 another server, they are forgotten here, as in signing out, and nothing is deleted on either side.
+
