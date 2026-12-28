@@ -54,13 +54,13 @@ func TestAStrangerDoesNotHoldAConnectionForGood(t *testing.T) {
 			t.Errorf("%s: still held", what)
 		}
 	}
-	// Asks for the page again and again and takes nothing. The time counts from where it no longer gets on: until then a slow machine needs
-	// a while for the 75,000 requests that fill the system's buffers.
+	// Asks for the page again and again and takes nothing, until it no longer gets on; the time counts from there. The system's own buffers stay
+	// as they are: with a very small one the two ends could lose each other's packets, and the server waited for a request, not for its answer
+	// to be taken (GitHub's machines, 2026-12-28). For a connection that only waits, kept has ReadHeaderTimeout and IdleTimeout.
 	k, _ := say("")
-	k.(*net.TCPConn).SetReadBuffer(2048)
 	err := error(nil)
 	for err == nil {
-		k.SetWriteDeadline(time.Now().Add(8 * time.Second))
+		k.SetWriteDeadline(time.Now().Add(30 * time.Second))
 		_, err = io.WriteString(k, "GET /favicon.svg HTTP/1.1\r\nHost: x\r\n\r\n")
 	}
 	if errors.Is(err, os.ErrDeadlineExceeded) {

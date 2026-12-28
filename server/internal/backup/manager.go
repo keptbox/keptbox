@@ -290,6 +290,19 @@ func (m *Manager) roomOf(ctx context.Context, name, spec string) roomKnown {
 
 func (m *Manager) Status(ctx context.Context, userID string) (Status, error) {
 	m.init()
+	// What runs first, then how the last runs went: one that ends in between is still going for whoever asks, and they ask again. The other way
+	// round it was over, with the result of the one before it.
+	names := m.TargetNames()
+	places := make([]Place, len(names))
+	m.mu.Lock()
+	for i, name := range names {
+		places[i] = Place{Name: name, Kind: "cloud", Note: m.notes[key(userID, name)]}
+		if t := m.tasks[key(userID, name)]; t != nil {
+			progress := t.progress
+			places[i].Progress = &progress
+		}
+	}
+	m.mu.Unlock()
 	jobs := map[string]*Job{}
 	rows, err := m.DB.QueryContext(ctx, `SELECT target, repo, folders, last_run_at, last_ok_at, last_error, last_files, last_sent, last_skipped
 		FROM backup_jobs WHERE user_id = ?`, userID)
@@ -313,23 +326,13 @@ func (m *Manager) Status(ctx context.Context, userID string) (Status, error) {
 	if err := rows.Err(); err != nil {
 		return Status{}, err
 	}
-	names := m.TargetNames()
-	places := make([]Place, len(names))
 	var asking sync.WaitGroup
 	for i, name := range names {
 		spec, _ := m.spec(name)
-		p := Place{Name: name, Kind: "cloud", Backup: jobs[name]}
+		places[i].Backup = jobs[name]
 		if _, ok := folderOf(spec); ok {
-			p.Kind = "folder"
+			places[i].Kind = "folder"
 		}
-		m.mu.Lock()
-		if t := m.tasks[key(userID, name)]; t != nil {
-			progress := t.progress
-			p.Progress = &progress
-		}
-		p.Note = m.notes[key(userID, name)]
-		m.mu.Unlock()
-		places[i] = p
 		asking.Add(1)
 		go func() {
 			defer asking.Done()
