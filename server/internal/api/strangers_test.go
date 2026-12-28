@@ -54,12 +54,13 @@ func TestAStrangerDoesNotHoldAConnectionForGood(t *testing.T) {
 			t.Errorf("%s: still held", what)
 		}
 	}
-	// Asks for the page again and again and takes nothing.
+	// Asks for the page again and again and takes nothing. The time counts from where it no longer gets on: until then a slow machine needs
+	// a while for the 75,000 requests that fill the system's buffers.
 	k, _ := say("")
 	k.(*net.TCPConn).SetReadBuffer(2048)
-	k.SetWriteDeadline(time.Now().Add(8 * time.Second))
 	err := error(nil)
 	for err == nil {
+		k.SetWriteDeadline(time.Now().Add(8 * time.Second))
 		_, err = io.WriteString(k, "GET /favicon.svg HTTP/1.1\r\nHost: x\r\n\r\n")
 	}
 	if errors.Is(err, os.ErrDeadlineExceeded) {
