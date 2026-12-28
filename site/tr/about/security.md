@@ -18,8 +18,6 @@ alır.
 ## Neler koruyor {#what-protects-it}
 
 - Parolalar Argon2id hash'i olarak saklanır ve tahmin denemeleri yavaşlatılır. [Geçiş anahtarları ve iki adımlı giriş](/use/signing-in) de vardır.
-- Ev ağınızda HTTPS kullanmıyorsanız telefon uygulaması ve bilgisayar programı herhangi bir şey göndermeden önce gerçekten sizin sunucunuza bağlandıklarından emin olur. Başka bir Wi-Fi ağında
-  sunucunuzun evdeki adresi başkasının cihazına ait olabilir.
 - Her yükseltmeden önce veritabanı kopyalanır ve eksik bir disk hiçbir zaman dosyaların silindiği şeklinde yorumlanmaz.
 - Güncellemeler yalnızca projenin anahtarıyla imzalanmışsa yüklenir.
 

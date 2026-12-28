@@ -71,7 +71,6 @@ Tout est gratuit et déjà inclus dans la version que vous pouvez télécharger 
 
 - Un **[coffre chiffré](/use/vault)** dont le contenu est chiffré sur votre appareil avant l'envoi. Même votre serveur ne peut pas le lire.
 - **[Clés d'accès et connexion à deux facteurs](/use/signing-in)**, liste de vos appareils et mot de passe d'application pour chaque programme.
-- Si vous n'utilisez pas HTTPS sur votre réseau domestique, l'application sur votre téléphone et le programme sur votre ordinateur vérifient qu'il s'agit bien de votre serveur avant tout envoi.
 - **Aucune télémétrie, aucune publicité, aucun compte chez nous.** [Ce qui quitte votre serveur](/about/security)
 
 ## Pour la personne qui gère le serveur {#for-whoever-runs-the-server}

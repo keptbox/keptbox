@@ -28,7 +28,7 @@ app, the Android app and the desktop program, in two rounds ([what it found](rev
 Done before 0.10.0: fuzzing, a scan with ZAP, many accounts at once and every route as every asker
 ([what it found](reviews/2026-12-before-0.10.md)).
 
-Done before 0.10.6: three more rounds, on 27 December 2026. What they found is told here about a month after the release, when most servers have it.
+Done before 0.10.6: three more rounds, on 27 December 2026. What they found is closed.
 
 Still open, also in the [threat model](threat-model.md):
 

@@ -71,7 +71,6 @@ free, and all of it is in the version you download today.
 
 - An **[encrypted vault](/use/vault)**: encrypted on your device before it is sent, so that not even your server can read it.
 - **[Passkeys and two-factor sign-in](/use/signing-in)**, a list of your devices, and an app password for each program.
-- On a home network without HTTPS, the phone app and the computer program make sure that it is really your server before they send anything.
 - **No telemetry, no ads, no account with us.** [What leaves your server](/about/security)
 
 ## For whoever runs the server

@@ -71,7 +71,6 @@ Hepsi ücretsiz ve hepsi bugün indirebileceğiniz sürümde var.
 
 - **[Şifreli kasa](/use/vault)**. Dosyalarınız gönderilmeden önce cihazınızda şifrelenir. Sunucunuz bile okuyamaz.
 - **[Geçiş anahtarları ve iki adımlı giriş](/use/signing-in)**, cihazlarınızın listesi ve her program için ayrı bir uygulama parolası.
-- Ev ağınızda HTTPS kullanmıyorsanız telefon uygulaması ve bilgisayar programı herhangi bir şey göndermeden önce gerçekten sizin sunucunuza bağlandıklarından emin olur.
 - **Telemetri yok, reklam yok, bizde hesap yok.** [Sunucunuzdan dışarı ne gider?](/about/security)
 
 ## Sunucuyu yönetenler için {#for-whoever-runs-the-server}

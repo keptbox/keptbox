@@ -15,7 +15,7 @@ info:
 
     Authentication: the `kept_session` cookie (browsers) or `Authorization: Bearer <token>`
     (apps). Browser requests that change data must be same-origin.
-    A browser sends its cookies to every port of a machine, so KeptBox's page has a key of its own and sends it as
+    KeptBox's page has a key of its own and sends it as
     `X-KeptBox-Page` (32 random bytes in base64url), with the sign-in too: that session is then the page's, and
     the cookie alone opens only what a browser fetches by itself (ADR 0114): contents, small pictures, `/zip` and `/events`.
     Anything else answers 401. A session begun without the header needs none, and is refused to a page that sends one.

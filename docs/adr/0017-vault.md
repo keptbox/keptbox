@@ -417,15 +417,6 @@ well when it is on (it was a way to an app session without the code). An account
 passes no such check at all (`ErrNoPassword`), so the planned OIDC accounts will need another proof
 before they can confirm the app or start the vault over.
 
-## The recovery key on the phone's clipboard
-
-2026-12-28: from Android 13 on what was copied shows in the corner of the screen, and some keyboards keep it. The recovery key, and a WebDAV
-password ([ADR 0009](0009-webdav-and-app-passwords.md)), are copied with Android's mark for secrets now (`copyText` in the app): dots in the
-corner, and keyboards that heed the mark leave it out. Chosen by hand it is copied the same way, and the menu has only *Copy* and *Select
-all*, not the other apps that would take a text. A browser has no such mark; there it is as before.
-
-Tested: both buttons, the text chosen by hand, and copying where the phone knows no mark; seen on Android 16 (dots for the password, the
-address as it is) and pasted there. Not tried: what the keyboards of Samsung and others keep.
 
 ## No "Experimental" label any more
 

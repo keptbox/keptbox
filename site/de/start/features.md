@@ -71,7 +71,6 @@ Alles ist kostenlos und schon in der Version enthalten, die du heute herunterlad
 
 - Ein **[verschlüsselter Tresor](/use/vault)**. Dein Gerät verschlüsselt den Inhalt vor dem Senden. So kann nicht einmal dein Server ihn lesen.
 - **[Passkeys und Zwei-Faktor-Anmeldung](/use/signing-in)**, eine Liste deiner Geräte und ein eigenes App-Passwort für jedes Programm.
-- Im Heimnetz ohne HTTPS prüfen die App auf dem Telefon und das Programm auf dem Computer, ob es wirklich dein Server ist, bevor sie etwas senden.
 - **Keine Telemetrie, keine Werbung, kein Konto bei uns.** [Was deinen Server verlässt](/about/security)
 
 ## Wenn du den Server betreibst {#for-whoever-runs-the-server}

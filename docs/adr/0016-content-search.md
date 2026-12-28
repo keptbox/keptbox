@@ -58,4 +58,3 @@ Go tests: each type, Turkish letters, any input as a query (no errors), the chan
 and purged cases, other users, and limits with a 60 MB zip bomb of XML, a fake `docx` and
 a binary `.txt`. Quoting, the owner check, both text limits and the trashed-folder check
 were each broken once to prove their tests. e2e: a word in an uploaded file is found.
-`TestSearchInsideALongTextIsQuick` did not finish its first search in 90 seconds with the old way.
