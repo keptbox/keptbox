@@ -50,14 +50,15 @@ class LockedLock(private val activity: FragmentActivity, private val lock: Vault
 
     // A face the phone itself does not trust with its keys would pass the question and then open nothing: from
     // Android 11 on it is not offered. Before that Android has no such choice together with the PIN.
-    private fun ask(text: VaultLock.Texts, done: (Boolean?) -> Unit) = lock.confirm(text, strong = Build.VERSION.SDK_INT >= 30, done = done)
+    private fun ask(text: VaultLock.Texts, failed: (String) -> Unit, done: (Boolean?) -> Unit) =
+        lock.confirm(text, strong = Build.VERSION.SDK_INT >= 30, overtaken = { failed(VaultLock.OVERTAKEN) }, done = done)
 
     fun forget() = store().deleteEntry(alias)
 
     /** Encrypts [plain] once the person has passed. Null: they went back. */
     fun seal(plain: ByteArray, text: VaultLock.Texts, done: (Map<String, ByteArray>?) -> Unit, failed: (String) -> Unit) {
         if (!hasScreenLock()) return failed("no screen lock")
-        ask(text) { passed ->
+        ask(text, failed) { passed ->
             if (passed != true) return@ask done(null)
             try {
                 forget()
@@ -83,7 +84,7 @@ class LockedLock(private val activity: FragmentActivity, private val lock: Vault
     fun open(iv: ByteArray, sealed: ByteArray, passed: Boolean, text: VaultLock.Texts, done: (ByteArray?) -> Unit, failed: (String) -> Unit) {
         if (!hasScreenLock()) return failed("no screen lock")
         if (passed) runCatching { decrypt(iv, sealed) }.getOrNull()?.let { return done(it) }
-        ask(text) { ok ->
+        ask(text, failed) { ok ->
             if (ok != true) return@ask done(null)
             try {
                 decrypt(iv, sealed)?.let(done) ?: failed("gone")

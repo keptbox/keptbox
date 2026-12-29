@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import Loading from '#lib/components/Loading.svelte';
+	import Unloaded from '#lib/components/Unloaded.svelte';
 	import MemoriesStory, { type Memory, type MemoryYear } from '#lib/components/MemoriesStory.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -67,6 +68,7 @@
 		return fileView.photoAscending ? out.reverse() : out;
 	});
 	let loading = $state(true);
+	let failed = $state<unknown>(null); // why there is no list to show
 	let viewerId = $state<string | null>(null);
 	let selected = $state(new Set<string>());
 	const chosen = $derived(shown.filter((n) => selected.has(n.id)));
@@ -178,6 +180,7 @@
 				if (!list || !here()) return;
 				held = [];
 				arriving = false;
+				failed = null;
 				items = list;
 				const ids = new Set(list.map((n) => n.id));
 				selected = new Set([...selected].filter((id) => ids.has(id)));
@@ -198,11 +201,14 @@
 				list = merged.items;
 				left = !!page.more && merged.added > 0;
 			}
+			failed = null;
 			items = list;
 			more = left;
 			selected = new Set([...selected].filter((id) => list.some((n) => n.id === id)));
 		} catch (e) {
-			toasts.error(e);
+			if (mine !== loads) return;
+			if (items.length) toasts.error(e);
+			else failed = e;
 		} finally {
 			if (mine === loads) loading = arriving = false;
 		}
@@ -215,6 +221,7 @@
 		if (music || `${kind} ${sort}` === shownFor) return;
 		shownFor = `${kind} ${sort}`;
 		loading = true;
+		failed = null;
 		items = [];
 		more = false;
 		selected = new Set();
@@ -367,6 +374,8 @@
 
 {#if music}
 	<MusicView bind:this={musicView} part={music} />
+{:else if failed}
+	<Unloaded why={failed} again={() => load(type.kind)} />
 {:else if loading && items.length === 0}
 	<Loading kind={media ? 'photos' : 'rows'} count={media ? 24 : 10} />
 {:else if items.length === 0}

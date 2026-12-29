@@ -114,7 +114,7 @@ The whole list, with a page about each: **[everything it does](https://keptbox.g
 
 ## Apps
 
-The newest version is **0.10.6** ([what is new](docs/releases/0.10.6.md)).
+The newest version is **0.10.7** ([what is new](docs/releases/0.10.7.md)).
 
 | | |
 |---|---|

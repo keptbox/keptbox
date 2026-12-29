@@ -8,6 +8,7 @@ import '../i18n.dart';
 import '../share_in.dart' show platform;
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'files.dart' show ThereAgain, notLoaded;
 import 'shell.dart' show App, guard, navRoom;
 import '../on_screen_timer.dart';
 
@@ -23,7 +24,7 @@ class ServerPage extends StatefulWidget {
 /// How far one of them is.
 typedef _Work = ({bool on, bool ready, int read, int photos, Map<String, dynamic>? download});
 
-class _ServerPageState extends State<ServerPage> {
+class _ServerPageState extends State<ServerPage> with ThereAgain {
   _Work? faces, text;
   String model = 'off';
   String? recommended;
@@ -36,7 +37,16 @@ class _ServerPageState extends State<ServerPage> {
   @override
   void initState() {
     super.initState();
-    unawaited(guard(context, _look));
+    unawaited(loadAgain());
+  }
+
+  @override
+  Future<void> loadAgain() async {
+    try {
+      await _look();
+    } on Exception catch (e) {
+      if (mounted) setState(() => failed = e);
+    }
   }
 
   @override
@@ -51,12 +61,15 @@ class _ServerPageState extends State<ServerPage> {
 
   Future<void> _look() async {
     _again?.cancel();
-    final (f, x) = await (
+    // Not a record's wait: its error is a bundle of both, which nobody understands, and the page said nothing at all.
+    final said = await Future.wait<Map<String, dynamic>?>([
       api.adminFaces(),
       api.adminPhotoText().then<Map<String, dynamic>?>((j) => j, onError: (Object e) => e is ApiError && e.status == 404 ? null : throw e),
-    ).wait;
+    ]);
     if (!mounted) return;
+    final f = said[0]!, x = said[1];
     setState(() {
+      failed = null;
       model = '${f['model']}';
       recommended = f['recommended'] as String?;
       faces = _work(f, on: model != 'off', read: (f['scanned'] as num?)?.toInt() ?? 0);
@@ -170,7 +183,9 @@ class _ServerPageState extends State<ServerPage> {
         onRefresh: () => guard(context, _look),
         child: ListView(padding: EdgeInsets.fromLTRB(Gap.screen, 6, Gap.screen, navRoom(context) + 20), children: [
           GroupTitle(t('What the server is doing')),
-          if (faces == null)
+          if (faces == null && failed != null)
+            notLoaded(failed!, LucideIcons.server, loadAgain)
+          else if (faces == null)
             const Skeleton(height: 150, radius: Gap.radius)
           else
             RowGroup([

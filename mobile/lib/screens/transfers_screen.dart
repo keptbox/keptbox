@@ -167,7 +167,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
     }
     return [
       if (wait != null && (wait.why != Why.time || wait.left > 0)) _WaitRow(name: m.enabled ? t('Photos and videos') : t('Backup'), wait: wait, now: wait.needsHelp ? null : now),
-      for (final MapEntry(key: why, value: some) in byWhy.entries) _WaitRow(name: some.map((f) => f.name).join(', '), wait: Wait(why), now: () => now(some.length == 1 ? some.single.uri : null)),
+      for (final MapEntry(key: why, value: some) in byWhy.entries) _WaitRow(name: some.map((f) => f.name).join(', '), wait: Wait(why), now: why == Why.vault ? null : () => now(some.length == 1 ? some.single.uri : null)),
     ];
   }
 
@@ -408,7 +408,7 @@ class BackupOverview extends StatelessWidget {
         ? (live.where == null ? null : lookingDetail(live))
         : live.files.length > 1
             ? t('{n} files at once', {'n': live.files.length})
-            : (live.files.isNotEmpty ? live.files.first.name : live.name);
+            : (live.files.isNotEmpty ? fileText(live.files.first.name) : live.name);
     final left = live.left;
     return Padding(
       padding: const EdgeInsets.fromLTRB(Gap.screen, 12, Gap.screen, 10),
@@ -566,7 +566,7 @@ class _BackupFileRow extends StatelessWidget {
     final speed = file.speed(DateTime.now().millisecondsSinceEpoch);
     return _Line(
       picture: Glyph(kindOfName(file.name), name: file.name),
-      name: file.name,
+      name: fileText(file.name), // which file it is, is said nowhere outside the vault
       state: '${formatSize(file.sent)} / ${formatSize(file.size)}',
       speed: speed > 0 ? '${formatSize(speed.round())}/s' : null,
       fraction: file.fraction,

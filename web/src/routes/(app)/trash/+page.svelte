@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import Loading from '#lib/components/Loading.svelte';
+	import Unloaded from '#lib/components/Unloaded.svelte';
 	import { page } from '$app/state';
 	import { ChevronRight, FolderOpen, RotateCcw, Search, Trash2 } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
@@ -41,6 +42,7 @@
 	let items = $state<Node[]>([]);
 	const shown = $derived(sortNodes(staying(items), fileView.sortKey, fileView.sortDescending, (n) => n.trashed_at ?? n.mtime, fileView.firsts));
 	let loading = $state(true);
+	let failed = $state<unknown>(null); // why there is no list to show
 	let selected = $state(new Set<string>());
 	let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
@@ -55,8 +57,10 @@
 	}
 
 	let loads = 0; // only the newest fills the list: two at once would put the same part in twice
+	let listed = ''; // what the list is of: the trash, a folder in it, or a search
 	async function load() {
 		const mine = ++loads;
+		const of = JSON.stringify([inside, query.trim().length >= 2 && query.trim()]);
 		try {
 			const days = sharedFolder ? 0 : await api.trashDays();
 			if (mine !== loads) return;
@@ -80,6 +84,8 @@
 				const first = await api.trashPage(0, 300);
 				if (mine !== loads) return;
 				items = first.items;
+				failed = null;
+				listed = of;
 				loading = false;
 				const total = first.total ?? items.length;
 				while (items.length < total) {
@@ -91,9 +97,16 @@
 				}
 				arriving = null;
 			}
+			failed = null;
+			listed = of;
 			selected = new Set([...selected].filter((id) => items.some((n) => n.id === id)));
 		} catch (e) {
-			if (mine === loads) toasts.error(e);
+			if (mine !== loads) return;
+			arriving = null;
+			if (items.length && listed === of) return toasts.error(e);
+			items = [];
+			selected = new Set();
+			failed = e;
 		} finally {
 			if (mine === loads) loading = false;
 		}
@@ -147,10 +160,15 @@
 				items = items.filter((n) => !r.done.has(n.id));
 				sayNotDeleted(r.refused);
 			})
-			.catch((e) => toasts.error(e));
-		deletingNow();
-		load().finally(back);
-		await sayFreed(before);
+			.then(() => {
+				deletingNow();
+				load().finally(back);
+				return sayFreed(before);
+			})
+			.catch((e) => {
+				toasts.error(e);
+				load().finally(back);
+			});
 	}
 
 	async function emptyTrash() {
@@ -226,7 +244,7 @@
 	{/if}
 </div>
 
-{#if !sharedFolder && !loading}
+{#if !sharedFolder && !loading && !failed}
 	<!-- Said once at the top, so nobody has to find it on each item. -->
 	<p class="px-4 pb-2 text-sm text-muted md:px-6" data-trash-rule>{keepDays ? t('Items are deleted for good {n} days after they come here.', { n: keepDays }) : t('Items stay here until you delete them or empty the trash.')}</p>
 {/if}
@@ -252,7 +270,9 @@
 	<p class="px-4 pb-2 text-sm text-muted md:px-6" role="status">{t('{have} of {total} loaded…', { have: arriving.have.toLocaleString(), total: arriving.total.toLocaleString() })}</p>
 {/if}
 
-{#if loading && shown.length === 0}
+{#if failed}
+	<Unloaded why={failed} again={load} />
+{:else if loading && shown.length === 0}
 	<Loading />
 {:else if shown.length === 0 && (searching || inside)}
 	<p class="px-4 py-12 text-center text-muted md:px-6">{searching ? t('Nothing found') : t('This folder is empty')}</p>

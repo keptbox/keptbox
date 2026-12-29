@@ -237,6 +237,7 @@ bool photosLeft(PhotoState state) {
 class BackupProgress {
   int total = 0, done = 0, sent = 0, failed = 0;
   String? name; // what is going now
+  bool sealed = false; // for the vault: no notification names it
   final files = <String, LiveFile>{}; // each file on its way, by its key
   int bytes = 0; // sent in this run
   bool looking = true; // still finding out what is new

@@ -31,7 +31,9 @@ import 'photos.dart' show dayOf, PhotoSource, PhotosScreen;
 import 'viewer.dart' show openFile;
 import 'shell.dart' show App, guard, navRoom, notBack, say, Notice, noticeBar;
 import '../media_exclusions.dart';
+import '../network_wait.dart' show unreachable;
 import '../phone.dart' show RealPhone;
+import '../went_wrong.dart';
 
 export 'phone_files.dart' show SavedScreen, openKept;
 
@@ -43,8 +45,9 @@ String formatDate(BuildContext context, int ms) {
 
 /// A page that loads something and shows it, with pull to refresh.
 class Loaded<T> extends StatefulWidget {
-  const Loaded({super.key, required this.title, required this.load, required this.build, this.empty, this.actions, this.parts});
+  const Loaded({super.key, required this.title, required this.load, required this.build, this.empty, this.actions, this.parts, this.icon = LucideIcons.inbox});
   final String title;
+  final IconData icon; // in the place of a list that did not come
   final List<Widget> Function(BuildContext, T?, VoidCallback reload)? actions;
   final Future<T> Function() load;
   /// A big list in parts instead (K901): drawn as each part comes, the first at once.
@@ -55,37 +58,67 @@ class Loaded<T> extends StatefulWidget {
   State<Loaded<T>> createState() => _LoadedState<T>();
 }
 
-class _LoadedState<T> extends State<Loaded<T>> {
-  late Stream<T> data = _start();
-  Stream<T> _start() => widget.parts?.call() ?? widget.load().asStream();
-  void _reload() {
-    setState(() {
-      data = _start();
-    });
+class _LoadedState<T> extends State<Loaded<T>> with ThereAgain {
+  T? data; // stays while it is asked for again, and when that fails
+  bool more = false; // a part of it is here, and the rest on its way
+  StreamSubscription<T>? _coming;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
   }
 
   @override
-  Widget build(BuildContext context) => StreamBuilder<T>(
-        stream: data,
-        builder: (c, s) => Scaffold(
-          appBar: AppBar(
-            leading: IconButton(icon: const Icon(LucideIcons.chevronLeft), onPressed: () => Navigator.maybePop(c)),
-            titleSpacing: 0,
-            title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-            actions: widget.actions?.call(c, s.data, _reload),
-            // More still coming (K901): a thin line says so under the bar.
-            bottom: s.hasData && s.connectionState == ConnectionState.active
-                ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(key: ValueKey('more-coming'), minHeight: 2))
-                : null,
-          ),
-          body: RefreshIndicator(
-            onRefresh: () async => _reload(),
-            child: s.hasError
-                ? ListView(children: [SizedBox(height: 380, child: Empty(icon: LucideIcons.wifiOff, title: t('Something went wrong'), body: '${s.error}'))])
-                : !s.hasData
-                    ? const Center(child: CircularProgressIndicator())
-                    : widget.build(c, s.data as T, _reload),
-          ),
+  void dispose() {
+    unawaited(_coming?.cancel());
+    super.dispose();
+  }
+
+  @override
+  Future<void> loadAgain() async => _reload();
+
+  void _reload() {
+    if (!mounted) return;
+    unawaited(_coming?.cancel());
+    _coming = (widget.parts?.call() ?? widget.load().asStream()).listen(
+      (got) => setState(() {
+        data = got;
+        more = true;
+        failed = null;
+      }),
+      onError: (Object e, StackTrace stack) {
+        final said = wordsFor(e, stack);
+        setState(() {
+          more = false;
+          failed = data == null ? e : null;
+        });
+        if (data != null && !unreachable(e) && mounted) say(context, said, kind: Notice.error);
+      },
+      onDone: () => setState(() => more = false),
+      cancelOnError: true,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+          leading: IconButton(icon: const Icon(LucideIcons.chevronLeft), onPressed: () => Navigator.maybePop(context)),
+          titleSpacing: 0,
+          title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          actions: widget.actions?.call(context, data, _reload),
+          // More still coming (K901): a thin line says so under the bar.
+          bottom: more
+              ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(key: ValueKey('more-coming'), minHeight: 2))
+              : null,
+        ),
+        body: RefreshIndicator(
+          onRefresh: () async => _reload(),
+          child: failed != null
+              ? ListView(children: [SizedBox(height: 380, child: notLoaded(failed!, widget.icon, _reload))])
+              : data == null
+                  ? const Center(child: CircularProgressIndicator())
+                  : widget.build(context, data as T, _reload),
         ),
       );
 }
@@ -101,6 +134,7 @@ class TrashScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Loaded<List<Node>>(
         title: t('Trash'),
+        icon: LucideIcons.trash2,
         load: api.trashList,
         parts: api.trashInParts,
         actions: (c, items, reload) => [
@@ -525,7 +559,7 @@ class ExcludedFoldersScreen extends StatefulWidget {
   State<ExcludedFoldersScreen> createState() => _ExcludedFoldersScreenState();
 }
 
-class _ExcludedFoldersScreenState extends State<ExcludedFoldersScreen> {
+class _ExcludedFoldersScreenState extends State<ExcludedFoldersScreen> with ThereAgain {
   List<Node>? folders;
   Map<String, String> onDisk = {}; // folder → the disk's folder it is on
   // The folders the list is kept to (2026-12-05): with any, only what is in them shows. Null from an older
@@ -544,9 +578,23 @@ class _ExcludedFoldersScreenState extends State<ExcludedFoldersScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.type == 'media') Disks.instance.load(widget.app.api).then((_) => mounted ? setState(() {}) : null);
-    if (widget.type == 'media') unawaited(_suggest());
-    guard(context, () async {
+    unawaited(loadAgain());
+  }
+
+  @override
+  Future<void> loadAgain() async {
+    unawaited(_loadFolders());
+    if (widget.type == 'media') {
+      unawaited(Disks.instance.load(widget.app.api).then((_) => mounted ? setState(() {}) : null));
+      unawaited(_suggest());
+      widget.app.api.sharedWithMe().then((got) {
+        if (mounted) setState(() => shared = [for (final f in (got['folders'] as List?) ?? const []) Map<String, dynamic>.from(f as Map)]);
+      }, onError: (_) {}); // an older server, or none shared: the part stays away
+    }
+  }
+
+  Future<void> _loadFolders() async {
+    try {
       final got = await widget.app.api.exclusions(widget.type);
       Exclusions? inc;
       try {
@@ -554,19 +602,16 @@ class _ExcludedFoldersScreenState extends State<ExcludedFoldersScreen> {
       } on ApiError catch (e) {
         if (e.status == 0) rethrow; // away: said as any other
       }
-      if (mounted) {
-        setState(() {
-          folders = got.folders;
-          onDisk = {...got.disks, ...?inc?.disks};
-          kept = inc?.folders;
-          only = kept?.isNotEmpty ?? false;
-        });
-      }
-    });
-    if (widget.type == 'media') {
-      widget.app.api.sharedWithMe().then((got) {
-        if (mounted) setState(() => shared = [for (final f in (got['folders'] as List?) ?? const []) Map<String, dynamic>.from(f as Map)]);
-      }, onError: (_) {}); // an older server, or none shared: the part stays away
+      if (!mounted) return;
+      setState(() {
+        folders = got.folders;
+        onDisk = {...got.disks, ...?inc?.disks};
+        kept = inc?.folders;
+        only = kept?.isNotEmpty ?? false;
+        failed = null;
+      });
+    } on Exception catch (e) {
+      if (mounted) setState(() => failed = e);
     }
   }
 
@@ -583,18 +628,21 @@ class _ExcludedFoldersScreenState extends State<ExcludedFoldersScreen> {
   bool _shows(Disk d) => _diskShown[d.nodeId] ?? (d.owner == null ? !(folders ?? []).any((f) => f.id == d.nodeId) : d.photos);
 
   Future<void> _showDisk(Disk d, bool on) async {
+    final before = _shows(d);
     setState(() => _diskShown[d.nodeId] = on);
+    final bool done;
     if (d.owner == null) {
       final ids = [for (final f in folders ?? <Node>[]) if (f.id != d.nodeId) f.id];
-      await _save(on ? ids : [...ids, d.nodeId]);
+      done = await _save(on ? ids : [...ids, d.nodeId]);
     } else {
-      await guard(context, () => widget.app.api.setInPhotos(d.nodeId, on));
+      done = await guard(context, () => widget.app.api.setInPhotos(d.nodeId, on));
       MediaExclusions.instance.changed();
     }
+    if (!done && mounted) setState(() => _diskShown[d.nodeId] = before); // what the server still has
     unawaited(Disks.instance.load(widget.app.api));
   }
 
-  Future<void> _save(List<String> ids) => guard(context, () async {
+  Future<bool> _save(List<String> ids) => guard(context, () async {
         final got = await widget.app.api.setExclusions(widget.type, ids);
         KindScreen.excludedChanged.value++;
         if (widget.type == 'media') MediaExclusions.instance.saved(got.folders); // Photos and the folders' menus (K1704)
@@ -606,7 +654,7 @@ class _ExcludedFoldersScreenState extends State<ExcludedFoldersScreen> {
         }
       });
 
-  Future<void> _saveKept(List<String> ids) => guard(context, () async {
+  Future<bool> _saveKept(List<String> ids) => guard(context, () async {
         final got = await widget.app.api.setInclusions(widget.type, ids);
         KindScreen.excludedChanged.value++;
         if (widget.type == 'media') MediaExclusions.instance.savedKept(got.folders);
@@ -623,16 +671,19 @@ class _ExcludedFoldersScreenState extends State<ExcludedFoldersScreen> {
   /// folders that show now, on every list (the owner, 2026-12-24): empty, or with the phone's backup alone, the
   /// others were gone at once.
   Future<void> _way(bool toOnly) async {
+    final before = only;
+    var done = true;
     setState(() => only = toOnly);
     if (!toOnly && (kept ?? []).isNotEmpty) {
       _keptBefore = [for (final f in kept!) f.id];
-      await _saveKept([]);
+      done = await _saveKept([]);
     } else if (toOnly && (kept ?? []).isEmpty && _keptBefore.isNotEmpty) {
-      await _saveKept(_keptBefore);
+      done = await _saveKept(_keptBefore);
     } else if (toOnly && (kept ?? []).isEmpty) {
       final now = await widget.app.api.shownFolders(widget.type).catchError((_) => <Node>[]); // an older server: empty
-      if (now.isNotEmpty && mounted && only && (kept ?? []).isEmpty) await _saveKept([for (final f in now) f.id]);
+      if (now.isNotEmpty && mounted && only && (kept ?? []).isEmpty) done = await _saveKept([for (final f in now) f.id]);
     }
+    if (!done && mounted && only == toOnly) setState(() => only = before); // what the server still does
   }
 
   /// The top folder kept to is the files directly in it.
@@ -769,7 +820,7 @@ class _ExcludedFoldersScreenState extends State<ExcludedFoldersScreen> {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(leading: IconButton(icon: const Icon(LucideIcons.chevronLeft), onPressed: () => Navigator.pop(context)), titleSpacing: 0, title: Text(t('Choose folders'))),
         body: folders == null
-            ? const Center(child: CircularProgressIndicator())
+            ? (failed == null ? const Center(child: CircularProgressIndicator()) : notLoaded(failed!, LucideIcons.folderMinus, loadAgain))
             : ListView(padding: _listPadding(context), children: [
                 // Two ways (2026-12-05, the owner: leaving out folder after folder was tiring): all but some,
                 // or only some.
@@ -1063,6 +1114,7 @@ class DevicesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Loaded<List<dynamic>>(
         title: t('Devices'),
+        icon: LucideIcons.smartphone,
         load: api.devices,
         build: (c, items, reload) => ListView(padding: _listPadding(context), children: [
           for (final d in items)
@@ -1092,6 +1144,7 @@ class SharedScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Loaded<Map<String, dynamic>>(
         title: t('Shared with me'),
+        icon: LucideIcons.users,
         load: api.sharedWithMe,
         // Whether My files starts with a row leading here (K1033): a switch that flips in place.
         actions: (c, data, reload) => [
@@ -1135,7 +1188,7 @@ class SharedScreen extends StatelessWidget {
                     // Shared, and yet apart from one's own photos unless wanted there (K718).
                     // Flipped in place, the menu open, so the new state is seen (K909).
                     menuLine(c, 'photos', LucideIcons.image, t('Show in Photos'), on: f['in_photos'] == true, onToggle: (v) async {
-                      await api.setInPhotos(f['node']['id'] as String, v);
+                      if (!await guard(c, () => api.setInPhotos(f['node']['id'] as String, v))) throw const Cancelled(); // the switch goes back
                       f['in_photos'] = v;
                       sharedChanged.value++;
                     }),
@@ -1278,7 +1331,7 @@ class CleanupScreen extends StatefulWidget {
   State<CleanupScreen> createState() => _CleanupScreenState();
 }
 
-class _CleanupScreenState extends State<CleanupScreen> {
+class _CleanupScreenState extends State<CleanupScreen> with ThereAgain {
   Duplicates? found;
   String? _account;
   int _loadSeq = 0;
@@ -1310,6 +1363,9 @@ class _CleanupScreenState extends State<CleanupScreen> {
     super.dispose();
   }
 
+  @override
+  Future<void> loadAgain() => _load();
+
   Future<void> _load() async {
     final mine = ++_loadSeq;
     unawaited(_loadPhone());
@@ -1326,11 +1382,16 @@ class _CleanupScreenState extends State<CleanupScreen> {
           _account = account;
           _pageOffsets.clear();
           found = now;
-          error = null;
+          failed = error = null;
         });
       }
     } on ApiError catch (e) {
-      if (mounted && mine == _loadSeq) setState(() => error = e.message);
+      if (mounted && mine == _loadSeq) {
+        setState(() {
+          failed = e;
+          error = e.message;
+        });
+      }
     }
     // The ring is a picture of it: the rest of the page does not wait for it, nor fail with it.
     try {

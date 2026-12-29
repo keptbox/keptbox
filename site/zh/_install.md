@@ -186,6 +186,7 @@ kept.example.com {
 | `proxy_read_timeout 1h` | 满足长时间上传和空闲的实时更新连接 |
 | `proxy_set_header Host $host` | 通行密钥和链接需要真实的主机名 |
 | `proxy_set_header X-Forwarded-Proto $scheme` | 安全 Cookie 和通行密钥需要知道当前使用的是 HTTPS |
+| `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for` | KeptBox 需要知道是谁在请求：以便放慢猜密码的速度，并区分在家里的手机和远在外面的手机 |
 
 设置 `KEPT_TRUST_PROXY=true` 和 `KEPT_PUBLIC_URL=https://kept.example.com`。
 

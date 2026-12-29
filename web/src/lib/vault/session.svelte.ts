@@ -3,6 +3,7 @@ import { ApiError, api, hasThumbnail, previewKind, type FileSource, type Node, t
 import { t } from '#lib/i18n/index.svelte.ts';
 import { pageFetch } from '#lib/page-key.ts';
 import { session } from '#lib/session.svelte.ts';
+import { FOLDER_TYPE, isImplied, pathOf, withFolders } from './folders.ts';
 import { makeFragment } from './link.ts';
 import { uploads as myUploads } from '#lib/uploads.svelte.ts';
 import { lookBeside } from '#lib/model-files.ts';
@@ -91,12 +92,10 @@ class Changed extends Error {}
 
 type Job = { p: Pending; sealer: Sealer; hashes: Map<number, Uint8Array> };
 
-/** A folder is an empty sealed file of this type; each item's meta names its folder as a path. */
-export const FOLDER_TYPE = 'application/x-keptbox-folder';
+export { FOLDER_TYPE, pathOf };
 export const isFolder = (f: VaultFile) => f.type === FOLDER_TYPE;
 /** A small sealed picture of a file, named after its file_id: a grid need not open every picture whole. */
 export const THUMB_TYPE = 'application/x-keptbox-thumbnail';
-export const pathOf = (f: VaultFile) => (f.folder ? `${f.folder}/${f.name}` : f.name);
 
 // evalByCredential wants its keys in base64url.
 const toUrl = (b64: string) => b64.replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
@@ -148,6 +147,8 @@ class Vault {
 	// app-only: the owner chose that the vault opens only in the app; the server gives a browser no header.
 	status = $state<'loading' | 'none' | 'locked' | 'open' | 'app-only'>('loading');
 	files = $state<VaultFile[]>([]);
+	listed = $state(false); // the list has come since it was opened: until then none is not nothing
+	unlisted = $state(''); // why it did not come
 	unreadable = $state(0); // items whose name cannot be opened
 	phones = $state<Phone[]>([]); // those that may drop here while it is locked
 	progress = $state<Progress | null>(null);
@@ -237,6 +238,7 @@ class Vault {
 		if (header && !headerIsSafe(header)) throw new Error(t('This vault looks changed on the server and is not safe to open.'));
 		if (header) await this.note(v.header!, v.revision);
 		this.taken = v.header ?? null;
+		this.doubt = null;
 		this.header = header;
 		this.revision = v.revision;
 		this.status = v.app_only ? 'app-only' : this.header ? 'locked' : 'none';
@@ -245,10 +247,21 @@ class Vault {
 	private async enter(vaultKey: Uint8Array<ArrayBuffer>) {
 		this.vaultKey = vaultKey;
 		this.keys = await vaultKeys(vaultKey);
+		this.listed = false;
 		this.status = 'open';
 		this.touch();
-		await this.finishPending();
-		await this.refresh();
+		await this.look();
+	}
+
+	/** The first list of a vault that was opened. When it does not come the vault is open all the same, and the page says why. */
+	async look() {
+		this.unlisted = '';
+		try {
+			await this.finishPending();
+			await this.refresh();
+		} catch (e) {
+			this.unlisted = e instanceof Error ? e.message : String(e);
+		}
 	}
 
 	/** Resets the timer that locks the vault after a while without use. */
@@ -271,9 +284,13 @@ class Vault {
 		this.vaultKey = null;
 		this.keys = null;
 		this.files = [];
+		this.listed = false;
+		this.unlisted = '';
+		this.late = '';
 		this.phones = [];
 		this.status = this.status === 'app-only' ? 'app-only' : this.header ? 'locked' : 'none';
 		this.opened++;
+		this.changed.clear();
 		this.forgetShown();
 		for (const picture of this.pictures.values()) picture.then((url) => url && URL.revokeObjectURL(url));
 		this.pictures.clear();
@@ -290,6 +307,7 @@ class Vault {
 		this.header = null;
 		this.offered = null;
 		this.taken = null;
+		this.doubt = this.made = null;
 		this.revision = 0;
 		this.older = null;
 		this.uploads = [];
@@ -308,15 +326,21 @@ class Vault {
 
 	/** Makes a new vault and returns the recovery key, to be shown once. */
 	async create(password: string): Promise<string> {
-		const v = await createVault(password);
-		const text = JSON.stringify(v.header);
-		this.forgetSeen(); // a new vault: nothing seen of it yet
-		const stored = await api.setVault(text, 0);
-		this.take(text, stored.revision);
-		await this.note(text, stored.revision);
-		await this.enter(v.vaultKey);
-		return v.recovery;
+		this.keying++;
+		try {
+			// Sent again as it was when no answer came: the server may have it by now, with this very recovery key.
+			const v = (this.made = this.made?.password === password ? this.made : { password, ...(await createVault(password)) });
+			this.forgetSeen(); // a new vault: nothing seen of it yet
+			this.notShown(v.header);
+			await this.store(JSON.stringify(v.header), true);
+			this.made = null;
+			await this.enter(v.vaultKey);
+			return v.recovery;
+		} finally {
+			this.keying--;
+		}
 	}
+	private made: ({ password: string } & Awaited<ReturnType<typeof createVault>>) | null = null;
 
 	async unlock(password: string) {
 		await this.enter(await unlockWithPassword(this.header!, password));
@@ -324,6 +348,7 @@ class Vault {
 
 	/** Opens the vault with the recovery key and sets a new password. */
 	async recover(recovery: string, password: string) {
+		await this.settle();
 		const vaultKey = await unlockWithRecovery(this.header!, recovery);
 		await this.saveHeader(await changePassword(this.header!, vaultKey, password));
 		await this.retireOldPassword();
@@ -377,6 +402,7 @@ class Vault {
 		const salt = toBase64(crypto.getRandomValues(new Uint8Array(32)));
 		const { prf } = await this.prfOf([{ id, salt }]);
 		const wrap = { id, salt, sealed: await wrapForPasskey(prf, this.vaultKey!) };
+		await this.settle();
 		await this.saveHeader({ ...this.header!, by_passkeys: [...(this.header!.by_passkeys ?? []), wrap] });
 	}
 
@@ -389,41 +415,152 @@ class Vault {
 	}
 
 	async removePasskeys() {
+		await this.settle();
 		const { by_passkeys: _gone, ...header } = this.header!;
 		await this.saveHeader(header);
 	}
 
 	async changePassword(password: string) {
+		await this.settle();
 		await this.saveHeader(await changePassword(this.header!, this.vaultKey!, password));
 		await this.retireOldPassword();
 	}
 
 	/** A new recovery key, shown once by the caller; the old one stops opening the vault (review F2). */
 	async newRecoveryKey(): Promise<string> {
-		const { header, recovery } = await newRecovery(this.header!, this.vaultKey!);
-		await this.saveHeader(header);
-		await this.retireOldPassword(); // the safety copy would still open with the old key
-		return recovery;
+		this.keying++;
+		try {
+			await this.settle();
+			const { header, recovery } = await newRecovery(this.header!, this.vaultKey!);
+			this.notShown(header);
+			await this.saveHeader(header);
+			await this.retireOldPassword(); // the safety copy would still open with the old key
+			return recovery;
+		} finally {
+			this.keying--;
+		}
+	}
+
+	/** A recovery key is in force from the moment the server has it, and the person may never have seen it: the answer was lost and the
+	 * line stayed away, or the tab was closed. So its seal is remembered here before it is sent, until it is on the screen
+	 * (recoveryShown). When the open vault turns out to have such a key, another is made in its place, to be shown: this. */
+	late = $state('');
+	private keying = 0; // one is being made, and whoever asked for it shows it
+
+	private unshownKey() {
+		return `kb-vault-unshown-${session.me?.user.id}`;
+	}
+	private unshown(): string[] {
+		try {
+			return JSON.parse(localStorage.getItem(this.unshownKey()) ?? '[]');
+		} catch {
+			return [];
+		}
+	}
+	private notShown(header: Header) {
+		try {
+			localStorage.setItem(this.unshownKey(), JSON.stringify([...this.unshown().filter((s) => s !== header.by_recovery), header.by_recovery].slice(-20)));
+		} catch {}
+	}
+	recoveryShown() {
+		this.late = '';
+		try {
+			localStorage.removeItem(this.unshownKey());
+		} catch {}
+	}
+	private async showLate() {
+		if (this.keying || this.late || this.older || !this.unshown().length) return;
+		try {
+			await this.settle();
+			if (this.keying || !this.keys || !this.unshown().includes(this.header!.by_recovery)) return;
+			this.late = await this.newRecoveryKey();
+		} catch {
+			// The line again: the next list does it.
+		}
 	}
 
 	/**
 	 * The server keeps the header before the last as a safety copy, which would still open with the
 	 * old password. Written once more, that copy is the new one too (review F2). Copies of the server's
-	 * data made before stay: a password change does not reach them.
+	 * data made before stay: a password change does not reach them. The change itself is made by then: a
+	 * line that breaks here is no failure of it, and the next list does this.
 	 */
 	private async retireOldPassword() {
-		await this.saveHeader(this.header!);
+		try {
+			await this.saveHeader(this.header!);
+		} catch (e) {
+			this.retire = !(e instanceof ApiError && e.code === 'stale'); // written meanwhile by another device: the copy is this one
+		}
+	}
+	private retire = false; // that copy is still to be written over: whatever is stored next does it
+
+	private saveHeader(header: Header) {
+		return this.store(JSON.stringify(header));
 	}
 
-	private async saveHeader(header: Header) {
-		const text = JSON.stringify(header);
-		const stored = await api.setVault(text, this.revision);
-		this.take(text, stored.revision);
-		await this.note(text, stored.revision);
+	private doubt: string | null = null; // a header that was sent, and no answer came: the server may have it
+	private writing: Promise<unknown> = Promise.resolve(); // one after the other: each names the revision it follows
+
+	/** Has the server keep a header, the first one of a new vault or the next. */
+	private store(text: string, first = false): Promise<void> {
+		const who = this.seenKey();
+		const job = this.writing.then(async () => {
+			const retire = this.retire;
+			this.retire = false;
+			try {
+				const stored = await this.put(text, first ? 0 : this.revision);
+				if (this.seenKey() !== who) throw new Error(t('Signed out'));
+				this.doubt = null;
+				this.take(text, stored);
+				await this.note(text, stored);
+			} catch (e) {
+				this.retire = retire;
+				throw e;
+			}
+		});
+		this.writing = job.catch(() => {});
+		return job;
 	}
 
-	async refresh() {
+	/** When no answer comes the server is asked what it has: what is in force there counts. The person would be told that nothing
+	 * was changed otherwise, and a recovery key would open the vault that nobody was ever shown. */
+	private async put(text: string, revision: number): Promise<number> {
+		try {
+			return (await api.setVault(text, revision)).revision;
+		} catch (e) {
+			const there = e instanceof ApiError && (e.status === 0 || e.status >= 500 || e.code === 'stale') ? await this.arrived(text, revision) : null;
+			if (there === null) throw e;
+			return there;
+		}
+	}
+
+	/** The revision this header has on the server, sent to follow another; null when it did not arrive, or the server cannot be asked:
+	 * then settle() looks again. */
+	private async arrived(text: string, after: number): Promise<number | null> {
+		for (const wait of [0, 1000, 3000]) {
+			if (wait) await sleep(wait);
+			const now = await api.vault().catch(() => null);
+			if (now) return now.header === text && now.revision > after ? now.revision : null;
+		}
+		this.doubt = text;
+		return null;
+	}
+
+	/** Before a change: a header sent without an answer that did arrive is the one to change, or this would undo it. */
+	private async settle() {
+		if (this.doubt === null) return;
+		const now = await api.vault();
+		if (now.header === this.doubt) {
+			this.take(now.header, now.revision);
+			await this.note(now.header, now.revision);
+		}
+		this.doubt = null;
+	}
+
+	async refresh(): Promise<void> {
 		if (!this.keys) return;
+		if (this.retire) await this.retireOldPassword(); // what a broken line left
+		await this.showLate();
 		const before = new Set(this.leaving);
 		const items = await api.vaultItems();
 		if (!this.keys) return; // locked meanwhile
@@ -448,10 +585,40 @@ class Vault {
 				unreadable++;
 			}
 		}
-		this.files = files.filter((f) => !before.has(f.id) && !this.leaving.has(f.id));
+		const { all, spare } = withFolders(files.filter((f) => !before.has(f.id) && !this.leaving.has(f.id)));
+		this.files = all;
+		this.listed = true;
+		this.unlisted = '';
 		this.thumbs = thumbs;
 		this.unreadable = unreadable;
-		if (dropped.length) await this.adopt(files, dropped);
+		// One at a time: two looks in one moment would each make the folders. The one under way looks again when it is through.
+		if (dropped.length && !this.taking) {
+			this.taking = true;
+			const changed = await this.adopt(all, dropped).finally(() => (this.taking = false));
+			if (changed) return this.refresh();
+		}
+		if (spare.length) this.clear(spare).catch(() => {}); // it is not shown, and the next opening tries again
+	}
+
+	private taking = false;
+	// The list is on the screen while files are taken in. What the person changes meanwhile counts: those are left alone from
+	// then on, and a name that is on its way just then arrives first, or it would take the place of the new one.
+	private changed = new Set<string>();
+	private naming = new Map<string, Promise<void>>();
+	private async mine(list: VaultFile[]) {
+		for (const f of list) this.changed.add(f.id);
+		await Promise.all(list.map((f) => this.naming.get(f.id)));
+	}
+	private making = new WeakSet<File>(); // folders made for what was dropped: the list is read once after all of them
+	private cleared = new Set<string>();
+
+	/** Folders that are there twice: the one too many is an empty item, and goes. */
+	private async clear(spare: VaultFile[]) {
+		const nodes = spare.filter((f) => f.size === 0 && !this.cleared.has(f.id)).map(nodeOf);
+		for (const n of nodes) this.cleared.add(n.id);
+		if (!nodes.length) return;
+		const { trashed } = await api.trashMany(nodes);
+		await api.purgeMany(nodes.filter((n) => trashed.has(n.id)));
 	}
 
 	/**
@@ -480,48 +647,77 @@ class Vault {
 	/**
 	 * What was dropped while the vault was locked becomes an ordinary item: its name sealed with the
 	 * vault's own key, so that it no longer depends on the phone that made it. The folders it asks for
-	 * are made. Of files dropped under one name only the newest stays; what was put in here any other
-	 * way is left alone, or a stolen phone could wipe it by naming it. docs/adr/0029.
+	 * are made, before that: broken off at any point, what is not through is still a dropped one, and the
+	 * next look goes on. Of files dropped under one name only the newest stays; what was put in here any
+	 * other way is left alone, or a stolen phone could wipe it by naming it. docs/adr/0029. Answers whether
+	 * anything changed.
 	 */
-	private async adopt(all: VaultFile[], dropped: VaultFile[]) {
+	private async adopt(all: VaultFile[], dropped: VaultFile[]): Promise<boolean> {
 		const keys = this.keys!;
-		const adopted: VaultFile[] = [];
-		for (const f of dropped) {
-			const { id: _id, rev: _rev, sealed_size: _size, ...meta } = f;
-			try {
-				await api.setVaultItem(f.id, await sealMeta(keys, meta));
-				adopted.push(f);
-			} catch {
-				// It stays as it is, and is shown; the next look tries again.
-			}
-		}
 		let changed = false;
-		const there = new Set(all.filter(isFolder).map((f) => (f.folder ? `${f.folder}/${f.name}` : f.name)));
-		const gone = new Set<string>();
-		for (const f of adopted) {
+		const there = new Set(all.filter((f) => isFolder(f) && !isImplied(f)).map(pathOf));
+		for (const folder of new Set(dropped.map((f) => f.folder ?? ''))) {
 			let parent = '';
-			for (const part of (f.folder ?? '').split('/').filter(Boolean)) {
+			for (const part of folder.split('/').filter(Boolean)) {
+				if (this.keys !== keys) return changed; // locked meanwhile
+				if (dropped.every((f) => (f.folder ?? '') !== folder || this.changed.has(f.id))) break; // they are somewhere else by now
 				const here = parent ? `${parent}/${part}` : part;
 				if (!there.has(here)) {
-					there.add(here);
-					await this.addFolder(part, parent);
-					changed = true;
+					try {
+						const item = new File([], part, { type: FOLDER_TYPE });
+						this.making.add(item);
+						await this.addOne(item, parent);
+						there.add(here);
+						changed = true;
+					} catch {
+						break; // its files are seen in it all the same (withFolders)
+					}
 				}
 				parent = here;
 			}
-			const same = all.filter((o) => o.file_key && (o.folder ?? '') === (f.folder ?? '') && o.name === f.name).sort((a, b) => b.mtime - a.mtime);
-			for (const older of same.slice(1)) {
-				if (gone.has(older.id)) continue;
-				gone.add(older.id);
-				// To the trash, not for good: the date is the phone's to say, and a stolen phone must not be able
-				// to have the vault delete the real backups by dropping later ones (review F5).
-				await api.trash(await api.node(older.id));
-				const small = this.thumbs.get(older.file_id);
-				if (small) await api.trash(await api.node(small.id)).catch(() => {});
-				changed = true;
+		}
+		const adopted = new Set<string>();
+		const waiting = [...dropped];
+		// Several at once: a thousand names one after the other took a minute, and the vault was left before it was over (issue #5).
+		await Promise.all(
+			Array.from({ length: 6 }, async () => {
+				for (let f = waiting.shift(); f && this.keys === keys; f = waiting.shift()) {
+					const { id, rev: _rev, sealed_size: _size, ...meta } = f;
+					if (this.changed.has(id)) continue;
+					const named = (async () => {
+						try {
+							await api.setVaultItem(id, await sealMeta(keys, meta));
+							adopted.add(id);
+						} catch {
+							// It stays as it is, and is shown; the next look tries again.
+						}
+					})();
+					this.naming.set(id, named);
+					await named;
+					this.naming.delete(id);
+				}
+			})
+		);
+		const byPath = new Map<string, VaultFile[]>();
+		for (const f of all) if (f.file_key && !this.changed.has(f.id)) byPath.set(pathOf(f), [...(byPath.get(pathOf(f)) ?? []), f]);
+		for (const same of byPath.values()) {
+			if (same.length < 2 || !same.some((f) => adopted.has(f.id))) continue;
+			for (const older of same.sort((a, b) => b.mtime - a.mtime).slice(1)) {
+				if (this.keys !== keys) return changed;
+				if (same.some((f) => this.changed.has(f.id))) break;
+				try {
+					// To the trash, not for good: the date is the phone's to say, and a stolen phone must not be able
+					// to have the vault delete the real backups by dropping later ones (review F5).
+					await api.trash(await api.node(older.id));
+					changed = true;
+					const small = this.thumbs.get(older.file_id);
+					if (small) await api.trash(await api.node(small.id));
+				} catch {
+					// It stays beside the newer one until that is replaced.
+				}
 			}
 		}
-		if (changed) await this.refresh();
+		return changed;
 	}
 
 	/** Stops a phone dropping here. What it dropped before stays readable: its names are the vault's own by now. */
@@ -739,7 +935,7 @@ class Vault {
 		u.node = node;
 		this.dropPending(p);
 		this.uploads = this.uploads.filter((x) => x.id !== u.id);
-		await this.refresh().catch(() => {});
+		if (!this.making.has(u.file)) await this.refresh().catch(() => {});
 	}
 
 	private async send(u: VaultUpload) {
@@ -1058,8 +1254,9 @@ class Vault {
 
 	async rename(f: VaultFile, name: string) {
 		if (this.hasSibling(f.folder ?? '', name, f.id)) throw new Error(t('an item with this name already exists'));
+		await this.mine([f]);
 		const { id: _id, rev: _rev, sealed_size: _size, ...meta } = f;
-		await api.setVaultItem(f.id, await sealMeta(this.keys!, { ...meta, name }));
+		if (!isImplied(f)) await api.setVaultItem(f.id, await sealMeta(this.keys!, { ...meta, name }));
 		await this.refresh();
 	}
 
@@ -1070,6 +1267,7 @@ class Vault {
 	}
 
 	private async setFolder(f: VaultFile, folder: string) {
+		if (isImplied(f)) return; // it is where its files say
 		const { id: _id, rev: _rev, sealed_size: _size, ...meta } = f;
 		await api.setVaultItem(f.id, await sealMeta(this.keys!, { ...$state.snapshot(meta), folder }));
 	}
@@ -1086,8 +1284,10 @@ class Vault {
 			const from = pathOf(f);
 			if (folder === from || folder.startsWith(`${from}/`)) throw new Error(t('A folder cannot be moved into itself.'));
 			const to = folder ? `${folder}/${f.name}` : f.name;
+			await this.mine([f, ...this.inside(f)]);
 			for (const x of this.inside(f)) await this.setFolder(x, to + x.folder!.slice(from.length));
 		}
+		await this.mine([f]);
 		await this.setFolder(f, folder);
 		await this.refresh();
 	}
@@ -1098,6 +1298,7 @@ class Vault {
 		if (this.hasSibling(f.folder ?? '', clean, f.id)) throw new Error(t('an item with this name already exists'));
 		const from = pathOf(f);
 		const to = f.folder ? `${f.folder}/${clean}` : clean;
+		await this.mine([f, ...this.inside(f)]);
 		for (const x of this.inside(f)) await this.setFolder(x, to + x.folder!.slice(from.length));
 		await this.rename(f, clean);
 	}
@@ -1119,11 +1320,13 @@ class Vault {
 		for (const id of going.keys()) this.leaving.add(id);
 		this.removing++;
 		this.files = this.files.filter((f) => !going.has(f.id));
+		const real = [...going.values()].filter((f) => !isImplied(f)); // the others go with what is in them
 		try {
+			await this.mine([...going.values()]);
 			// The files first: one that stays keeps its picture.
-			const files = await api.trashMany([...going.values()].map(nodeOf));
+			const files = await api.trashMany(real.map(nodeOf));
 			const pictures = await api.trashMany([...small].filter(([id]) => files.trashed.has(id)).map(([, s]) => nodeOf(s)));
-			await api.purgeMany([...going.values(), ...small.values()].filter((f) => files.trashed.has(f.id) || pictures.trashed.has(f.id)).map(nodeOf));
+			await api.purgeMany([...real, ...small.values()].filter((f) => files.trashed.has(f.id) || pictures.trashed.has(f.id)).map(nodeOf));
 			return files.refused;
 		} finally {
 			for (const id of going.keys()) this.leaving.delete(id);

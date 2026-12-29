@@ -7,6 +7,7 @@
 	import { api, type Node, type PhotoPlace } from '#lib/api.ts';
 	import { chooseMapTiles, chooseSatellite, mapTilesChosen, satelliteAsked, satelliteChosen } from '#lib/maptiles.ts';
 	import EmptyState from '#lib/components/EmptyState.svelte';
+	import Unloaded from '#lib/components/Unloaded.svelte';
 	import Viewer from '#lib/components/Viewer.svelte';
 	import ExcludedFolders from '#lib/components/ExcludedFolders.svelte';
 	import { locale, t } from '#lib/i18n/index.svelte.ts';
@@ -19,6 +20,7 @@
 
 	let tiles = $state(mapTilesChosen()); // nothing goes to the tile server before this
 	let places = $state<PhotoPlace[] | null>(null);
+	let failed = $state<unknown>(null); // why there are no places to show
 	const MAX_ZOOM = 20;
 	let zoom = $state(3);
 	let center = $state({ x: 0.5, y: 0.5 }); // on the world, 0 to 1
@@ -304,15 +306,19 @@
 	}
 
 	function loadPlaces() {
-		api.photoPlaces().then(
+		return api.photoPlaces().then(
 			(found) => {
 				places = found;
+				failed = null;
 				requestAnimationFrame(fit);
 			},
-			(e) => toasts.error(e)
+			(e) => {
+				if (places || focus) toasts.error(e);
+				else failed = e;
+			}
 		);
 	}
-	onMount(loadPlaces);
+	onMount(() => void loadPlaces());
 	let excluding = $state(false);
 </script>
 
@@ -325,7 +331,9 @@
 </div>
 {#if excluding}<ExcludedFolders kind="media" label={t('Photos')} onclose={() => (excluding = false)} onchanged={loadPlaces} />{/if}
 
-{#if !focus && places && places.length === 0}
+{#if failed && !focus}
+	<Unloaded why={failed} again={loadPlaces} />
+{:else if !focus && places && places.length === 0}
 	<EmptyState icon={MapIcon} title={t('No photos with a place yet')} body={t('Photos taken with location on show up here. It may take a few minutes after they arrive.')} />
 {:else if !tiles}
 	<div class="mx-4 max-w-xl space-y-3 md:mx-6">

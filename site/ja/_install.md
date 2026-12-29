@@ -187,6 +187,7 @@ kept.example.com {
 | `proxy_read_timeout 1h` | 長時間のアップロードや、待機中のライブ更新接続を維持します |
 | `proxy_set_header Host $host` | パスキーやリンク生成に実際のホスト名が必要です |
 | `proxy_set_header X-Forwarded-Proto $scheme` | セキュア Cookie やパスキーで HTTPS 接続であることを正しく認識させるためです |
+| `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for` | KeptBox が誰からのアクセスかを知るためです。パスワードの推測を遅くし、自宅にいるスマートフォンと遠くにいるスマートフォンを見分けます |
 
 `KEPT_TRUST_PROXY=true` と `KEPT_PUBLIC_URL=https://kept.example.com` を設定します。
 

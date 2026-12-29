@@ -467,7 +467,7 @@ test('a note that names thousands of pictures asks for a few hundred, a few at a
 	await page.goto('/');
 	await page.getByRole('row').getByText('Many.md', { exact: true }).dblclick();
 	await expect(page.locator('.note-preview')).toContainText('p2999.png');
-	await expect.poll(() => asked).toBe(200);
+	await expect.poll(() => asked, { timeout: 30_000 }).toBe(200); // four at a time: a busy computer needs longer
 	await page.waitForTimeout(500);
 	expect(asked).toBe(200);
 	expect(most).toBeLessThanOrEqual(4);

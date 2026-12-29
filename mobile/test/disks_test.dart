@@ -21,7 +21,7 @@ import 'package:keptbox/screens/my_files.dart';
 import 'package:keptbox/screens/sections.dart' show ExcludedFoldersScreen;
 import 'package:keptbox/screens/shell.dart';
 import 'package:keptbox/ui/theme.dart';
-import 'package:keptbox/ui/widgets.dart' show Glyph, formatSize;
+import 'package:keptbox/ui/widgets.dart' show Glyph, Skeleton, formatSize;
 import 'package:shared_preferences/shared_preferences.dart';
 
 // Disks of their own in the app (ADR 0044, K1760, K1761): tabs in My files, a deck on Home, one disk in front.
@@ -44,11 +44,13 @@ void main() {
   Completer<void>? bigSlow; // what Big holds comes when this is done
   late List<Uri> asked;
   var rootMore = <Map<String, dynamic>>[]; // more folders at the top of My files
+  var refuses = false; // nothing can be changed, nor said of the room
   late List<http.Request> sent; // what was changed, with its body
   Api server() => Api('https://k', token: 't', client: MockClient((r) async {
         asked.add(r.url);
         if (r.method != 'GET') sent.add(r);
         final path = r.url.path;
+        if (refuses && (r.method != 'GET' || path.endsWith('/me/storage'))) return http.Response(jsonEncode({'error': {'code': 'internal', 'message': 'Something went wrong'}}), 500);
         if (path.endsWith('/me/excluded/media')) {
           final ids = r.method == 'PUT' ? ((jsonDecode(r.body) as Map)['folders'] as List).cast<String>() : <String>['big'];
           const names = {'big': 'Big', 'sub': 'Trips', 'mine': 'Mine'}, disk = {'big': 'big', 'sub': 'big'};
@@ -100,6 +102,7 @@ void main() {
     bigFound = null;
     bigSlow = null;
     rootMore = [];
+    refuses = false;
     Disks.instance.reset();
     SharedPreferences.setMockInitialValues({});
     await HomeLayout.instance.load();
@@ -293,6 +296,37 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('disk-photos-old')));
     await settle(tester);
     expect(sent.any((r) => r.url.path.endsWith('/shared/old/in-photos')), isTrue);
+  });
+
+  testWidgets('a disk\'s switch that the server could not keep goes back', (tester) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: ExcludedFoldersScreen(app: appOf(server()), type: 'media', title: 'Photos')));
+    await settle(tester);
+    refuses = true;
+    for (final id in ['disk-photos-big', 'disk-photos-old']) {
+      final one = find.byKey(ValueKey(id)), before = tester.widget<Switch>(one).value;
+      await tester.tap(one);
+      await settle(tester);
+      expect(tester.widget<Switch>(one).value, before, reason: '$id says what is on the server');
+      expect(find.text('Something went wrong'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+    }
+  });
+
+  testWidgets('Home\'s deck waits for no disk whose room the server cannot say', (tester) async {
+    refuses = true;
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: HomeScreen(app: appOf(server()), openTab: (_) {})));
+    await settle(tester);
+    final deck = find.byKey(const ValueKey('disk-deck'));
+    expect(deck, findsOneWidget);
+    expect(find.descendant(of: deck, matching: find.byType(Skeleton)), findsNothing, reason: 'it turned for ever');
+    BackupMonitor.instance.unwatch();
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('a folder inside a disk is left out from that disk\'s own card, the picker opening in the disk (the owner, 2026-11-24)', (tester) async {

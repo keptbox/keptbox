@@ -187,7 +187,11 @@ class Offline extends ChangeNotifier {
     await _save();
     notifyListeners();
     await sync(api, only: n.id);
+    if (_refused.remove(n.id) case final why?) throw why;
   }
+
+  /// Those the server did not give when they were to be kept, and why.
+  final _refused = <String, ApiError>{};
 
   /// Whether this one comes by itself on Wi-Fi.
   Future<void> setAuto(String root, bool on) async {
@@ -399,20 +403,25 @@ class Offline extends ChangeNotifier {
     try {
       for (final root in roots.where((r) => only == null ? (!auto || r.auto) : r.id == only).toList()) {
         final seen = <String>{};
+        var whole = true;
         try {
-          final found = await _reach(root.id, () async => root.isDir ? await _walk(api, root.id) : [await api.node(root.id)], patient: only != null);
+          final found = await _reach(root.id, () async => root.isDir ? await _walk(api, root.id, () => whole = false) : [await api.node(root.id)], patient: only != null);
           for (final n in found) {
             n.ofOthers |= root.ofOthers;
             n.sharedBy ??= root.sharedBy;
             n.album ??= root.album;
           }
           got += await _bring(api, found, root.id, seen, patient: only != null);
-        } on ApiError {
+        } on ApiError catch (e) {
+          // Gone from the server, or not for this person, in the server's own words, and nothing of it here: it said that
+          // it is kept, with nothing to open.
+          if (const {403, 404}.contains(e.status) && e.code != 'http_error' && filesOf(root.id).isEmpty) {
+            _refused[root.id] = e;
+            await drop(root.id);
+          }
           continue;
-        } on FileSystemException {
-          continue;
-        } on Cancelled {
-          continue; // no longer kept: dropped while it came
+        } on Exception {
+          continue; // the line went, no room on the phone, or no longer kept: dropped while it came
         } finally {
           progress.remove(root.id);
           paused.remove(root.id);
@@ -420,7 +429,7 @@ class Offline extends ChangeNotifier {
           notifyListeners();
         }
         for (final f in files.values.toList()) {
-          if (f.roots.contains(root.id) && !seen.contains(f.id)) {
+          if (whole && f.roots.contains(root.id) && !seen.contains(f.id)) {
             f.roots.remove(root.id);
             if (f.roots.isEmpty) await _remove(f);
           }
@@ -440,10 +449,24 @@ class Offline extends ChangeNotifier {
     return got;
   }
 
-  Future<List<Node>> _walk(Api api, String folder) async => [
-        for (final n in await api.children(folder))
-          if (n.isDir) ...await _walk(api, n.id) else n,
-      ];
+  /// All files in a folder. One in it that went meanwhile is passed over and told ([lost]): the rest still comes, and what is here
+  /// of it goes when the folder above lists it no more.
+  Future<List<Node>> _walk(Api api, String folder, void Function() lost) async {
+    final all = <Node>[];
+    for (final n in await api.children(folder)) {
+      if (!n.isDir) {
+        all.add(n);
+        continue;
+      }
+      try {
+        all.addAll(await _walk(api, n.id, lost));
+      } on ApiError catch (e) {
+        if (e.status != 404 || e.code == 'http_error') rethrow;
+        lost();
+      }
+    }
+    return all;
+  }
 
   bool _current(Node n) => files[n.id]?.rev == n.rev;
 

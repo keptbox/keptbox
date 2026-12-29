@@ -8,8 +8,9 @@ import '../clipboard.dart';
 import '../i18n.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'files.dart' show ThereAgain, notLoaded;
 import 'sections.dart' show formatDate;
-import 'shell.dart' show App, Notice, guard, navRoom, say;
+import 'shell.dart' show App, Notice, guard, navRoom, say, wordsFor;
 
 /// Passwords for file managers and players, which should not get the real one. Each is shown once,
 /// together with what else goes with it, and each can be taken away by itself (ADR 0009).
@@ -20,7 +21,7 @@ class WebDavScreen extends StatefulWidget {
   State<WebDavScreen> createState() => _WebDavScreenState();
 }
 
-class _WebDavScreenState extends State<WebDavScreen> {
+class _WebDavScreenState extends State<WebDavScreen> with ThereAgain {
   List<dynamic>? items;
   String? name, secret; // the one just made: shown this once
 
@@ -32,13 +33,27 @@ class _WebDavScreenState extends State<WebDavScreen> {
     _load(first: true);
   }
 
+  @override
+  Future<void> loadAgain() => _load();
+
   Future<void> _load({bool first = false}) async {
-    await guard(context, () async {
+    try {
       final now = await api.appPasswords();
       if (!mounted) return;
-      setState(() => items = now);
+      setState(() {
+        items = now;
+        failed = null;
+      });
       if (first && now.isEmpty) unawaited(_make()); // nothing to look at yet: what it is for comes first
-    });
+    } catch (e, stack) {
+      final said = wordsFor(e, stack);
+      if (!mounted) return;
+      if (items == null) {
+        setState(() => failed = e);
+      } else {
+        say(context, said, kind: Notice.error);
+      }
+    }
   }
 
   Future<void> _make() async {
@@ -113,7 +128,7 @@ class _WebDavScreenState extends State<WebDavScreen> {
     final fresh = secret, list = items;
     return Scaffold(
       appBar: AppBar(leading: IconButton(icon: const Icon(LucideIcons.chevronLeft), onPressed: () => Navigator.pop(context)), titleSpacing: 0, title: Text(t('WebDAV'))),
-      body: ListView(padding: EdgeInsets.fromLTRB(Gap.screen, 6, Gap.screen, navRoom(context) + 40), children: [
+      body: failed != null && fresh == null ? notLoaded(failed!, LucideIcons.keyRound, _load) : ListView(padding: EdgeInsets.fromLTRB(Gap.screen, 6, Gap.screen, navRoom(context) + 40), children: [
         if (fresh != null) ...[
           Panel(
             padding: const EdgeInsets.all(14),

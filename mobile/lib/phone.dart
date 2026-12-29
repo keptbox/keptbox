@@ -739,7 +739,7 @@ DateTime? nextSetTime(BackupTiming? photos, DateTime? photosRan, List<WatchedFol
   }
   if (photos != null) consider(photos.next(now, photosRan));
   for (final f in folders) {
-    consider(f.next(now));
+    if (!f.forOpen) consider(f.next(now)); // what waits for the vault to be opened has no time
   }
   return first;
 }
@@ -751,7 +751,7 @@ DateTime? nextSetTime(BackupTiming? photos, DateTime? photosRan, List<WatchedFol
 ({Duration delay, bool charger})? iosRequest({required bool cameraOn, required BackupTiming? timing, required DateTime? photosRan, required PhotoState? state, required List<WatchedFolder> folders, required bool chargerPref, required DateTime now}) {
   if (!cameraOn && folders.isEmpty) return null;
   final next = nextSetTime(cameraOn ? timing : null, photosRan, folders, now);
-  final due = (cameraOn && timing != null && timing.due(now, photosRan)) || folders.any((f) => !f.paused && !f.held(now) && f.timings.any((t) => t.due(now, f.lastRun)));
+  final due = (cameraOn && timing != null && timing.due(now, photosRan)) || folders.any((f) => !f.paused && !f.forOpen && !f.held(now) && f.timings.any((t) => t.due(now, f.lastRun)));
   final soon = due || (cameraOn && timing == null) || (state != null && photosLeft(state)) || next == null || !next.isAfter(now);
   return (delay: soon ? Duration.zero : next.difference(now), charger: (!cameraOn || chargerPref) && folders.every((f) => f.chargerOnly || f.paused));
 }

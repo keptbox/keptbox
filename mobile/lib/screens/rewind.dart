@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../api.dart';
 import '../i18n.dart';
+import '../network_wait.dart' show unreachable;
 import '../transfers.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -25,13 +26,12 @@ class RewindScreen extends StatefulWidget {
   State<RewindScreen> createState() => _RewindScreenState();
 }
 
-class _RewindScreenState extends State<RewindScreen> {
+class _RewindScreenState extends State<RewindScreen> with ThereAgain {
   Api get api => widget.app.api;
 
   late (String, String) folder = widget.at ?? (widget.app.me.rootId, t('My files'));
   DateTime? from; // the earliest there is something from; none until the server has said
   Set<DateTime> changed = const {};
-  String? trouble;
   int asked = 0;
 
   @override
@@ -40,11 +40,14 @@ class _RewindScreenState extends State<RewindScreen> {
     _range();
   }
 
+  @override
+  Future<void> loadAgain() => _range();
+
   Future<void> _range() async {
     final ask = ++asked;
     setState(() {
       from = null;
-      trouble = null;
+      failed = null;
     });
     try {
       final r = await api.rewindRange(folder.$1);
@@ -53,8 +56,9 @@ class _RewindScreenState extends State<RewindScreen> {
         from = r.from;
         changed = {for (final at in r.changes) DateUtils.dateOnly(at)};
       });
-    } on ApiError catch (e) {
-      if (mounted && ask == asked) setState(() => trouble = e.message);
+    } catch (e, stack) {
+      wordsFor(e, stack); // its cause, for the list of errors
+      if (mounted && ask == asked) setState(() => failed = e);
     }
   }
 
@@ -90,8 +94,8 @@ class _RewindScreenState extends State<RewindScreen> {
               child: Row2(key: const ValueKey('rewind-folder'), icon: LucideIcons.folder, title: folder.$2, onTap: _choose),
             ),
             const SizedBox(height: 12),
-            if (trouble case final said?)
-              Empty(icon: LucideIcons.wifiOff, title: t('Something went wrong'), body: said, action: OutlinedButton(onPressed: _range, child: Text(t('Try again'))))
+            if (failed case final why?)
+              notLoaded(why, LucideIcons.history, _range)
             else if (from case final from?)
               RewindCalendar(key: ValueKey(folder.$1), from: from, changed: changed, onChoose: _go)
             else
@@ -215,14 +219,13 @@ class FolderThenScreen extends StatefulWidget {
   State<FolderThenScreen> createState() => _FolderThenScreenState();
 }
 
-class _FolderThenScreenState extends State<FolderThenScreen> {
+class _FolderThenScreenState extends State<FolderThenScreen> with ThereAgain {
   late final view = ViewChoice('rewind-grid', onChange: () {
     if (mounted) setState(() {});
   });
   late (String, String) folder = widget.folder;
   List<(String, String)> trail = const [];
   List<RewindItem>? items;
-  String? trouble;
   String sortKey = 'name';
   bool descending = false, busy = false;
   int asked = 0;
@@ -236,6 +239,9 @@ class _FolderThenScreenState extends State<FolderThenScreen> {
     _load();
   }
 
+  @override
+  Future<void> loadAgain() => _load();
+
   Future<void> _load() async {
     final ask = ++asked;
     try {
@@ -243,11 +249,14 @@ class _FolderThenScreenState extends State<FolderThenScreen> {
       if (!mounted || ask != asked) return;
       setState(() {
         items = got.items;
-        trouble = null;
+        failed = null;
         trail = [for (final f in got.path.take(got.path.length - 1)) (f.id, f.parentId == null ? t('My files') : f.name)];
       });
-    } on ApiError catch (e) {
-      if (mounted && ask == asked) setState(() => trouble = e.message);
+    } catch (e, stack) {
+      final said = wordsFor(e, stack);
+      if (!mounted || ask != asked) return;
+      setState(() => failed = items == null ? e : null);
+      if (items != null && !unreachable(e)) say(context, said, kind: Notice.error);
     }
   }
 
@@ -255,7 +264,7 @@ class _FolderThenScreenState extends State<FolderThenScreen> {
     setState(() {
       folder = to;
       items = null;
-      trouble = null;
+      failed = null;
     });
     _load();
   }
@@ -417,8 +426,8 @@ class _FolderThenScreenState extends State<FolderThenScreen> {
             ],
             bottom: PathBar(trail: trail, here: folder.$2, onUp: (i) => _into(trail[i])),
           ),
-          body: trouble != null
-              ? Empty(icon: LucideIcons.wifiOff, title: t('Something went wrong'), body: trouble, action: OutlinedButton(onPressed: _load, child: Text(t('Try again'))))
+          body: failed != null
+              ? notLoaded(failed!, LucideIcons.history, _load)
               : items == null
                   ? const Center(child: CircularProgressIndicator())
                   : _list(context),

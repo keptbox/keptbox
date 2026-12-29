@@ -17,13 +17,14 @@ void main() {
   late Map<String, List<Map<String, dynamic>>> tree;
   late List<String> fetched;
   var down = false;
-  String? broken;
+  String? broken, missing;
   void Function(String id)? onFetch;
 
   Api api() => Api('https://k', token: 't', client: MockClient((r) async {
         if (down) return http.Response('', 503);
         final parts = r.url.path.split('/');
         final all = tree.values.expand((x) => x);
+        if (parts.last == 'children' && parts[parts.length - 2] == missing) return http.Response(jsonEncode({'error': {'code': 'not_found', 'message': 'gone'}}), 404);
         if (parts.last == 'children') return http.Response(jsonEncode({'items': tree[parts[parts.length - 2]] ?? []}), 200);
         if (parts.last == 'content') {
           fetched.add(parts[parts.length - 2]);
@@ -43,7 +44,7 @@ void main() {
     await o.load(place);
     fetched = [];
     down = false;
-    broken = null;
+    broken = missing = null;
     onFetch = null;
     tree = {
       'top': [dir('sub', 'Sub'), file('a', 'a.txt', 'first')],
@@ -253,6 +254,52 @@ void main() {
     await o.drop('c');
     expect(o.files, isEmpty);
     expect(o.roots, isEmpty);
+  });
+
+  test('one that is gone from the server before any of it came is not kept, and that is said', () async {
+    await expectLater(o.keep(api(), node(file('gone', 'gone.txt', 'x'))), throwsA(isA<ApiError>().having((e) => e.message, 'why', 'gone')));
+    expect(o.kept('gone'), isFalse, reason: 'nothing of it is here, and nothing will come');
+    final again = Offline();
+    await again.load(place);
+    expect(again.roots, isEmpty);
+    // A server that has trouble, or something in its place that knows no such page, says nothing about the file.
+    broken = 'a';
+    await o.keep(api(), node(file('a', 'a.txt', 'first')));
+    expect(o.kept('a'), isTrue);
+    await o.keep(Api('https://k', token: 't', client: MockClient((_) async => http.Response('404 page not found', 404))), node(file('b', 'b.txt', 'second')));
+    expect(o.kept('b'), isTrue);
+    broken = null;
+    await o.sync(api());
+    expect(o.files.keys.toSet(), {'a', 'b'});
+  });
+
+  test('a folder that went from inside a kept one while it was looked through takes nothing else with it', () async {
+    missing = 'sub';
+    await o.keep(api(), node(dir('top', 'Top')));
+    expect(o.kept('top'), isTrue, reason: 'it is there: only one in it went');
+    expect(o.files.keys.toSet(), {'a'});
+    missing = null;
+    await o.sync(api());
+    expect(o.files.keys.toSet(), {'a', 'b'});
+    missing = 'sub';
+    await o.sync(api());
+    expect(o.files.keys.toSet(), {'a', 'b'}, reason: 'no copy goes before the folder above lists it no more');
+    tree['top'] = [file('a', 'a.txt', 'first')];
+    await o.sync(api());
+    expect(o.files.keys.toSet(), {'a'});
+  });
+
+  test('a line that breaks in the middle of a round leaves the rest of it to the next, and nothing is thrown', () async {
+    await o.keep(api(), node(file('c', 'c.txt', 'alone')));
+    broken = 'a';
+    await o.keep(api(), node(dir('top', 'Top')));
+    broken = null;
+    onFetch = (_) => throw http.ClientException('Connection closed while receiving data');
+    expect(await o.sync(api(), auto: true), 0);
+    expect(o.syncing, isFalse);
+    onFetch = null;
+    expect(await o.sync(api(), auto: true), greaterThan(0));
+    expect(o.files.keys.toSet(), {'a', 'b', 'c'});
   });
 
   test('a file inside a kept folder counts as kept, with that folder, and not as kept by itself', () async {

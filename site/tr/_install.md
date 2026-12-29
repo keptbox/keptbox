@@ -241,6 +241,7 @@ bir dosya sunucusu için uygun değildir ve o dosyadaki şu satırlar önemlidir
 | `proxy_read_timeout 1h` | Uzun yüklemeler ve boşta bekleyen anlık güncelleme bağlantıları için |
 | `proxy_set_header Host $host` | Geçiş anahtarları ve bağlantılar gerçek sunucu adına ihtiyaç duyar |
 | `proxy_set_header X-Forwarded-Proto $scheme` | Güvenli çerezler ve geçiş anahtarları bağlantının HTTPS olduğunu bilmelidir |
+| `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for` | KeptBox'ın parola tahminlerini yavaşlatmak ve telefonun evde mi yoksa uzakta mı olduğunu anlamak için isteğin kimden geldiğini bilmesi gerekir |
 
 `KEPT_TRUST_PROXY=true` ve `KEPT_PUBLIC_URL=https://kept.example.com` ayarlarını yapın.
 

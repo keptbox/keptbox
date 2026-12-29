@@ -56,6 +56,9 @@ se queda el resto.
 **Comparar desde el principio** sirve cuando parece que falta algo en tu servidor. Se busca cada archivo allí, y lo que falta se
 vuelve a enviar, también lo que borraste allí. Lo que ya está no se envía dos veces.
 
+Una carpeta que va a la caja fuerte funciona igual: lo que eliminas en la caja fuerte no vuelve por sí solo, y **Comparar desde el principio** lo
+vuelve a enviar. Si vacías la caja fuerte por completo, todo se vuelve a enviar.
+
 ### Eliminar del teléfono tras enviar {#remove-from-the-phone-after-sending}
 
 Para grabaciones de pantalla, de voz o descargas, una carpeta puede vaciarse sola: **Eliminar tras enviar**, tras un día, una semana o el tiempo que digas. Está

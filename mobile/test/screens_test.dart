@@ -749,9 +749,20 @@ void main() {
   testWidgets('a wrong password shows the message', (tester) async {
     final client = MockClient((r) async => http.Response(jsonEncode({'error': {'code': 'bad_credentials', 'message': 'wrong username or password'}}), 401));
     await tester.pumpWidget(app(LoginScreen(makeApi: (s) => Api(s, client: client), onSignedIn: (_, _) {})));
+    await tester.enterText(find.byType(TextField).at(0), 'k.example');
     await tester.tap(find.byType(FilledButton));
     await tester.pumpAndSettle();
     expect(find.text('wrong username or password'), findsOneWidget);
+  });
+
+  testWidgets('without an address the page asks for one', (tester) async {
+    await tester.pumpWidget(app(LoginScreen(onSignedIn: (_, _) {})));
+    for (final typed in ['', '  ']) {
+      await tester.enterText(find.byType(TextField).at(0), typed);
+      await tester.tap(find.byType(FilledButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Enter the server address first.'), findsOneWidget);
+    }
   });
 
   testWidgets('files are listed, folders open', (tester) async {
@@ -2967,6 +2978,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(put['/api/v1/shared/fam/in-photos'], true);
     expect(tester.widget<Switch>(find.byKey(const ValueKey('shared-photos-fam'))).value, true);
+  });
+
+  testWidgets('Only these, and a folder shown in Photos: what the server could not keep goes back as it was', (tester) async {
+    final family = {'node': {'id': 'fam', 'parent_id': null, 'name': 'Family', 'kind': 'dir', 'size': 0, 'rev': 1, 'mtime': 0}, 'shared_by': 'esra', 'in_my_files': false, 'in_photos': false};
+    final client = MockClient((r) async {
+      if (r.method != 'GET') return http.Response(jsonEncode({'error': {'code': 'internal', 'message': 'Something went wrong'}}), 500);
+      if (r.url.path.endsWith('/shared-with-me')) return http.Response(jsonEncode({'items': [], 'folders': [family]}), 200);
+      if (r.url.path.endsWith('/shown')) return http.Response(jsonEncode({'items': [{'id': 'docs', 'parent_id': 'root', 'name': 'Docs', 'kind': 'dir', 'size': 0, 'rev': 1, 'mtime': 0}]}), 200);
+      return http.Response(jsonEncode({'items': []}), 200);
+    });
+    final api = Api('https://k', token: 't', client: client);
+    final me = App(api: api, me: Me('robin', 'root', 1 << 30), connection: Connection(api, remote: api.base), signOut: () async {});
+    await tester.pumpWidget(app(ExcludedFoldersScreen(app: me, type: 'documents', title: 'Documents')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Only these'));
+    await tester.pumpAndSettle();
+    expect(find.text('Something went wrong'), findsOneWidget);
+    expect(find.text('Left out of Documents only. The files stay where they are.'), findsOneWidget, reason: 'the server still shows all of them');
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpWidget(app(SharedScreen(api: api, app: me)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('More actions').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show in Photos'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(find.byType(Switch).last).value, false);
+    expect(find.text('Something went wrong'), findsOneWidget, reason: 'the switch went back without a word');
+    await tester.pump(const Duration(seconds: 10));
   });
 
   testWidgets('another kind\'s list has no shared part', (tester) async {

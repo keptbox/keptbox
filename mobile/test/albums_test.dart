@@ -47,6 +47,8 @@ class _Server {
   var items = <String, List<Map<String, dynamic>>>{};
   var members = <String, List<Map<String, dynamic>>>{};
   var people = <Map<String, dynamic>>[];
+  bool hiddenFails = false; // the list with those hidden does not come
+  bool shareFails = false;
   var facesOn = true; // false: the server looks for no faces
   var personPhotos = <String, List<Map<String, dynamic>>>{};
   var mine = <Map<String, dynamic>>[];
@@ -88,6 +90,7 @@ class _Server {
     if (p == '/api/v1/files' && filesStuck) await Completer<void>().future;
     if (p == '/api/v1/files') return http.Response(jsonEncode({'items': r.url.queryParameters['type'] == 'images' ? mine : []}), 200);
     if (p == '/api/v1/nodes/p1/path') return http.Response('{"items":[{"id":"root","name":"","kind":"dir"}]}', 200);
+    if (p == '/api/v1/people' && hiddenFails && r.url.queryParameters['hidden'] != null) return http.Response('{"error":{"code":"internal","message":"Something went wrong"}}', 500);
     if (p == '/api/v1/people') return http.Response(jsonEncode(facesOn ? {'available': true, 'scanned': 10, 'total': 10, 'items': people} : {'available': false, 'off': true, 'items': []}), 200);
     final pp = RegExp(r'^/api/v1/people/([^/]+)(/.*)?$').firstMatch(p);
     if (pp != null) {
@@ -121,7 +124,7 @@ class _Server {
         items[id]!.removeWhere((x) => x['id'] == rest.split('/').last);
         return http.Response('', 204);
       }
-      if (rest == '/members' && r.method == 'POST') return http.Response('', 204);
+      if (rest == '/members' && r.method == 'POST') return shareFails ? http.Response('{"error":{"code":"internal","message":"Could not share"}}', 500) : http.Response('', 204);
     }
     return http.Response(jsonEncode({'items': []}), 200);
   });
@@ -1105,6 +1108,71 @@ void main() {
     expect(find.text('Faces are not looked for on this server'), findsOneWidget);
     expect(find.text('No people yet'), findsNothing);
     server.facesOn = true;
+  });
+
+  for (final several in [false, true]) {
+    testWidgets('whom ${several ? 'several albums' : 'an album'} could not be shared with is back in the box, to try again', (tester) async {
+      server
+        ..albums = [_album('a1', 'Summer'), _album('a2', 'Winter')]
+        ..items['a1'] = [_item('p1')]
+        ..items['a2'] = [_item('p2')]
+        ..shareFails = true;
+      late BuildContext at;
+      await tester.pumpWidget(wrap(several ? Scaffold(body: AlbumsView(app: app)) : Scaffold(body: Builder(builder: (c) => SizedBox.expand(child: Text('${(at = c).mounted}'))))));
+      await tester.pumpAndSettle();
+      if (several) {
+        await tester.longPress(find.text('Summer'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Winter'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('albums-share')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('People'));
+      } else {
+        unawaited(showAlbumPeople(at, app.api, ServerAlbum('a1', 'Summer', AlbumMember('u', 'robin', ''), mine: true, canAdd: true), const []));
+      }
+      await tester.pumpAndSettle();
+      final typing = find.widgetWithText(TextField, 'Name or username');
+      Future<void> share() async {
+        await tester.enterText(typing, 'de');
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('@deniz'));
+        await tester.pumpAndSettle();
+      }
+
+      await share();
+      expect(find.text('Could not share'), findsOneWidget);
+      expect(tester.widget<TextField>(typing).controller!.text, 'deniz');
+      await tester.pump(const Duration(seconds: 10));
+      server.shareFails = false;
+      await share();
+      expect(tester.widget<TextField>(typing).controller!.text, '');
+      await tester.pump(const Duration(seconds: 10));
+    });
+  }
+
+  testWidgets('Show hidden people goes back off when their list did not come', (tester) async {
+    server
+      ..people = [_person('f1', 'Ada')]
+      ..hiddenFails = true;
+    await tester.pumpWidget(wrap(PeopleScreen(app: app)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('More actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show hidden people'));
+    await tester.pumpAndSettle();
+    expect(find.text('Something went wrong'), findsOneWidget);
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse, reason: 'the hidden ones are not in the list');
+    await tester.tapAt(const Offset(10, 500));
+    await tester.pumpAndSettle();
+    expect(find.text('Ada'), findsOneWidget);
+    // The next look at the list asks for what the switch says.
+    server.seen.clear();
+    peopleChanged.value++;
+    await tester.pumpAndSettle();
+    expect(server.seen.where((r) => r.url.path == '/api/v1/people').map((r) => r.url.queryParameters['hidden']), [null]);
+    await tester.pump(const Duration(seconds: 10));
   });
 
   testWidgets('people: a tap on a name names them; a hold chooses, to hide or delete', (tester) async {

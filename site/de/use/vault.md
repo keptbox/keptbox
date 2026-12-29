@@ -23,7 +23,8 @@ Verlierst du sowohl das Passwort als auch den Wiederherstellungsschlüssel, sind
 - Wenn du eine Datei hineinverschiebst, wird sie verschlüsselt, und das Original samt seiner Versionen wird gelöscht. Ältere Kopien, etwa in einer Sicherung, bleiben wie sie
   waren: Die Datei ist ab jetzt geschützt, nicht rückwirkend.
 - Ein Telefon kann [Ordner in den Tresor sichern](/use/phone-backup), während er gesperrt ist. Auf diese Weise kann es Dateien hinzufügen, aber nicht
-  lesen. Geht das Telefon verloren, entferne es aus der Liste unter **Telefone**.
+  lesen. Geht das Telefon verloren, entferne es aus der Liste unter **Handys**. Steht das Telefon nicht auf der Liste oder ist darauf ein anderer Tresor
+  eingerichtet als auf deinem Server, sendet es erst wieder etwas, wenn du den Tresor auf dem Telefon öffnest.
 - In der App kannst du festlegen, dass sich der Tresor **nur in der App** öffnen lässt. Ein übernommener Server könnte die Webseite verändern,
   die nach deinem Passwort fragt – die App kommt dagegen nicht vom Server.
 
@@ -35,7 +36,6 @@ Wie viele Dateien es gibt, wie groß sie sind und wann sie sich geändert haben.
 
 Jede Datei hat ihren eigenen Schlüssel und ist mit AES-256-GCM verschlüsselt. Der Schlüssel zu allen öffnet sich nur mit deinem Tresorpasswort (Argon2id) oder deinem Wiederherstellungsschlüssel, und
 beide bleiben bei dir. [Das gesamte Konzept](https://github.com/keptbox/keptbox/blob/main/docs/adr/0017-vault.md) und
-[unsere eigene Prüfung davon](https://github.com/keptbox/keptbox/blob/main/docs/reviews/2026-11-vault-review.md) sind öffentlich, sodass jede und jeder sie nachlesen kann. Eine Prüfung durch eine
-externe Firma hat noch nicht stattgefunden; sie steht auf der [Roadmap](/about/roadmap).
+[unsere eigene Prüfung davon](https://github.com/keptbox/keptbox/blob/main/docs/reviews/2026-11-vault-review.md) sind öffentlich, sodass jede und jeder sie nachlesen kann.
 
 Wie bei allem, was du nicht ersetzen könntest, bewahre eine zweite Kopie von dem auf, was im Tresor liegt.

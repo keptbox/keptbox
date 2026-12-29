@@ -5,6 +5,7 @@
 	import { Check, Copy, Inbox, KeyRound, Link2, Pencil, Trash2, UserMinus, X } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import PeopleField from './PeopleField.svelte';
+	import Unloaded from './Unloaded.svelte';
 	import EndsField from './EndsField.svelte';
 	import FileKindsField from './FileKindsField.svelte';
 	import { sayKinds, type FileKinds } from '#lib/fileKinds.ts';
@@ -36,15 +37,20 @@
 
 	const isDir = $derived(node.kind === 'dir');
 
-	onMount(async () => {
-		dialog?.showModal();
+	let failed = $state<unknown>(null); // why its links are not here: "only you can see it" is then not known
+	async function load() {
 		try {
 			links = await api.links(node.id);
+			failed = null;
 		} catch (e) {
-			toasts.error(e);
+			failed = e;
 		} finally {
 			loading = false;
 		}
+	}
+	onMount(() => {
+		dialog?.showModal();
+		load();
 	});
 
 	async function create(e: SubmitEvent) {
@@ -61,6 +67,7 @@
 				upload_types: mode === 'upload' ? kinds : null
 			});
 			links = [l, ...links];
+			if (failed) load(); // the others too
 			password = '';
 			usePassword = false;
 			await copy(l);
@@ -140,17 +147,22 @@
 	let rights = $state<Rights>({ can_add: false, can_change: false, can_delete: false }); // see and download only, to start with (K906)
 	let members = $state<Member[]>([]);
 	const loadMembers = () => {
-		if (isDir) api.members(node.id).then((m) => (members = m), () => {});
+		if (isDir) return api.members(node.id).then((m) => (members = m), () => {});
 	};
-	onMount(loadMembers);
+	onMount(() => void loadMembers());
 
+	let changes = 0;
 	async function setRights(m: Member, change: Partial<Rights>) {
+		const mine = ++changes;
+		const had = { can_add: m.can_add, can_change: m.can_change, can_delete: m.can_delete };
 		Object.assign(m, change); // at once: a second tick before the answer builds on this one
 		try {
 			await api.addMember(node.id, m.username, { can_add: m.can_add, can_change: m.can_change, can_delete: m.can_delete });
 			loadMembers();
 		} catch (e) {
 			toasts.error(e);
+			if (mine === changes) Object.assign(m, had); // what holds, not what was pressed; a later press has said all of them anew
+			loadMembers();
 		}
 	}
 
@@ -230,6 +242,8 @@
 	<div class="max-h-[60vh] overflow-y-auto px-5 py-4">
 		{#if loading}
 			<div class="h-14 animate-pulse rounded-lg bg-subtle"></div>
+		{:else if failed}
+			<Unloaded small why={failed} again={() => Promise.all([load(), loadMembers()])} />
 		{:else if links.length}
 			<ul class="space-y-3">
 				{#each links as l (l.id)}

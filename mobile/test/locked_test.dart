@@ -23,6 +23,7 @@ import 'package:keptbox/offline.dart';
 import 'package:keptbox/photo_layout.dart';
 import 'package:keptbox/phone.dart' show RealPhone;
 import 'package:keptbox/phone_copies.dart';
+import 'package:keptbox/phone_question.dart';
 import 'package:keptbox/phone_delete.dart';
 import 'package:keptbox/phone_media.dart';
 import 'package:keptbox/pictures.dart';
@@ -195,11 +196,14 @@ class Lock {
   bool screenLock = true;
   bool? passes = true; // null: it fails
   bool gone = false;
+  Completer<void>? thinking; // the question stands until then
   int asked = 0;
+  bool broken = false; // Android itself cannot say
   final secure = <Object?>[];
   Future<Object?> call(MethodCall c) async {
     switch (c.method) {
       case 'hasScreenLock':
+        if (broken) throw PlatformException(code: 'error', message: 'java.lang.IllegalStateException');
         return screenLock;
       case 'secureScreen':
         secure.add(c.arguments);
@@ -212,6 +216,10 @@ class Lock {
         return passes! ? {'iv': Uint8List.fromList([1]), 'sealed': Uint8List.fromList([for (final b in c.arguments['key'] as Uint8List) b ^ 1])} : null;
       case 'lockedOpen':
         asked++;
+        if (thinking case final t?) {
+          await t.future;
+          throw PlatformException(code: 'lock', message: 'overtaken');
+        }
         if (!screenLock) throw PlatformException(code: 'lock', message: 'no screen lock');
         if (gone) throw PlatformException(code: 'lock', message: 'gone');
         if (passes == null) throw PlatformException(code: 'lock', message: 'failed');
@@ -388,6 +396,32 @@ void main() {
       expect(again.door, LockedDoor.open);
     });
 
+    test('a question that went away without an answer keeps nobody out: said, and asked once more', () async {
+      await folder.usePassword('right');
+      folder.lock();
+      await pumpEventQueue();
+      questionPatience = const Duration(milliseconds: 30);
+      addTearDown(() => questionPatience = const Duration(seconds: 2));
+      final binding = TestWidgetsFlutterBinding.instance, first = lock.thinking = Completer();
+      final again = LockedFolder(server.api, 'ada');
+      final looked = again.look();
+      await pumpEventQueue();
+      expect(again.working, isTrue);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(again.working, isTrue, reason: 'it is on the screen');
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect((again.working, again.door, again.error), (false, LockedDoor.shut, 'The phone did not answer. Try again.'));
+      lock.thinking = null;
+      final opened = again.unlock();
+      first.complete();
+      await looked;
+      await opened;
+      expect((again.door, again.error, again.working), (LockedDoor.open, null, false));
+      again.leave();
+    });
+
     test('a phone with no lock of its own opens nothing', () async {
       lock.screenLock = false;
       await folder.look();
@@ -405,6 +439,18 @@ void main() {
       await again.usePassword('right');
       expect(again.door, LockedDoor.noScreenLock);
       expect(server.open, isFalse);
+    });
+
+    test('a phone that cannot say whether it has a lock: said, with a way to try again, not a door that looks for ever', () async {
+      lock.broken = true;
+      await folder.look();
+      expect((folder.door, folder.error, folder.working), (LockedDoor.away, 'Something went wrong', false));
+      lock.broken = false;
+      await folder.look();
+      expect((folder.door, folder.error), (LockedDoor.password, null));
+      lock.broken = true;
+      await folder.usePassword('right');
+      expect((folder.door, folder.error, folder.working), (LockedDoor.password, 'Something went wrong', false));
     });
 
     test('a key the phone or the server no longer takes: the password again', () async {

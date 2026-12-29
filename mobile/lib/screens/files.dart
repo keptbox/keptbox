@@ -12,7 +12,9 @@ import '../favorites.dart';
 import '../i18n.dart';
 import '../locked.dart' show LockedMoves;
 import '../local_copy.dart';
+import '../network_wait.dart' show unreachable;
 import '../offline.dart';
+import '../on_screen_timer.dart';
 import '../transfers.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -1165,7 +1167,76 @@ Future<void> pulled(BuildContext context, Future<void> Function() load, bool Fun
 }
 
 /// In the place of a list this phone has never seen, with the server away: nobody is told that there is nothing.
-Widget notHere(IconData icon) => Empty(icon: icon, title: t('Not on this phone yet'), body: t('It shows by itself once your server is reached.'));
+Widget notHere(IconData icon) => _NotHere(icon);
+Duration asksAgain = const Duration(seconds: 10); // shorter in tests
+
+/// It keeps its word. The server may have gone while the app was open, and nobody but this page knows: the connection is asked, and
+/// once it knows, the app goes on asking and tells the pages when the server is there. When it is there all the same, only the one
+/// question got lost, and the pages ask again after a while.
+class _NotHere extends StatefulWidget {
+  const _NotHere(this.icon);
+  final IconData icon;
+  @override
+  State<_NotHere> createState() => _NotHereState();
+}
+
+class _NotHereState extends State<_NotHere> {
+  late final Timer _now;
+
+  @override
+  void initState() {
+    super.initState();
+    _look(first: true);
+    _now = OnScreenTimer.periodic(asksAgain, (_) => _look());
+  }
+
+  Future<void> _look({bool first = false}) async {
+    final line = App.current?.connection;
+    if (line == null || line.unreachable) return;
+    await line.apply();
+    if (!first && mounted && !line.unreachable) Transfers.instance.arrived.value++;
+  }
+
+  @override
+  void dispose() {
+    _now.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Empty(icon: widget.icon, title: t('Not on this phone yet'), body: t('It shows by itself once your server is reached.'));
+}
+
+/// In the place of a page that did not load: with the server away the same, else what the server said and a way to ask again.
+/// None turns for ever, and none says that there is nothing (2026-12-29).
+Widget notLoaded(Object why, IconData icon, VoidCallback again) {
+  if (unreachable(why)) return notHere(icon);
+  final title = t('Something went wrong'), said = why is ApiError && why.message != title ? why.message : null;
+  return Empty(icon: icon, title: title, body: said, action: OutlinedButton(onPressed: again, child: Text(t('Try again'))));
+}
+
+/// A page that could not load comes by itself once the server is there again, as [notHere] promises.
+mixin ThereAgain<T extends StatefulWidget> on State<T> {
+  /// Why there is nothing to show; null while there is something, or it is still on its way.
+  Object? failed;
+  Future<void> loadAgain();
+
+  void _there() {
+    if (failed != null) unawaited(loadAgain());
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    Transfers.instance.arrived.addListener(_there);
+  }
+
+  @override
+  void dispose() {
+    Transfers.instance.arrived.removeListener(_there);
+    super.dispose();
+  }
+}
 
 /// On Home, and only there.
 /// Says that what is shown is from the last visit, or only from the phone. Try again shows that it is

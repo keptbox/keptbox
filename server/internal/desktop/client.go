@@ -504,6 +504,7 @@ func (c *Client) Keep(pair Pair, out []Out, what Choice) error {
 		}
 	}
 	c.mu.Lock()
+	was := c.s
 	pair.Local = local
 	if pair.Way != Up || on {
 		pair.Way = Both
@@ -518,7 +519,9 @@ func (c *Client) Keep(pair Pair, out []Out, what Choice) error {
 	c.setFiles(remoteID, what)
 	c.s.Paused, c.s.PausedUntil = false, 0
 	delete(c.engines, remoteID) // a state of this folder kept from before is read again
-	err = c.save()
+	if err = c.save(); err != nil {
+		c.goBack(was)
+	}
 	c.mu.Unlock()
 	if err != nil {
 		return err
@@ -526,6 +529,13 @@ func (c *Client) Keep(pair Pair, out []Out, what Choice) error {
 	c.set(func(s *Status) { s.State = c.stateNow(); s.Err = "" })
 	c.SyncNow()
 	return nil
+}
+
+// goBack puts the settings back after they could not be saved: what was said to have failed is not done until the program closes.
+// Where the session is kept stays as it is now. c.mu is held.
+func (c *Client) goBack(was Settings) {
+	was.InKeyring = c.s.InKeyring
+	c.s = was
 }
 
 // Forget stops keeping a pair the same: nothing is deleted, here or on the server, and its state goes
@@ -537,6 +547,7 @@ func (c *Client) Forget(remoteID string) error {
 		return err
 	}
 	c.mu.Lock()
+	was := c.s
 	kept := c.s.Folders[:0:0]
 	for _, p := range c.s.Folders {
 		if p.RemoteID != remoteID {
@@ -547,9 +558,29 @@ func (c *Client) Forget(remoteID string) error {
 	c.setOut(remoteID, nil)
 	c.setFiles(remoteID, Choice{})
 	delete(c.engines, remoteID)
-	os.Remove(c.statePath(remoteID))
-	os.Remove(c.statePath(remoteID) + ".uploads")
+	// Its state goes aside before the settings are saved, and for good after: a computer that stops in between finds a folder with no
+	// state, or none, never an old state for a folder added again, which would take what is not here for deleted.
+	state := c.statePath(remoteID)
+	files := []string{state, state + ".uploads"}
+	for _, f := range files {
+		os.Remove(f + ".gone")
+		if err := os.Rename(f, f+".gone"); err != nil {
+			os.Remove(f)
+		}
+	}
 	err := c.save()
+	if err != nil {
+		c.goBack(was)
+		for _, f := range files {
+			os.Rename(f+".gone", f)
+		}
+		c.mu.Unlock()
+		c.SyncNow() // it goes on
+		return err
+	}
+	for _, f := range files {
+		os.Remove(f + ".gone")
+	}
 	c.mu.Unlock()
 	c.set(func(s *Status) {
 		s.forgetFailures(remoteID)
@@ -563,7 +594,7 @@ func (c *Client) Forget(remoteID string) error {
 		s.Folders = fs
 	})
 	c.SyncNow()
-	return err
+	return nil
 }
 
 // canonical is a folder's path with its links followed, to compare.

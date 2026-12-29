@@ -3,6 +3,7 @@
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { freeName } from '#lib/names.ts';
 	import Loading from '#lib/components/Loading.svelte';
+	import Unloaded from '#lib/components/Unloaded.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { Archive, ListPlus, EllipsisVertical, EyeOff, ChevronDown, ChevronRight, HardDrive, Copy, FilePlus, Download, ExternalLink, Eye, FolderInput, FolderMinus, FolderOpen, FolderPlus, FolderUp, Heart, History, Images, Link2, Lock, FolderLock, LogOut, PackageOpen, FolderOutput, Pencil, Plus, Trash2, Upload, Users, X, Image, ImageOff, ImagePlus } from '@lucide/svelte';
@@ -47,6 +48,7 @@
 	let entries = $state<Node[]>([]);
 	let path = $state<Node[]>([]);
 	let loading = $state(true);
+	let failed = $state<unknown>(null); // why there is no list to show
 	let notFound = $state(false);
 	let selected = $state(new Set<string>());
 	let moving = $state(false); // the selection bar makes way for the path at the top
@@ -198,6 +200,7 @@
 			place(entries);
 			path = p;
 			notFound = false;
+			failed = null;
 			loading = false;
 			while (items.length < total) {
 				arriving = { have: items.length, total };
@@ -215,8 +218,12 @@
 			if (items.some((n) => n.kind === 'dir' && (n.size < 0 || n.size_old))) askSizes(folderId);
 		} catch (e) {
 			if (seq !== loadSeq) return;
-			if (e instanceof ApiError && (e.status === 404 || e.code === 'not_a_folder')) notFound = true;
-			else toasts.error(e);
+			arriving = null;
+			if (e instanceof ApiError && (e.status === 404 || e.code === 'not_a_folder')) {
+				notFound = true;
+				failed = null;
+			} else if (entries.length) toasts.error(e);
+			else failed = e;
 		} finally {
 			if (seq === loadSeq) loading = false;
 		}
@@ -231,6 +238,7 @@
 		typeFilter = ''; // a filter from another folder would hide things here
 		selected = new Set();
 		placedBy = {};
+		failed = null;
 		entries = []; // another folder: its own list, with the loading rows meanwhile, not the last one's (K902)
 		untrack(() => load(true)); // it reads folderId too
 	});
@@ -862,6 +870,8 @@
 
 	{#if notFound}
 		<EmptyState icon={FolderOpen} title={t('Folder not found')} body={t('It may have been moved to the trash or deleted.')} />
+	{:else if failed}
+		<Unloaded why={failed} again={() => load()} />
 	{:else if loading && entries.length === 0}
 		<div class="pt-10"><Loading count={8} /></div>
 	{:else if listed.length === 0 && hiddenHere > 0}

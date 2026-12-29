@@ -13,6 +13,7 @@ import 'package:unorm_dart/unorm_dart.dart' as unorm;
 import 'api.dart';
 import 'data_limit.dart' show FileNetwork;
 import 'i18n.dart';
+import 'network_wait.dart' show unreachable;
 import 'pool.dart' show eachAtOnce;
 
 // The vault, in the format of web/src/lib/vault/crypto.ts (docs/adr/0017-vault.md). Files
@@ -201,13 +202,27 @@ Future<List<int>> _dropperId(List<int> public) async => (await Sha256().hash(pub
 /// What a phone keeps to drop into a locked vault: its signing key, and the drop box as it was when the
 /// vault was open here. Not as the server says it now, or the server could hand out a box of its own.
 class Dropper {
-  Dropper(this.seed, this.box);
-  factory Dropper.fromJson(Map<String, dynamic> j) => Dropper(base64.decode(j['seed']), base64.decode(j['box']));
+  Dropper(this.seed, this.box, {this.of = const []});
+  factory Dropper.fromJson(Map<String, dynamic> j) => Dropper(base64.decode(j['seed']), base64.decode(j['box']), of: ((j['of'] as List?) ?? const []).cast<String>());
   final List<int> seed, box;
-  Map<String, dynamic> toJson() => {'seed': base64.encode(seed), 'box': base64.encode(box)};
+
+  /// Which vault it is for ([marksOf]). Empty where an older version did not note it.
+  final List<String> of;
+  Map<String, dynamic> toJson() => {'seed': base64.encode(seed), 'box': base64.encode(box), if (of.isNotEmpty) 'of': of};
+
+  /// Whether the vault of this header may be the one it is for. One started over has another drop box: what is sealed for the
+  /// old one, nobody can open.
+  Future<bool> isFor(Map<String, dynamic> header) async => of.isEmpty || (await marksOf(header)).any(of.contains);
+
   Future<SimpleKeyPair> get _pair => _ed25519.newKeyPairFromSeed(seed);
   Future<List<int>> public() async => (await (await _pair).extractPublicKey()).bytes;
 }
+
+/// What tells one vault from another without opening it: its key as sealed for the password and for the recovery key. Each is
+/// made anew when that is changed, both only with a new vault, or when both were changed while this phone did not look.
+Future<List<String>> marksOf(Map<String, dynamic> header) async => [
+      for (final slot in const ['by_recovery', 'by_password']) base64.encode((await Sha256().hash(utf8.encode('$slot ${header[slot]}'))).bytes),
+    ];
 
 /// A new phone for this vault, which must be open: only then is the box known to be the right one.
 Future<Dropper> newDropper(List<int> vaultKey) async => Dropper(_randomBytes(32), await dropBoxPublic(vaultKey));
@@ -598,8 +613,45 @@ class VaultFile {
   /// A file dropped while the vault was locked carries its own key.
   List<int>? get ownKey => meta['file_key'] == null ? null : base64.decode(meta['file_key'] as String);
 
+  /// A folder nothing says but the files in it: there is no item of it on the server, and none is asked for. See [withFolders].
+  factory VaultFile.implied(String path, int mtime) {
+    final cut = path.lastIndexOf('/');
+    return VaultFile('$_implied$path', 0, 0, {'file_id': '', 'name': path.substring(cut + 1), 'type': vaultFolderType, 'size': 0, 'mtime': mtime, if (cut > 0) 'folder': path.substring(0, cut)});
+  }
+  static const _implied = 'folder:'; // no id on the server has a colon
+  bool get implied => id.startsWith(_implied);
+
   /// The same file with this changed of what is known of it.
   VaultFile as(Map<String, dynamic> change) => VaultFile(id, rev, sealedSize, {...meta, ...change});
+}
+
+/// What is in the vault as it is shown: with every folder a file says it is in, and each folder once.
+///
+/// A folder is an item of its own, made beside its files, and can be missing: the vault was locked, or the page closed, while it
+/// was being made. Its files were there and nobody saw them (issue #5). Made by two devices in one moment it is there twice, and
+/// whoever deletes the one too many deletes what is in both, for good. The one with the smallest id counts, so that every
+/// device keeps the same; [spare] are the others.
+({List<VaultFile> all, List<VaultFile> spare}) withFolders(List<VaultFile> items) {
+  final found = [for (final f in items) f.folder.startsWith('/') || f.folder.endsWith('/') || f.folder.contains('//') ? f.as({'folder': f.folder.split('/').where((p) => p.isNotEmpty).join('/')}) : f];
+  final real = <String, VaultFile>{}, spare = <VaultFile>[];
+  for (final f in found.where((f) => f.isFolder)) {
+    final had = real[f.path];
+    if (had == null) {
+      real[f.path] = f;
+    } else {
+      final first = f.id.compareTo(had.id) < 0;
+      real[f.path] = first ? f : had;
+      spare.add(first ? had : f);
+    }
+  }
+  final implied = <String, int>{}; // with the newest date in it
+  for (final f in found) {
+    for (var path = f.folder; path.isNotEmpty; path = path.substring(0, max(0, path.lastIndexOf('/')))) {
+      if (!real.containsKey(path)) implied[path] = max(implied[path] ?? 0, f.meta['mtime'] is int ? f.meta['mtime'] as int : 0);
+    }
+  }
+  final extra = {for (final f in spare) f.id};
+  return (all: [for (final f in found) if (!extra.contains(f.id)) f, for (final MapEntry(key: path, value: at) in implied.entries) VaultFile.implied(path, at)], spare: spare);
 }
 
 /// Changes a page shows at once while the server is still being told (the owner, 2026-12-24: deleting made one wait). One
@@ -654,10 +706,11 @@ class Vault {
   int revision = 0;
   Uint8List? _key;
   VaultKeys? _keys;
-  int unreadable = 0;
+  int get unreadable => unread.length;
   final thumbs = <String, VaultFile>{}; // by the file_id of what they show
 
   bool get isOpen => _keys != null;
+  VaultKeys get _now => _keys ?? (throw VaultError('the vault is locked')); // it can be locked while something waits for the server
 
   /// Opened only in the app: the server gives browsers no header (ADR 0017).
   bool appOnly = false;
@@ -725,9 +778,16 @@ class Vault {
       revision = rev;
       return false;
     }
-    if (!headerIsSafe(jsonDecode(stored))) throw VaultError(_unsafe);
+    final dynamic read;
+    try {
+      read = jsonDecode(stored);
+    } on FormatException {
+      throw VaultError(_unsafe);
+    }
+    if (read is! Map<String, dynamic> || !headerIsSafe(read)) throw VaultError(_unsafe);
     await _note(stored, rev);
     if (isOpen && older != null && stored != _taken) throw VaultError(_unsafe);
+    _doubt = null;
     _take(stored, rev);
     return true;
   }
@@ -752,31 +812,143 @@ class Vault {
 
   /// Makes the vault of this account and opens it. Returns the recovery key, to show once.
   Future<String> create(String password) async {
-    final made = await createVault(password);
-    final text = jsonEncode(made.header);
-    await forgetSeen(); // a new vault: nothing seen of it yet
-    _take(text, await api.setVault(text, revision));
-    await _note(text, revision);
-    await _enter(made.key);
-    return made.recovery;
+    _keying++;
+    try {
+      // Sent again as it was when no answer came: the server may have it by now, with this very recovery key.
+      final (_, made) = _made = switch (_made) { (final p, _) && final before when p == password => before, _ => (password, await createVault(password)) };
+      await temp.create(recursive: true); // a phone with no room says so before the server has a vault
+      await forgetSeen(); // a new vault: nothing seen of it yet
+      await _notShown(made.header);
+      await _store(jsonEncode(made.header));
+      _made = null;
+      await _enter(made.key);
+      return made.recovery;
+    } finally {
+      _keying--;
+    }
   }
 
-  Future<void> changePassword(String password) async => _replaceHeader(await headerWithPassword(header!, _key!, password));
+  (String, ({Map<String, dynamic> header, Uint8List key, String recovery}))? _made;
+
+  Future<void> changePassword(String password) async {
+    await _settle();
+    await _store(jsonEncode(await headerWithPassword(header!, _key!, password)));
+    await _retireOld();
+  }
 
   /// A new recovery key, to show once; the old one stops opening the vault (review F2).
   Future<String> newRecoveryKey() async {
-    final made = await headerWithRecovery(header!, _key!);
-    await _replaceHeader(made.header);
-    return made.recovery;
+    _keying++;
+    try {
+      await _settle();
+      final made = await headerWithRecovery(header!, _key!);
+      await _notShown(made.header);
+      await _store(jsonEncode(made.header));
+      await _retireOld();
+      return made.recovery;
+    } finally {
+      _keying--;
+    }
   }
 
-  Future<void> _replaceHeader(Map<String, dynamic> next) async {
-    final text = jsonEncode(next);
-    _take(text, await api.setVault(text, revision));
-    // The server keeps the header before the last as a safety copy, which would still open with the
-    // old password or recovery key. Written once more, that copy is the new one too (review F2).
-    revision = await api.setVault(text, revision);
-    await _note(text, revision);
+  /// A recovery key is in force from the moment the server has it, and the person may never have seen it: the answer was lost and the
+  /// line stayed away, or the app was closed. So its seal is remembered here before it is sent, until it is on the screen
+  /// ([recoveryShown]). When the open vault turns out to have such a key, another is made in its place, to be shown: this.
+  String? late;
+  int _keying = 0; // one is being made, and whoever asked for it shows it
+  String get _unshownKey => 'vault-unshown-$rootId';
+
+  Future<void> _notShown(Map<String, dynamic> header) async {
+    final p = await SharedPreferences.getInstance(), seal = header['by_recovery'] as String;
+    final all = [...?p.getStringList(_unshownKey)?.where((s) => s != seal), seal];
+    await p.setStringList(_unshownKey, all.length > 20 ? all.sublist(all.length - 20) : all);
+  }
+
+  Future<void> recoveryShown() async {
+    late = null;
+    await (await SharedPreferences.getInstance()).remove(_unshownKey);
+  }
+
+  Future<void> _tellLate() async {
+    final unshown = (await SharedPreferences.getInstance()).getStringList(_unshownKey);
+    if (unshown == null || _keying > 0 || late != null || older != null) return;
+    try {
+      await _settle();
+      if (_keying > 0 || !isOpen || !unshown.contains(header!['by_recovery'])) return;
+      late = await newRecoveryKey();
+    } on ApiError {
+      return; // the line again: the next list does it
+    }
+  }
+
+  /// The server keeps the header before the last as a safety copy, which would still open with the old password or recovery
+  /// key. Written once more, that copy is the new one too (review F2). The change itself is made by then: a line that breaks
+  /// here is no failure of it, and the next list does this.
+  Future<void> _retireOld() async {
+    try {
+      await _store(jsonEncode(header));
+    } on ApiError catch (e) {
+      _retire = e.code != 'stale'; // written meanwhile by another device: the copy is this one
+    }
+  }
+
+  bool _retire = false; // that copy is still to be written over: whatever is stored next does it
+  String? _doubt; // a header that was sent, and no answer came: the server may have it
+  Future<void> _writing = Future.value(); // one after the other: each names the revision it follows
+
+  /// Has the server keep a header, and takes it.
+  Future<void> _store(String text) {
+    final job = _writing.then((_) async {
+      final retire = _retire;
+      _retire = false;
+      try {
+        final rev = await _put(text);
+        _doubt = null;
+        _take(text, rev);
+        await _note(text, rev);
+      } catch (_) {
+        _retire = retire;
+        rethrow;
+      }
+    });
+    _writing = job.then((_) {}, onError: (_) {});
+    return job;
+  }
+
+  /// When no answer comes the server is asked what it has: what is in force there counts. The person would be told that nothing
+  /// was changed otherwise, and a recovery key would open the vault that nobody was ever shown.
+  Future<int> _put(String text) async {
+    final after = revision;
+    try {
+      return await api.setVault(text, after);
+    } on ApiError catch (e) {
+      if (!unreachable(e) && e.status < 500 && e.code != 'stale') rethrow;
+      for (final seconds in const [0, 1, 3]) {
+        if (seconds > 0) await api.wait(Duration(seconds: seconds));
+        final Map<String, dynamic> now;
+        try {
+          now = await api.vault();
+        } on ApiError {
+          continue;
+        }
+        if (now['header'] == text && (now['revision'] ?? 0) > after) return now['revision'];
+        rethrow;
+      }
+      _doubt = text;
+      rethrow;
+    }
+  }
+
+  /// Before a change: a header sent without an answer that did arrive is the one to change, or this would undo it.
+  Future<void> _settle() async {
+    final sent = _doubt;
+    if (sent == null) return;
+    final now = await api.vault();
+    if (now['header'] == sent) {
+      _take(sent, now['revision']);
+      await _note(sent, revision);
+    }
+    _doubt = null;
   }
 
   Future<void> unlock(String password) async => _enter(await unlockWithPassword(header!, password));
@@ -787,6 +959,7 @@ class Vault {
     final key = _key;
     _key = null;
     _keys = null;
+    late = null;
     key?.fillRange(0, key.length, 0);
     for (final f in [..._feeds]) {
       await f.close();
@@ -806,10 +979,64 @@ class Vault {
     }
   }
 
-  Future<List<VaultFile>> list() async {
-    final out = <VaultFile>[], dropped = <VaultFile>[];
-    unreadable = 0;
-    thumbs.clear();
+  /// What is in the vault. What was dropped while it was locked is taken in first, which takes a while when it is much:
+  /// [first] is given the list before that. [asking] is called each time before the server is asked.
+  Future<List<VaultFile>> list({void Function(List<VaultFile> all)? first, void Function()? asking}) async {
+    if (_retire) await _retireOld(); // what a broken line left
+    await _tellLate();
+    asking?.call();
+    var now = await _read();
+    if (now.dropped.isNotEmpty) {
+      first?.call(now.all);
+      // One at a time: two looks in one moment would each make the folders.
+      if (_taking case final going?) {
+        await going;
+      } else {
+        final taking = _adopt(now.all, now.dropped);
+        _taking = taking.then<void>((_) {}, onError: (_) {});
+        try {
+          if (!await taking) return now.all;
+        } finally {
+          _taking = null;
+        }
+      }
+      if (!isOpen) return now.all;
+      asking?.call();
+      now = await _read();
+    }
+    if (now.spare.isNotEmpty) unawaited(_clear(now.spare));
+    return now.all;
+  }
+
+  Future<void>? _taking;
+
+  // The list is on the screen while files are taken in. What the person changes meanwhile counts: those are left alone from
+  // then on, and a name that is on its way just then arrives first, or it would take the place of the new one.
+  final _changed = <String>{}, _naming = <String, Future<void>>{};
+  Future<void> _mine(Iterable<String> ids) async {
+    _changed.addAll(ids);
+    await Future.wait([for (final id in ids) ?_naming[id]]);
+  }
+
+  final _cleared = <String>{};
+
+  // Folders that are there twice: the one too many is an empty item, and goes.
+  Future<void> _clear(List<VaultFile> spare) async {
+    final nodes = [for (final f in spare) if (f.size == 0 && _cleared.add(f.id)) Node(f.id, f.name, false, f.sealedSize, null, f.rev, 0)];
+    if (nodes.isEmpty) return;
+    try {
+      final went = await api.trashQuietly(nodes);
+      await api.purgeMany([for (final n in nodes) if (went.done.contains(n.id)) n]);
+    } on Exception {
+      // It is not shown, and the next opening tries again.
+    }
+  }
+
+  /// Items on the server that this vault cannot read, by their id there: another key, or a phone that is not on the list.
+  final unread = <String>{};
+
+  Future<({List<VaultFile> all, List<VaultFile> dropped, List<VaultFile> spare})> _read() async {
+    final out = <VaultFile>[], dropped = <VaultFile>[], small = <String, VaultFile>{}, strange = <String>{};
     List<Map<String, dynamic>>? allowed;
     for (final item in await api.vaultItems()) {
       try {
@@ -822,14 +1049,21 @@ class Vault {
           continue;
         }
         final f = VaultFile(item['id'], item['rev'], item['size'], await openMeta(_keys!, meta));
-        f.isThumb ? thumbs[f.name] = f : out.add(f);
+        f.isThumb ? small[f.name] = f : out.add(f);
       } on VaultError {
-        unreadable++;
+        strange.add(item['id']);
       } on FormatException {
-        unreadable++;
+        strange.add(item['id']);
       }
     }
-    return dropped.isEmpty ? out : _adopt(out, dropped);
+    thumbs
+      ..clear()
+      ..addAll(small);
+    unread
+      ..clear()
+      ..addAll(strange);
+    final (:all, :spare) = withFolders(out);
+    return (all: all, dropped: dropped, spare: spare);
   }
 
   // Phones may have been added on another device since this one opened the vault.
@@ -846,40 +1080,63 @@ class Vault {
 
   /// What was dropped while the vault was locked becomes an ordinary item: its name sealed with the
   /// vault's own key, so that it no longer depends on the phone that made it. The folders it asks for
-  /// are made. Of files dropped under one name only the newest stays, as when an open vault backs up;
+  /// are made, before that: broken off at any point, what is not through is still a dropped one, and the next look goes on.
+  /// Of files dropped under one name only the newest stays, as when an open vault backs up;
   /// what was put in here any other way is left alone, or a stolen phone could wipe it by name.
-  Future<List<VaultFile>> _adopt(List<VaultFile> all, List<VaultFile> dropped) async {
-    final adopted = <VaultFile>[];
-    for (final f in dropped) {
+  /// Answers whether anything changed.
+  Future<bool> _adopt(List<VaultFile> all, List<VaultFile> dropped) async {
+    final keys = _keys;
+    if (keys == null) return false;
+    bool locked() => !identical(_keys, keys);
+    var changed = false;
+    final there = {for (final f in all) if (f.isFolder && !f.implied) f.path};
+    for (final path in {for (final f in dropped) f.folder}) {
+      if (locked()) return changed;
+      if (dropped.every((f) => f.folder != path || _changed.contains(f.id))) continue; // they are somewhere else by now
       try {
-        await api.setVaultItem(f.id, await sealMeta(_keys!, f.meta));
+        changed = await ensureFolder(path, there: there) || changed;
+      } on ApiError {
+        // Its files are seen in it all the same ([withFolders]).
+      } on FileSystemException {
+        // Locked meanwhile.
+      }
+    }
+    final adopted = <VaultFile>{};
+    // Several at once: a thousand names one after the other took a minute, and the vault was left before it was over (issue #5).
+    await eachAtOnce(dropped, 6, (f) async {
+      if (_changed.contains(f.id)) return;
+      final said = Completer<void>();
+      _naming[f.id] = said.future;
+      try {
+        await api.setVaultItem(f.id, await sealMeta(keys, f.meta));
         adopted.add(f);
       } on ApiError {
         // It stays as it is, and is shown; the next look tries again.
+      } finally {
+        _naming.remove(f.id);
+        said.complete();
       }
+    }, stop: locked);
+    final byPath = <String, List<VaultFile>>{};
+    for (final f in all) {
+      if (f.ownKey != null && !_changed.contains(f.id)) (byPath[f.path] ??= []).add(f);
     }
-    var changed = false;
-    final there = {for (final f in all) if (f.isFolder) f.path};
-    for (final f in adopted) {
-      var parent = '';
-      for (final part in f.folder.split('/').where((p) => p.isNotEmpty)) {
-        final here = parent.isEmpty ? part : '$parent/$part';
-        if (there.add(here)) {
-          await addFolder(part, parent);
-          changed = true;
-        }
-        parent = here;
-      }
-      final same = all.where((o) => o.ownKey != null && o.folder == f.folder && o.name == f.name).toList()..sort((a, b) => (b.meta['mtime'] as int).compareTo(a.meta['mtime'] as int));
+    for (final same in byPath.values.where((l) => l.length > 1 && l.any(adopted.contains))) {
+      same.sort((a, b) => (b.meta['mtime'] as int).compareTo(a.meta['mtime'] as int));
       // To the trash, not for good: the date is the phone's to say, and a stolen phone must not be
       // able to have the vault delete the real backups by dropping later ones (review F5).
-      for (final older in same.skip(1).where((o) => all.contains(o))) {
-        await api.trash(Node(older.id, older.name, false, older.sealedSize, null, older.rev, 0));
-        all.remove(older);
-        changed = true;
+      for (final older in same.skip(1)) {
+        if (locked()) return changed;
+        if (same.any((f) => _changed.contains(f.id))) break;
+        try {
+          await api.trash(Node(older.id, older.name, false, older.sealedSize, null, older.rev, 0));
+          changed = true;
+        } on ApiError {
+          // It stays beside the newer one until that is replaced.
+        }
       }
     }
-    return changed ? list() : all;
+    return changed;
   }
 
   /// The phones that may drop into this vault while it is locked: each a public key and a name.
@@ -892,9 +1149,7 @@ class Vault {
 
   Future<void> _savePhones(List<Map<String, dynamic>> list) async {
     final next = {...header!, 'droppers': base64.encode(await _seal(_keys!.meta, utf8.encode(jsonEncode(list)), 'KBV1 droppers'))};
-    final text = jsonEncode(next);
-    _take(text, await api.setVault(text, revision));
-    await _note(text, revision);
+    await _store(jsonEncode(next));
   }
 
   static Map<String, List<String>> _placesOf(List<Map<String, dynamic>> phones) => {
@@ -902,11 +1157,14 @@ class Vault {
           if (p['folders'] is List) p['key'] as String: [for (final f in p['folders'] as List) if (f is String) f],
       };
 
+  /// Whether the phone of this key is on the list: not once it was removed, nor in a vault that was started over.
+  Future<bool> hasPhone(String key) async => (await phones()).any((p) => p['key'] == key);
+
   /// Lets this phone drop here while the vault is locked, into [places] only: the vault's folders its
   /// backed-up folders go to (review F5). What it answers is for the phone to keep.
   Future<Dropper> addPhone(String name, {List<String> places = const []}) async {
     await load();
-    final d = await newDropper(_key!);
+    final made = await newDropper(_key!), d = Dropper(made.seed, made.box, of: await marksOf(header!));
     await _savePhones([...await phones(), {'key': base64.encode(await d.public()), 'name': name, 'folders': places}]);
     return d;
   }
@@ -949,7 +1207,7 @@ class Vault {
     final sealed = File('${temp.path}/${_unique()}.kbv');
     try {
       final stat = await file.stat();
-      final id = await sealFile(_keys!, file, sealed);
+      final id = await sealFile(_now, file, sealed);
       final node = await _send(sealed, id, name: name, type: type, size: stat.size, mtime: mtime ?? stat.modified.millisecondsSinceEpoch, folder: folder, progress: progress, cancelled: cancelled, net: net);
       await _pictureOf(file, id, picture);
       return node;
@@ -968,7 +1226,7 @@ class Vault {
       net?.sent(sent);
       progress?.call(sent, total);
     });
-    final meta = await sealMeta(_keys!, {'file_id': id, 'name': name, 'type': type, 'size': size, 'mtime': mtime, if (folder.isNotEmpty) 'folder': folder});
+    final meta = await sealMeta(_now, {'file_id': id, 'name': name, 'type': type, 'size': size, 'mtime': mtime, if (folder.isNotEmpty) 'folder': folder});
     // Without this the file is there but has no name: worth a few tries.
     for (var tries = 1;; tries++) {
       try {
@@ -1153,23 +1411,35 @@ class Vault {
     try {
       await add(empty, name: name.replaceAll('/', '_'), type: vaultFolderType, folder: parent);
     } finally {
-      await empty.delete();
+      try {
+        await empty.delete();
+      } on FileSystemException {
+        // The vault was locked meanwhile, and took it along.
+      }
     }
   }
 
-  /// Makes a folder and those above it, where they are not there yet.
-  Future<void> ensureFolder(String path) async {
-    final there = {for (final f in await list()) if (f.isFolder) f.path};
-    var parent = '';
-    for (final part in path.split('/')) {
+  /// Makes a folder and those above it, where they are not [there] yet, which knows of them from then on. Answers whether
+  /// there was one to make.
+  Future<bool> ensureFolder(String path, {Set<String>? there}) async {
+    final known = there ?? {for (final f in await list()) if (f.isFolder && !f.implied) f.path};
+    var parent = '', made = false;
+    for (final part in path.split('/').where((p) => p.isNotEmpty)) {
       final here = parent.isEmpty ? part : '$parent/$part';
-      if (!there.contains(here)) await addFolder(part, parent);
+      if (!known.contains(here)) {
+        await addFolder(part, parent);
+        known.add(here);
+        made = true;
+      }
       parent = here;
     }
+    return made;
   }
 
-  /// Seals what comes from the phone into a folder, in place of a file of that name. It closes [data].
-  Future<void> keep(UploadData data, {required String name, required String folder, int? mtime, FileNetwork? net}) async {
+  /// Seals what comes from the phone into a folder, in place of a file of that name. It closes [data]. Answers with its id on
+  /// the server. [known] and [there]: what is in the vault, and its folders, for one of many: asking anew for each of a
+  /// thousand files took longer than sending them.
+  Future<String> keep(UploadData data, {required String name, required String folder, int? mtime, FileNetwork? net, List<VaultFile>? known, Set<String>? there, void Function(int sent, int total)? progress, bool Function()? cancelled}) async {
     final place = Directory('${temp.path}/${_unique()}');
     await place.create(recursive: true);
     try {
@@ -1180,12 +1450,18 @@ class Vault {
         sink.add(await data.read(at, min(chunkSize, total - at)));
       }
       await sink.close();
-      await ensureFolder(folder);
-      final older = (await list()).where((f) => f.folder == folder && f.name == name && !f.isFolder).toList();
-      await add(plain, name: name, folder: folder, mtime: mtime, net: net);
+      await ensureFolder(folder, there: there);
+      final older = (known ?? await list()).where((f) => f.folder == folder && f.name == name && !f.isFolder).toList();
+      final node = await add(plain, name: name, folder: folder, mtime: mtime, net: net, progress: progress, cancelled: cancelled);
       for (final f in older) {
-        await remove(f);
+        try {
+          await remove(f);
+        } on ApiError {
+          // The new one is in. The older stays beside it until the next takes the place of both.
+        }
+        known?.remove(f);
       }
+      return node;
     } finally {
       await data.close();
       await place.delete(recursive: true);
@@ -1232,12 +1508,15 @@ class Vault {
     final own = VaultKeys(const [], List.of(_keys!.meta));
     final sealing = () async {
       try {
-        return [for (final f in now) (f.id, await sealMeta(own, f.meta))];
+        return [for (final f in now) if (!f.implied) (f.id, await sealMeta(own, f.meta))];
       } finally {
         own.meta.fillRange(0, own.meta.length, 0);
       }
     }();
-    return () async => eachAtOnce(await sealing, 6, ((String, String) one) async {
+    final alone = _mine([for (final f in now) if (!f.implied) f.id]);
+    return () async {
+      await alone;
+      return eachAtOnce(await sealing, 6, ((String, String) one) async {
           for (var tries = 1;; tries++) {
             try {
               return await api.setVaultItem(one.$1, one.$2);
@@ -1247,6 +1526,7 @@ class Vault {
             }
           }
         });
+    };
   }
 
   /// Deletes these for good, a folder with all it holds, each with its picture: a few requests however many they are.
@@ -1255,11 +1535,13 @@ class Vault {
   Future<List<Refused>> Function() removing(List<VaultFile> all, List<VaultFile> chosen) {
     final going = {
       for (final f in chosen) ...{f.id: f, if (f.isFolder) for (final x in inside(all, f)) x.id: x},
-    };
+    }..removeWhere((_, f) => f.implied); // it goes with what is in it
     final small = {for (final f in going.values) f.id: ?thumbs[f.fileId]}; // before the list is asked for again, or locked
     Node node(VaultFile f) => Node(f.id, f.name, false, f.sealedSize, null, f.rev, 0);
+    final alone = _mine(going.keys);
     // The files first: one that stays keeps its picture.
     return () async {
+    await alone;
     final files = await api.trashQuietly([for (final f in going.values) node(f)]);
     final pictures = await api.trashQuietly([for (final id in files.done) if (small[id] case final s?) node(s)]);
     for (final id in files.done) {

@@ -73,7 +73,7 @@ func (d *Drive) PhotosToScan(ctx context.Context, limit int) ([]Node, error) {
 		FROM photo_facts p JOIN nodes n ON n.id = p.node_id
 		LEFT JOIN face_scans s ON s.node_id = n.id
 		WHERE p.rev = n.rev AND n.kind = 'file' AND n.trashed_at IS NULL AND n.mime LIKE 'image/%'
-		AND (s.rev IS NULL OR s.rev != n.rev)`+notVault("n.")+wantsPeople+`
+		AND (s.rev IS NULL OR s.rev != n.rev)`+notVault("n.")+notInTrashedFolder("n.")+wantsPeople+`
 		ORDER BY p.taken_at IS NULL, p.taken_at DESC, n.mtime DESC LIMIT ?`, limit))
 }
 
@@ -204,7 +204,7 @@ func (d *Drive) FacesScanned(ctx context.Context, ownerID string) (done, total i
 	}()
 	err = d.db.QueryRowContext(ctx, `SELECT count(*), count(CASE WHEN s.rev = n.rev THEN 1 END)
 		FROM photo_facts p JOIN nodes n ON n.id = p.node_id LEFT JOIN face_scans s ON s.node_id = n.id
-		WHERE n.owner_id = ? AND p.rev = n.rev AND n.kind = 'file' AND n.trashed_at IS NULL AND n.mime LIKE 'image/%'`+notVault("n.")+wantsPeople,
+		WHERE n.owner_id = ? AND p.rev = n.rev AND n.kind = 'file' AND n.trashed_at IS NULL AND n.mime LIKE 'image/%'`+notVault("n.")+notInTrashedFolder("n.")+wantsPeople,
 		ownerID).Scan(&total, &done)
 	return done, total, err
 }
@@ -219,7 +219,7 @@ type keptCount struct {
 func (d *Drive) FacesScannedAll(ctx context.Context) (done, total int, err error) {
 	err = d.db.QueryRowContext(ctx, `SELECT count(*), count(CASE WHEN s.rev = n.rev THEN 1 END)
 		FROM photo_facts p JOIN nodes n ON n.id = p.node_id LEFT JOIN face_scans s ON s.node_id = n.id
-		WHERE p.rev = n.rev AND n.kind = 'file' AND n.trashed_at IS NULL AND n.mime LIKE 'image/%'`+notVault("n.")+wantsPeople).Scan(&total, &done)
+		WHERE p.rev = n.rev AND n.kind = 'file' AND n.trashed_at IS NULL AND n.mime LIKE 'image/%'`+notVault("n.")+notInTrashedFolder("n.")+wantsPeople).Scan(&total, &done)
 	return done, total, err
 }
 
@@ -514,7 +514,7 @@ func (d *Drive) People(ctx context.Context, ownerID string, hidden bool) ([]Pers
 				AND NOT `+outOfPhotos("n.parent_id")+` ORDER BY f.score * f.w DESC LIMIT 1) AS cover
 		FROM people p WHERE p.owner_id = ? AND (p.hidden = 0 OR ? = 1)) people_shown
 		WHERE shown >= ? OR name <> ''
-		ORDER BY name = '', shown DESC, id`, ownerID, ownerID, ownerID, hidden, PersonShows)
+		ORDER BY name = '', shown DESC, id`, ownerID, ownerID, ownerID, ownerID, hidden, PersonShows)
 	if err != nil {
 		return nil, err
 	}
@@ -544,7 +544,7 @@ func (d *Drive) PersonPhotos(ctx context.Context, ownerID, personID string) ([]N
 		LEFT JOIN photo_facts p ON p.node_id = n.id
 		WHERE n.id IN (SELECT node_id FROM faces WHERE person_id = ?) AND n.trashed_at IS NULL
 			AND NOT `+outOfPhotos("n.parent_id")+notVault("n.")+`
-		ORDER BY COALESCE(p.taken_at, n.mtime) DESC, n.id`, ownerID, ownerID, personID)) // as Photos and the albums
+		ORDER BY COALESCE(p.taken_at, n.mtime) DESC, n.id`, ownerID, ownerID, ownerID, personID)) // as Photos and the albums
 }
 
 func (d *Drive) ownPerson(ctx context.Context, ownerID, personID string) error {

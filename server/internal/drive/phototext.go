@@ -49,14 +49,14 @@ func (d *Drive) WakeTexts() {
 func (d *Drive) TextsWakes() <-chan struct{} { return d.texts }
 
 // Photos with a prepared preview: one without is read once it has one. Nothing in the trash, the locked folder or the
-// vault, no video.
+// vault, no video. What lies in a folder in the trash is left out where it is used.
 const textPhotos = ` FROM photo_facts p JOIN nodes n ON n.id = p.node_id LEFT JOIN content_index c ON c.node_id = n.id
 	WHERE p.rev = n.rev AND n.kind = 'file' AND n.trashed_at IS NULL AND n.mime LIKE 'image/%'`
 
 // PhotosToRead answers photos not looked at for text at their revision, the newest first.
 func (d *Drive) PhotosToRead(ctx context.Context, limit int) ([]Node, error) {
 	return scanNodes(d.db.QueryContext(ctx, `SELECT `+prefixed("n.", nodeCols)+textPhotos+` AND p.prepared_rev = p.rev
-		AND (c.looked_rev IS NULL OR c.looked_rev <> n.rev)`+notVault("n.")+wantsTexts+`
+		AND (c.looked_rev IS NULL OR c.looked_rev <> n.rev)`+notVault("n.")+notInTrashedFolder("n.")+wantsTexts+`
 		ORDER BY p.taken_at IS NULL, p.taken_at DESC, n.mtime DESC LIMIT ?`, limit))
 }
 
@@ -70,7 +70,7 @@ func (d *Drive) SavePhotoText(ctx context.Context, n Node, text string) error {
 
 // PhotosRead is how many photos of the whole server were looked at for text, and of how many.
 func (d *Drive) PhotosRead(ctx context.Context) (done, total int, err error) {
-	err = d.db.QueryRowContext(ctx, `SELECT count(*), count(CASE WHEN c.looked_rev = n.rev THEN 1 END)`+textPhotos+notVault("n.")+wantsTexts).Scan(&total, &done)
+	err = d.db.QueryRowContext(ctx, `SELECT count(*), count(CASE WHEN c.looked_rev = n.rev THEN 1 END)`+textPhotos+notVault("n.")+notInTrashedFolder("n.")+wantsTexts).Scan(&total, &done)
 	return done, total, err
 }
 

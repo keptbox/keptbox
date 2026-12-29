@@ -246,6 +246,7 @@ adecuados para un servidor de archivos, y estas líneas de ese archivo son impor
 | `proxy_read_timeout 1h` | Subidas largas y conexiones inactivas de actualizaciones en tiempo real |
 | `proxy_set_header Host $host` | Las claves de acceso y los enlaces necesitan el nombre de host real |
 | `proxy_set_header X-Forwarded-Proto $scheme` | Las cookies seguras y las claves de acceso necesitan saber que es HTTPS |
+| `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for` | KeptBox necesita saber quién pregunta: para frenar los intentos de adivinar y distinguir un teléfono en casa de uno que está lejos |
 
 Configura `KEPT_TRUST_PROXY=true` y `KEPT_PUBLIC_URL=https://kept.example.com`.
 

@@ -8,6 +8,8 @@
 	import DatabaseChoice from '#lib/components/DatabaseChoice.svelte';
 	import { session } from '#lib/session.svelte.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
+	import { ticked } from '#lib/tick.ts';
+	import Unloaded from '#lib/components/Unloaded.svelte';
 	import { formatDate, formatSize } from '#lib/components/FileList.svelte';
 	import { confirm, prompt } from '#lib/components/Dialog.svelte';
 	import Field from '#lib/components/Field.svelte';
@@ -39,7 +41,9 @@
 		replaceState(`#${next}`, {});
 	}
 	let overview = $state<Overview | null>(null);
-	let customCss = $state('');
+	let customCss = $state<string | null>(null); // null until it is read: saved then, an empty field would wipe it
+	let cssFailed = $state<unknown>(null);
+	const loadCss = () => api.customCss().then((css) => ((customCss = css), (cssFailed = null)), (e) => (cssFailed = e));
 	let faces = $state<AdminFaces | null>(null);
 	// Asked first, saying what comes (K1740): ArcFace is fetched (174 MB), and either way every photo is
 	// read again. Then the download and the reading are followed here.
@@ -128,7 +132,7 @@
 
 	async function saveCss() {
 		try {
-			await api.setCustomCss(customCss);
+			await api.setCustomCss(customCss ?? '');
 			location.reload();
 		} catch (e) {
 			toasts.error(e);
@@ -136,6 +140,7 @@
 	}
 	let users = $state<AdminUser[]>([]);
 	let loading = $state(true);
+	let failed = $state<unknown>(null); // why there is nothing to show
 	let editing = $state<AdminUser | 'new' | null>(null);
 	let dialog = $state<HTMLDialogElement>();
 
@@ -155,16 +160,18 @@
 	async function load() {
 		try {
 			[overview, users] = await Promise.all([api.overview(), api.users()]);
+			failed = null;
 		} catch (e) {
-			toasts.error(e);
+			if (overview) toasts.error(e);
+			else failed = e;
 		} finally {
 			loading = false;
 		}
 	}
-	onMount(() => {
-		fromAddress();
-		load();
-		api.customCss().then((css) => (customCss = css), () => {});
+	async function begin() {
+		await load();
+		if (failed) return;
+		loadCss();
 		api.adminFaces().then(
 			(f) => {
 				faces = f;
@@ -173,6 +180,10 @@
 			() => {}
 		);
 		loadDatabase().catch(() => {});
+	}
+	onMount(() => {
+		fromAddress();
+		begin();
 	});
 
 	function open(u: AdminUser | 'new') {
@@ -274,6 +285,9 @@
 		{/each}
 	</div>
 
+	{#if failed}
+		<Unloaded why={failed} again={begin} />
+	{:else}
 	{#if overview?.crash}
 		<!-- When the server last stopped unexpectedly, and how (K1102): copy it to whoever looks into it. -->
 		<section class="mx-4 mb-4 rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 md:mx-6" aria-label={t('The server stopped')} role="alert">
@@ -430,7 +444,7 @@
 			<p class="mb-3 text-sm text-muted">{t('This is KeptBox {version}.', { version: updates.info?.current ?? overview?.version ?? '' })}</p>
 			{#if updates.info}
 				<label class="flex items-start gap-2">
-					<input type="checkbox" class="mt-1" checked={updates.info.check} disabled={!updates.info.address} onchange={(e) => updates.setCheck(e.currentTarget.checked)} />
+					<input type="checkbox" class="mt-1" checked={updates.info.check} disabled={!updates.info.address} onchange={(e) => ticked(e, (on) => updates.setCheck(on))} />
 					<span>
 						{t('Tell me when a new version is out')}
 						<span class="block text-sm text-muted">
@@ -467,11 +481,16 @@
 		<section class="rounded-xl border border-line p-4" aria-label={t('Appearance')}>
 			<h2 class="mb-1 font-semibold">{t('Custom CSS')}</h2>
 			<p class="mb-2 text-sm text-muted">{t('For everyone on this server. Override tokens such as {token}; empty goes back.', { token: '--kc-accent' })}</p>
+			{#if cssFailed}
+				<Unloaded small why={cssFailed} again={loadCss} />
+			{:else if customCss !== null}
 			<textarea aria-label={t('Custom CSS')} bind:value={customCss} spellcheck="false" rows="6" class="w-full rounded-md border border-line-strong bg-bg p-2.5 font-mono text-[13px] focus:border-accent focus:outline-none"></textarea>
 			<div class="mt-2 flex justify-end"><button type="button" class="h-9 rounded-md bg-accent px-4 font-medium text-accent-fg hover:bg-accent-hover" onclick={saveCss}>{t('Save and reload')}</button></div>
+			{/if}
 		</section>
 		{/if}
 	</div>
+	{/if}
 	{/if}
 {/if}
 

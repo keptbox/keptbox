@@ -9,6 +9,7 @@
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { formatSize } from './FileList.svelte';
 	import Field from './Field.svelte';
+	import Unloaded from './Unloaded.svelte';
 	import { confirm, prompt } from './Dialog.svelte';
 
 	let { users }: { users: AdminUser[] } = $props();
@@ -50,6 +51,7 @@
 
 	let again: ReturnType<typeof setTimeout> | undefined;
 	onDestroy(() => clearTimeout(again));
+	let failed = $state<unknown>(null); // why they are not here
 	const load = async () => {
 		try {
 			storage = await api.adminStorage();
@@ -61,8 +63,10 @@
 				remotes = r.items;
 				kinds = r.types ?? {};
 			}
+			failed = null;
 		} catch (e) {
-			toasts.error(e);
+			if (storage) toasts.error(e);
+			else failed = e;
 		}
 	};
 
@@ -194,13 +198,15 @@
 		browse([]);
 	}
 	// Each night at this hour, for everyone's backups (K1040).
-	async function setHour(hour: number) {
+	async function setHour(list: HTMLSelectElement) {
+		const hour = Number(list.value);
 		try {
 			await api.setBackupHour(hour);
 			if (storage) storage.backup_hour = hour;
 			toasts.success(t('Saved'));
 		} catch (e) {
 			toasts.error(e);
+			if (storage) list.value = String(storage.backup_hour); // what holds
 		}
 	}
 	const hourText = (h: number) => `${String(h).padStart(2, '0')}:00`;
@@ -388,6 +394,9 @@
 {/if}
 
 <!-- Disks and backup places side by side where there is room, the page's whole width (K1123). -->
+{#if failed}
+	<Unloaded why={failed} again={load} />
+{:else}
 <section class="grid shrink-0 gap-8 px-4 pb-8 md:px-6 lg:grid-cols-2 lg:items-start" aria-label={t('Storage')}>
 	<div>
 		<div class="mb-1 flex items-center gap-3">
@@ -429,7 +438,7 @@
 				<li>
 					<label class="inline-flex flex-wrap items-center gap-1.5">
 						<span>{t('Each night at')}</span>
-						<select aria-label={t('Backup hour')} class="h-7 rounded-md border border-line bg-bg px-1 text-fg" value={storage.backup_hour} onchange={(e) => setHour(Number(e.currentTarget.value))}>
+						<select aria-label={t('Backup hour')} class="h-7 rounded-md border border-line bg-bg px-1 text-fg" value={storage.backup_hour} onchange={(e) => setHour(e.currentTarget)}>
 							{#each Array.from({ length: 24 }, (_, h) => h) as h (h)}<option value={h}>{hourText(h)}</option>{/each}
 						</select>
 						<span>{t('new and changed files are copied.')}</span>
@@ -458,6 +467,7 @@
 		</div>
 	</div>
 </section>
+{/if}
 
 {#if cloud}
 	<dialog bind:this={cloudDialog} aria-label={t('A cloud service')} class="m-auto w-[min(36rem,calc(100vw-2rem))] rounded-xl border border-line bg-bg p-0 text-fg shadow-pop backdrop:bg-black/40" oncancel={(e) => (e.preventDefault(), (cloud = false))}>

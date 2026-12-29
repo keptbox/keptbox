@@ -15,7 +15,7 @@ class MediaExclusions extends ChangeNotifier {
   /// Null until read.
   Set<String>? ids;
 
-  /// The folders Photos is kept to; empty: all of them. Null until read, or from an older server.
+  /// The folders Photos is kept to; empty: all of them, or an older server. Null until read.
   Set<String>? kept;
 
   int _account = 0; // an answer for the one before says nothing
@@ -29,7 +29,7 @@ class MediaExclusions extends ChangeNotifier {
 
   Future<Set<String>> load(Api api) async {
     final mine = _account;
-    final both = await Future.wait([api.excluded('media'), api.inclusions('media').then((e) => e.folders, onError: (_) => <Node>[])]);
+    final both = await Future.wait([api.excluded('media'), api.inclusions('media').then((e) => e.folders, onError: (Object e) => e is ApiError && e.status == 404 ? <Node>[] : throw e)]);
     if (mine != _account) return {for (final n in both[0]) n.id};
     ids = {for (final n in both[0]) n.id};
     kept = {for (final n in both[1]) n.id};

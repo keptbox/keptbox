@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Loading from '#lib/components/Loading.svelte';
+	import Unloaded from '#lib/components/Unloaded.svelte';
 	// Photos to clean up (ADR 0068): similar, blurred, screenshots. Nothing is chosen beforehand and nothing goes by
 	// itself: what one chooses goes to the trash, with Undo.
 	import { Check, Heart, Images, Sparkles, Trash2 } from '@lucide/svelte';
@@ -28,6 +29,7 @@
 	let groups = $state<SimilarPhotos[] | null>(null);
 	let items = $state<Node[] | null>(null);
 	let selected = $state(new Set<string>());
+	let failed = $state<unknown>(null); // why there is no list to show
 	let viewing = $state<{ files: Node[]; id: string } | null>(null);
 	let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
@@ -62,16 +64,19 @@
 				}
 				at += limit;
 			}
+			failed = null;
 			const there = new Set(all.map((n) => n.id));
 			selected = new Set([...selected].filter((id) => there.has(id)));
 		} catch (e) {
-			if (wanted()) toasts.error(e);
+			if (!wanted()) return;
+			if (now === 'similar' ? groups : items) toasts.error(e);
+			else failed = e;
 		}
 	}
 	$effect(() => {
 		void kind; // this alone: load reads the list it then fills, and would begin again for ever
 		untrack(() => {
-			groups = items = null;
+			groups = items = failed = null;
 			selected = new Set();
 			load();
 		});
@@ -145,7 +150,9 @@
 	</div>
 {/if}
 <div use:ctrlWheel>
-	{#if kind === 'similar' && groups?.length}
+	{#if failed}
+		<Unloaded why={failed} again={load} />
+	{:else if kind === 'similar' && groups?.length}
 		<ul class="space-y-6 px-4 pb-10 md:px-6">
 			{#each groups as g (g.items[0].id)}
 				<!-- Drawn as they come near: there can be thousands. -->

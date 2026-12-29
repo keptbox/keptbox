@@ -240,6 +240,7 @@ nicht zu einem Dateiserver; diese Zeilen in der Datei sind entscheidend:
 | `proxy_read_timeout 1h` | Für lange Uploads und offene Verbindungen für Live-Updates |
 | `proxy_set_header Host $host` | Passkeys und Links brauchen den echten Hostnamen |
 | `proxy_set_header X-Forwarded-Proto $scheme` | Sichere Cookies und Passkeys müssen wissen, dass HTTPS genutzt wird |
+| `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for` | KeptBox muss wissen, woher die Anfrage kommt, um das Erraten von Passwörtern zu bremsen und zu erkennen, ob ein Handy zu Hause oder unterwegs ist |
 
 Setze `KEPT_TRUST_PROXY=true` und `KEPT_PUBLIC_URL=https://kept.example.com`.
 

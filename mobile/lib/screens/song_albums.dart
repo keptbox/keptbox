@@ -13,7 +13,7 @@ import '../ui/drag_list.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'albums.dart' show addToAlbum, albumsChanged, albumsGoing, renameAlbum, shareAlbum, showAlbumPeople;
-import 'files.dart' show notHere;
+import 'files.dart' show notHere, notLoaded;
 import 'music.dart';
 import 'shell.dart';
 import 'song_head.dart';
@@ -349,16 +349,25 @@ class SongPicker extends StatefulWidget {
 }
 
 class _SongPickerState extends State<SongPicker> {
+  void _again() => unawaited(SongLibrary.instance.load(widget.app.api));
+
+  // The server is there again.
+  void _there() {
+    if (SongLibrary.instance.failed != null) _again();
+  }
+
   final selection = SongSelection(picking: true), words = TextEditingController(), list = ScrollController();
 
   @override
   void initState() {
     super.initState();
-    if (SongLibrary.instance.songs == null) unawaited(SongLibrary.instance.load(widget.app.api));
+    Transfers.instance.arrived.addListener(_there);
+    if (SongLibrary.instance.songs == null) _again();
   }
 
   @override
   void dispose() {
+    Transfers.instance.arrived.removeListener(_there);
     selection.dispose();
     words.dispose();
     list.dispose();
@@ -389,7 +398,7 @@ class _SongPickerState extends State<SongPicker> {
               ),
               Expanded(
                 child: songs == null
-                    ? const Center(child: CircularProgressIndicator())
+                    ? switch (SongLibrary.instance.failed) { null => const Center(child: CircularProgressIndicator()), final why => notLoaded(why, LucideIcons.music, _again) }
                     : songs.isEmpty
                         ? Empty(icon: LucideIcons.searchX, title: t('Nothing found'))
                         : SongList(api: widget.app.api, songs: songs, selection: selection, controller: list, bare: true),

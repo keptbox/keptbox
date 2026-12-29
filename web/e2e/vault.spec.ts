@@ -5,7 +5,7 @@ import { mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } fro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pdf, signedIn } from './helpers.ts';
-import { DROPPED, dropBoxPublic, sealPhones, unlockWithRecovery, vaultKeys, type Keys } from '../src/lib/vault/crypto.ts';
+import { DROPPED, dropBoxPublic, sealMeta, sealPhones, unlockWithRecovery, vaultKeys, type Keys } from '../src/lib/vault/crypto.ts';
 
 // The whole vault in a real browser against a real server: what the server ends
 // up holding must never contain the file's text or name.
@@ -806,7 +806,7 @@ test('folders: made, entered, renamed with what they hold, moved into, and trash
 });
 
 // What the app does on a phone with the vault locked, from outside the browser (docs/adr/0029).
-async function dropAsPhone(keys: Keys, phone: Uint8Array, name: string, content: string, mtime: number) {
+async function dropAsPhone(keys: Keys, phone: Uint8Array, name: string, content: string, mtime: number, folder = 'From the phone') {
 	const fileKey = randomBytes(32), fileId = randomBytes(16);
 	const cipher = createCipheriv('aes-256-gcm', fileKey, Buffer.from([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
 	cipher.setAAD(Buffer.concat([Buffer.from('KBV1'), fileId, Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 1])]));
@@ -823,7 +823,7 @@ async function dropAsPhone(keys: Keys, phone: Uint8Array, name: string, content:
 	const nonce = randomBytes(12);
 	const c = createCipheriv('aes-256-gcm', Buffer.from(key), nonce);
 	c.setAAD(Buffer.from('KBD1 meta'));
-	const sealed = Buffer.concat([nonce, c.update(JSON.stringify({ file_id: fileId.toString('base64'), name, type: '', size: Buffer.byteLength(content), mtime, folder: 'From the phone', file_key: fileKey.toString('base64') })), c.final(), c.getAuthTag()]);
+	const sealed = Buffer.concat([nonce, c.update(JSON.stringify({ file_id: fileId.toString('base64'), name, type: '', size: Buffer.byteLength(content), mtime, folder, file_key: fileKey.toString('base64') })), c.final(), c.getAuthTag()]);
 	const id = createHash('sha256').update(ed25519.getPublicKey(phone)).digest().subarray(0, 8);
 	const signature = ed25519.sign(Buffer.concat([Buffer.from('KBD1 meta signature'), box, eph, id, sealed]), phone);
 	const meta = DROPPED + Buffer.concat([eph, id, sealed, signature]).toString('base64');
@@ -871,6 +871,113 @@ test('what a phone dropped while it was locked is there when it opens, and a pho
 	expect(readFileSync(await again.path(), 'utf8')).toBe('the newest one');
 	const after = (await (await page.request.get('/api/v1/me/vault/items')).json()).items as { id: string; meta: string }[];
 	expect(after.find((i) => i.id === refused)!.meta.startsWith(DROPPED)).toBe(true); // not taken in
+});
+
+test('what a phone dropped is taken in whole: every folder once, the list asked for a few times only, and one refusal stops nothing', async () => {
+	const dialog = page.getByRole('dialog');
+	const items = async () => (await (await page.request.get('/api/v1/me/vault/items')).json()).items as { id: string; meta: string }[];
+	const before = (await items()).map((i) => i.id);
+	const stored = await (await page.request.get('/api/v1/me/vault')).json();
+	const header = JSON.parse(stored.header);
+	const keys = await vaultKeys(await unlockWithRecovery(header, recovery));
+	const phone = ed25519.utils.randomSecretKey();
+	const list = [{ key: Buffer.from(ed25519.getPublicKey(phone)).toString('base64'), name: 'Test phone' }];
+	expect((await page.request.put('/api/v1/me/vault', { data: { header: JSON.stringify({ ...header, droppers: await sealPhones(keys, list) }), revision: stored.revision } })).ok()).toBeTruthy();
+	await page.reload();
+	const sent: string[] = [];
+	for (let i = 0; i < 12; i++) sent.push(await dropAsPhone(keys, phone, `n${i}.txt`, `text ${i}`, 1000 + i, `Whole/part ${i % 6}`));
+	const older = await dropAsPhone(keys, phone, 'n0.txt', 'before', 500, 'Whole/part 0');
+
+	let asked = 0, refused = 0, uploads = 0, held = 0;
+	let go = () => {};
+	const waits = new Promise<void>((done) => (go = done));
+	await page.route(`**/api/v1/me/vault/items/${sent[11]}`, async (r) => {
+		if (!held++) await waits;
+		await r.continue();
+	});
+	await page.route('**/api/v1/me/vault/items', (r) => (asked++, r.continue()));
+	await page.route('**/api/v1/nodes/*', (r) => (r.request().method() === 'DELETE' ? (refused++, r.fulfill({ status: 412, json: { error: { code: 'stale', message: 'It changed' } } })) : r.continue()));
+	await page.route('**/api/v1/uploads', (r) => (++uploads === 3 ? r.fulfill({ status: 400, json: { error: { code: 'bad', message: 'No' } } }) : r.continue()));
+	await page.getByLabel('Vault password', { exact: true }).fill(' spaces count ');
+	await page.getByRole('button', { name: 'Open the vault' }).click();
+	await expect(row('Whole')).toHaveCount(1, { timeout: 60_000 });
+	// The list is there before all of it is taken in, and what is changed meanwhile counts: the name on its way does not come back.
+	const open = (name: string) => row(name).getByText(name, { exact: true }).click();
+	await open('Whole');
+	await open('part 5');
+	await expect.poll(() => held).toBe(1);
+	await act('n11.txt', 'Rename');
+	await dialog.getByRole('textbox').fill('mine.txt');
+	await dialog.getByRole('button', { name: 'Rename' }).click();
+	await page.waitForTimeout(500);
+	expect(held).toBe(1); // it waits for the one before
+	go();
+	await expect(row('mine.txt')).toHaveCount(1);
+	await expect(row('n11.txt')).toHaveCount(0);
+	for (let i = 0; i < 2; i++) await page.getByRole('button', { name: 'Back' }).click();
+	await expect.poll(async () => (await items()).filter((i) => i.meta.startsWith(DROPPED) && sent.includes(i.id)).length, { timeout: 60_000 }).toBe(0);
+	await expect.poll(async () => (await items()).filter((i) => !before.includes(i.id)).length).toBe(12 + 1 + 1 + 5); // 12 files, the older, Whole, and all but the one refused
+	await expect.poll(() => refused).toBe(1); // asked to go to the trash, and it did not: the vault opens all the same
+	await expect(page.getByText('It changed')).toHaveCount(0);
+	expect(asked).toBeLessThan(6);
+	for (const u of [`**/api/v1/me/vault/items/${sent[11]}`, '**/api/v1/me/vault/items', '**/api/v1/nodes/*', '**/api/v1/uploads']) await page.unroute(u);
+
+	await open('Whole');
+	for (let i = 0; i < 6; i++) await expect(row(`part ${i}`)).toHaveCount(1); // the refused one too
+	await page.getByRole('button', { name: 'Back' }).click();
+	await act('Whole', 'Delete for good');
+	await dialog.getByRole('button', { name: 'Delete for good' }).click();
+	await expect(row('Whole')).toHaveCount(0);
+	await expect.poll(async () => (await items()).map((i) => i.id).filter((id) => [...sent, older].includes(id))).toEqual([]);
+	expect((await items()).map((i) => i.id).sort()).toEqual(before.sort());
+});
+
+// Issue #5: a phone had sent 18 folders, the vault was left while it took them in, and 11 of them were never seen again.
+test('a folder is there with its files, whatever became of its own item, and never twice', async () => {
+	const dialog = page.getByRole('dialog');
+	const items = async () => (await (await page.request.get('/api/v1/me/vault/items')).json()).items as { id: string; meta: string }[];
+	const before = (await items()).map((i) => i.id);
+	const keys = await vaultKeys(await unlockWithRecovery(JSON.parse((await (await page.request.get('/api/v1/me/vault')).json()).header), recovery));
+	const phone = ed25519.utils.randomSecretKey();
+	const put = async (name: string, folder: string, type = '') => {
+		const node = await dropAsPhone(keys, phone, name, 'x', 1000, folder);
+		const meta = await sealMeta(keys, { file_id: randomBytes(16).toString('base64'), name, type, size: type ? 0 : 1, mtime: 1000, ...(folder ? { folder } : {}) });
+		expect((await page.request.put(`/api/v1/me/vault/items/${node}`, { data: { meta } })).ok()).toBeTruthy();
+		return node;
+	};
+	const files = [await put('one.txt', 'Cut/first'), await put('two.txt', 'Cut/second/deep')];
+	const twins = [await put('Twice', '', 'application/x-keptbox-folder'), await put('Twice', '', 'application/x-keptbox-folder')];
+	const inTwins = await put('three.txt', 'Twice');
+	const open = async (name: string) => {
+		await row(name).getByText(name, { exact: true }).click();
+		await expect(row(name)).toHaveCount(0);
+	};
+	await page.reload();
+	await page.getByLabel('Vault password', { exact: true }).fill(' spaces count ');
+	await page.getByRole('button', { name: 'Open the vault' }).click();
+	await expect(row('Cut')).toHaveCount(1, { timeout: 60_000 });
+	await expect(row('Twice')).toHaveCount(1); // whoever deleted the one too many lost what is in both
+	await expect.poll(async () => (await items()).filter((i) => twins.includes(i.id)).map((i) => i.id)).toEqual([[...twins].sort()[0]]);
+
+	// It can be renamed, entered and deleted like any other.
+	await act('Cut', 'Rename');
+	await dialog.getByRole('textbox').fill('Mended');
+	await dialog.getByRole('button', { name: 'Rename' }).click();
+	await expect(row('Mended')).toHaveCount(1);
+	await expect(row('Cut')).toHaveCount(0);
+	await open('Mended');
+	await expect(row('first')).toHaveCount(1);
+	await open('second');
+	await open('deep');
+	await expect(row('two.txt')).toHaveCount(1);
+	for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Back' }).click();
+	for (const name of ['Mended', 'Twice']) {
+		await act(name, 'Delete for good');
+		await dialog.getByRole('button', { name: 'Delete for good' }).click();
+		await expect(row(name)).toHaveCount(0);
+	}
+	await expect.poll(async () => (await items()).map((i) => i.id).filter((id) => [...files, ...twins, inTwins].includes(id))).toEqual([]);
+	expect((await items()).map((i) => i.id).sort()).toEqual(before.sort());
 });
 
 test('a passkey can open the vault, with the password still there, and only while it is kept', async ({ browser }) => {

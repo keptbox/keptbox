@@ -6,6 +6,7 @@
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { formatDate, formatSize } from './FileList.svelte';
 	import { kindOf } from './FileIcon.svelte';
+	import Unloaded from './Unloaded.svelte';
 
 	let { node, onclose, onchanged }: { node: Node; onclose: () => void; onchanged: () => void } = $props();
 
@@ -14,6 +15,7 @@
 	const current = $derived(fresh ?? node);
 	let items = $state<Version[]>([]);
 	let loading = $state(true);
+	let failed = $state<unknown>(null); // why they are not here
 	let busy = $state('');
 	// A picture and a film are seen, small in the list and large after a click, to know which one to bring back.
 	const kind = $derived(kindOf(node.name));
@@ -24,8 +26,10 @@
 	async function load() {
 		try {
 			[items, fresh] = await Promise.all([api.versions(node.id), api.node(node.id)]);
+			failed = null;
 		} catch (e) {
-			toasts.error(e);
+			if (items.length) toasts.error(e);
+			else failed = e;
 		} finally {
 			loading = false;
 		}
@@ -122,7 +126,9 @@
 				</li>
 			{/each}
 		</ul>
-		{#if !loading && items.length === 0}
+		{#if failed}
+			<Unloaded small why={failed} again={load} />
+		{:else if !loading && items.length === 0}
 			<p class="mt-3 text-muted">{t('No earlier versions yet. When the file is replaced, the old one is kept here.')}</p>
 		{:else}
 			<p class="mt-3 text-xs text-faint">{t('Older versions are removed after a while; the three newest are always kept.')}</p>

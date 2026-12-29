@@ -20,7 +20,7 @@ class Favorites extends ChangeNotifier {
   bool of(Node n) => _now[n.id] ?? n.favorite;
 
   /// The files with a heart. With the server away, those of the last list that are on this phone: the
-  /// others could not be opened.
+  /// others could not be opened. It fails when there is none of them, which is not the same as none with a heart.
   Future<List<Node>> list(Api api) async {
     try {
       final found = await api.favorites();
@@ -28,8 +28,11 @@ class Favorites extends ChangeNotifier {
       return found;
     } on ApiError catch (e) {
       if (e.status != 0) rethrow;
-      final cached = await Offline.instance.listing(_listing) ?? const <Node>[];
-      return onThePhone([for (final n in cached) n..ownershipUnknown = true]);
+      final cached = await Offline.instance.listing(_listing);
+      if (cached == null) rethrow; // never seen here: nobody knows that there are none
+      final here = await onThePhone([for (final n in cached) n..ownershipUnknown = true]);
+      if (here.isEmpty && cached.isNotEmpty) rethrow;
+      return here;
     }
   }
 

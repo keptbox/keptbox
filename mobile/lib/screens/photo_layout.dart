@@ -195,11 +195,11 @@ class _PhotoLayoutPageState extends State<PhotoLayoutPage> {
 
   Future<void> _save() async {
     setState(() => busy = true);
-    await useLayout(context, widget.app, widget.phone, widget.albums, now!, (layout: next, own: own));
-    widget.onSaved();
+    final done = await guard(context, () => useLayout(context, widget.app, widget.phone, widget.albums, now!, (layout: next, own: own)));
+    if (done) widget.onSaved();
     if (!mounted) return;
     setState(() => busy = false);
-    await _read();
+    if (done) await _read(); // otherwise what was chosen stays, to try again
   }
 
   Future<void> _leave() async {

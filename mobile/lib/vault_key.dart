@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'folder_backup.dart' show dropperKey;
 import 'i18n.dart';
+import 'phone_question.dart';
 import 'phone_words.dart';
 import 'share_in.dart' show platform;
 import 'vault.dart' show Dropper;
@@ -76,28 +77,32 @@ class VaultKeyStore {
     await p.setString(_name, jsonEncode({...jsonDecode(saved) as Map<String, dynamic>, 'of': await _of(header)}));
   }
 
-  /// Returns false if the phone cannot, or the person went back.
-  Future<bool> save(Uint8List key, Map<String, dynamic> header) async {
+  /// Returns false if the phone cannot, or the person went back. [why] hears what the phone had against it.
+  Future<bool> save(Uint8List key, Map<String, dynamic> header, {void Function(String word)? why}) async {
     try {
-      final Map<dynamic, dynamic>? got = await platform.invokeMethod('lockSeal', {'key': key, ..._texts});
+      final got = await askPhone<Map<dynamic, dynamic>>('lockSeal', {'key': key, ..._texts}, quiet: why == null ? null : () => why('unread'));
       if (got == null) return false;
       await (await SharedPreferences.getInstance()).setString(_name, jsonEncode({'iv': base64.encode(got['iv']), 'sealed': base64.encode(got['sealed']), 'of': await _of(header)}));
       return true;
-    } on PlatformException {
+    } on PlatformException catch (e) {
+      if (!overtaken(e)) why?.call(e.message ?? '');
       return false;
     }
   }
 
-  /// Null if the person went back, or if it no longer works: then the password opens the vault.
-  Future<Uint8List?> read() async {
+  /// Null if the person went back, or if it no longer works: then the password opens the vault. [why] hears why the finger
+  /// was not read, in the words of VaultLock.kt: said to nobody, the question was gone and nothing told what to do. It may
+  /// also be called while the phone still owes an answer ([askPhone]).
+  Future<Uint8List?> read({void Function(String word)? why}) async {
     final p = await SharedPreferences.getInstance();
     final saved = p.getString(_name);
     if (saved == null) return null;
     final j = jsonDecode(saved);
     try {
-      return await platform.invokeMethod<Uint8List>('lockOpen', {'iv': base64.decode(j['iv']), 'sealed': base64.decode(j['sealed']), ..._texts});
+      return await askPhone<Uint8List>('lockOpen', {'iv': base64.decode(j['iv']), 'sealed': base64.decode(j['sealed']), ..._texts}, quiet: why == null ? null : () => why('unread'));
     } on PlatformException catch (e) {
       if (e.message == 'gone') await p.remove(_name); // a fingerprint was added to the phone
+      why?.call(e.message ?? '');
       return null;
     }
   }

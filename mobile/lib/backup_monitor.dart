@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show MissingPluginException;
+import 'package:flutter/services.dart' show MissingPluginException, PlatformException;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -35,7 +35,7 @@ import 'shared_place.dart';
 import 'run_lock.dart';
 import 'transfers.dart';
 import 'ui/widgets.dart' show formatCount, formatSize;
-import 'vault.dart' show Dropper;
+import 'vault.dart' show Dropper, Vault;
 import 'vault_key.dart';
 import 'waits.dart';
 import 'week.dart';
@@ -686,9 +686,48 @@ class BackupMonitor extends ChangeNotifier {
     return lookKey(rootId, chosen, await phone.albumDestinations(), videos: rules.videos, from: rules.from);
   }
 
+  /// The key this phone seals with for the locked vault: null when it was not given one, or when the vault on the server is not
+  /// the one it is for. What is sealed for a vault that was started over, nobody can open, and it looked backed up.
+  static Future<Dropper?> _dropperOf(Api api, String rootId, Future<Dropper?> Function(String rootId)? load) async {
+    final mine = await (load ?? (id) => DropperStore(id).load())(rootId);
+    if (mine == null) return null;
+    final Map<String, dynamic> v;
+    try {
+      v = await api.vault();
+    } catch (_) {
+      return mine; // the run finds out by itself what is wrong with the server
+    }
+    final header = v['header'];
+    if (!v.containsKey('header') || header == null && v['app_only'] == true) return mine; // it does not say
+    try {
+      if (header is String && header.isNotEmpty && await mine.isFor(jsonDecode(header) as Map<String, dynamic>)) return mine;
+    } on FormatException {
+      // No vault this phone knows.
+    }
+    await BackupLog.add('the vault on the server is another one than this phone may back up into: that waits until it is opened here');
+    return null;
+  }
+
+  /// What only the open vault can take: if there is anything to send, it waits for that and says so. It was written down as
+  /// backed up, though nothing had gone.
+  static Future<void> _leaveForOpen(Api api, FolderPhone phone, String rootId, List<WatchedFolder> folders, DateTime at, bool Function()? stop) async {
+    for (final f in folders) {
+      try {
+        final look = await lookOver(phone, f, api: api, rootId: rootId, stop: stop);
+        look.goes > 0 ? await foldersForOpen([f], true) : await foldersRan([f], at);
+      } on ListingStopped {
+        return;
+      } on PlatformException {
+        await foldersForOpen([f], true); // the phone does not open it now
+      }
+    }
+  }
+
   /// Does a run and writes down how it goes, for the app and for the notification.
+  /// [vault]: open on the screen: what goes into the vault is sealed with its own key then. Its page leaving it ([stop]) is not
+  /// the person stopping the backup, and what is left goes on by itself.
   /// [since]: when the background task that wants it began. Stopped by the person after that, it does not begin.
-  static Future<BackupResult> runHere(Api api, Phone phone, String rootId, {bool photos = true, bool allFolders = false, Set<String>? only, bool Function()? stop, void Function(LiveBackup)? onLive, FolderPhone? folderPhone, ClearingPhone? clearing, Future<Dropper?> Function(String rootId)? dropperFor, bool onScreen = false, DateTime? since}) async {
+  static Future<BackupResult> runHere(Api api, Phone phone, String rootId, {bool photos = true, bool allFolders = false, Set<String>? only, bool Function()? stop, void Function(LiveBackup)? onLive, FolderPhone? folderPhone, ClearingPhone? clearing, Future<Dropper?> Function(String rootId)? dropperFor, bool onScreen = false, DateTime? since, Vault? vault, void Function(String name)? onVaultFile}) async {
     final file = await lockFile();
     final lock = RunLock(file);
     if (!lock.take()) return BackupResult()..elsewhere = true;
@@ -735,6 +774,7 @@ class BackupMonitor extends ChangeNotifier {
     final alive = Timer.periodic(RunLock.beat, (_) => lost = lost || !lock.touch());
     final feeling = Timer.periodic(const Duration(seconds: 20), (_) => feel());
     final asked = stop;
+    bool leftVault() => vault != null && (asked?.call() ?? false);
     stop = () => (asked?.call() ?? false) || lost || stopFile.existsSync() || hot || rests != null;
     final p = await SharedPreferences.getInstance();
     final started = DateTime.now();
@@ -781,7 +821,7 @@ class BackupMonitor extends ChangeNotifier {
       if (!now.looking && now.total > 0) {
         Notify.backupRunning(now.done, now.total, runningDetail(l), part: l.fraction);
       } else if (now.looking && now.where != null) {
-        Notify.backupLooking(lookingText(l), lookingDetail(l), part: l.lookedPart); // what it does, not "uploading" (K1701)
+        Notify.backupLooking(now.sealed ? t('Looking through folders') : lookingText(l), lookingDetail(l), part: l.lookedPart); // what it does, not "uploading" (K1701)
       }
     }
 
@@ -950,15 +990,19 @@ class BackupMonitor extends ChangeNotifier {
           await knowCleared(api);
           // [only]: a folder's own Back up now, those folders and no other (K1701).
           final folders = (await watchedFolders()).where((f) => !f.paused && (only != null ? only.contains(f.uri) : allFolders || f.dueNow(at, charging: charging, wifi: wifi))).toList();
-          await foldersOpen(folders.where((f) => wifi || !f.wifiOnly));
           final fromPhone = folderPhone ?? RealFolders(phone.onWifi);
+          final dropper = vault != null || !folders.any((f) => f.toVault) ? null : await _dropperOf(api, rootId, dropperFor);
+          if (vault == null && dropper == null) await _leaveForOpen(api, fromPhone, rootId, [for (final f in folders) if (f.toVault) f], at, stop);
+          if (vault == null && dropper == null) folders.removeWhere((f) => f.toVault);
+          await foldersOpen(folders.where((f) => wifi || !f.wifiOnly));
           var other = BackupResult(), dropped = BackupResult();
           try {
             other = await runFolderBackup(api, fromPhone, rootId, folders, data: data, width: width, onProgress: progress, onSent: sent, onFailed: failed, stop: stop, skip: skip);
             // Those kept in the vault go too, sealed for it, if this phone was allowed to while it was open.
             if ((other.stopped == null || other.stopped == 'data') && folders.any((f) => f.toVault)) {
-              final dropper = await (dropperFor ?? (id) => DropperStore(id).load())(rootId);
-              if (dropper != null) dropped = await runDroppedFolders(api, fromPhone, rootId, dropper, folders, await dropPlace(), data: data, onProgress: progress, onSent: sent, onFailed: failed, stop: stop);
+              dropped = vault != null
+                  ? await runVaultFolders(vault, fromPhone, folders, data: data, onProgress: progress, onSent: sent, onFailed: failed, onFile: onVaultFile, stop: stop, skip: skip)
+                  : await runDroppedFolders(api, fromPhone, rootId, dropper!, folders, await dropPlace(), data: data, onProgress: progress, onSent: sent, onFailed: failed, stop: stop, skip: skip);
             }
           } on Cancelled {
             other.stopped ??= 'paused';
@@ -986,7 +1030,7 @@ class BackupMonitor extends ChangeNotifier {
           } else {
             // Not through: they say so until a run goes to the end (K1702). Cut off by the line, Wi-Fi or the
             // heat they go on by themselves; stopped by the person, or refused by the server, at their time.
-            await foldersCut(folders, goOn: hot || rests != null || stopped == 'wifi' || other.offline || dropped.offline);
+            await foldersCut(folders, goOn: hot || rests != null || stopped == 'wifi' || other.offline || dropped.offline || leftVault());
           }
           result
             ..sent += other.sent + dropped.sent
@@ -1000,7 +1044,7 @@ class BackupMonitor extends ChangeNotifier {
           if (result.stopped == 'paused') result.stopped = hot ? 'hot' : rests ?? 'paused';
         }
         await sayFolders(api, rootId);
-        await saveLast(result);
+        if (!leftVault()) await saveLast(result);
         await BackupWeek.add(result.sent, bytes);
         await noteWaitsWifi(result);
         await p.setBool(_waitsCoolKey, result.stopped == 'hot');
@@ -1060,6 +1104,9 @@ String lookingDetail(LiveBackup l) {
   final files = l.expected > 0 && l.checked <= l.expected ? t('{n} of about {total} files', {'n': n, 'total': formatCount(l.expected)}) : t('{n} files', {'n': n});
   return [if (l.inFolders && l.steps > 1) t('Folder {i} of {n}', {'i': l.step, 'n': l.steps}), files, news].join(' · ');
 }
+
+/// A file on its way, by its name. One for the vault has none here: that is said nowhere outside it (review F6).
+String fileText(String name) => name.isEmpty ? t('Into the vault') : name;
 
 /// A run sending files, in a line: how much of how much, and how long it is still to take.
 String runningDetail(LiveBackup l) {

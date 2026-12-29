@@ -1,9 +1,12 @@
 <script lang="ts">
 	import { EyeOff, FolderCheck, FolderMinus, FolderPlus, HardDrive, Images, Plus, X } from '@lucide/svelte';
 	import { onMount } from 'svelte';
-	import { api, type FolderSuggestion, type Node, type SharedFolder } from '#lib/api.ts';
+	import Loading from './Loading.svelte';
+	import Unloaded from './Unloaded.svelte';
+	import { api, ApiError, type FolderSuggestion, type Node, type SharedFolder } from '#lib/api.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
+	import { ticked } from '#lib/tick.ts';
 	import FolderPicker from './FolderPicker.svelte';
 	import { mediaExclusions } from '#lib/mediaExclusions.svelte.ts';
 	import { disks, loadDisks } from '#lib/disks.svelte.ts';
@@ -41,8 +44,10 @@
 			onDisk = { ...onDisk, ...(got.disks ?? {}) };
 			if (kind === 'media') mediaExclusions.savedKept(kept);
 			onchanged();
+			return true;
 		} catch (e) {
 			toasts.error(e);
+			return false;
 		}
 	}
 
@@ -53,9 +58,9 @@
 		only = toOnly;
 		if (!toOnly && kept?.length) {
 			keptBefore = kept.map((f) => f.id);
-			await saveKept([]);
+			only = !(await saveKept([])); // as it was, when the server could not keep it
 		} else if (toOnly && !kept?.length && keptBefore.length) {
-			await saveKept(keptBefore);
+			only = await saveKept(keptBefore);
 		} else if (toOnly && !kept?.length) {
 			const now = await api.shownFolders(kind).catch(() => null); // an older server: begins empty
 			if (now?.items.length && only && !kept?.length) await saveKept(now.items.map((f) => f.id));
@@ -64,29 +69,22 @@
 	const nameOf = (f: Node) => (f.id === session.me?.root_id ? t('Files in no folder') : f.name);
 	const diskName = (f: Node) => disks.list.find((d) => d.node_id === f.id || d.node_id === onDisk[f.id])?.name;
 
-	async function save(ids: string[]) {
-		try {
-			const got = await api.setExclusions(kind, ids);
-			folders = got.items;
-			onDisk = got.disks ?? {};
-			if (kind === 'media') mediaExclusions.saved(folders); // the folders' menus say it too (K1704)
-			onchanged();
-		} catch (e) {
-			toasts.error(e);
-		}
+	async function put(ids: string[]) {
+		const got = await api.setExclusions(kind, ids);
+		folders = got.items;
+		onDisk = got.disks ?? {};
+		if (kind === 'media') mediaExclusions.saved(folders); // the folders' menus say it too (K1704)
+		onchanged();
 	}
+	const save = (ids: string[]) => put(ids).catch((e) => toasts.error(e));
 
 	// For Photos, the folders shared with me too, each shown there or not (K1710), read afresh each time: one
 	// whose access was taken away is not among them any more.
 	let shared = $state<SharedFolder[]>([]);
 	async function showShared(f: SharedFolder, on: boolean) {
-		try {
-			await api.setInPhotos(f.node.id, on);
-			f.in_photos = on;
-			onchanged();
-		} catch (e) {
-			toasts.error(e);
-		}
+		await api.setInPhotos(f.node.id, on);
+		f.in_photos = on;
+		onchanged();
 	}
 
 	// Disks (ADR 0044): each person chooses whether a disk's photos are in their Photos. One's own disk is left
@@ -96,34 +94,39 @@
 	async function showDisk(d: Disk, on: boolean) {
 		if (!d.owner) {
 			const ids = (folders ?? []).map((f) => f.id).filter((id) => id !== d.node_id);
-			await save(on ? ids : [...ids, d.node_id]);
+			await put(on ? ids : [...ids, d.node_id]);
 		} else {
-			try {
-				await api.setInPhotos(d.node_id, on);
-				onchanged();
-			} catch (e) {
-				toasts.error(e);
-			}
+			await api.setInPhotos(d.node_id, on);
+			onchanged();
 		}
 		loadDisks();
 	}
 
-	onMount(async () => {
+	// What is chosen here goes to the server as a whole list. Until the one it has was read nothing can be chosen: one folder left
+	// out then took the place of all of them.
+	let failed = $state<unknown>(null);
+	onMount(() => {
 		dialog?.showModal();
+		read();
+	});
+	async function read() {
 		if (kind === 'media') loadDisks();
 		if (kind === 'media') api.sharedWithMe().then((got) => (shared = got.folders), () => {});
 		if (kind === 'media') api.suggestedFolders(kind).then((got) => (suggested = got.items), () => {}); // an older server: none
 		try {
-			const [got, inc] = await Promise.all([api.exclusions(kind), api.inclusions(kind).catch(() => null)]);
+			const [got, inc] = await Promise.all([api.exclusions(kind), api.inclusions(kind).catch((e) => {
+				if (e instanceof ApiError && e.status === 404) return null; // an older server
+				throw e;
+			})]);
+			failed = null;
 			folders = got.items;
 			onDisk = { ...(got.disks ?? {}), ...(inc?.disks ?? {}) };
 			kept = inc?.items ?? null;
 			only = !!kept?.length;
 		} catch (e) {
-			toasts.error(e);
-			folders = [];
+			failed = e;
 		}
-	});
+	}
 </script>
 
 <dialog
@@ -137,6 +140,11 @@
 			<h2 class="me-auto truncate text-base font-semibold">{t('Choose folders')}</h2>
 			<button type="button" class="grid size-8 place-items-center rounded-md text-muted hover:bg-hover" aria-label={t('Close')} onclick={onclose}><X size={18} /></button>
 		</div>
+		{#if failed}
+			<Unloaded small why={failed} again={read} />
+		{:else if !folders}
+			<Loading count={3} inset={false} />
+		{:else}
 		{#if kept !== null}
 			<div class="grid grid-cols-2 gap-1 rounded-md border border-line p-1" role="radiogroup" aria-label={t('Choose folders')}>
 				{#each [[false, t('All, except these')], [true, t('Only these')]] as const as [value, name] (name)}
@@ -224,7 +232,7 @@
 							<span class="block truncate font-medium">{d.name}</span>
 							{#if !d.online || d.owner}<span class="block truncate text-xs text-muted">{[!d.online ? t('Not connected') : '', d.owner ? t('From {name}', { name: d.owner }) : ''].filter(Boolean).join(' · ')}</span>{/if}
 						</span>
-						<input type="checkbox" class="size-5 shrink-0 accent-accent" aria-label={t('Show {name} in Photos', { name: d.name })} checked={shows(d)} onchange={(e) => showDisk(d, e.currentTarget.checked)} />
+						<input type="checkbox" class="size-5 shrink-0 accent-accent" aria-label={t('Show {name} in Photos', { name: d.name })} checked={shows(d)} onchange={(e) => ticked(e, (on) => showDisk(d, on))} />
 					</label>
 					{#if shows(d)}
 						<ul class="divide-y divide-line">
@@ -258,11 +266,12 @@
 								<a href="/folder/{f.node.id}" class="block truncate hover:underline" onclick={onclose}>{f.node.name}</a>
 								<span class="block truncate text-xs text-muted">{t('Shared by {name}', { name: f.shared_by })}</span>
 							</span>
-							<input type="checkbox" class="size-5 shrink-0 accent-accent" aria-label={t('Show {name} in Photos', { name: f.node.name })} checked={f.in_photos} onchange={(e) => showShared(f, e.currentTarget.checked)} />
+							<input type="checkbox" class="size-5 shrink-0 accent-accent" aria-label={t('Show {name} in Photos', { name: f.node.name })} checked={f.in_photos} onchange={(e) => ticked(e, (on) => showShared(f, on))} />
 						</label>
 					</li>
 				{/each}
 			</ul>
+		{/if}
 		{/if}
 	</div>
 </dialog>

@@ -14,6 +14,7 @@ import 'package:keptbox/backup_monitor.dart';
 import 'package:keptbox/camera_backup.dart';
 import 'package:keptbox/folder_backup.dart';
 import 'package:keptbox/vault.dart';
+import 'package:keptbox/waits.dart';
 import 'package:keptbox/backup_log.dart';
 import 'package:keptbox_folders/keptbox_folders.dart';
 import 'package:keptbox/notify.dart';
@@ -545,7 +546,9 @@ void main() {
     late Directory dir;
     late List<String> items;
     final seed = List.filled(32, 3), box = List.filled(32, 4);
+    Map<String, Object?>? vaultThere; // what the server says of the vault
     Api api() => Api('https://k', token: 't', client: MockClient((r) async {
+          if (r.url.path.endsWith('/me/vault') && vaultThere != null) return http.Response(jsonEncode(vaultThere), 200);
           if (nothingThere(r.url) case final said?) return http.Response(said, 200);
           if (r.url.path.contains('/me/vault/items/')) {
             items.add(jsonDecode(r.body)['meta']);
@@ -582,6 +585,54 @@ void main() {
         final res = await BackupMonitor.runHere(api(), FakePhone([]), 'root', folderPhone: _OneFile(dir), dropperFor: (_) async => null, allFolders: true);
         expect(res.sent, 0);
         expect(items, isEmpty);
+      });
+    });
+
+    // It said "last backup: a moment ago" of a folder nothing had gone of, and "everything you chose is on your server".
+    testWidgets('one that may not does not say they were backed up, and no run begins for them until the vault is opened', (tester) async {
+      await tester.runAsync(() async {
+        Future<BackupResult> go({FolderPhone? phone, bool all = false}) => BackupMonitor.runHere(api(), FakePhone([]), 'root', folderPhone: phone ?? _OneFile(dir), dropperFor: (_) async => null, allFolders: all);
+        await go(all: true);
+        var f = (await watchedFolders()).single;
+        final now = DateTime.now();
+        expect((f.lastRun, f.unfinished, f.forOpen), (null, false, true));
+        expect((f.dueNow(now, charging: true), f.dueNow(now.add(const Duration(days: 9)), charging: true)), (false, false));
+        expect(folderWait(f, phone: const PhoneNow(charging: true, wifi: true), now: now), const Wait(Why.vault));
+        expect(nextSetTime(null, null, [f], now), isNull);
+        // With nothing new there is nothing to wait for.
+        await go(phone: _OneFile(dir)..remembered = {'vault|uri|a.backup': '4:1'}, all: true);
+        f = (await watchedFolders()).single;
+        expect((f.lastRun != null, f.forOpen), (true, false));
+        // Turned back to My files, or allowed after all, it goes as ever.
+        await foldersForOpen([f], true);
+        expect((await updateFolder('uri', (now) => now.copyWith(toVault: false))).single.forOpen, false);
+      });
+    });
+
+    testWidgets('a vault that was started over gets nothing sealed for the old one: nobody could open it', (tester) async {
+      await tester.runAsync(() async {
+        final mine = await createVault('the first vault'), other = await createVault('quite another');
+        final d = Dropper(seed, box, of: await marksOf(mine.header));
+        void says(Object? header) => vaultThere = {'header': header, 'revision': 3, 'app_only': false};
+        addTearDown(() => vaultThere = null);
+        says(jsonEncode(other.header));
+        Future<BackupResult> go() => BackupMonitor.runHere(api(), FakePhone([]), 'root', folderPhone: _OneFile(dir), dropperFor: (_) async => d, allFolders: true);
+        expect(((await go()).sent, items.length, (await watchedFolders()).single.forOpen), (0, 0, true));
+        says(null); // deleted, and none made yet
+        expect(((await go()).sent, items.length), (0, 0));
+        says(jsonEncode(mine.header));
+        expect(((await go()).sent, items.length, (await watchedFolders()).single.forOpen), (1, 1, false));
+      });
+    });
+
+    testWidgets('never beside another run', (tester) async {
+      await tester.runAsync(() async {
+        final other = RunLock(await lockFile());
+        expect(other.take(), true);
+        final v = Vault(api(), 'root', Directory('${dir.path}/open'));
+        final res = await BackupMonitor.runHere(api(), FakePhone([]), 'root', photos: false, only: {'uri'}, vault: v, folderPhone: _OneFile(dir));
+        expect((res.elsewhere, res.sent, items.length), (true, 0, 0));
+        other.release();
       });
     });
   });

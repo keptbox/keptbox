@@ -242,6 +242,7 @@ kept.example.com {
 | `proxy_read_timeout 1h` | Для долгих загрузок и простаивающих соединений обновлений в реальном времени |
 | `proxy_set_header Host $host` | Ключам доступа и ссылкам нужно настоящее имя хоста |
 | `proxy_set_header X-Forwarded-Proto $scheme` | Защищённые cookie и ключи доступа должны знать, что используется HTTPS |
+| `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for` | KeptBox нужен адрес отправителя запроса, чтобы замедлять подбор паролей и отличать телефоны в домашней сети от тех, что подключаются извне |
 
 Задайте `KEPT_TRUST_PROXY=true` и `KEPT_PUBLIC_URL=https://kept.example.com`.
 

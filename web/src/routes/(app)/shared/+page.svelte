@@ -3,6 +3,7 @@
 	import { api, type SharedFolder, type SharedItem } from '#lib/api.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import Loading from '#lib/components/Loading.svelte';
+	import Unloaded from '#lib/components/Unloaded.svelte';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import FileIcon, { kindOf } from '#lib/components/FileIcon.svelte';
@@ -14,15 +15,21 @@
 	let items = $state<SharedItem[]>([]);
 	let folders = $state<SharedFolder[]>([]);
 	let loading = $state(true);
+	let failed = $state<unknown>(null); // why there is no list to show
 
-	api
-		.sharedWithMe()
-		.then((list) => {
-			items = list.items;
-			folders = list.folders;
-		})
-		.catch((e) => toasts.error(e))
-		.finally(() => (loading = false));
+	const load = () =>
+		api
+			.sharedWithMe()
+			.then(
+				(list) => {
+					items = list.items;
+					folders = list.folders;
+					failed = null;
+				},
+				(e) => (failed = e)
+			)
+			.finally(() => (loading = false));
+	load();
 
 	// In my Photos too, or not: shared, and yet apart unless wanted there (K718).
 	async function photos(f: SharedFolder) {
@@ -61,7 +68,9 @@
 <!-- The search in a row of its own, in sight (K1741): at the top right it was missed. -->
 <div class="px-4 pb-3 md:px-6">{#if items.length + folders.length > 0}<ListSearch bind:value={query} label={t('Search shared with me')} placeholder={t('Search files or people')} wide />{/if}</div>
 
-{#if loading && items.length === 0 && folders.length === 0}
+{#if failed}
+	<Unloaded why={failed} again={load} />
+{:else if loading && items.length === 0 && folders.length === 0}
 	<Loading />
 {:else if items.length === 0 && folders.length === 0}
 	<EmptyState icon={Users} title={t('Nothing shared yet')} body={t('Files and folders other people on this server share with you show up here.')} />

@@ -270,6 +270,20 @@ export function setUnauthorizedHandler(fn: () => void) {
 	onUnauthorized = fn;
 }
 
+const unreached = () => new ApiError(0, 'network', t('Cannot reach the server. Check your connection.'));
+
+/** What the server says. A line that breaks in the middle of it, or something else that answers in the server's place (a proxy's page to
+ *  sign in at), is a server that was not reached; it used to be "Unexpected token '<'". */
+async function said<T>(res: Response, read: () => Promise<T>): Promise<T> {
+	try {
+		if (/^text\/html\b/i.test(res.headers.get('Content-Type') ?? '')) throw unreached();
+		return await read();
+	} catch (e) {
+		if (e instanceof ApiError || (e instanceof DOMException && e.name === 'AbortError')) throw e;
+		throw unreached();
+	}
+}
+
 async function request<T>(method: string, path: string, opts: Parameters<typeof ask>[2] = {}): Promise<T> {
 	const answered = method === 'GET' ? asks() : () => {};
 	try {
@@ -298,7 +312,7 @@ async function ask<T>(
 		res = await pageFetch(`/api/v1${path}`, { method, headers, body, signal: opts.signal });
 	} catch (e) {
 		if (e instanceof DOMException && e.name === 'AbortError') throw e;
-		throw new ApiError(0, 'network', t('Cannot reach the server. Check your connection.'));
+		throw unreached();
 	}
 	if (!res.ok) {
 		const err = await res.json().catch(() => null);
@@ -309,11 +323,11 @@ async function ask<T>(
 	}
 	if (res.status === 204) return undefined as T;
 	// Accepted: a body when there is one, as a started import's (K1103); nothing otherwise.
-	if (res.status === 202) {
+	return said<T>(res, async () => {
+		if (res.status !== 202) return res.json();
 		const text = await res.text();
-		return (text ? JSON.parse(text) : undefined) as T;
-	}
-	return res.json() as Promise<T>;
+		return text ? JSON.parse(text) : undefined;
+	});
 }
 
 export type ShareLink = {
@@ -727,13 +741,13 @@ export const api = {
 			res = await pageFetch(`/api/v1/nodes/${id}/text`, { signal });
 		} catch (e) {
 			if (e instanceof DOMException && e.name === 'AbortError') throw e;
-			throw new ApiError(0, 'network', t('Cannot reach the server. Check your connection.'));
+			throw unreached();
 		}
 		if (!res.ok) {
 			const err = await res.json().catch(() => null);
 			throw new ApiError(res.status, err?.error?.code ?? 'http_error', t(err?.error?.message ?? res.statusText));
 		}
-		return readTextPreview(res);
+		return said(res, () => readTextPreview(res));
 	}
 };
 
@@ -923,14 +937,14 @@ async function publicRequest<T>(path: string, init: RequestInit = {}): Promise<T
 		res = await pageFetch(path, { ...init, headers: { Accept: 'application/json', ...init.headers } }); // saving into one's own files needs the account
 	} catch (e) {
 		if (e instanceof DOMException && e.name === 'AbortError') throw e;
-		throw new ApiError(0, 'network', t('Cannot reach the server. Check your connection.'));
+		throw unreached();
 	}
 	if (!res.ok) {
 		const err = await res.json().catch(() => null);
 		throw new ApiError(res.status, err?.error?.code ?? 'http_error', t(err?.error?.message ?? res.statusText));
 	}
 	if (res.status === 204) return undefined as T;
-	return res.json() as Promise<T>;
+	return said<T>(res, () => res.json());
 }
 
 export function publicApi(token: string) {
@@ -939,12 +953,14 @@ export function publicApi(token: string) {
 		contentUrl: (id, download = false) => `${base}/nodes/${id}/content${download ? '?download=1' : ''}`,
 		thumbnailUrl: (n, size = 256) => `${base}/nodes/${n.id}/thumbnail?size=${size}&v=${n.rev}`,
 		async text(id, signal) {
-			const res = await fetch(`${base}/nodes/${id}/text`, { credentials: 'same-origin', signal });
+			const res = await fetch(`${base}/nodes/${id}/text`, { credentials: 'same-origin', signal }).catch((e) => {
+				throw e instanceof DOMException && e.name === 'AbortError' ? e : unreached();
+			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => null);
 				throw new ApiError(res.status, err?.error?.code ?? 'http_error', t(err?.error?.message ?? res.statusText));
 			}
-			return readTextPreview(res);
+			return said(res, () => readTextPreview(res));
 		},
 		archive: (id, signal) => publicRequest<ArchiveListing>(`${base}/nodes/${id}/archive`, { signal }),
 		archiveEntryUrl: (id, path) => `${base}/nodes/${id}/archive/entry?path=${encodeURIComponent(path)}`

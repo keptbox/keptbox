@@ -7,20 +7,25 @@
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { prompt } from './Dialog.svelte';
+	import Unloaded from './Unloaded.svelte';
 
 	let { items, kind = 'photos', onclose }: { items: string[]; kind?: 'photos' | 'music'; onclose: () => void } = $props();
 
 	let dialog = $state<HTMLDialogElement>();
 	let albums = $state<Album[] | null>(null);
 
-	onMount(async () => {
-		dialog?.showModal();
+	let failed = $state<unknown>(null); // why they are not here
+	async function load() {
 		try {
 			albums = (await api.albums(kind)).filter((a) => a.can_add);
+			failed = null;
 		} catch (e) {
-			toasts.error(e);
-			albums = [];
+			failed = e;
 		}
+	}
+	onMount(() => {
+		dialog?.showModal();
+		load();
 	});
 
 	function said(name: string, added: number, skipped: number) {
@@ -66,5 +71,6 @@
 				</button>
 			</li>
 		{/each}
+		{#if failed}<li><Unloaded small why={failed} again={load} /></li>{/if}
 	</ul>
 </dialog>

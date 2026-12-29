@@ -9,11 +9,13 @@
 	import { formatSize } from './FileList.svelte';
 	import FileIcon, { kindOf } from './FileIcon.svelte';
 	import Thumbnail from './Thumbnail.svelte';
+	import Unloaded from './Unloaded.svelte';
 	import Viewer from './Viewer.svelte';
 
 	let { onchanged }: { onchanged?: () => void } = $props();
 
 	let loadSeq = 0;
+	let failed = $state<unknown>(null); // why they are not here
 	let found = $state<(Duplicates & { account: string }) | null>(null);
 	let keep = $state<Record<string, string>>({}); // a group's content: the copy that stays
 	let open = $state<Record<string, boolean>>({}); // groups looked into
@@ -54,8 +56,11 @@
 				shownCount = 12;
 			}
 			found = { ...page, account };
+			failed = null;
 		} catch (e) {
-			toasts.error(e);
+			if (gone || mine !== loadSeq) return;
+			if (found) toasts.error(e);
+			else failed = e;
 		}
 	}
 
@@ -354,6 +359,11 @@
 				</button>
 			{/if}
 		{/if}
+	</section>
+{:else if failed}
+	<section aria-label={t('Identical files')}>
+		<h2 class="mb-2 font-semibold">{t('Identical files')}</h2>
+		<Unloaded small why={failed} again={load} />
 	</section>
 {/if}
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -21,6 +22,7 @@ import '../favorites.dart';
 import '../going_up.dart';
 import '../i18n.dart';
 import '../local_copy.dart';
+import '../network_wait.dart' show unreachable;
 import '../locked_phone.dart';
 import '../offline.dart';
 import '../share_in.dart' show platform;
@@ -30,7 +32,7 @@ import '../ui/note_markdown.dart';
 import '../ui/text_editing.dart';
 import '../ui/widgets.dart';
 import 'file_sheet.dart';
-import 'files.dart' show OnPhoneMark, revealInFolder;
+import 'files.dart' show OnPhoneMark, ThereAgain, notHere, revealInFolder;
 import 'gallery.dart';
 import 'locked.dart' show backUpLocked, lockNodes, purgeLocked, takeOut;
 import '../film_places.dart';
@@ -106,7 +108,7 @@ Future<void> openFile(BuildContext context, Api api, List<Node> around, Node n, 
     case Kind.audio:
       await playSongs(context, api, around.where((x) => kindOf(x) == Kind.audio).toList(), n);
     case Kind.pdf:
-      await show(PdfScreen(name: n.name, api: api, node: n, onChanged: onChanged, viewer: (c, p) => PdfViewer.uri(Uri.parse(api.contentUrl(n)), headers: api.auth, controller: c, params: p)));
+      await show(PdfScreen(name: n.name, api: api, node: n, onChanged: onChanged, viewer: (c, p, password) => PdfViewer.uri(Uri.parse(api.contentUrl(n)), headers: api.auth, passwordProvider: password, controller: c, params: p)));
     case Kind.text:
       await show(TextScreen(api: api, node: n, onChanged: onChanged));
     case Kind.archive:
@@ -668,13 +670,13 @@ class PdfScreen extends StatefulWidget {
   final String name;
   final Api? api;
   final Node? node; // on the server: the name can be tapped and changed, and the file's actions are there
-  final Widget Function(PdfViewerController, PdfViewerParams) viewer;
+  final Widget Function(PdfViewerController, PdfViewerParams, PdfPasswordProvider) viewer;
   final VoidCallback? onChanged;
   @override
   State<PdfScreen> createState() => _PdfScreenState();
 }
 
-class _PdfScreenState extends State<PdfScreen> {
+class _PdfScreenState extends State<PdfScreen> with ThereAgain {
   final controller = PdfViewerController();
   final frame = GlobalKey<MediaFrameState>();
   late final searcher = PdfTextSearcher(controller)..addListener(_changed);
@@ -683,6 +685,34 @@ class _PdfScreenState extends State<PdfScreen> {
 
   void _changed() {
     if (mounted) setState(() {});
+  }
+
+  // One with a password (a bank's statement, say) asks for it, and again as long as it is not the right one. Given up,
+  // the page says what is the matter, with a way to try once more (2026-12-29).
+  int asked = 0;
+  Future<String?> _password() async {
+    final said = !mounted ? null : await askText(context, title: t('This PDF is protected with a password'), body: asked++ > 0 ? t('Wrong password') : null, label: t('Password'), confirm: t('Open'), secret: true);
+    if (said == null || said.isEmpty) asked = 0;
+    return said == null || said.isEmpty ? null : said;
+  }
+
+  VoidCallback? again;
+  @override
+  Future<void> loadAgain() async => again?.call();
+
+  Widget _wrong(BuildContext context, Object error, StackTrace? stack, PdfDocumentRef document) {
+    failed = error;
+    again = () => unawaited(document.resolveListenable().load(forceReload: true));
+    final locked = error is PdfPasswordException;
+    if (!locked && widget.node != null && (App.current?.connection.unreachable ?? false)) return notHere(LucideIcons.fileText);
+    return ColoredBox(
+      color: context.kb.bg, // not the grey behind the pages, on which this can hardly be read
+      child: Empty(
+        icon: locked ? LucideIcons.fileLock : LucideIcons.fileQuestionMark,
+        title: locked ? t('This PDF is protected with a password') : t('No preview available'),
+        action: OutlinedButton(onPressed: again, child: Text(locked ? t('Open') : t('Try again'))),
+      ),
+    );
   }
 
   @override
@@ -741,7 +771,9 @@ class _PdfScreenState extends State<PdfScreen> {
               // The bars lie over the pages: room to bring the first and the last out from under them.
               // In the document's own points, so more than the bars need at a page's usual zoom.
               boundaryMargin: const EdgeInsets.symmetric(vertical: 240),
+              errorBannerBuilder: _wrong,
               onViewerReady: (_, viewer) {
+                failed = null;
                 final at = viewer.value.clone();
                 at.y = over / viewer.currentZoom;
                 viewer.value = at;
@@ -769,6 +801,7 @@ class _PdfScreenState extends State<PdfScreen> {
                 PdfZoomBar(controller: controller, bottom: reading ? edge.bottom + 14 : under + 10, fullScreen: reading),
               ],
             ),
+            _password,
           );
         },
       ),
@@ -1047,7 +1080,22 @@ class TextScreen extends StatefulWidget {
   State<TextScreen> createState() => _TextScreenState();
 }
 
-class _TextScreenState extends State<TextScreen> {
+/// A text on this phone: its beginning, so that a log of a gigabyte does not fill the memory. Letters in another code than
+/// UTF-8 come out as marks; there was nothing at all.
+Future<({String text, bool truncated, bool bom})> textIn(File file) async {
+  const most = 4 << 20;
+  final got = BytesBuilder(copy: false);
+  await file.openRead(0, most).forEach(got.add);
+  return (text: utf8.decode(got.takeBytes(), allowMalformed: true), truncated: await file.length() > most, bom: false);
+}
+
+/// In the place of what could not be shown: with the server away the same as on every page, otherwise why.
+Widget _noPreview(Object why, IconData icon) => unreachable(why) ? notHere(icon) : Empty(icon: icon, title: t('No preview available'), body: why is ApiError ? why.message : null);
+
+/// In the place of a picture that cannot be drawn.
+Widget _noPicture(BuildContext _, Object _, StackTrace? _) => Center(child: Text(t('Cannot show this picture'), style: const TextStyle(color: Colors.white70)));
+
+class _TextScreenState extends State<TextScreen> with ThereAgain {
   late File? local = widget.file;
   late Node node = widget.node;
   late var data = _read();
@@ -1056,8 +1104,22 @@ class _TextScreenState extends State<TextScreen> {
 
   Future<({String text, bool truncated, bool bom})> _read() async {
     final file = local;
-    if (file == null) return widget.api.text(node);
-    return (text: utf8.decode(await file.readAsBytes(), allowMalformed: true), truncated: false, bom: false);
+    try {
+      final now = file == null ? await widget.api.text(node) : await textIn(file);
+      failed = null;
+      return now;
+    } catch (e) {
+      failed = e;
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> loadAgain() async {
+    if (!mounted) return;
+    setState(() {
+      data = _read();
+    });
   }
 
   Future<void> _edit() async {
@@ -1213,7 +1275,7 @@ class _TextScreenState extends State<TextScreen> {
         child: FutureBuilder(
           future: data,
           builder: (c, s) {
-            if (s.hasError) return Empty(icon: LucideIcons.fileQuestionMark, title: t('No preview available'), body: '${s.error}');
+            if (s.hasError) return _noPreview(s.error!, LucideIcons.fileQuestionMark);
             if (!s.hasData) return const Center(child: CircularProgressIndicator());
             final edge = MediaQuery.paddingOf(c);
             final under = edge.bottom + MediaFrame.bottomHeight;
@@ -1268,8 +1330,26 @@ class ArchiveScreen extends StatefulWidget {
   State<ArchiveScreen> createState() => _ArchiveScreenState();
 }
 
-class _ArchiveScreenState extends State<ArchiveScreen> {
-  late final data = widget.api.archive(widget.node);
+class _ArchiveScreenState extends State<ArchiveScreen> with ThereAgain {
+  late var data = _read();
+  Future<Map<String, dynamic>> _read() async {
+    try {
+      final now = await widget.api.archive(widget.node);
+      failed = null;
+      return now;
+    } catch (e) {
+      failed = e;
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> loadAgain() async {
+    if (!mounted) return;
+    setState(() {
+      data = _read();
+    });
+  }
 
   static final _media = RegExp(r'\.(jpe?g|png|gif|webp|bmp|mp4|m4v|webm|mp3|m4a|aac|ogg|oga|opus|flac|wav)$', caseSensitive: false);
   static final _picture = RegExp(r'\.(jpe?g|png|gif|webp|bmp)$', caseSensitive: false);
@@ -1289,7 +1369,7 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
                     box: () => null,
                     child: InteractiveViewer(
                       maxScale: 6,
-                      child: Center(child: Image.network(url, headers: widget.api.auth, loadingBuilder: (_, child, progress) =>
+                      child: Center(child: Image.network(url, headers: widget.api.auth, errorBuilder: _noPicture, loadingBuilder: (_, child, progress) =>
                           progress == null ? child : const CircularProgressIndicator(color: Colors.white70))),
                     ),
                   )
@@ -1308,7 +1388,7 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
         body: FutureBuilder(
           future: data,
           builder: (_, s) {
-            if (s.hasError) return Empty(icon: LucideIcons.archive, title: t('No preview available'), body: '${s.error}');
+            if (s.hasError) return _noPreview(s.error!, LucideIcons.archive);
             if (!s.hasData) return const Center(child: CircularProgressIndicator());
             final entries = [for (final e in s.data!['entries'] as List) if (e['dir'] != true) e];
             return ListView.builder(
@@ -2187,20 +2267,31 @@ class LocalViewer extends StatefulWidget {
 
 class _LocalViewerState extends State<LocalViewer> {
   int turns = 0; // quarter turns, in the view only, as in ImageScreen
+  late final text = textIn(widget.file);
 
   @override
   Widget build(BuildContext context) {
     final LocalViewer(:api, :node, :file, :stream, :name, :kind, :onChanged) = widget;
     final served = api != null && node != null;
-    if (kind == Kind.pdf) return PdfScreen(name: name, api: api, node: node, onChanged: onChanged, viewer: (c, p) => PdfViewer.file(file.path, controller: c, params: p));
+    if (kind == Kind.pdf) return PdfScreen(name: name, api: api, node: node, onChanged: onChanged, viewer: (c, p, password) => PdfViewer.file(file.path, passwordProvider: password, controller: c, params: p));
     if (kind == Kind.text) {
       if (served) return TextScreen(api: api, node: node, file: file, onChanged: onChanged);
       return OnBlack(child: Scaffold(
         backgroundColor: Colors.black,
         appBar: _darkBar(context, name),
         body: FutureBuilder(
-          future: file.readAsString(),
-          builder: (_, s) => s.hasData ? markdownName(name) ? NoteMarkdown(s.data!, padding: const EdgeInsets.all(Gap.screen)) : SingleChildScrollView(padding: const EdgeInsets.all(Gap.screen), child: SelectableText(s.data!, style: const TextStyle(color: Colors.white70))) : const Center(child: CircularProgressIndicator()),
+          future: text,
+          builder: (_, s) {
+            if (s.hasError) return _noPreview(s.error!, LucideIcons.fileQuestionMark);
+            if (!s.hasData) return const Center(child: CircularProgressIndicator());
+            final (:text, :truncated, bom: _) = s.data!;
+            final more = truncated ? Text(t('Only the beginning of this file is shown.'), style: const TextStyle(color: Colors.white54)) : null;
+            if (markdownName(name)) return NoteMarkdown(text, padding: const EdgeInsets.all(Gap.screen), footer: more);
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(Gap.screen),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [SelectableText(text, style: const TextStyle(color: Colors.white70)), ?more]),
+            );
+          },
         ),
       ));
     }
@@ -2218,7 +2309,7 @@ class _LocalViewerState extends State<LocalViewer> {
           ? Builder(
               builder: (c) => GestureDetector(
                 onTap: () => MediaFrame.of(c)?.toggle(),
-                child: InteractiveViewer(maxScale: 6, child: RotatedBox(quarterTurns: turns, child: Center(child: Image.file(file, cacheWidth: 4096)))),
+                child: InteractiveViewer(maxScale: 6, child: RotatedBox(quarterTurns: turns, child: Center(child: Image.file(file, cacheWidth: 4096, errorBuilder: _noPicture)))),
               ),
             )
           : RotatedBox(quarterTurns: turns, child: VideoPage(

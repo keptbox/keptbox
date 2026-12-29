@@ -3,14 +3,15 @@
 	// looks may do there. One's own photos in it have everything Photos has (K1732); someone else's are only
 	// seen and downloaded. Taking out and deleting the album say so with Undo (K1736).
 	import { ChevronLeft, Download, EllipsisVertical, FolderOpen, ImageMinus, Plus, ImageUp, LogOut, Pencil, Trash2, UserPlus, Users } from '@lucide/svelte';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { staying } from '#lib/leaving.svelte.ts';
-	import { api, albumSource, type Album, type AlbumItem, type AlbumMember, type Node } from '#lib/api.ts';
+	import { api, albumSource, ApiError, type Album, type AlbumItem, type AlbumMember, type Node } from '#lib/api.ts';
 	import { allTaken } from '#lib/pages.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import Loading from '#lib/components/Loading.svelte';
+	import Unloaded from '#lib/components/Unloaded.svelte';
 	import { session } from '#lib/session.svelte.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { confirm, prompt } from '#lib/components/Dialog.svelte';
@@ -31,12 +32,14 @@
 	let album = $state<Album | null>(null);
 	let members = $state<AlbumMember[]>([]);
 	let items = $state<AlbumItem[] | null>(null);
+	let failed = $state<unknown>(null); // why there is no list to show
 	let selected = $state(new Set<string>());
 	let viewerId = $state<string | null>(null);
 	let sharing = $state(false);
 	let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
 	let loads = 0;
+	onDestroy(() => loads++); // left: an answer that comes now sends nobody anywhere
 	async function load() {
 		const mine = ++loads, of = id;
 		try {
@@ -49,16 +52,21 @@
 			album = got.album;
 			members = got.members;
 			items = list;
+			failed = null;
 			selected = new Set([...selected].filter((x) => items!.some((n) => n.id === x)));
 		} catch (e) {
-			toasts.error(e);
-			goto('/albums'); // gone, or no longer shared with me
+			if (mine !== loads) return; // of an album left behind
+			if (e instanceof ApiError && (e.status === 404 || e.status === 403)) {
+				toasts.error(e);
+				goto('/albums'); // gone, or no longer shared with me
+			} else if (album && items) toasts.error(e);
+			else failed = e;
 		}
 	}
 	$effect(() => {
 		void id;
 		untrack(() => {
-			items = null;
+			items = failed = album = null;
 			load();
 		});
 	});
@@ -212,7 +220,9 @@
 		</SelectionBar>
 	{/if}
 {/if}
-{#if !album || !items}
+{#if failed}
+	<Unloaded why={failed} again={load} />
+{:else if !album || !items}
 	<Loading kind="photos" count={18} />
 {:else}
 	<p class="px-4 pb-3 text-sm text-muted md:px-6">{[t('{n} items', { n: items.length }), who].join(' · ')}</p>

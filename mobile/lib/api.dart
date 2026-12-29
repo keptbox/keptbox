@@ -477,6 +477,17 @@ class _KnownServer extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    try {
+      return await _ask(request);
+    } on HandshakeException catch (e) {
+      // The line went in the middle of the secure greeting, as it does on the way out of the house: like any other that
+      // goes, what was asked is tried again. Signing in it may be an address without https, and that is said.
+      if (api.token == null || !e.message.contains('terminated')) rethrow;
+      throw http.ClientException(e.message, request.url);
+    }
+  }
+
+  Future<http.StreamedResponse> _ask(http.BaseRequest request) async {
     if (api.stranger) throw http.ClientException('not this server');
     // Only a question, which does no harm asked twice; and not in a backup, which has a patience of its own.
     if (request.method != 'GET' || request is! http.Request || request is http.Abortable || Patience.now != null) return line.send(request);
@@ -608,10 +619,11 @@ class Api {
       // Typed without http:// it is taken for https, which a plain server answers with nonsense.
       throw ApiError(0, 'tls', t('No secure connection to this address. If your server has no https, write http:// in front of it.'));
     } on SocketException {
-      throw ApiError(0, 'network', t('This needs a connection to your server.'));
+      throw _notReached();
     } on http.ClientException {
-      throw ApiError(0, 'network', t('This needs a connection to your server.'));
+      throw _notReached();
     }
+    if (res.statusCode >= 300 && res.statusCode < 400) throw _notReached(); // sent on to somebody's sign-in page: nothing was done
     if (res.statusCode >= 400) {
       Map<String, dynamic>? err;
       try {
@@ -630,7 +642,22 @@ class Api {
 
   // Always UTF-8. The http package falls back to Latin-1 when a reply names no charset,
   // which would turn "sözleşme" into nonsense.
-  static dynamic _decode(http.Response res) => jsonDecode(utf8.decode(res.bodyBytes));
+  static dynamic _decode(http.Response res) {
+    try {
+      return jsonDecode(utf8.decode(res.bodyBytes));
+    } on FormatException {
+      throw _notReached();
+    }
+  }
+
+  // Something else answered in the server's place, often with a 200: the sign-in page of a hotel's Wi-Fi, or of a proxy.
+  // Taken for an answer, half the pages turned for ever and a button did nothing (2026-12-29).
+  static ApiError _notReached() => ApiError(0, 'network', t('This needs a connection to your server.'));
+
+  // The server sends no file as a page (it could run in a browser), so a page in the place of a file is not from it.
+  static void _noPage(http.BaseResponse res) {
+    if (res.statusCode < 300 && (res.headers['content-type'] ?? '').startsWith('text/html')) throw _notReached();
+  }
 
   static Me _me(Map<String, dynamic> j) => Me(j['user']['username'], j['root_id'], j['used_bytes'] ?? 0, j['user']['quota_bytes'], j['user']['is_admin'] ?? false);
 
@@ -922,7 +949,13 @@ class Api {
     return _asideListed(res.bodyBytes);
   }
 
-  static Future<List<ListedMonth>> _asideListed(List<int> bytes) => aside(bytes.length, () => _listedMonths(bytes));
+  static Future<List<ListedMonth>> _asideListed(List<int> bytes) async {
+    try {
+      return await aside(bytes.length, () => _listedMonths(bytes));
+    } on FormatException {
+      throw _notReached();
+    }
+  }
 
   static List<ListedMonth> _listedMonths(List<int> bytes) => [
         for (final m in jsonDecode(utf8.decode(bytes))['months'] as List)
@@ -1093,6 +1126,8 @@ class Api {
   /// The start of a text file. The answer is the text itself, not JSON.
   Future<({String text, bool truncated, bool bom})> text(Node n) async {
     final res = await _http.get(_uri('/nodes/${n.id}/text'), headers: auth);
+    _noPage(res);
+    if (res.statusCode == 415) throw ApiError(415, 'not_text', t('this file is not text'));
     if (res.statusCode != 200) throw ApiError(res.statusCode, 'http_error', t('Something went wrong'));
     final bytes = res.bodyBytes;
     // The server removed the BOM. Dart's decoder also strips a leading U+FEFF.
@@ -1110,6 +1145,7 @@ class Api {
   /// One item of an archive, as a file on this phone.
   Future<File> downloadEntry(Node archive, String path, File to) async {
     final res = await _http.send(http.Request('GET', Uri.parse('$base/api/v1/nodes/${archive.id}/archive/entry?path=${Uri.encodeQueryComponent(path)}'))..headers.addAll(auth));
+    _noPage(res);
     if (res.statusCode != 200) throw ApiError(res.statusCode, 'http_error', t('Something went wrong'));
     final sink = to.openWrite();
     try {
@@ -1561,6 +1597,7 @@ class Api {
   /// The first bytes of a file.
   Future<Uint8List> readStart(Node n, int count) async {
     final res = await _http.get(_uri('/nodes/${n.id}/content?download=1'), headers: {...auth, 'Range': 'bytes=0-${count - 1}'});
+    _noPage(res);
     if (res.statusCode != 206 && res.statusCode != 200) throw ApiError(res.statusCode, 'http_error', t('Something went wrong'));
     return res.bodyBytes.length > count ? res.bodyBytes.sublist(0, count) : res.bodyBytes;
   }
@@ -1568,6 +1605,7 @@ class Api {
   /// [length] bytes of a file from [from] on (K918): a vault film is read a piece at a time.
   Future<Uint8List> readRange(Node n, int from, int length) async {
     final res = await _http.get(_uri('/nodes/${n.id}/content?download=1'), headers: {...auth, 'Range': 'bytes=$from-${from + length - 1}'});
+    _noPage(res);
     if (res.statusCode == 206) return res.bodyBytes;
     if (res.statusCode == 200 && res.bodyBytes.length >= from) return res.bodyBytes.sublist(from, min(res.bodyBytes.length, from + length));
     throw ApiError(res.statusCode, 'http_error', t('Something went wrong'));
@@ -1624,6 +1662,7 @@ class Api {
       req.headers['If-Range'] = tag;
     }
     final res = await _http.send(req);
+    _noPage(res); // before what came so far is taken for older and thrown away
     if (got > 0 && res.statusCode == 416) {
       // More here than the server has: not what this should be. Next time from the start.
       await dropPart();
@@ -1740,7 +1779,8 @@ class Api {
         try {
           err = (_decode(created) as Map<String, dynamic>)['error'];
         } catch (_) {}
-        throw ApiError(created.statusCode, err?['code'] ?? 'http_error', t(err?['message'] ?? 'Upload failed'));
+        // Neither made nor refused: not from the server, and it waits, as with a proxy whose server is away.
+        throw ApiError(created.statusCode < 400 ? 502 : created.statusCode, err?['code'] ?? 'http_error', t(err?['message'] ?? 'Upload failed'));
       }
       final done = created.headers['kept-node-id'];
       if (done != null) return done;
@@ -1835,7 +1875,7 @@ class Api {
     }
     if (res.statusCode == 404 || res.statusCode == 410) return null;
     final length = int.tryParse(res.headers['upload-length'] ?? ''), have = int.tryParse(res.headers['upload-offset'] ?? '');
-    if (res.statusCode != 200 || length == null || have == null) throw ApiError(res.statusCode == 200 ? 502 : res.statusCode, 'http_error', t('Upload failed ({status})', {'status': res.statusCode}));
+    if (res.statusCode != 200 || length == null || have == null) throw ApiError(res.statusCode < 400 ? 502 : res.statusCode, 'http_error', t('Upload failed ({status})', {'status': res.statusCode}));
     return (length: length, have: have);
   }
 

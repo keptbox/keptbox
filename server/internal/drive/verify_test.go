@@ -195,6 +195,29 @@ func TestGone(t *testing.T) {
 	}
 }
 
+// The phone knows of what it sent into the vault only the id: the server says whether that is still there, and nothing else of it.
+func TestGoneOfTheVault(t *testing.T) {
+	e := setup(t)
+	vault := e.mkdir(e.root, drive.VaultFolder)
+	kept, deleted := e.upload(vault, "0a.kbv", "KBV1 one", ""), e.upload(vault, "0b.kbv", "KBV1 two", "")
+	for _, id := range []string{kept.ID, deleted.ID} {
+		if err := e.d.SetVaultItem(e.ctx, e.user.ID, id, "sealed"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range [][]string{{}, {deleted.ID}} {
+		got, err := e.d.Gone(e.ctx, e.user.ID, []string{kept.ID, deleted.ID})
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("%v %v, want %v", got, err, want)
+		}
+		if len(want) == 0 {
+			if err := e.d.Trash(e.ctx, e.user.ID, deleted.ID, deleted.Rev); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 // Whether a file of someone else's is there is theirs to know: to anyone who cannot get at it, it is gone.
 func TestGoneSaysNothingOfWhatIsNotTheirs(t *testing.T) {
 	e := setup(t)

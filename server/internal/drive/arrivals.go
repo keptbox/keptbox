@@ -25,7 +25,7 @@ func (d *Drive) Arrivals(ctx context.Context, userID string) (*Arrivals, error) 
 		FROM change_log c JOIN nodes n ON n.id = c.node_id JOIN nodes p ON p.id = n.parent_id
 		WHERE c.owner_id = ? AND c.via <> '' AND c.via = 'link' AND c.op = 'create' AND c.at > ?
 			AND c.seq > (SELECT arrivals_seen FROM users WHERE id = ?)
-			AND n.kind = 'file' AND n.trashed_at IS NULL
+			AND n.kind = 'file' AND n.trashed_at IS NULL`+notInTrashedFolder("n.")+`
 		GROUP BY p.id, p.name ORDER BY max(c.seq) DESC`, userID, d.now().Add(-alarmBack).UnixMilli(), userID)
 	if err != nil {
 		return nil, err

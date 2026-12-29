@@ -465,7 +465,10 @@
 	// the live updates, which also bring the new name here.
 	const mine = $derived(source === ownerSource);
 	// The files a note names, for those who may look among them: not on a share link, nor in the vault.
-	const named = $derived(mine && node ? { find: noteFiles(node), picture: (n: Node) => source.thumbnailUrl(n, 2048), show: showNamed } : undefined);
+	// Made anew only for another note: the list comes again with every change to one's files, and the same note would be looked
+	// through from the beginning each time.
+	const noteAt = $derived(mine && node ? `${node.id} ${node.parent_id}` : '');
+	const named = $derived(noteAt ? { find: noteFiles(untrack(() => node!)), picture: (n: Node) => source.thumbnailUrl(n, 2048), show: showNamed } : undefined);
 	function showNamed(n: Node) {
 		if (files.some((f) => f.id === n.id)) return onnavigate(n.id);
 		onclose();

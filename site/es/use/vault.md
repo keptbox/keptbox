@@ -23,7 +23,8 @@ Si pierdes tanto la contraseña como la clave de recuperación, los archivos se 
 - Al mover un archivo dentro, se cifra y luego se eliminan el original y sus versiones. Las copias anteriores, como las de una copia de seguridad, quedan tal como
   estaban: queda protegido a partir de ahora, no hacia atrás.
 - Un teléfono puede [hacer copia de carpetas](/use/phone-backup) en la caja fuerte mientras está bloqueada. Así puede añadir archivos, pero no
-  leerlos. Si pierdes el teléfono, quítalo de la lista en **Teléfonos**.
+  leerlos. Si pierdes el teléfono, quítalo de la lista en **Teléfonos**. Un teléfono que no esté en la lista, o que conozca otra caja fuerte distinta de la que
+  hay en tu servidor, no envía nada hasta que abras la caja fuerte en él.
 - En la aplicación puedes elegir que la caja fuerte se abra **solo en la aplicación**. Un servidor comprometido podría cambiar la página web
   que te pide la contraseña; la aplicación no viene del servidor.
 
@@ -35,7 +36,6 @@ Cuántos archivos hay, cuánto ocupan y cuándo cambiaron.
 
 Cada archivo tiene su propia clave y se cifra con AES-256-GCM. La clave para todos ellos solo se desbloquea con la contraseña de tu caja fuerte (Argon2id) o con tu clave de recuperación, y
 ambas permanecen contigo. [El diseño completo](https://github.com/keptbox/keptbox/blob/main/docs/adr/0017-vault.md) y
-[nuestra propia revisión](https://github.com/keptbox/keptbox/blob/main/docs/reviews/2026-11-vault-review.md) son públicos, así que cualquiera puede comprobarlos. Todavía no se ha
-realizado una auditoría por parte de una empresa externa; está en la [hoja de ruta](/about/roadmap).
+[nuestra propia revisión](https://github.com/keptbox/keptbox/blob/main/docs/reviews/2026-11-vault-review.md) son públicos, así que cualquiera puede comprobarlos.
 
 Como con todo lo que no podrías reemplazar, guarda una segunda copia de lo que hay en la caja fuerte.

@@ -23,7 +23,8 @@ If you lose both the password and the recovery key, the files are gone for good.
 - Moving a file in encrypts it and then deletes the original and its versions. Copies from before, such as in a backup, stay as they
   were: it is safe from now on, not before.
 - A phone can [back up folders](/use/phone-backup) into the vault while it is locked. It can add files that way, but not
-  read them. If the phone is lost, take it off the list under **Phones**.
+  read them. If the phone is lost, take it off the list under **Phones**. A phone that is not on the list, or that knows another vault than the one
+  on your server, sends nothing until you open the vault on it.
 - In the app you can choose that the vault opens **only in the app**. A server that was taken over could change the web
   page that asks for your password; the app does not come from the server.
 
@@ -35,7 +36,6 @@ How many files there are, how large they are, and when they changed.
 
 Every file has its own key and is encrypted with AES-256-GCM. The key to all of them opens only with your vault password (Argon2id) or your recovery key, and
 both stay with you. [The whole design](https://github.com/keptbox/keptbox/blob/main/docs/adr/0017-vault.md) and
-[our own review of it](https://github.com/keptbox/keptbox/blob/main/docs/reviews/2026-11-vault-review.md) are public, so anyone can check them. An audit by an
-outside firm has not been done yet; it is on the [roadmap](/about/roadmap).
+[our own review of it](https://github.com/keptbox/keptbox/blob/main/docs/reviews/2026-11-vault-review.md) are public, so anyone can check them.
 
 As with everything you could not replace, keep a second copy of what is in the vault.

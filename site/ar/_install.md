@@ -186,6 +186,7 @@ kept.example.com {
 | `proxy_read_timeout 1h` | لعمليات الرفع الطويلة واتصالات التحديث الفوري الخاملة |
 | `proxy_set_header Host $host` | تحتاج مفاتيح المرور والروابط إلى اسم المضيف الحقيقي |
 | `proxy_set_header X-Forwarded-Proto $scheme` | تحتاج ملفات تعريف الارتباط الآمنة ومفاتيح المرور إلى معرفة أن الاتصال عبر HTTPS |
+| `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for` | يحتاج KeptBox إلى معرفة مصدر الطلب ليُبطئ محاولات تخمين كلمة المرور ويميّز بين هاتف في المنزل وآخر خارجه |
 
 اضبط `KEPT_TRUST_PROXY=true` و`KEPT_PUBLIC_URL=https://kept.example.com`.
 

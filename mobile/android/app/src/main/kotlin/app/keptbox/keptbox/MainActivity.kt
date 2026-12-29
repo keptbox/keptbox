@@ -373,7 +373,7 @@ class MainActivity : AudioServiceFragmentActivity() {
                     "hasMakerPage" -> result.success(BackgroundSettings.hasMakerPage())
                     "openAppPage" -> { BackgroundSettings.openAppPage(this@MainActivity); result.success(null) }
                     "openMakerPage" -> { BackgroundSettings.openMakerPage(this@MainActivity); result.success(null) }
-                    "askIdentity" -> guarded(result) { lock.confirm(texts(call)) { result.success(it) } }
+                    "askIdentity" -> guarded(result) { lock.confirm(texts(call), overtaken = { result.error("lock", VaultLock.OVERTAKEN, null) }) { result.success(it) } }
                     "lockAvailable" -> result.success(lock.available())
                     "lockSeal" -> guarded(result) {
                         lock.seal(call.argument("key")!!, texts(call), { result.success(it) }, { result.error("lock", it, null) })

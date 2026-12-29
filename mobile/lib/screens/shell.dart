@@ -18,6 +18,7 @@ import '../api.dart';
 import '../app_update.dart' show AppUpdate;
 import '../arrivals.dart' show ArrivalWatch;
 import '../phone_delete.dart' show PhoneWent;
+import '../phone_question.dart';
 import '../phone_words.dart';
 import '../text_drafts.dart';
 import '../audio.dart';
@@ -58,7 +59,9 @@ import 'player.dart';
 import 'share_targets.dart' show warmShareTargets;
 import '../on_screen_timer.dart';
 import '../works.dart';
-import '../vault.dart' show VaultError;
+import '../went_wrong.dart';
+
+export '../went_wrong.dart';
 
 /// Room left for the floating navigation at the bottom of every list, before the shell has measured it.
 const navSpace = 72.0;
@@ -402,17 +405,10 @@ Future<bool> guard(BuildContext context, Future<void> Function() work) async {
     return true;
   } on Cancelled {
     return false;
-  } on ApiError catch (e) {
-    unawaited(BackupLog.error('a request', '${e.status} ${e.code} ${e.message}'));
-    if (context.mounted) say(context, e.message, kind: Notice.error);
-  } on VaultError catch (e) {
-    if (context.mounted) say(context, e.message, kind: Notice.error);
-  } on FileSystemException catch (e, stack) {
-    unawaited(BackupLog.error('a file on the phone', e, stack));
-    if (context.mounted) say(context, t('Something went wrong'), kind: Notice.error);
-  } on PlatformException catch (e, stack) {
-    unawaited(BackupLog.error('Android', e, stack));
-    if (context.mounted) say(context, t('Something went wrong'), kind: Notice.error);
+  } catch (e, stack) {
+    // Whatever it was: a button never does nothing, and what waits for this one is not left waiting.
+    final words = wordsFor(e, stack);
+    if (context.mounted) say(context, words, kind: Notice.error);
   }
   return false;
 }
@@ -628,6 +624,7 @@ class AppLock extends StatefulWidget {
 
 class _AppLockState extends State<AppLock> with WidgetsBindingObserver {
   bool open = false, asking = false;
+  int _asked = 0;
   bool known = false; // whether there is a lock at all has been read
   bool on = false; // and there is
   bool checking = false;
@@ -676,15 +673,19 @@ class _AppLockState extends State<AppLock> with WidgetsBindingObserver {
       return;
     }
     setState(() => asking = true);
+    final mine = ++_asked;
     bool? passed;
     try {
-      passed = await platform.invokeMethod<bool>('askIdentity', {'title': 'KeptBox', 'subtitle': phoneWords.askLock, 'cancel': t('Cancel')});
+      // Gone without an answer: the button can be pressed again. It was off for good, and with it the whole app.
+      passed = await askPhone<bool>('askIdentity', {'title': 'KeptBox', 'subtitle': phoneWords.askLock, 'cancel': t('Cancel')}, quiet: () {
+        if (mounted && mine == _asked) setState(() => asking = false);
+      });
     } on PlatformException {
       passed = false;
     } on MissingPluginException {
       passed = true;
     }
-    if (!mounted) return;
+    if (!mounted || mine != _asked) return; // asked once more meanwhile: that one counts
     setState(() {
       asking = false;
       open = passed ?? false;

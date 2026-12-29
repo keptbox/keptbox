@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:keptbox/api.dart';
+import 'package:keptbox/network_wait.dart';
 import 'package:keptbox/ui/widgets.dart' show formatDuration;
 
 http.Response json(Object body, [int status = 200, Map<String, String> headers = const {}]) =>
@@ -61,6 +62,63 @@ void main() {
   test('no connection says so', () async {
     final api = Api('https://k.example', client: MockClient((r) async => throw http.ClientException('down')));
     expect(() => api.children('x'), throwsA(isA<ApiError>().having((e) => e.status, 'status', 0)));
+  });
+
+  // A hotel's Wi-Fi, or a proxy that wants a sign-in of its own, answers in the server's place (2026-12-29).
+  group('what something else says in the place of the server', () {
+    final away = throwsA(isA<ApiError>().having((e) => (e.status, e.code), 'is no answer', (0, 'network')));
+    const page = '<html>Log in to the Wi-Fi</html>', html = {'content-type': 'text/html; charset=utf-8'};
+    final node = Node('n', 'a.txt', false, 10, 'text/plain', 1, 0);
+    Api answering(http.Response Function(http.Request) how) => Api('https://k', token: 't', client: MockClient((r) async => how(r)));
+
+    test('its page with a 200 is no answer, whatever was asked', () async {
+      final api = answering((_) => http.Response(page, 200, headers: html));
+      await expectLater(api.children('root'), away);
+      await expectLater(api.allLinks(), away);
+      await expectLater(api.trash(node), away);
+      await expectLater(api.timelineMonths('images', ['2026-12']), away);
+      await expectLater(api.text(node), away);
+      await expectLater(api.readStart(node, 5), away);
+      await expectLater(api.readRange(node, 2, 3), away);
+    });
+
+    test('being sent on to it is not a yes: nothing was done', () async {
+      final api = answering((_) => http.Response('', 302, headers: {'location': 'https://login.example'}));
+      await expectLater(api.trash(node), away);
+      await expectLater(api.setFavorite('n', true), away);
+    });
+
+    test('a file sent waits for the server, as with one that is away', () async {
+      final dir = await Directory.systemTemp.createTemp('kb'), file = File('${dir.path}/a.bin')..writeAsBytesSync([1, 2, 3]);
+      addTearDown(() => dir.delete(recursive: true));
+      for (final how in [http.Response(page, 200, headers: html), http.Response('', 302, headers: {'location': 'https://login.example'})]) {
+        await expectLater(answering((_) => how).upload(file, 'p'), throwsA(predicate((Object e) => unreachable(e))));
+      }
+    });
+
+    test('a file on its way keeps what has come, and is not made of the page', () async {
+      final dir = await Directory.systemTemp.createTemp('kb'), to = File('${dir.path}/a.txt');
+      addTearDown(() => dir.delete(recursive: true));
+      File('${to.path}.part').writeAsStringSync('01234');
+      File('${to.path}.part.tag').writeAsStringSync('"a"');
+      await expectLater(answering((_) => http.Response(page, 200, headers: html)).download(node, to, resume: true), away);
+      expect(File('${to.path}.part').readAsStringSync(), '01234');
+      expect(to.existsSync(), isFalse);
+      final whole = await answering((r) {
+        expect(r.headers['range'], 'bytes=5-');
+        return http.Response('56789', 206, headers: {'content-range': 'bytes 5-9/10', 'content-type': 'application/octet-stream'});
+      }).download(node, to, resume: true);
+      expect(whole.readAsStringSync(), '0123456789');
+    });
+  });
+
+  test('a line that goes in the middle of the secure greeting is a line that went, not an address without https', () async {
+    final gone = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(gone.close);
+    gone.listen((s) => s.destroy());
+    Future<String> code(String? token) => Api('https://127.0.0.1:${gone.port}', token: token).children('root').then((_) => '', onError: (Object e) => (e as ApiError).code);
+    expect(await code('t'), 'network', reason: 'it is tried again, and a transfer waits');
+    expect(await code(null), 'tls', reason: 'signing in, the address may be the reason');
   });
 
   group('uploads', () {

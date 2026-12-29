@@ -59,6 +59,9 @@ the rest stays.
 **Compare from the start** is for when something seems to be missing on your server. Every file is looked for there, and what is missing is
 sent again, also what you deleted there. What is there is not sent twice.
 
+A folder that goes into the vault works the same way: what you delete in the vault does not come back by itself, and **Compare from the start** sends
+it again. If you empty the vault altogether, everything goes again.
+
 ### Remove from the phone after sending
 
 For screen recordings, voice recordings or downloads, a folder can empty itself: **Remove after sending**, after a day, a week or as long as you say. It is

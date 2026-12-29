@@ -22,7 +22,8 @@ Hem parolayı hem de kurtarma anahtarını kaybederseniz dosyalar kalıcı olara
 - Kasaya taşınan dosya önce şifrelenir, ardından aslı ve eski sürümleri silinir. Yedekler gibi daha önceki kopyalar olduğu
   gibi kalır: dosya bundan sonrası için güvendedir, öncesi için değil.
 - Bir telefon, kasa kilitliyken bile [klasörleri kasaya yedekleyebilir](/use/phone-backup). Bu şekilde dosya ekleyebilir ama
-  okuyamaz. Telefon kaybolursa **Telefonlar** altındaki listeden çıkarın.
+  okuyamaz. Telefon kaybolursa **Telefonlar** altındaki listeden çıkarın. Telefon listede yoksa ya da tanıdığı kasa sunucunuzdakinden
+  farklıysa kasayı o telefonda açana kadar hiçbir şey göndermez.
 - Uygulamada kasanın **yalnızca uygulamada** açılmasını seçebilirsiniz. Ele geçirilen bir sunucu parolanızı isteyen web
   sayfasını değiştirebilir; ancak uygulama sunucudan gelmez.
 
@@ -33,6 +34,6 @@ Kaç dosya olduğu, boyutları ve ne zaman değiştikleri.
 ## Nasıl korunuyor {#how-it-is-protected}
 
 Her dosyanın kendi anahtarı vardır ve AES-256-GCM ile şifrelenir. Hepsini açan anahtar yalnızca kasa parolanızla (Argon2id) veya kurtarma anahtarınızla açılır; ikisi de sizde kalır. [Tasarımın tamamı](https://github.com/keptbox/keptbox/blob/main/docs/adr/0017-vault.md) ve
-[kendi incelememiz](https://github.com/keptbox/keptbox/blob/main/docs/reviews/2026-11-vault-review.md) herkese açıktır, böylece herkes bunları kontrol edebilir. Dışarıdan bir firma tarafından henüz denetlenmedi; [yol haritasında](/about/roadmap) yer alıyor.
+[kendi incelememiz](https://github.com/keptbox/keptbox/blob/main/docs/reviews/2026-11-vault-review.md) herkese açıktır, böylece herkes bunları kontrol edebilir.
 
 Yeri doldurulamayacak her şeyde olduğu gibi, kasadakilerin de ikinci bir kopyası olsun.

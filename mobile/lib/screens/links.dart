@@ -8,6 +8,7 @@ import '../ui/widgets.dart';
 import 'people_filter.dart';
 import 'share_sheet.dart' show oneLinkPage, peoplePage;
 import 'albums.dart' show AlbumCover, AlbumScreen;
+import 'files.dart' show ThereAgain, notLoaded;
 import 'song_albums.dart';
 import 'shell.dart' show App, guard;
 
@@ -20,7 +21,7 @@ class LinksScreen extends StatefulWidget {
   State<LinksScreen> createState() => _LinksScreenState();
 }
 
-class _LinksScreenState extends State<LinksScreen> {
+class _LinksScreenState extends State<LinksScreen> with ThereAgain {
   List<Map<String, dynamic>>? links;
   String query = ''; // the Links tab's search, by the link's name or what it shows (K1203)
   List<Map<String, dynamic>> folders = []; // mine, with people in them (K715)
@@ -32,8 +33,11 @@ class _LinksScreenState extends State<LinksScreen> {
     _load();
   }
 
+  @override
+  Future<void> loadAgain() => _load();
+
   Future<void> _load() async {
-    final ok = await guard(context, () async {
+    try {
       final got = await widget.api.allLinks();
       var mine = <String, dynamic>{};
       try {
@@ -46,10 +50,14 @@ class _LinksScreenState extends State<LinksScreen> {
           links = got;
           folders = [for (final f in (mine['folders'] as List?) ?? const []) Map<String, dynamic>.from(f)];
           albums = [for (final a in (mine['albums'] as List?) ?? const []) Map<String, dynamic>.from(a)];
+          failed = null;
         });
       }
-    });
-    if (!ok && mounted && links == null) setState(() => links = []);
+    } on Exception catch (e) {
+      if (!mounted) return;
+      if (links == null) return setState(() => failed = e);
+      await guard(context, () async => throw e); // what is shown stays, and it is said why it is not the newest
+    }
   }
 
   // A link to a vault file carries its key after the #, which is not here: it can only be turned off.
@@ -72,7 +80,7 @@ class _LinksScreenState extends State<LinksScreen> {
           bottom: TabBar(tabs: [Tab(text: t('Links')), Tab(text: t('People'))]),
         ),
         body: links == null
-            ? const Center(child: CircularProgressIndicator())
+            ? (failed == null ? const Center(child: CircularProgressIndicator()) : notLoaded(failed!, LucideIcons.link, _load))
             : TabBarView(physics: const QuickPages(), children: [_links(open), _people(forPeople)]),
       ),
     );

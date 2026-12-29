@@ -74,6 +74,7 @@ func prepareAll(ctx context.Context, log *slog.Logger, d *drive.Drive, p *previe
 		next := make(chan drive.Node)
 		var work sync.WaitGroup
 		var failed atomic.Pointer[error]
+		var done atomic.Int32
 		workers := p.PreparesAtOnce()
 		if d.BringingIn() {
 			workers = 1 // the files that come want the disk first; who looks at a picture still gets it made
@@ -85,10 +86,11 @@ func prepareAll(ctx context.Context, log *slog.Logger, d *drive.Drive, p *previe
 						continue
 					}
 					started := time.Now()
-					hash := prepareOne(ctx, log, d, p, n)
+					hash, here := prepareOne(ctx, log, d, p, n)
 					err := ctx.Err()
-					if err == nil {
+					if err == nil && here {
 						err = d.MarkPrepared(ctx, n, hash)
+						done.Add(1)
 					}
 					if err != nil {
 						failed.Store(&err)
@@ -111,14 +113,24 @@ func prepareAll(ctx context.Context, log *slog.Logger, d *drive.Drive, p *previe
 		if err := failed.Load(); err != nil {
 			return made, *err
 		}
-		made += len(batch)
+		made += int(done.Load())
+		if done.Load() == 0 {
+			return made, nil // all of them went to the trash meanwhile: the next round has a new list
+		}
 	}
 }
 
-func prepareOne(ctx context.Context, log *slog.Logger, d *drive.Drive, p *preview.Service, n drive.Node) []byte {
+// prepareOne makes the previews of one. here is false when it went to the trash meanwhile, by itself or with its folder: it
+// waits as it did, for when it comes back. One whose file cannot be opened is here, and has no preview.
+func prepareOne(ctx context.Context, log *slog.Logger, d *drive.Drive, p *preview.Service, n drive.Node) (hash []byte, here bool) {
 	f, _, err := d.Open(ctx, n.OwnerID, n.ID)
 	if err != nil {
-		return nil // in a trashed folder, or gone: made on the spot if it comes back
+		if _, err := d.Get(ctx, n.OwnerID, n.ID); errors.Is(err, drive.ErrNotFound) {
+			return nil, false
+		}
+		if f, _, err = d.Open(ctx, n.OwnerID, n.ID); err != nil { // once more: it may have come back from the trash between the two
+			return nil, true
+		}
 	}
 	defer f.Close()
 	key := fmt.Sprintf("%s-%d", n.ID, n.Rev)
@@ -131,9 +143,9 @@ func prepareOne(ctx context.Context, log *slog.Logger, d *drive.Drive, p *previe
 			_ = p.Frame(ctx, key, n.Name, mime, f)
 		}
 	}
-	hash, err := p.Prepare(ctx, key, f)
+	hash, err = p.Prepare(ctx, key, f)
 	if err != nil && !errors.Is(err, preview.ErrUnsupported) && !errors.Is(err, preview.ErrTooLarge) && ctx.Err() == nil {
 		log.Warn("prepare", "node", n.ID, "err", err)
 	}
-	return hash
+	return hash, true
 }

@@ -30,13 +30,15 @@ func TestTurnsArePerAccount(t *testing.T) {
 		t.Fatal("somebody else waits for ada")
 	}
 	release()
-	time.AfterFunc(20*time.Millisecond, done[0])
+	left := make(chan struct{}) // the turn is free before the one who had it is out of the book
+	time.AfterFunc(20*time.Millisecond, func() { done[0](); close(left) })
 	third, err := p.wait(t.Context(), "ada")
 	if err != nil {
 		t.Fatal(err)
 	}
 	third()
 	done[1]()
+	<-left
 	if len(p.m) != 0 {
 		t.Errorf("%d accounts kept", len(p.m))
 	}

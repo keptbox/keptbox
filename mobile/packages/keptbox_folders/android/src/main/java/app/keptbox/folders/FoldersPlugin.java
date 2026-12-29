@@ -40,7 +40,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * channel of MainActivity does not exist there. Only ever reads.
  */
 public class FoldersPlugin implements FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware, PluginRegistry.ActivityResultListener {
-    private static final int PICK = 7311;
+    static final int PICK = 7311;
     private String pickingFor; // the folder that is to be allowed for deleting
     private Handler main; // made when attached: a JVM test makes the plugin with no Android behind it
     private final Map<String, ParcelFileDescriptor> opened = new ConcurrentHashMap<>();
@@ -420,6 +420,16 @@ public class FoldersPlugin implements FlutterPlugin, MethodChannel.MethodCallHan
         return false;
     }
 
+    // Android's page for picking a folder is asked for. One asked for just before (the button pressed twice) is answered as
+    // one that was left: its answer would come when nobody listens, and its page waited for good.
+    void waits(MethodChannel.Result result, String deletingFrom) {
+        MethodChannel.Result before = picking;
+        boolean wasDelete = pickingFor != null;
+        picking = result;
+        pickingFor = deletingFrom;
+        if (before != null) before.success(wasDelete ? (Object) false : null);
+    }
+
     // A folder is picked for reading. Deleting from it is asked for when it is wanted, of this same
     // folder: anything else the person picks there is let go again.
     private void allowDelete(String uri, MethodChannel.Result result) {
@@ -427,8 +437,7 @@ public class FoldersPlugin implements FlutterPlugin, MethodChannel.MethodCallHan
             result.error("folders", "no screen to ask on", null);
             return;
         }
-        picking = result;
-        pickingFor = uri;
+        waits(result, uri);
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         if (Build.VERSION.SDK_INT >= 26) intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(uri));
@@ -440,7 +449,7 @@ public class FoldersPlugin implements FlutterPlugin, MethodChannel.MethodCallHan
             result.error("folders", "no screen to ask on", null);
             return;
         }
-        picking = result;
+        waits(result, null);
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         if (at != null && Build.VERSION.SDK_INT >= 26) {

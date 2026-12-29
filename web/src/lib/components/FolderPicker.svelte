@@ -50,9 +50,9 @@
 		const at = trail;
 		try {
 			const made = await api.mkdir(here.id, name);
-			naming = false;
+			if (trail === at) naming = false;
 			newName = '';
-			go([...at, { id: made.id, name: made.name }]);
+			if (trail === at) go([...at, { id: made.id, name: made.name }]); // not when one has gone elsewhere meanwhile: "Move here" would mean another folder
 		} catch (e) {
 			error = said(e);
 		}

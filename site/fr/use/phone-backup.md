@@ -44,6 +44,9 @@ Exclure quelque chose ne supprime jamais ce qui est déjà sur votre serveur.
 
 **Comparer depuis le début** sert quand quelque chose semble manquer sur votre serveur. Chaque fichier y est recherché, et ce qui manque est renvoyé, y compris ce que vous y avez supprimé. Ce qui s'y trouve déjà n'est pas envoyé deux fois.
 
+Il en va de même pour un dossier sauvegardé dans le coffre. Ce que vous y supprimez ne revient pas tout seul. Appuyez sur **Comparer depuis le début**
+pour le renvoyer. Si vous videz entièrement le coffre, tout est renvoyé automatiquement.
+
 ### Retirer du téléphone après l'envoi {#remove-from-the-phone-after-sending}
 
 Pour les enregistrements d'écran, mémos vocaux ou téléchargements, un dossier peut se vider tout seul : **Supprimer après l'envoi**, après un jour, une semaine ou la durée que vous choisissez. C'est désactivé tant que vous ne l'activez pas, et Android vous demande de l'autoriser pour ce dossier.

@@ -6,6 +6,8 @@
 	import { session } from '#lib/session.svelte.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
+	import Unloaded from './Unloaded.svelte';
+	import { ticked } from '#lib/tick.ts';
 	import { confirm } from './Dialog.svelte';
 	import Field from './Field.svelte';
 	import { formatDate, formatSize } from './FileList.svelte';
@@ -29,15 +31,18 @@
 	let snapshots = $state<BackupSnapshot[] | null>(null);
 	let chosen = $state('');
 
+	let unread = $state<unknown>(null); // why the places are not here
 	async function load() {
 		try {
 			const status = await api.backup();
 			places = status.places;
+			unread = null;
 			hour = status.hour;
 			if (!open && places.length === 1 && !places[0].backup && !places[0].progress) open = { name: places[0].name, mode: 'on' };
 			if (places.some((p) => p.backup) && session.me && !topFolders.length) topFolders = (await api.children(session.me.root_id)).filter((n) => n.kind === 'dir');
 		} catch (e) {
-			toasts.error(e);
+			if (places) toasts.error(e);
+			else unread = e;
 		}
 	}
 
@@ -120,8 +125,7 @@
 		}
 	}
 
-	const toggle = (p: BackupPlaceStatus, id: string, on: boolean) =>
-		act(() => api.setBackupFolders(p.name, on ? [...(p.backup?.folders ?? []), id] : (p.backup?.folders ?? []).filter((f) => f !== id)));
+	const choose = (p: BackupPlaceStatus, id: string, on: boolean) => api.setBackupFolders(p.name, on ? [...(p.backup?.folders ?? []), id] : (p.backup?.folders ?? []).filter((f) => f !== id)).then(load);
 
 	async function disable(p: BackupPlaceStatus) {
 		const body = t('No new backups are made; what is there can still be restored.');
@@ -166,7 +170,9 @@
 		<button type="button" class="grid size-8 place-items-center rounded-md text-muted hover:bg-hover" aria-label={t('Close')} onclick={onclose}><X size={18} /></button>
 	</div>
 	<div class="max-h-[75vh] space-y-3 overflow-y-auto px-5 py-4">
-		{#if places === null}
+		{#if unread}
+			<Unloaded small why={unread} again={load} />
+		{:else if places === null}
 			<!-- At once, while the places are asked for (K1007). -->
 			<div class="space-y-2" aria-busy="true" aria-label={t('Loading')}>
 				{#each [0, 1] as i (i)}<div class="h-14 animate-pulse rounded-lg bg-subtle"></div>{/each}
@@ -214,14 +220,14 @@
 						<fieldset class="space-y-1.5">
 							<legend class="mb-1 font-medium">{t('What goes in')}</legend>
 							<label class="flex items-center gap-2">
-								<input type="checkbox" checked={job.folders.length === 0} class="accent-[var(--kc-accent)]" onchange={(e) => act(() => api.setBackupFolders(p.name, e.currentTarget.checked ? [] : [topFolders[0].id]))} />
+								<input type="checkbox" checked={job.folders.length === 0} class="accent-[var(--kc-accent)]" onchange={(e) => ticked(e, (on) => api.setBackupFolders(p.name, on ? [] : [topFolders[0].id]).then(load))} />
 								{t('Everything')}
 							</label>
 							{#if job.folders.length}
 								<p class="text-xs text-muted">{t('Only these folders. Files directly in My files always go in.')}</p>
 								{#each topFolders as f (f.id)}
 									<label class="flex items-center gap-2 ps-5">
-										<input type="checkbox" checked={job.folders.includes(f.id)} class="accent-[var(--kc-accent)]" onchange={(e) => toggle(p, f.id, e.currentTarget.checked)} />
+										<input type="checkbox" checked={job.folders.includes(f.id)} class="accent-[var(--kc-accent)]" onchange={(e) => ticked(e, (on) => choose(p, f.id, on))} />
 										<span class="truncate">{f.name}</span>
 									</label>
 								{/each}

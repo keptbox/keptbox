@@ -218,3 +218,53 @@ func TestPhotosAreReadSeveralAtOnce(t *testing.T) {
 		t.Fatal(r.asked, err)
 	}
 }
+
+// A folder goes to the trash between the list being made and a photo in it being opened: that photo is not taken for one
+// with no text, the round still ends, and it is read once the folder is back.
+func TestAPhotoWhoseFolderJustWentToTheTrashIsReadWhenItComesBack(t *testing.T) {
+	d, p, user := photosHere(t, 2)
+	log := slog.New(slog.DiscardHandler)
+	d.SetPhotoText(t.Context(), true)
+	list, err := d.PhotosToRead(t.Context(), 10)
+	if err != nil || len(list) != 2 {
+		t.Fatal(list, err)
+	}
+	box, err := d.Mkdir(t.Context(), user, *list[1].ParentID, "Box", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved, err := d.Update(t.Context(), user, list[1].ID, list[1].Rev, drive.Change{ParentID: &box.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.IndexPhotos(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.MarkPrepared(t.Context(), moved, nil); err != nil {
+		t.Fatal(err)
+	}
+	if list, err = d.PhotosToRead(t.Context(), 10); err != nil || len(list) != 2 {
+		t.Fatal(list, err)
+	}
+	r := &fakeReader{}
+	r.say = func(asked int) (string, error) {
+		if asked == 1 {
+			if err := d.Trash(t.Context(), user, box.ID, box.Rev); err != nil {
+				t.Error(err)
+			}
+		}
+		return "swordfish", nil
+	}
+	if err := readTexts(t.Context(), log, d, p, r, one, noRest); err != nil || r.asked != 1 {
+		t.Fatal(r.asked, err)
+	}
+	if _, err := d.Restore(t.Context(), user, box.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := readTexts(t.Context(), log, d, p, r, one, noRest); err != nil || r.asked != 2 {
+		t.Fatalf("%d read, %v: the one that came back was taken for read", r.asked, err)
+	}
+	if hits, _ := d.SearchContent(t.Context(), user, "swordfish", 10); len(hits) != 2 {
+		t.Fatalf("%d found", len(hits))
+	}
+}

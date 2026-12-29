@@ -6,14 +6,17 @@
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { clock } from '#lib/clock.ts';
 	import { pick, songLine, songTitle } from '#lib/songs.ts';
+	import Loading from './Loading.svelte';
+	import Unloaded from './Unloaded.svelte';
 	import SongCover from './SongCover.svelte';
 
-	let { songs, had, onpick, onclose }: { songs: Node[]; had: Set<string>; onpick: (ids: string[]) => void; onclose: () => void } = $props();
+	// failed: why the songs are not here, and again asks for them once more.
+	let { songs, failed = null, again = () => {}, had, onpick, onclose }: { songs: Node[] | null; failed?: unknown; again?: () => unknown; had: Set<string>; onpick: (ids: string[]) => void; onclose: () => void } = $props();
 	let dialog = $state<HTMLDialogElement>();
 	let query = $state('');
 	let chosen = $state.raw<string[]>([]); // in the order they were chosen, which is that of the album
 	let drawn = $state(100);
-	const shown = $derived(pick(songs.filter((n) => !had.has(n.id)), query, 'title'));
+	const shown = $derived(pick((songs ?? []).filter((n) => !had.has(n.id)), query, 'title'));
 	const toggle = (id: string) => (chosen = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]);
 	onMount(() => dialog?.showModal());
 </script>
@@ -38,7 +41,7 @@
 				</label>
 			</li>
 		{:else}
-			<li class="px-2 py-8 text-center text-sm text-muted">{t('Nothing found')}</li>
+			<li class="px-2 py-8 text-center text-sm text-muted">{#if songs}{t('Nothing found')}{:else if failed}<Unloaded small why={failed} {again} />{:else}<Loading count={5} inset={false} />{/if}</li>
 		{/each}
 	</ul>
 	<div class="flex justify-end border-t border-line px-5 py-3">

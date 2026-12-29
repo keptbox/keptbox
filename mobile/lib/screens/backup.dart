@@ -419,10 +419,17 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
               ? t('Every day')
               : t('Every {n} hours', {'n': minutes ~/ 60});
 
+  /// Whether the run going on is at this folder now.
+  static bool _goes(WatchedFolder f, LiveBackup live) => live.inFolders && live.where == f.name;
+
   /// How a folder's backup stands, in words.
   String _folderState(WatchedFolder f) {
     final last = f.lastRun;
     if (f.paused) return t('Off');
+    final live = monitor.live;
+    if (live != null && _goes(f, live)) return live.looking ? lookingText(live) : t('Backing up {done} of {total}', {'done': formatCount(live.done), 'total': formatCount(live.total)});
+    // Every folder of a run is written down as begun before the first of them goes: it did not stop, it comes (issue #8).
+    if (live != null && f.unfinished && f.goesOn) return t('Waiting for its turn');
     final wait = monitor.foldersWait.where((x) => x.$1.uri == f.uri).firstOrNull?.$2;
     return [
       f.unfinished ? t('Stopped before it was through') : last == null ? t('Not backed up yet') : t('Last backup {when}', {'when': timeAgo(last)}),
@@ -967,7 +974,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
           ],
           const SizedBox(height: 14),
           RowGroup([
-            if (!f.paused && !f.toVault)
+            if (!f.paused)
               Row2(
                 key: const ValueKey('folder-compare'),
                 icon: LucideIcons.listChecks,
@@ -1038,7 +1045,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
     final list = await updateFolder(f.uri, (now) => now.copyWith(fresh: true));
     if (!mounted) return;
     setState(() => folders = _Last.folders = list);
-    _runFolder(f);
+    if (!f.toVault || canDrop) _runFolder(f); // else when the vault is opened
   }
 
   // Hidden files, sizes, words and endings of names that stay on the phone.
@@ -1471,7 +1478,7 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
                       : albums.isEmpty
                           ? t('Last backup {when}', {'when': timeAgo(state.at)})
                           : _chosenText(),
-      mark: live != null && !live.inFolders
+      mark: on && live != null && !live.inFolders
           ? _ring(live.looking ? live.lookedPart : live.fraction)
           : !on
               ? _mark(LucideIcons.cloudOff, kb.faint, null)
@@ -1490,16 +1497,16 @@ class _BackupScreenState extends State<BackupScreen> with WidgetsBindingObserver
   }
 
   Widget _folderCard(WatchedFolder f, LiveBackup? live) {
-    final kb = context.kb, says = _folderState(f), done = f.lastRun != null && !f.unfinished;
+    final kb = context.kb, says = _folderState(f), done = f.lastRun != null && !f.unfinished && !f.forOpen, goes = live != null && _goes(f, live);
     final whenOpen = f.toVault && !canDrop;
     final place = phonePlace(f.uri);
-    final line = f.paused || !done || place == null || place == f.name ? says : place; // not its name twice
+    final line = f.paused || !done || goes || place == null || place == f.name ? says : place; // not its name twice
     return SourceCard(
       key: ValueKey('card-${f.uri}'),
       icon: LucideIcons.folder,
       title: f.name,
       subtitle: line,
-      mark: live != null && live.inFolders && live.where == f.name
+      mark: goes
           ? _ring(live.looking ? live.lookedPart : live.fraction)
           : f.paused
               ? _mark(LucideIcons.cloudOff, kb.faint, null)
@@ -1945,7 +1952,7 @@ class BackupRunPanel extends StatelessWidget {
           ]),
         );
     final percent = (live.fraction * 100).floor();
-    final what = live.files.length > 1 ? t('{n} files at once', {'n': live.files.length}) : (live.files.isNotEmpty ? live.files.first.name : live.name ?? '');
+    final what = live.files.length > 1 ? t('{n} files at once', {'n': live.files.length}) : (live.files.isNotEmpty ? fileText(live.files.first.name) : live.name ?? '');
     // How much of how much (K1702): with thousands of files of every size the count alone said little.
     final size = live.bytesTotal > 0 ? '${formatSize(live.bytesThrough)} / ${formatSize(live.bytesTotal)}' : t('{n} sent', {'n': formatSize(live.bytes)});
     // As the owner drew it (2026-11-13): no bar; sent, left and time left, large and evenly spread;

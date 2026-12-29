@@ -15,8 +15,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
 import '../api.dart';
+import '../backup_monitor.dart';
 import '../folder_backup.dart';
-import '../data_limit.dart';
 import '../i18n.dart';
 import '../local_copy.dart';
 import '../native_cipher.dart';
@@ -24,6 +24,7 @@ import '../phone_words.dart';
 import '../posters.dart';
 import '../notify.dart';
 import '../offline.dart';
+import '../phone.dart' show RealPhone;
 import '../share_in.dart';
 import '../transfers.dart';
 import '../ui/theme.dart';
@@ -33,12 +34,12 @@ import '../put_where.dart' show shotName;
 import '../vault.dart';
 import '../vault_key.dart';
 import 'file_sheet.dart' show SheetAction, SheetGroup;
-import 'files.dart' show FileCard, FileTile, PathBar, ViewChoice, ViewMenu, endingOf, freeFolderName, fileGrid, fileGridPadding, listHandle, showSortMenu, sorted;
+import 'files.dart' show FileCard, FileTile, PathBar, ThereAgain, ViewChoice, ViewMenu, endingOf, freeFolderName, fileGrid, fileGridPadding, listHandle, showSortMenu, sorted;
 import 'gallery.dart' show ImageScreen;
 import 'sections.dart' show deviceName;
 import 'share_sheet.dart' show linkPage;
 import 'share_targets.dart';
-import 'shell.dart' show App, guard, say, Notice;
+import 'shell.dart' show App, guard, say, wordsFor, Notice;
 import 'viewer.dart';
 
 /// On the root navigator: a vault has the whole screen, without the navigation under it.
@@ -58,11 +59,11 @@ class VaultScreen extends StatefulWidget {
   State<VaultScreen> createState() => _VaultScreenState();
 }
 
-enum _Status { loading, none, locked, open, confirm }
+enum _Status { loading, away, none, locked, open, confirm }
 
 const _route = 'vault';
 
-class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
+class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver, ThereAgain {
   static const idle = Duration(minutes: 15);
   // Looking something up in another app must not mean opening the vault again. Longer than
   // this in the background, and it locks when the app comes back.
@@ -242,18 +243,24 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
       final saved = found && await keys.has();
       setState(() {
         vault = v;
+        failed = error = null;
         // Only in the app, and no header: this app signed in through the browser and is not the app's
         // own yet (review F1). The account password, once, makes it so.
         status = found ? _Status.locked : (v.appOnly ? _Status.confirm : _Status.none);
         fingerprint = saved;
       });
       if (saved && v.older == null) await _unlockWithFinger(); // an older header is said first
-    } on VaultError {
-      _fail(t('This vault looks changed on the server and is not safe to open.'), _Status.none);
-    } on ApiError catch (e) {
-      _fail(e.message, _Status.none);
+    } on VaultError catch (e) {
+      failed = e;
+      _fail(t('This vault looks changed on the server and is not safe to open.'), _Status.away);
+    } catch (e, stack) {
+      failed = e;
+      _fail(wordsFor(e, stack), _Status.away);
     }
   }
+
+  @override
+  Future<void> loadAgain() => _load();
 
   void _fail(String message, [_Status? next]) {
     if (!mounted) return;
@@ -290,10 +297,41 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
       _placesAt = vault!.opens;
       await _syncPlaces();
     }
-    final before = VaultBehind.instance.shown;
-    final found = await vault!.list();
-    if (mounted && vault!.isOpen) setState(() => files = VaultBehind.instance.over(found, before));
+    final v = vault!, seen = Completer<void>();
+    var before = VaultBehind.instance.shown;
+    void show(List<VaultFile> found) {
+      if (mounted && v.isOpen) setState(() => files = VaultBehind.instance.over(found, before));
+      if (!seen.isCompleted) seen.complete();
+    }
+
+    // What was dropped while it was locked is shown at once and taken in behind the list. The page can be left meanwhile: the
+    // vault locks when it is done, not half way (issue #5).
+    final all = v.list(asking: () => before = VaultBehind.instance.shown, first: (found) {
+      _jobs++;
+      show(found);
+    }), taking = all.then<void>((_) {}, onError: (_) {});
+    _running.add(taking);
+    all.then((found) {
+      final behind = seen.isCompleted;
+      show(found);
+      if (behind) _tookIn();
+    }, onError: (Object e, StackTrace s) {
+      if (!seen.isCompleted) return seen.completeError(e, s);
+      _tookIn(); // shown as it was: the next look goes on
+    }).whenComplete(() => _running.remove(taking));
+    await seen.future;
+    if (v.late case final key? when recovery == null) await _showRecovery(key);
     unawaited(_backfill());
+  }
+
+  Future<void> _tookIn() async {
+    _jobs--;
+    if (!mounted) return;
+    setState(() {});
+    if (leftWhileWorking && _jobs == 0) {
+      leftWhileWorking = false;
+      await _lock();
+    }
   }
 
   /// Shown as done at once, the server told behind it (the owner, 2026-12-24: deleting made one wait). What it does not
@@ -333,7 +371,15 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     try {
       final mine = await DropperStore(widget.me.rootId).load();
       if (mine == null) return;
-      await vault!.setPhonePlaces(base64.encode(await mine.public()), await _myPlaces());
+      final key = base64.encode(await mine.public()), store = DropperStore(widget.me.rootId);
+      if (!await vault!.hasPhone(key)) {
+        // Removed from the list, or the vault was started over: what this phone would send nobody could read.
+        await store.forget();
+        return await noteError('vault: this phone is not on its list any more, and sends only while it is open');
+      }
+      await vault!.setPhonePlaces(key, await _myPlaces());
+      final of = await marksOf(vault!.header!);
+      if (!listEquals(of, mine.of)) await store.save(Dropper(mine.seed, mine.box, of: of));
     } on ApiError catch (e) {
       await noteError('vault phone places: ${e.status} ${e.code}');
     } on VaultError {
@@ -350,21 +396,24 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
       working = true;
       error = null;
     });
+    final String key;
     try {
-      final key = await vault!.create(secret.text);
-      secret.clear();
-      repeat.clear();
-      await _refresh();
-      if (!mounted) return;
-      setState(() {
-        working = false;
-        recovery = key;
-        status = _Status.open;
-      });
-      _touch();
-    } on ApiError catch (e) {
-      _fail(e.message);
+      key = await vault!.create(secret.text);
+    } catch (e, stack) {
+      return _fail(wordsFor(e, stack));
     }
+    secret.clear();
+    repeat.clear();
+    if (!mounted) return;
+    // First of all, whatever comes after it: it is shown once, and nobody else knows it.
+    setState(() {
+      working = false;
+      recovery = key;
+      status = _Status.open;
+    });
+    await vault!.recoveryShown();
+    _touch();
+    await _work(() async {}); // the list
   }
 
   // The phones that may back up here while the vault is locked. Only an open vault can say so: that is
@@ -398,6 +447,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                     if (on) {
                       final d = await v.addPhone(deviceName(Api.device), places: await _myPlaces());
                       await store.save(d);
+                      await foldersForOpen((await watchedFolders()).where((f) => f.toVault), false);
                       myKey = base64.encode(await d.public());
                     } else {
                       await store.forget();
@@ -435,25 +485,30 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
         secret: true);
     if (next == null || next.isEmpty || !mounted) return;
     if (next.length < 10) return say(context, overButton: true, t('At least 10 characters.'), kind: Notice.warning);
-    await _work(() => vault!.changePassword(next));
-    if (mounted && error == null) say(context, overButton: true, t('Vault password changed. The recovery key stays the same.'), kind: Notice.success);
+    var changed = false;
+    await _work(() async {
+      await vault!.changePassword(next);
+      changed = true;
+    });
+    if (mounted && changed) say(context, overButton: true, t('Vault password changed. The recovery key stays the same.'), kind: Notice.success);
   }
 
   // The old key stops opening the vault; the new one is shown once, as when the vault was made.
   Future<void> _newRecovery() async {
     final sure = await askSure(context, title: t('New recovery key'), body: t('The recovery key you have now stops working. You will see the new one once, to save it.'), confirm: t('Make a new key'));
     if (!sure || !mounted) return;
-    String? made;
-    await _work(() async {
-      made = await vault!.newRecoveryKey();
-      await keys.renew(vault!.header!);
+    await _work(() async => _showRecovery(await vault!.newRecoveryKey()));
+  }
+
+  /// A new recovery key on the screen, before anything else is asked of the server: it is shown once.
+  Future<void> _showRecovery(String key) async {
+    if (!mounted) return; // the page was left: the next time the vault is opened one is made and shown
+    setState(() {
+      saved = false;
+      recovery = key;
     });
-    if (mounted && made != null) {
-      setState(() {
-        saved = false;
-        recovery = made;
-      });
-    }
+    await vault!.recoveryShown();
+    await keys.renew(vault!.header!);
   }
 
   /// The key behind the fingerprint is not this vault's, or nothing says it is: the password, then.
@@ -464,14 +519,27 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     if (mounted) setState(() => fingerprint = false);
   }
 
+  int _asked = 0; // times the finger was asked for
+
   Future<void> _unlockWithFinger() async {
     // A vault started over elsewhere has another key. With the old one it would open empty, and what is
     // added then could not be read by any other device.
     final mine = await keys.isFor(vault!.header!);
     if (mine == false) return _fingerIsOld();
     away = true; // the system's question counts as leaving the app
-    final key = await keys.read();
-    if (!mounted) return;
+    final asked = ++_asked;
+    setState(() => error = null);
+    final key = await keys.read(why: (word) {
+      if (!mounted || asked != _asked || status != _Status.locked) return;
+      setState(() => error = switch (word) {
+            'gone' || 'overtaken' => null,
+            'wait' => t('Too many tries. Wait half a minute, or use the vault password.'),
+            'locked out' => t('Too many tries. Lock the phone and open it with its PIN, then try again. Or use the vault password.'),
+            _ => phoneWords.notRead,
+          });
+    });
+    if (!mounted || asked != _asked) return; // asked once more meanwhile: that one counts
+    away = false;
     if (key == null) {
       // "Use the vault password": the field is ready for it. Or the key no longer works: then the button goes.
       final still = await keys.has();
@@ -521,9 +589,12 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
       return;
     }
     away = true; // the system's question counts as leaving the app
-    final done = await keys.save(key, vault!.header!);
+    final done = await keys.save(key, vault!.header!, why: (_) {
+      if (mounted) say(context, overButton: true, t('The phone did not answer, so this stays off. Try again.'), kind: Notice.warning);
+    });
     key.fillRange(0, key.length, 0);
     if (!mounted) return;
+    away = false;
     setState(() => fingerprint = done);
     if (done) say(context, overButton: true, phoneWords.vaultOpens, kind: Notice.success);
   }
@@ -618,18 +689,26 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     unawaited(_bring().then((_) => _backUp()));
   }
 
-  // Folders kept in the vault go now: only an open vault has the key.
+  // Folders kept in the vault go now. Never beside another run: the two would send the same files, and each forget what the
+  // other had written down as sent.
   Future<void> _backUp() async {
-    final folders = (await watchedFolders()).where((f) => f.toVault).toList();
-    if (folders.isEmpty || !mounted) return;
-    final phone = RealFolders(() async => (await Connectivity().checkConnectivity()).contains(ConnectivityResult.wifi));
+    bool here() => mounted && (vault?.isOpen ?? false);
+    final now = DateTime.now(), folders = {for (final f in await watchedFolders()) if (f.toVault && !f.paused && !f.held(now)) f.uri};
+    if (folders.isEmpty) return;
+    final lock = await lockFile();
+    while (here() && RunLock.held(lock)) {
+      await Future<void>.delayed(const Duration(seconds: 3));
+    }
+    if (!here()) return;
     var sent = 0;
     await _work(() async {
-      sent = await runVaultFolders(vault!, phone, folders, data: await loadMobileData(), stop: () => !mounted || !(vault?.isOpen ?? false), onFile: (name) {
+      final res = await BackupMonitor.runHere(widget.api, RealPhone(), widget.me.rootId, photos: false, only: folders, onScreen: true, vault: vault!, stop: () => !here(), onVaultFile: (name) {
         if (mounted) setState(() => moving = t('Backing up {name}', {'name': name}));
       });
+      sent = res.sent;
       moving = null;
-    });
+    }, saying: '');
+    unawaited(BackupMonitor.instance.refresh());
     if (sent > 0 && mounted) say(context, overButton: true, t('Backed up into the vault: {n}', {'n': sent}), kind: Notice.success);
   }
 
@@ -647,8 +726,8 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
       _fail(t(useRecovery ? 'This recovery key does not open the vault.' : 'Wrong vault password'));
     } on FormatException {
       _fail(t('This vault looks changed on the server and is not safe to open.'));
-    } on ApiError catch (e) {
-      _fail(e.message);
+    } catch (e, stack) {
+      _fail(wordsFor(e, stack));
     }
   }
 
@@ -666,12 +745,10 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     try {
       await going;
       if (mounted && (vault?.isOpen ?? false)) await _refresh();
-    } on ApiError catch (e) {
-      _fail(e.message);
-    } on VaultError catch (e) {
-      _fail(e.message);
-    } on FileSystemException catch (e) {
-      _fail(e.message);
+    } on Cancelled {
+      // Given up by hand.
+    } catch (e, stack) {
+      _fail(wordsFor(e, stack));
     } finally {
       _running.remove(going);
       _jobs--;
@@ -1253,6 +1330,22 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
         ),
       );
 
+  // No answer, or one it is not safe to go by. Not a word of making a vault here: there may well be one, and it was offered to
+  // make another in its place whenever the server was away (2026-12-29).
+  Widget _awayPage() => _gate(LucideIcons.lockKeyhole, t('Vault'), error ?? t('Something went wrong'), [
+        OutlinedButton(
+          key: const ValueKey('vault-again'),
+          onPressed: () {
+            setState(() {
+              status = _Status.loading;
+              error = null;
+            });
+            _load();
+          },
+          child: Text(t('Try again')),
+        ),
+      ]);
+
   Widget _createForm() => _gate(LucideIcons.lockKeyhole, t('Create the vault'), t('Files in the vault are encrypted on this phone before they are uploaded. Nobody else can read them or their names, not even whoever runs this server.'), [
         TextField(controller: secret, obscureText: !showSecret, autocorrect: false, enableSuggestions: false, enableIMEPersonalizedLearning: false, keyboardType: TextInputType.visiblePassword, autofillHints: const [AutofillHints.newPassword], decoration: _password(t('Vault password'))),
         const SizedBox(height: 12),
@@ -1421,6 +1514,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     setState(() => working = false);
     if (ok) {
       await keys.forget(); // a fingerprint key for the old vault is no use
+      await DropperStore(widget.me.rootId).forget(); // nor is what this phone sealed for it with: nobody can open that any more
       await vault?.forgetSeen();
       useRecovery = false;
       secret.clear();
@@ -1643,6 +1737,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
               Expanded(
                 child: switch (status) {
                   _Status.loading => const Center(child: CircularProgressIndicator()),
+                  _Status.away => _awayPage(),
                   _Status.none => _createForm(),
                   _Status.locked => _unlockForm(),
                   _Status.confirm => _confirmForm(),

@@ -142,6 +142,56 @@ const top1 = 'content://com.android.externalstorage.documents/tree/primary%3APap
     await end(tester);
   });
 
+  // Issues #6, #7 and #8: photos off, a folder going into the vault, and the ring turned on the photos' card, the folder's said
+  // that it had stopped, and "0 B sent" stood over it all the time.
+  testWidgets('a folder on its way: the ring and how far on its own card, nothing on the photos that are off', (tester) async {
+    final monitor = BackupMonitor.instance;
+    monitor.holdForLook = true;
+    addTearDown(() {
+      monitor
+        ..holdForLook = false
+        ..live = null;
+    });
+    await page(tester, {
+      'camera-folders': [
+        jsonEncode(WatchedFolder(signal, 'Backups', toVault: true, unfinished: true, goesOn: true)),
+        jsonEncode(WatchedFolder('content://b', 'Documents', lastRun: DateTime.now(), unfinished: true, goesOn: true)),
+        jsonEncode(WatchedFolder('content://c', 'Old', lastRun: DateTime.now(), unfinished: true)),
+      ],
+    });
+    final ring = find.byType(CircularProgressIndicator);
+    Future<void> goes(LiveBackup l) async {
+      monitor
+        ..live = l
+        // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+        ..notifyListeners();
+      await tester.pump();
+    }
+
+    await goes(LiveBackup(total: 1451, done: 687, sent: 687, inFolders: true, where: 'Backups', bytes: 700 << 20, bytesTotal: 1500 << 20, bytesDone: 700 << 20, files: [LiveFile('vault|x|a@1:1', '', 471 << 20, sent: 20 << 20)]));
+    expect(inCard('photos', ring), findsNothing);
+    expect(of(tester, 'photos').subtitle, 'Off');
+    expect(inCard(signal, ring), findsOneWidget);
+    expect(of(tester, signal).subtitle, 'Backing up 687 of 1,451');
+    expect((of(tester, 'content://b').subtitle, of(tester, 'content://c').subtitle), ('Waiting for its turn', 'Stopped before it was through'));
+    expect(tester.widget<Text>(find.byKey(const ValueKey('run-size'))).data, '720 MB / 1.5 GB');
+    expect(find.text('Into the vault'), findsOneWidget, reason: 'which file it is, is said nowhere');
+    // Before it is known what goes, or where: the photos are off all the same.
+    await goes(LiveBackup(looking: true));
+    expect(inCard('photos', ring), findsNothing);
+    await goes(LiveBackup(looking: true, inFolders: true, where: 'Backups', checked: 10, expected: 100));
+    expect(of(tester, signal).subtitle, 'Looking through Backups');
+    monitor.live = null;
+    await end(tester);
+  });
+
+  testWidgets('what waits for the vault to be opened says so, and has no tick', (tester) async {
+    await page(tester, {'camera-folders': [jsonEncode(WatchedFolder(signal, 'Signal', toVault: true, forOpen: true, lastRun: DateTime.now().subtract(const Duration(days: 3))))]});
+    expect(of(tester, signal).subtitle, 'Last backup 3 days ago · Waiting until you open the vault');
+    expect(inCard(signal, find.byIcon(LucideIcons.circleCheck)), findsNothing);
+    await end(tester);
+  });
+
   testWidgets('what was sent last is at the foot of the page, with nothing to open first', (tester) async {
     await page(tester, {
       enabledKey: true,

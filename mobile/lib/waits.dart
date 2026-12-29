@@ -8,7 +8,7 @@ import 'network_wait.dart' show unreachable;
 import 'ui/widgets.dart' show formatCount;
 
 /// Why a backup that has something to do does nothing now (ADR 0067): one short sentence, the same wherever it shows.
-enum Why { charger, battery, saver, wifi, data, hot, server, full, quota, limit, away, signedOut, permission, unreadable, unshared, time, soon, other }
+enum Why { charger, battery, saver, wifi, data, hot, server, full, quota, limit, away, signedOut, permission, unreadable, unshared, vault, time, soon, other }
 
 @immutable
 class Wait {
@@ -101,6 +101,7 @@ Wait? photosWait({required PhotoState? state, BackupTiming? timing, DateTime? ra
 /// Why a watched folder waits; null for one the person stopped.
 Wait? folderWait(WatchedFolder f, {required PhoneNow phone, required DateTime now}) {
   if (f.paused) return null;
+  if (f.forOpen) return const Wait(Why.vault);
   if (f.overAt != null && !phone.wifi) return const Wait(Why.data);
   if (!f.due(now, wifi: phone.wifi)) return Wait(Why.time, at: f.next(now));
   if (f.wifiOnly && !phone.wifi) return const Wait(Why.wifi);
@@ -129,6 +130,7 @@ String waitText(Wait w, {DateTime? now}) {
     Why.permission => t('Allow access to photos in the phone settings.'),
     Why.unreadable => t('Some photo albums could not be read on this phone; the rest went. Settings → Advanced → Logs says which.'),
     Why.unshared => t('A folder you back up into is no longer shared with you. Choose another place for it.'),
+    Why.vault => t('Waiting until you open the vault'),
     Why.time => _when(w.at!, now ?? DateTime.now()),
     Why.soon => t('Not finished. It goes on by itself.'),
     Why.other => w.words ?? t('Something went wrong'),

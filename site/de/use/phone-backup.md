@@ -54,6 +54,9 @@ der Rest bleibt.
 **Von vorn vergleichen** ist dafür da, wenn auf deinem Server etwas zu fehlen scheint. Jede Datei wird dort gesucht, und was fehlt, wird
 erneut gesendet – auch, was du dort gelöscht hast. Was schon da ist, wird nicht doppelt gesendet.
 
+Das gilt auch für Ordner, die du im Tresor sicherst. Was du dort löschst, kommt nicht von selbst zurück. Mit **Von vorn vergleichen** sendest du es
+erneut. Wenn du den Tresor ganz leerst, sendet die App alles noch einmal.
+
 ### Nach dem Senden vom Telefon entfernen {#remove-from-the-phone-after-sending}
 
 Bei Bildschirmaufnahmen, Sprachaufnahmen oder Downloads kann sich ein Ordner selbst leeren: **Nach dem Senden entfernen**, nach einem Tag, einer Woche oder so lange, wie du angibst. Das ist

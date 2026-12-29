@@ -10,6 +10,7 @@ import '../i18n.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'memories.dart';
+import 'files.dart' show ThereAgain, notLoaded;
 import 'shell.dart' show guard;
 
 const _tile = 256.0, _choice = 'map-tiles', _satelliteChoice = 'map-satellite';
@@ -65,7 +66,7 @@ class MapScreen extends StatefulWidget {
   State<MapScreen> createState() => _MapScreenState();
 }
 
-class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMixin {
+class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMixin, ThereAgain {
   List<PhotoPlace>? places;
   Map<String, Node> known = {}; // the photos themselves, fetched once: a tap opens at once
   bool allowed = false, placed = false;
@@ -131,14 +132,26 @@ class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMix
       allowed = p.getBool(_choice) ?? false;
       satellite = p.getBool(_satelliteChoice) ?? false;
     });
-    await guard(context, () async {
+    await loadAgain();
+  }
+
+  @override
+  Future<void> loadAgain() async {
+    try {
       final found = await widget.api.photoPlaces();
-      if (mounted) setState(() => places = found);
-      // Only to open faster: if it fails, a tap asks for each photo as before.
-      try {
-        known = {for (final n in await widget.api.browse(type: 'images')) n.id: n};
-      } catch (_) {}
-    });
+      if (!mounted) return;
+      setState(() {
+        places = found;
+        failed = null;
+      });
+    } on Exception catch (e) {
+      if (mounted) setState(() => failed = e);
+      return;
+    }
+    // Only to open faster: if it fails, a tap asks for each photo as before.
+    try {
+      known = {for (final n in await widget.api.browse(type: 'images')) n.id: n};
+    } catch (_) {}
   }
 
   Future<void> _toggleSatellite() async {
@@ -259,7 +272,7 @@ class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMix
 
   Widget _body() {
     final focus = widget.focus;
-    if (focus == null && places == null) return const Center(child: CircularProgressIndicator());
+    if (focus == null && places == null) return failed == null ? const Center(child: CircularProgressIndicator()) : notLoaded(failed!, LucideIcons.map, loadAgain);
     final all = places ?? const <PhotoPlace>[];
     if (focus == null && all.isEmpty) return Empty(icon: LucideIcons.map, title: t('No photos with a place yet'), body: t('Photos taken with location on show up here. It may take a few minutes after they arrive.'));
     if (!allowed) {

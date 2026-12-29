@@ -18,7 +18,8 @@ Si vous perdez à la fois le mot de passe et la clé de récupération, les fich
 - Les photos et les films s'ouvrent dans le même lecteur que partout ailleurs. Dans l'application, un film se lit aussi dans une petite fenêtre ou en arrière-plan, et le téléphone indique alors seulement que quelque chose du coffre se lit, sans dire quoi.
 - **Ce que vous y supprimez disparaît immédiatement.** Rien ne passe par la corbeille, où personne ne pourrait l'ouvrir.
 - Déplacer un fichier dans le coffre le chiffre, puis supprime l'original et ses anciennes versions. Les copies antérieures, comme celles d'une sauvegarde, restent telles quelles : le fichier est protégé à partir de ce moment, pas rétroactivement.
-- Un téléphone peut [sauvegarder des dossiers](/use/phone-backup) dans le coffre même lorsque celui-ci est verrouillé. Il peut y ajouter des fichiers, mais pas les lire. Si vous perdez le téléphone, retirez-le de la liste sous **Téléphones**.
+- Un téléphone peut [sauvegarder des dossiers](/use/phone-backup) dans le coffre même lorsque celui-ci est verrouillé. Il peut y ajouter des fichiers, mais pas les lire. Si vous perdez le téléphone, retirez-le de la liste sous **Téléphones**. Si le téléphone ne figure pas dans cette liste ou s'il est associé à un autre coffre que celui de votre serveur,
+  il n'envoie rien tant que vous n'avez pas ouvert le coffre sur ce téléphone.
 - Dans l'application, vous pouvez choisir que le coffre s'ouvre **uniquement dans l'application**. Un serveur compromis pourrait modifier la page web qui vous demande votre mot de passe ; l'application, elle, ne vient pas du serveur.
 
 ## Ce que le serveur voit encore {#what-the-server-still-sees}
@@ -27,6 +28,6 @@ Le nombre de fichiers, leur taille et la date de leur dernière modification.
 
 ## Comment il est protégé {#how-it-is-protected}
 
-Chaque fichier possède sa propre clé et est chiffré avec AES-256-GCM. La clé qui ouvre tous les fichiers ne se déverrouille qu'avec le mot de passe de votre coffre (Argon2id) ou votre clé de récupération, et ces deux éléments restent avec vous. [La conception complète](https://github.com/keptbox/keptbox/blob/main/docs/adr/0017-vault.md) et [notre propre examen](https://github.com/keptbox/keptbox/blob/main/docs/reviews/2026-11-vault-review.md) sont publics, afin que chacun puisse les vérifier. Aucun audit par un cabinet externe n'a encore été réalisé ; il figure sur la [feuille de route](/about/roadmap).
+Chaque fichier possède sa propre clé et est chiffré avec AES-256-GCM. La clé qui ouvre tous les fichiers ne se déverrouille qu'avec le mot de passe de votre coffre (Argon2id) ou votre clé de récupération, et ces deux éléments restent avec vous. [La conception complète](https://github.com/keptbox/keptbox/blob/main/docs/adr/0017-vault.md) et [notre propre examen](https://github.com/keptbox/keptbox/blob/main/docs/reviews/2026-11-vault-review.md) sont publics, afin que chacun puisse les vérifier.
 
 Comme pour tout ce que vous ne pourriez pas remplacer, conservez une seconde copie de ce qui se trouve dans le coffre.

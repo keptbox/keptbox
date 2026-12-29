@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Loading from '#lib/components/Loading.svelte';
+	import Unloaded from '#lib/components/Unloaded.svelte';
 	import { dates } from '#lib/components/FileList.svelte';
 	import { locale, t } from '#lib/i18n/index.svelte.ts';
 	import { Clock } from '@lucide/svelte';
@@ -21,6 +22,7 @@
 
 	let items = $state<ActivityEntry[]>([]);
 	let loading = $state(true);
+	let failed = $state<unknown>(null); // why there is no list to show
 	let only = $state<string | null>(null); // one kind, or all
 	let asked = 0;
 
@@ -28,9 +30,13 @@
 		const ask = ++asked;
 		try {
 			const got = await api.activity(only ?? undefined);
-			if (ask === asked) items = got;
+			if (ask !== asked) return;
+			items = got;
+			failed = null;
 		} catch (e) {
-			toasts.error(e);
+			if (ask !== asked) return;
+			if (items.length) toasts.error(e);
+			else failed = e;
 		} finally {
 			if (ask === asked) loading = false;
 		}
@@ -41,6 +47,7 @@
 		if (kind === only) return;
 		only = kind;
 		items = [];
+		failed = null;
 		loading = true;
 		load();
 	}
@@ -121,7 +128,9 @@
 	{/each}
 </div>
 
-{#if loading && items.length === 0}
+{#if failed}
+	<Unloaded why={failed} again={load} />
+{:else if loading && items.length === 0}
 	<Loading />
 {:else if items.length === 0}
 	<EmptyState icon={Clock} title={t('Nothing yet')} body={only ? t('Nothing of this kind yet.') : t('What happens to your files shows up here.')} />

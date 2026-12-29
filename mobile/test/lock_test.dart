@@ -22,6 +22,7 @@ import 'package:keptbox/screens/backup.dart';
 import 'package:keptbox/screens/new_text.dart';
 import 'package:keptbox/phone.dart';
 import 'package:keptbox/phone_copies.dart';
+import 'package:keptbox/phone_question.dart';
 import 'package:keptbox/screens/files.dart';
 import 'package:keptbox/screens/phone_files.dart';
 import 'package:keptbox/screens/photos.dart' show PhotosScreen;
@@ -231,6 +232,72 @@ void main() {
     go(tester, AppLifecycleState.resumed);
     await settle(tester);
     expect((asked, find.byType(Shell).evaluate().length), (3, 1));
+    await close(tester);
+  });
+
+  // The owner, 2026-12-29: the question went away without a word, the button stayed off, and only closing the app helped.
+  testWidgets('a question that went away without an answer: the button asks once more, and only that one counts', (tester) async {
+    await start(tester);
+    final first = thinking = Completer();
+    await tester.tap(find.text('Unlock'));
+    await tester.pump();
+    TextButton button() => tester.widget(find.widgetWithText(TextButton, 'Unlock'));
+    go(tester, AppLifecycleState.inactive); // the question stands before the app
+    await tester.pump(questionPatience * 3);
+    expect(button().onPressed, isNull);
+    go(tester, AppLifecycleState.resumed);
+    await tester.pump(questionPatience ~/ 2);
+    expect(button().onPressed, isNull, reason: 'the answer may be on its way');
+    await tester.pump(questionPatience);
+    expect(button().onPressed, isNotNull);
+    final second = thinking = Completer();
+    await tester.tap(find.text('Unlock'));
+    await tester.pump();
+    expect(asked, 3);
+    passes = false;
+    first.complete(); // the one before ends now
+    await settle(tester);
+    expect((button().onPressed, find.byType(Shell).evaluate().length), (null, 0), reason: 'the new one is still on the screen');
+    passes = true;
+    second.complete();
+    thinking = null;
+    await settle(tester);
+    expect(find.byType(Shell), findsOneWidget);
+    await close(tester);
+  });
+
+  // Dropped by the phone, it never stood before the app: nothing came back, as nothing had gone.
+  testWidgets('a question that never came up: the button asks once more', (tester) async {
+    await start(tester);
+    final lost = thinking = Completer();
+    await tester.tap(find.text('Unlock'));
+    await tester.pump(questionPatience);
+    TextButton button() => tester.widget(find.widgetWithText(TextButton, 'Unlock'));
+    expect(button().onPressed, isNull, reason: 'a slow phone may still bring it');
+    await tester.pump(questionPatience * 1.5);
+    expect(button().onPressed, isNotNull);
+    thinking = null;
+    passes = true;
+    await tester.tap(find.text('Unlock'));
+    await settle(tester);
+    expect(find.byType(Shell), findsOneWidget);
+    lost.complete();
+    await close(tester);
+  });
+
+  testWidgets('a late answer counts when nothing else was asked meanwhile', (tester) async {
+    await start(tester);
+    final one = thinking = Completer();
+    passes = true;
+    await tester.tap(find.text('Unlock'));
+    await tester.pump();
+    go(tester, AppLifecycleState.inactive);
+    go(tester, AppLifecycleState.resumed);
+    await tester.pump(questionPatience * 2);
+    one.complete();
+    thinking = null;
+    await settle(tester);
+    expect(find.byType(Shell), findsOneWidget);
     await close(tester);
   });
 

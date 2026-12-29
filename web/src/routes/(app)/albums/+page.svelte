@@ -13,12 +13,14 @@
 	import { api, type Album, type AlbumMember, type Person } from '#lib/api.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import Loading from '#lib/components/Loading.svelte';
+	import Unloaded from '#lib/components/Unloaded.svelte';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { prompt } from '#lib/components/Dialog.svelte';
 	import MediaTabs from '#lib/components/MediaTabs.svelte';
 
 	let albums = $state<Album[] | null>(null);
 	let people = $state<Person[]>([]);
+	let failed = $state<unknown>(null); // why there is no list to show
 	// Several chosen with the box, or Ctrl and a click, and deleted (or left) together (K1734).
 	let selected = $state(new Set<string>());
 	const shown = $derived((albums ?? []).filter((a) => !albumsGoing.has(a.id)));
@@ -77,16 +79,17 @@
 		albums = await api.albums().catch(() => albums); // "Shared with n" under each
 	}
 
-	onMount(async () => {
+	async function load() {
 		// The people in one's photos (K1711), first among the cards; nothing when the server finds no faces.
 		api.people().then((got) => (people = got.items), () => {});
 		try {
 			albums = await api.albums();
+			failed = null;
 		} catch (e) {
-			toasts.error(e);
-			albums = [];
+			failed = e;
 		}
-	});
+	}
+	onMount(load);
 
 	async function create() {
 		const name = (await prompt({ title: t('New album'), label: t('Name'), confirm: t('Create') }))?.trim();
@@ -175,7 +178,9 @@
 		</li>
 	{/each}
 </ul>
-{#if !albums}
+{#if failed}
+	<Unloaded why={failed} again={load} />
+{:else if !albums}
 	<Loading kind="cards" count={10} />
 {:else if albums.length === 0 && people.length === 0}
 	<div class="px-6 py-12 text-center">

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/services.dart';
 import 'package:keptbox_folders/keptbox_folders.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,19 +14,19 @@ import 'data_limit.dart';
 import 'long_lists.dart';
 import 'pool.dart';
 import 'shared_place.dart';
-import 'vault.dart' show Dropper, Vault, chunkSize, sealDropped, sealForDrop, vaultFolder;
+import 'vault.dart' show Dropper, Vault, VaultError, chunkSize, sealDropped, sealForDrop, vaultFolder;
 import 'share_in.dart' show noteError;
 import 'waits.dart' show stopWord;
 
 const backupsFolder = 'Backups';
 const placesKey = 'folder-places', _foldersKey = 'camera-folders', _seenKey = 'camera-folder-seen';
 
-/// Why a file stays on the phone: it went already, or the folder says so.
-enum Stays { sent, folder, hidden, type, word, size, date }
+/// Why a file stays on the phone: it went already (and may be gone from the vault again), or the folder says so.
+enum Stays { sent, gone, folder, hidden, type, word, size, date }
 
 /// A folder on the phone that is kept on the server, such as where Signal writes its backups.
 class WatchedFolder {
-  WatchedFolder(this.uri, this.name, {this.timing = const BackupTiming(), this.wifiOnly = true, this.lastRun, this.toVault = false, this.dest, this.keepVersions = serverKeeps, this.paused = false, this.hidden = false, this.skip = const [], this.chargerOnly = false, this.unfinished = false, this.goesOn = false, this.overAt, this.from, this.without = const [], this.words = const [], this.least, this.most, this.more = const [], this.fresh = false, this.heldUntil, this.clearAfter, bool cleared = false, this.clearedFiles = 0, this.clearedBytes = 0}) : cleared = cleared || clearAfter != null;
+  WatchedFolder(this.uri, this.name, {this.timing = const BackupTiming(), this.wifiOnly = true, this.lastRun, this.toVault = false, this.dest, this.keepVersions = serverKeeps, this.paused = false, this.hidden = false, this.skip = const [], this.chargerOnly = false, this.unfinished = false, this.goesOn = false, this.overAt, this.from, this.without = const [], this.words = const [], this.least, this.most, this.more = const [], this.fresh = false, this.heldUntil, this.clearAfter, bool cleared = false, this.forOpen = false, this.clearedFiles = 0, this.clearedBytes = 0}) : cleared = cleared || clearAfter != null;
   final String uri, name;
 
   /// Its last run stopped before it was through (Stop, no Wi-Fi, the server): "all backed up" would be a lie
@@ -81,7 +82,8 @@ class WatchedFolder {
   final List<BackupTiming> more;
   List<BackupTiming> get timings => [timing, ...more];
 
-  /// What was written down as sent is not believed until a run went to its end: each file is looked for on the server.
+  /// What was written down as sent is not believed until a run went to its end: each file is looked for on the server. In the
+  /// vault by the id it has there ([_wentOf]), as nothing else can be asked of it.
   final bool fresh;
 
   /// Just added, and the person is still choosing what goes: it waits until its page is left ([lettingChoose] at most, should
@@ -109,8 +111,11 @@ class WatchedFolder {
     return e.mtime <= until && (sentAt ?? 0) <= until;
   }
 
-  /// Not for the vault: the server cannot say what is in there, and all of it would go a second time.
   bool get doubts => fresh && !toVault;
+
+  /// Set when files were to go into a locked vault this phone cannot seal for: they go when it is opened here, and until then
+  /// no run begins for them. Nothing went, so it is no "last backup" either.
+  final bool forOpen;
 
   /// Why this file stays on the phone, whether it went already or not; null: it goes. The one place that says so, for the
   /// backup and for the look before it. One that went before ([before]) and changed goes again whatever its date, and so
@@ -134,7 +139,7 @@ class WatchedFolder {
 
   bool due(DateTime now, {bool wifi = true}) {
     bool since(DateTime? last) => timings.any((t) => t.due(now, last));
-    return !paused && !held(now) && (overAt != null && !wifi ? since(overAt) : goesOn || since(lastRun));
+    return !paused && !forOpen && !held(now) && (overAt != null && !wifi ? since(overAt) : goesOn || since(lastRun));
   }
 
   /// When it is next due, of all its times.
@@ -142,10 +147,10 @@ class WatchedFolder {
 
   /// Due, and allowed now: one that waits for a charger is not, without one.
   bool dueNow(DateTime now, {required bool charging, bool wifi = true}) => due(now, wifi: wifi) && (!chargerOnly || charging);
-  WatchedFolder copyWith({BackupTiming? timing, bool? wifiOnly, DateTime? lastRun, bool? toVault, String? dest, int? keepVersions, bool? paused, bool? hidden, List<String>? skip, bool? chargerOnly, bool? unfinished, bool? goesOn, DateTime? Function()? overAt, DateTime? Function()? from, List<String>? without, List<String>? words, int? Function()? least, int? Function()? most, List<BackupTiming>? more, bool? fresh, DateTime? Function()? heldUntil, int? Function()? clearAfter, bool? cleared, int? clearedFiles, int? clearedBytes}) =>
-      WatchedFolder(uri, name, toVault: toVault ?? this.toVault, timing: timing ?? this.timing, wifiOnly: wifiOnly ?? this.wifiOnly, lastRun: lastRun ?? this.lastRun, dest: dest ?? this.dest, keepVersions: keepVersions ?? this.keepVersions, paused: paused ?? this.paused, hidden: hidden ?? this.hidden, skip: skip ?? this.skip, chargerOnly: chargerOnly ?? this.chargerOnly, unfinished: unfinished ?? this.unfinished, goesOn: goesOn ?? this.goesOn, overAt: overAt == null ? this.overAt : overAt(), from: from == null ? this.from : from(), without: without ?? this.without, words: words ?? this.words, least: least == null ? this.least : least(), most: most == null ? this.most : most(), more: more ?? this.more, fresh: fresh ?? this.fresh, heldUntil: heldUntil == null ? this.heldUntil : heldUntil(), clearAfter: clearAfter == null ? this.clearAfter : clearAfter(), cleared: cleared ?? this.cleared, clearedFiles: clearedFiles ?? this.clearedFiles, clearedBytes: clearedBytes ?? this.clearedBytes);
+  WatchedFolder copyWith({BackupTiming? timing, bool? wifiOnly, DateTime? lastRun, bool? toVault, String? dest, int? keepVersions, bool? paused, bool? hidden, List<String>? skip, bool? chargerOnly, bool? unfinished, bool? goesOn, DateTime? Function()? overAt, DateTime? Function()? from, List<String>? without, List<String>? words, int? Function()? least, int? Function()? most, List<BackupTiming>? more, bool? fresh, DateTime? Function()? heldUntil, int? Function()? clearAfter, bool? cleared, int? clearedFiles, int? clearedBytes, bool? forOpen}) =>
+      WatchedFolder(uri, name, forOpen: (forOpen ?? this.forOpen) && (toVault ?? this.toVault), toVault: toVault ?? this.toVault, timing: timing ?? this.timing, wifiOnly: wifiOnly ?? this.wifiOnly, lastRun: lastRun ?? this.lastRun, dest: dest ?? this.dest, keepVersions: keepVersions ?? this.keepVersions, paused: paused ?? this.paused, hidden: hidden ?? this.hidden, skip: skip ?? this.skip, chargerOnly: chargerOnly ?? this.chargerOnly, unfinished: unfinished ?? this.unfinished, goesOn: goesOn ?? this.goesOn, overAt: overAt == null ? this.overAt : overAt(), from: from == null ? this.from : from(), without: without ?? this.without, words: words ?? this.words, least: least == null ? this.least : least(), most: most == null ? this.most : most(), more: more ?? this.more, fresh: fresh ?? this.fresh, heldUntil: heldUntil == null ? this.heldUntil : heldUntil(), clearAfter: clearAfter == null ? this.clearAfter : clearAfter(), cleared: cleared ?? this.cleared, clearedFiles: clearedFiles ?? this.clearedFiles, clearedBytes: clearedBytes ?? this.clearedBytes);
 
-  Map<String, dynamic> toJson() => {'uri': uri, 'name': name, 'timing': timing.toJson(), 'wifi': wifiOnly, 'vault': toVault, 'last': lastRun?.millisecondsSinceEpoch, if (dest != null) 'dest': dest, if (keepVersions != serverKeeps) 'versions': keepVersions, if (paused) 'paused': true, if (hidden) 'hidden': true, if (skip.isNotEmpty) 'skip': skip, if (chargerOnly) 'charger': true, if (unfinished) 'cut': true, if (goesOn) 'on': true, if (overAt != null) 'over': overAt!.millisecondsSinceEpoch, if (from != null) 'from': from!.millisecondsSinceEpoch, if (without.isNotEmpty) 'without': without, if (words.isNotEmpty) 'words': words, 'least': ?least, 'most': ?most, if (more.isNotEmpty) 'more': [for (final t in more) t.toJson()], if (fresh) 'fresh': true, if (heldUntil != null) 'held': heldUntil!.millisecondsSinceEpoch, 'clear': ?clearAfter, if (cleared) 'cleared': [clearedFiles, clearedBytes]};
+  Map<String, dynamic> toJson() => {'uri': uri, 'name': name, 'timing': timing.toJson(), 'wifi': wifiOnly, 'vault': toVault, 'last': lastRun?.millisecondsSinceEpoch, if (dest != null) 'dest': dest, if (keepVersions != serverKeeps) 'versions': keepVersions, if (paused) 'paused': true, if (hidden) 'hidden': true, if (skip.isNotEmpty) 'skip': skip, if (chargerOnly) 'charger': true, if (unfinished) 'cut': true, if (goesOn) 'on': true, if (overAt != null) 'over': overAt!.millisecondsSinceEpoch, if (from != null) 'from': from!.millisecondsSinceEpoch, if (without.isNotEmpty) 'without': without, if (words.isNotEmpty) 'words': words, 'least': ?least, 'most': ?most, if (more.isNotEmpty) 'more': [for (final t in more) t.toJson()], if (fresh) 'fresh': true, if (forOpen) 'open': true, if (heldUntil != null) 'held': heldUntil!.millisecondsSinceEpoch, 'clear': ?clearAfter, if (cleared) 'cleared': [clearedFiles, clearedBytes]};
   factory WatchedFolder.fromJson(Map<String, dynamic> j) => WatchedFolder(
         j['uri'],
         j['name'],
@@ -169,6 +174,7 @@ class WatchedFolder {
         most: j['most'],
         more: [for (final t in (j['more'] as List?) ?? const []) BackupTiming.fromJson(t)],
         fresh: j['fresh'] ?? false,
+        forOpen: j['open'] ?? false,
         heldUntil: j['held'] == null ? null : DateTime.fromMillisecondsSinceEpoch(j['held']),
         clearAfter: j['clear'],
         cleared: j['cleared'] != null,
@@ -195,54 +201,18 @@ abstract class FolderPhone {
   Future<void> saveUpload(String key, String? location);
 }
 
-/// Seals what is new or changed in the folders kept in the vault, into Backups in the vault. The key
-/// is only there while the vault is open, so this runs then, never in the background. Answers with
-/// how many went. A file that changed replaces its older copy, once the new one is in. One over the limit
-/// on mobile data ([data]) is left for another time.
-Future<int> runVaultFolders(Vault vault, FolderPhone phone, List<WatchedFolder> folders, {MobileData? data, void Function(String name)? onFile, bool Function()? stop}) async {
-  final mine = folders.where((f) => f.toVault && !f.paused && !f.held(DateTime.now())).toList();
-  if (mine.isEmpty) return 0;
-  final seen = await phone.seen();
-  var sent = 0;
-  for (final f in mine) {
-    if (f.wifiOnly && !await phone.onWifi()) continue;
-    final List<FolderEntry> listed;
-    try {
-      listed = await phone.list(f, stop: stop);
-    } on ListingStopped {
-      return sent;
-    }
-    for (final (file: e, :key, name: _) in sortOut(f, listed, seen)) {
-      if (stop?.call() ?? false) return sent;
-      final parts = e.path.split('/'), name = parts.removeLast();
-      final where = [...f.place.split('/'), ...parts].where((p) => p.isNotEmpty).join('/');
-      if (!await phone.onWifi() && (f.wifiOnly || !(data?.fits(e.size) ?? true))) continue;
-      onFile?.call(name);
-      final net = FileNetwork(phone.onWifi, onData: !f.wifiOnly, data: data);
-      try {
-        await vault.keep(await phone.open(f, e), name: name, folder: where, mtime: e.mtime, net: net);
-      } on NeedsWifi {
-        continue;
-      } finally {
-        net.end();
-      }
-      seen[key] = _stamp(e);
-      await phone.saveSeen(seen);
-      sent++;
-    }
-  }
-  return sent;
-}
-
 // Written after a file's path, among those sent, when it went with a number in its name.
 const _numbered = '\n#';
 
 // Beside a file's own entry, for a folder things leave the phone from: the name it was given there, and when it went.
 const _calls = '\n=', _went = '\n@';
-bool _aside(String key) => key.endsWith(_calls) || key.contains(_went);
+
+// The same for the vault: its id on the server, which cannot say anything else of what is in there.
+const _there = '\n:';
+bool _aside(String key) => key.endsWith(_calls) || key.contains(_went) || key.endsWith(_there);
 
 /// Nothing is written down of this file any more: it is as if it had never gone.
-void forgetSent(Map<String, String> seen, String key) => [key, '$key$_calls', '$key$_went'].forEach(seen.remove);
+void forgetSent(Map<String, String> seen, String key) => [key, '$key$_calls', '$key$_went', '$key$_there'].forEach(seen.remove);
 
 /// The files of a folder that went, and are as they were then: under which key, where below its place, by which name, and
 /// when if that was written down.
@@ -313,9 +283,16 @@ class RunLook {
 /// With the server ([api]) it also sees that the folder it goes to was deleted there: all of it goes again then.
 Future<RunLook> lookOver(FolderPhone phone, WatchedFolder f, {Api? api, String rootId = '', void Function(int seen)? counted, bool Function()? stop}) async {
   final place = api == null || f.toVault ? null : phone.placeIds().then((ids) => findPlace(api, rootId, f.place, ids[f.place]));
-  final look = RunLook(), listed = await phone.list(f, counted: counted, stop: stop), seen = await phone.seen();
+  final look = RunLook(), listed = await phone.list(f, counted: counted, stop: stop), seen = {...await phone.seen()};
   if ((await place)?.gone ?? false) seen.removeWhere((k, _) => k.startsWith('${f.uri}|'));
-  for (final g in sortOut(f, listed, seen, stays: (_, why) => why == Stays.sent ? look.sent++ : look.stays[why] = (look.stays[why] ?? 0) + 1)) {
+  final went = api == null || !f.toVault ? null : await _wentOf(api, f, seen);
+  if (went != null) _forget(f, went, seen);
+  void stays(FolderEntry e, Stays why) {
+    if (why == Stays.sent && (went?.gone.contains('vault|${f.uri}|${e.path}') ?? false)) why = Stays.gone;
+    why == Stays.sent ? look.sent++ : look.stays[why] = (look.stays[why] ?? 0) + 1;
+  }
+
+  for (final g in sortOut(f, listed, seen, stays: stays)) {
     final cut = g.file.path.indexOf('/'), top = cut < 0 ? '' : g.file.path.substring(0, cut);
     final (n, size) = look.into[top] ?? (0, 0);
     look
@@ -349,59 +326,40 @@ bool sentAlready(Map<String, String> seen, WatchedFolder f, FolderEntry e) => se
 /// Where a phone keeps the key it drops into a locked vault with, by account.
 String dropperKey(String rootId) => 'vault-dropper-$rootId';
 
+/// Seals what is new or changed in the folders kept in the vault, into the open vault. A file that changed replaces its
+/// older copy, once the new one is in.
+Future<BackupResult> runVaultFolders(Vault vault, FolderPhone phone, List<WatchedFolder> folders,
+    {MobileData? data, void Function(BackupProgress)? onProgress, void Function(String name, int size, String? id, String? node, [String? vault])? onSent, void Function(String name)? onFailed, void Function(String name)? onFile, bool Function()? stop, bool Function(String key)? skip}) async {
+  final mine = folders.where((f) => !f.held(DateTime.now())).toList();
+  if (!mine.any((f) => f.toVault && !f.paused)) return BackupResult();
+  final known = await vault.list(), there = {for (final f in known) if (f.isFolder && !f.implied) f.path}, at = {for (final f in known) if (!f.isFolder) f.path: f};
+  return _runSealed(vault.api, phone, mine, data: data, onProgress: onProgress, onSent: onSent, onFailed: onFailed, stop: () => (stop?.call() ?? false) || !vault.isOpen, skip: skip, look: (f, e, seen, key) {
+    // Only the open vault can say what is in it: which file this is, of one sent by a version that did not write that down, or
+    // that what went can be read by nobody (this phone was not on the list any more).
+    final id = seen['$key$_there'], lies = at[_inVault(f, e)];
+    if (id != null && vault.unread.contains(id) && vault.older == null) return forgetSent(seen, key);
+    if ((id == null || f.fresh) && lies != null && lies.size == e.size && lies.meta['mtime'] == e.mtime) {
+      seen
+        ..[key] = _stamp(e)
+        ..['$key$_there'] = lies.id;
+    }
+  }, put: (f, e, name, where, net, progress, cancelled) async {
+    onFile?.call(name);
+    return vault.keep(await phone.open(f, e), name: name, folder: where, mtime: e.mtime, net: net, known: known, there: there, progress: progress, cancelled: cancelled);
+  });
+}
+
 /// Sends what is new or changed in the folders kept in the vault while the vault is locked: sealed with
 /// a key of its own, named so that only the vault can read it and only this phone can have made it
 /// (docs/adr/0029). When the vault next opens it takes them in. [temp] holds the file, unsealed for as
 /// long as this takes, as when an open vault backs up.
 Future<BackupResult> runDroppedFolders(Api api, FolderPhone phone, String rootId, Dropper dropper, List<WatchedFolder> folders, Directory temp,
-    {MobileData? data, void Function(BackupProgress)? onProgress, void Function(String name, int size, String? id, String? node, [String? vault])? onSent, void Function(String name)? onFailed, bool Function()? stop}) async {
-  final res = BackupResult(), now = BackupProgress()..looking = false;
-  final mine = folders.where((f) => f.toVault && !f.paused).toList();
-  if (mine.isEmpty) return res;
-  final wifi = await phone.onWifi(), seen = await phone.seen();
-  final todo = <(WatchedFolder, FolderEntry)>[];
-  for (final f in mine) {
-    if (f.wifiOnly && !wifi) {
-      res.waiting++;
-      continue;
-    }
-    try {
-      todo.addAll([for (final g in sortOut(f, await phone.list(f, stop: stop), seen)) (f, g.file)]);
-    } on ListingStopped {
-      return res..stopped = 'paused';
-    } on PlatformException {
-      res.failed++;
-      onFailed?.call(f.name);
-    }
-  }
-  now.total = todo.length;
-  onProgress?.call(now);
-  if (todo.isEmpty) return res;
-  await temp.create(recursive: true);
-  final home = await api.mkdir(rootId, vaultFolder, existOk: true);
-  for (final (f, e) in todo) {
-    if (stop?.call() ?? false) return res..stopped = 'paused';
-    final onWifi = await phone.onWifi();
-    if (f.wifiOnly && !onWifi) return res..stopped = 'wifi';
-    void tooMuch() {
-      res
-        ..over += 1
-        ..overIn.add(f.uri);
-      now.done += 1;
-    }
-
-    if (!onWifi && !(data?.fits(e.size) ?? true)) {
-      tooMuch();
-      continue;
-    }
-    final net = FileNetwork(phone.onWifi, onData: !f.wifiOnly, data: data);
-    final parts = e.path.split('/'), name = parts.removeLast();
-    final where = [...f.place.split('/'), ...parts].where((p) => p.isNotEmpty).join('/');
+    {MobileData? data, void Function(BackupProgress)? onProgress, void Function(String name, int size, String? id, String? node, [String? vault])? onSent, void Function(String name)? onFailed, bool Function()? stop, bool Function(String key)? skip}) async {
+  Node? home;
+  return _runSealed(api, phone, folders, data: data, onProgress: onProgress, onSent: onSent, onFailed: onFailed, stop: stop, skip: skip, put: (f, e, name, where, net, progress, cancelled) async {
+    await temp.create(recursive: true);
+    home ??= await api.mkdir(rootId, vaultFolder, existOk: true);
     final place = await temp.createTemp('drop');
-    // Sealed for the vault: its name is said nowhere outside it, not in the notification, the list of
-    // what was sent or the log; only how many went (review F6, the owner's choice).
-    now.name = '';
-    onProgress?.call(now);
     try {
       final plain = File('${place.path}/plain'), sealed = File('${place.path}/sealed');
       final opened = await phone.open(f, e);
@@ -417,7 +375,10 @@ Future<BackupResult> runDroppedFolders(Api api, FolderPhone phone, String rootId
       }
       final made = await sealForDrop(plain, sealed);
       await plain.delete(); // no longer needed: nothing unsealed waits for the network
-      final node = await api.upload(sealed, home.id, name: '${made.fileId.replaceAll(RegExp(r'[^A-Za-z0-9]'), '')}.kbv', onConflict: 'rename', before: net.before, progress: (sent, _) => net.sent(sent));
+      final node = await api.upload(sealed, home!.id, name: '${made.fileId.replaceAll(RegExp(r'[^A-Za-z0-9]'), '')}.kbv', onConflict: 'rename', before: net.before, cancelled: cancelled, progress: (sent, total) {
+        net.sent(sent);
+        progress(sent, total);
+      });
       final meta = await sealDropped(dropper, {'file_id': made.fileId, 'name': name, 'type': '', 'size': e.size, 'mtime': e.mtime, if (where.isNotEmpty) 'folder': where, 'file_key': base64.encode(made.key)});
       made.key.fillRange(0, made.key.length, 0);
       // Without this the file is there but has no name: worth a few tries.
@@ -430,37 +391,213 @@ Future<BackupResult> runDroppedFolders(Api api, FolderPhone phone, String rootId
           await api.wait(Duration(seconds: tries));
         }
       }
-      seen['vault|${f.uri}|${e.path}'] = _stamp(e);
-      await phone.saveSeen(seen);
-      res.sent++;
-      now
-        ..sent = res.sent
-        ..done += 1;
-      onProgress?.call(now);
-      onSent?.call('', e.size, null, null, where); // sealed: only the vault opens it, in this folder
-    } on ApiError catch (err) {
-      await noteError('vault drop: ${err.status} ${err.code} ${err.message}');
-      if (hopeless(err)) return res..stopped = stopWord(err)..offline = err.status == 0 || err.status == 503;
-      res.failed++;
-      onFailed?.call('');
-    } on PlatformException catch (err) {
-      await noteError('vault drop: ${err.code}');
-      res.failed++;
-      onFailed?.call('');
-    } on FileSystemException catch (err) {
-      await noteError('vault drop: ${err.osError?.errorCode ?? ''} ${err.message}');
-      res.failed++;
-      onFailed?.call('');
-    } on NeedsWifi catch (err) {
-      if (err.why == 'wifi') return res..stopped = 'wifi';
-      tooMuch();
+      return node;
     } finally {
-      net.end();
       await place.delete(recursive: true);
     }
+  });
+}
+
+/// The folders kept in the vault, one file after the other, however it gets in: [put] sends one and answers with its id on the
+/// server. [look] may say first what became of one that went.
+Future<BackupResult> _runSealed(Api api, FolderPhone phone, List<WatchedFolder> folders,
+    {required Future<String> Function(WatchedFolder f, FolderEntry e, String name, String where, FileNetwork net, void Function(int sent, int total) progress, bool Function() cancelled) put,
+    void Function(WatchedFolder f, FolderEntry e, Map<String, String> seen, String key)? look,
+    MobileData? data,
+    void Function(BackupProgress)? onProgress,
+    void Function(String name, int size, String? id, String? node, [String? vault])? onSent,
+    void Function(String name)? onFailed,
+    bool Function()? stop,
+    bool Function(String key)? skip}) async {
+  // Its name is said nowhere outside the vault, not in the notification, the list of what was sent or the log; only how many
+  // went (review F6, the owner's choice).
+  final res = BackupResult(), now = BackupProgress()
+    ..inFolders = true
+    ..name = ''
+    ..sealed = true;
+  final mine = folders.where((f) => f.toVault && !f.paused).toList();
+  if (mine.isEmpty) return res;
+  final wifi = await phone.onWifi(), seen = await phone.seen();
+  final allowed = mine.where((f) => wifi || !f.wifiOnly).toList();
+  res.waiting = mine.length - allowed.length;
+  final todo = <(WatchedFolder, FolderEntry)>[];
+  now.steps = allowed.length;
+  for (final f in allowed) {
+    if (stop?.call() ?? false) return res..stopped = 'paused';
+    final prefix = 'vault|${f.uri}|';
+    now
+      ..where = f.name
+      ..step += 1
+      ..checked = 0
+      ..expected = seen.keys.where((k) => k.startsWith(prefix) && !_aside(k)).length;
+    onProgress?.call(now);
+    try {
+      final listed = await phone.list(f, counted: (n) {
+        now.checked = n;
+        onProgress?.call(now);
+      }, stop: stop);
+      final before = {...seen};
+      _forget(f, await _wentOf(api, f, seen), seen);
+      if (look != null) {
+        for (final e in listed) {
+          look(f, e, seen, '$prefix${e.path}');
+        }
+      }
+      if (!mapEquals(before, seen)) await phone.saveSeen(seen);
+      todo.addAll([for (final g in sortOut(f, listed, seen)) (f, g.file)]);
+      now
+        ..checked = listed.length
+        ..found = todo.length;
+      onProgress?.call(now);
+    } on ListingStopped {
+      return res..stopped = 'paused';
+    } on PlatformException {
+      res.failed++;
+      onFailed?.call(f.name);
+    }
   }
+  now
+    ..looking = false
+    ..total = todo.length
+    ..bytesTotal = todo.fold(0, (a, x) => a + x.$2.size);
+  onProgress?.call(now);
+  var finished = 0, unsaved = false;
+  final written = Stopwatch()..start();
+  try {
+    for (final (f, e) in todo) {
+      if (stop?.call() ?? false) return res..stopped = 'paused';
+      final onWifi = await phone.onWifi(), key = 'vault|${f.uri}|${e.path}', live = LiveFile('$key@${_stamp(e)}', '', e.size);
+      if (f.wifiOnly && !onWifi) return res..stopped = 'wifi';
+      // Through with this one, sent or not.
+      void through() {
+        now
+          ..files.remove(live.key)
+          ..done += 1
+          ..bytesDone += e.size;
+        onProgress?.call(now);
+      }
+
+      void tooMuch() {
+        res
+          ..over += 1
+          ..overIn.add(f.uri);
+        through();
+      }
+
+      Future<void> failed(String note) async {
+        await noteError('vault backup: $note');
+        res.failed++;
+        now.failed = res.failed;
+        onFailed?.call('');
+        through();
+      }
+
+      if (!onWifi && !(data?.fits(e.size) ?? true)) {
+        tooMuch();
+        continue;
+      }
+      final net = FileNetwork(phone.onWifi, onData: !f.wifiOnly, data: data);
+      final where = _inVault(f, e), cut = where.lastIndexOf('/');
+      now.where = f.name;
+      now.files[live.key] = live;
+      onProgress?.call(now);
+      try {
+        // How far is said of the file itself: sealed it is a little larger.
+        final node = await put(f, e, where.substring(cut + 1), cut < 0 ? '' : where.substring(0, cut), net, (sent, total) {
+          live.sent = total <= 0 ? 0 : e.size * sent ~/ total;
+          now.bytes = finished + live.sent;
+          onProgress?.call(now);
+        }, () => (skip?.call(live.key) ?? false) || (stop?.call() ?? false));
+        seen
+          ..[key] = _stamp(e)
+          ..['$key$_there'] = node;
+        unsaved = true;
+        // All of it is written each time. What a sudden end loses here goes once more, and the vault keeps the newer.
+        if (written.elapsedMilliseconds >= 1000) {
+          await phone.saveSeen(seen);
+          written.reset();
+          unsaved = false;
+        }
+        finished += e.size;
+        res.sent++;
+        now
+          ..sent = res.sent
+          ..bytes = finished;
+        through();
+        onSent?.call('', e.size, null, null, cut < 0 ? '' : where.substring(0, cut)); // sealed: only the vault opens it, in this folder
+      } on ApiError catch (err) {
+        if (hopeless(err)) {
+          await noteError('vault backup: ${err.status} ${err.code} ${err.message}');
+          return res
+            ..stopped = stopWord(err)
+            ..offline = err.status == 0 || err.status == 503;
+        }
+        await failed('${err.status} ${err.code} ${err.message}');
+      } on PlatformException catch (err) {
+        await failed(err.code);
+      } on FileSystemException catch (err) {
+        if (stop?.call() ?? false) return res..stopped = 'paused'; // locked meanwhile, and its place with it
+        await failed('${err.osError?.errorCode ?? ''} ${err.message}');
+      } on VaultError catch (err) {
+        if (stop?.call() ?? false) return res..stopped = 'paused'; // likewise
+        await failed(err.message);
+      } on NeedsWifi catch (err) {
+        if (err.why == 'wifi') return res..stopped = 'wifi';
+        tooMuch();
+      } on Cancelled {
+        through(); // skipped by the person: it goes on the next run
+      } finally {
+        now.files.remove(live.key);
+        net.end();
+      }
+    }
+  } finally {
+    if (unsaved) await phone.saveSeen(seen);
+  }
+  if (stop?.call() ?? false) return res..stopped = 'paused';
   if (res.over > 0) res.stopped = 'data';
   return res;
+}
+
+/// Where a file of the folder is in the vault, with its name.
+String _inVault(WatchedFolder f, FolderEntry e) => [...f.place.split('/'), ...e.path.split('/')].where((p) => p.isNotEmpty).join('/');
+
+typedef _Went = ({Set<String> gone, Set<String> unknown, bool all});
+
+// Compared from the start, what is gone goes again too, and what nobody can say anything of.
+void _forget(WatchedFolder f, _Went went, Map<String, String> seen) {
+  if (went.all) {
+    seen.removeWhere((k, _) => k.startsWith('vault|${f.uri}|'));
+  } else if (f.fresh) {
+    for (final key in {...went.gone, ...went.unknown}) {
+      forgetSent(seen, key);
+    }
+  }
+}
+
+/// What became of a vault folder's files that went: those the server has no more ([gone]) and those nobody wrote down which
+/// file they are there ([unknown], sent by a version before 0.10.7), each by its key. [all]: nothing of them is there, as when
+/// the vault was emptied or started over: then all of it goes again, as when a folder of My files was deleted there. What was
+/// deleted in the vault one by one does not come back. The server cannot read a name in there, but it knows its own ids.
+Future<_Went> _wentOf(Api api, WatchedFolder f, Map<String, String> seen) async {
+  final ids = <String, String>{}, unknown = <String>{}, gone = <String>{};
+  for (final key in seen.keys.where((k) => k.startsWith('vault|${f.uri}|') && !_aside(k))) {
+    final id = seen['$key$_there'];
+    id == null ? unknown.add(key) : ids[key] = id;
+  }
+  const nothing = (gone: <String>{}, unknown: <String>{}, all: false);
+  if (ids.isEmpty && unknown.isEmpty) return nothing;
+  try {
+    final keys = ids.keys.toList();
+    for (var i = 0; i < keys.length; i += 500) {
+      final part = keys.skip(i).take(500).toList(), lost = await api.goneOf([for (final k in part) ids[k]!]);
+      gone.addAll(part.where((k) => lost.contains(ids[k])));
+    }
+    final all = gone.length == ids.length && (unknown.isEmpty || (await api.vaultItems()).isEmpty);
+    return (gone: gone, unknown: unknown, all: all);
+  } catch (_) {
+    return (gone: const <String>{}, unknown: unknown, all: false); // a bad connection, or an old server, must not send everything again
+  }
 }
 
 /// Sends what is new or changed in the folders to where each goes ([WatchedFolder.place]), a few
@@ -869,7 +1006,7 @@ Future<void> foldersCleared(String uri, int files, int bytes) async =>
 /// Remembers when folders were gone through, for their schedules.
 Future<void> foldersRan(Iterable<WatchedFolder> done, DateTime at) async {
   final uris = {for (final f in done) f.uri};
-  await _saveFolders([for (final x in await watchedFolders()) uris.contains(x.uri) ? x.copyWith(lastRun: at, unfinished: false, goesOn: false, overAt: () => null, fresh: false, heldUntil: () => null) : x]);
+  await _saveFolders([for (final x in await watchedFolders()) uris.contains(x.uri) ? x.copyWith(lastRun: at, unfinished: false, goesOn: false, overAt: () => null, fresh: false, forOpen: false, heldUntil: () => null) : x]);
 }
 
 /// A run begins to go through these: until it says how it ended, they are not through, and go on by themselves.
@@ -881,6 +1018,13 @@ Future<void> foldersCut(Iterable<WatchedFolder> cut, {bool goOn = false, DateTim
   final uris = {for (final f in cut) f.uri};
   if (uris.isEmpty) return;
   await _saveFolders([for (final x in await watchedFolders()) uris.contains(x.uri) ? x.copyWith(unfinished: true, goesOn: goOn, overAt: () => overAt, heldUntil: () => null) : x]);
+}
+
+/// These wait for the vault to be opened on this phone ([WatchedFolder.forOpen]), or no longer do.
+Future<void> foldersForOpen(Iterable<WatchedFolder> which, bool wait) async {
+  final uris = {for (final f in which) f.uri};
+  if (uris.isEmpty) return;
+  await _saveFolders([for (final x in await watchedFolders()) uris.contains(x.uri) ? x.copyWith(forOpen: wait, goesOn: wait ? false : null, heldUntil: () => null) : x]);
 }
 
 /// The limit on mobile data is another now: what waited for Wi-Fi because of it goes at the next check.

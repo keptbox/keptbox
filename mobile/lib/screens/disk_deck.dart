@@ -15,7 +15,7 @@ import '../ui/widgets.dart';
 /// choosing one, or pushing up, puts it in front. The drag belongs to the deck only: anywhere else Home
 /// scrolls and refreshes.
 class DiskDeck extends StatefulWidget {
-  const DiskDeck({super.key, required this.kept, required this.disks, required this.reports, required this.space});
+  const DiskDeck({super.key, required this.kept, required this.disks, required this.reports, required this.space, this.unsaid = const {}});
 
   /// KeptBox's own disk's report, for its free room.
   final Map<String, dynamic>? kept;
@@ -23,6 +23,9 @@ class DiskDeck extends StatefulWidget {
 
   /// The disks' own reports, as they come.
   final Map<String, Map<String, dynamic>> reports;
+
+  /// Those whose report did not come (null: KeptBox's own): not waited for.
+  final Set<String?> unsaid;
 
   /// Home's own look of one disk's space, the one there was before disks.
   final Widget Function(Map<String, dynamic> report) space;
@@ -137,7 +140,7 @@ class _DiskDeckState extends State<DiskDeck> {
                     )
                   else if (report != null)
                     widget.space(report)
-                  else
+                  else if (!widget.unsaid.contains(front.id))
                     const Padding(padding: EdgeInsets.fromLTRB(Gap.screen, 18, Gap.screen, 6), child: Skeleton(height: 56, radius: 6)),
                 ]),
               ),

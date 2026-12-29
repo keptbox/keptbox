@@ -70,6 +70,8 @@ class _HomeScreenState extends State<HomeScreen> {
   final disks = Disks.instance;
   final diskReports = <String, Map<String, dynamic>>{};
   Map<String, dynamic>? get report => disks.current == null ? storage : diskReports[disks.current];
+  // Where the server could not say what is there (null: KeptBox's own): that part stays away, and is not waited for.
+  final _unsaid = <String?>{};
 
   Api get api => widget.app.api;
 
@@ -79,8 +81,14 @@ class _HomeScreenState extends State<HomeScreen> {
     final on = disks.current;
     if (on != null) {
       api.diskStorage(on).then((r) {
-        if (mounted) setState(() => diskReports[on] = r);
-      }, onError: (_) {});
+        if (!mounted) return;
+        setState(() {
+          diskReports[on] = r;
+          _unsaid.remove(on);
+        });
+      }, onError: (_) {
+        if (mounted) setState(() => _unsaid.add(on));
+      });
     }
   }
 
@@ -183,10 +191,17 @@ class _HomeScreenState extends State<HomeScreen> {
     unawaited(AlarmWatch.instance.look(api));
     unawaited(ArrivalWatch.instance.look(api));
     final report = api.storage(summary: true).then((r) {
-      if (mounted) setState(() => storage = r);
+      if (mounted) {
+        setState(() {
+          storage = r;
+          _unsaid.remove(null);
+        });
+      }
       if (mounted) Disks.instance.knowRoom(r);
       Offline.instance.saveAnswer(_storageAnswer, r);
-    }, onError: (_) {});
+    }, onError: (_) {
+      if (mounted) setState(() => _unsaid.add(null));
+    });
     try {
       final found = await Future.wait([api.browse(type: 'images', limit: 12), for (final kind in _notPictures) api.browse(type: kind, limit: 3)]);
       if (!mounted) return;
@@ -200,17 +215,14 @@ class _HomeScreenState extends State<HomeScreen> {
       await Offline.instance.saveListing(_latestListing, latest!);
       await report;
     } on ApiError catch (e) {
-      if (e.status != 0) {
-        if (mounted) say(context, e.message, kind: Notice.error);
-      } else {
-        // Away from the server: the banner says so, and what was here last time stays useful.
-        final lastPhotos = photos ?? await Offline.instance.listing(_photosListing), lastFiles = latest ?? await Offline.instance.listing(_latestListing);
-        if (mounted) {
-          setState(() {
-            photos = lastPhotos ?? [];
-            latest = lastFiles ?? [];
-          });
-        }
+      // Away from the server the banner says so, and what was here last time stays useful.
+      if (e.status != 0 && mounted) say(context, e.message, kind: Notice.error);
+      final lastPhotos = photos ?? await Offline.instance.listing(_photosListing), lastFiles = latest ?? await Offline.instance.listing(_latestListing);
+      if (mounted) {
+        setState(() {
+          photos = lastPhotos ?? [];
+          latest = lastFiles ?? [];
+        });
       }
     }
     await _loadMine();
@@ -322,7 +334,8 @@ class _HomeScreenState extends State<HomeScreen> {
         if (away) return const [];
         // Not known yet whether there are disks: nothing, rather than one look and then another (the owner).
         if (!disks.known) return const [Padding(padding: EdgeInsets.all(Gap.screen), child: Skeleton(height: 74, radius: 6))];
-        if (disks.many) return [DiskDeck(kept: storage, disks: disks, reports: diskReports, space: (r) => _Space(report: r))];
+        if (disks.many) return [DiskDeck(kept: storage, disks: disks, reports: diskReports, unsaid: _unsaid, space: (r) => _Space(report: r))];
+        if (storage == null && _unsaid.contains(null)) return const [];
         return [if (storage == null) const Padding(padding: EdgeInsets.all(Gap.screen), child: Skeleton(height: 74, radius: 6)) else _Space(report: storage!)];
       case 'photos':
         if (photos == null) return const [Padding(padding: EdgeInsets.all(Gap.screen), child: Skeleton(height: 230, radius: 6))];
@@ -354,7 +367,7 @@ class _HomeScreenState extends State<HomeScreen> {
         return [
           Heading(disks.many ? '${t('On your server')} · ${disks.chosen?.name ?? t('KeptBox')}' : t('On your server'), onTap: () => widget.openTab(1)),
           if (_searchWithin(away) == 'server') _searchBar(below: 8),
-          if (report == null) const Padding(padding: EdgeInsets.symmetric(horizontal: Gap.screen), child: Skeleton(height: 180, radius: 6)) else _Shelves(report: report!, onKind: _kind),
+          if (report != null) _Shelves(report: report!, onKind: _kind) else if (!_unsaid.contains(disks.current)) const Padding(padding: EdgeInsets.symmetric(horizontal: Gap.screen), child: Skeleton(height: 180, radius: 6)),
         ];
       case 'memories':
         if (away || memories.isEmpty) return const [];
@@ -680,6 +693,7 @@ IconData waitIcon(Why why) => switch (why) {
       Why.hot => LucideIcons.thermometerSun,
       Why.server => LucideIcons.serverOff,
       Why.full || Why.quota || Why.limit || Why.away => LucideIcons.hardDrive,
+      Why.vault => LucideIcons.lock,
       Why.time => LucideIcons.clock,
       Why.soon => LucideIcons.hourglass,
       Why.signedOut || Why.permission || Why.unreadable || Why.unshared || Why.other => LucideIcons.triangleAlert,

@@ -3,7 +3,7 @@
 	import { ArrowDown, ArrowLeft, ArrowUp, Ellipsis, ListMinus, LogOut, Music, Pencil, Play, Plus, Shuffle, Trash2, UserPlus, Users } from '@lucide/svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { api, type Album, type AlbumItem, type AlbumMember, type Node } from '#lib/api.ts';
+	import { api, ApiError, type Album, type AlbumItem, type AlbumMember, type Node } from '#lib/api.ts';
 	import { onFilesChanged } from '#lib/events.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { allTaken } from '#lib/pages.ts';
@@ -18,22 +18,25 @@
 	import { confirm, prompt } from './Dialog.svelte';
 	import EmptyState from './EmptyState.svelte';
 	import Loading from './Loading.svelte';
+	import Unloaded from './Unloaded.svelte';
 	import Menu, { type MenuItem } from './Menu.svelte';
 	import SongCover from './SongCover.svelte';
 	import SongRow from './SongRow.svelte';
 
-	let { id, all, onchanged }: { id: string; all: Node[]; onchanged: () => void } = $props();
+	let { id, all, unread = null, again = () => {}, onchanged }: { id: string; all: Node[] | null; unread?: unknown; again?: () => unknown; onchanged: () => void } = $props(); // unread: why all is not here
 	const back = '/type/audio?part=albums';
 
 	let album = $state.raw<Album | null>(null);
 	let members = $state.raw<AlbumMember[]>([]);
 	let songs = $state.raw<AlbumItem[] | null>(null);
+	let failed = $state<unknown>(null); // why there is no list to show
 	let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
 	let sharing = $state(false);
 	let adding = $state(false);
 	let drawn = $state(200);
 
 	let loads = 0;
+	onDestroy(() => loads++); // left: an answer that comes now sends nobody anywhere
 	async function load() {
 		const mine = ++loads, of = id;
 		try {
@@ -42,16 +45,20 @@
 			album = got.album;
 			members = got.members;
 			songs = list.map((n) => ({ ...n, album: of }));
+			failed = null;
 		} catch (e) {
 			if (mine !== loads) return;
-			toasts.error(e);
-			goto(back); // gone, or no longer shared with me
+			if (e instanceof ApiError && (e.status === 404 || e.status === 403)) {
+				toasts.error(e);
+				goto(back); // gone, or no longer shared with me
+			} else if (songs) toasts.error(e);
+			else failed = e;
 		}
 	}
 	$effect(() => {
 		void id;
 		untrack(() => {
-			songs = null;
+			songs = failed = null;
 			load();
 		});
 	});
@@ -150,7 +157,9 @@
 	const round = 'grid size-9 place-items-center rounded-full border border-line text-muted hover:bg-hover hover:text-fg';
 </script>
 
-{#if !album || !songs}
+{#if failed}
+	<Unloaded why={failed} again={load} />
+{:else if !album || !songs}
 	<Loading kind="rows" count={8} />
 {:else}
 	<div class="flex items-center gap-4 px-4 pb-4 md:gap-6 md:px-6">
@@ -191,6 +200,6 @@
 {/if}
 
 <svelte:window ondragend={() => (from = over = -1)} />
-{#if adding}<AddSongs songs={all} had={new Set((songs ?? []).map((n) => n.id))} onpick={put} onclose={() => (adding = false)} />{/if}
+{#if adding}<AddSongs songs={all} failed={unread} {again} had={new Set((songs ?? []).map((n) => n.id))} onpick={put} onclose={() => (adding = false)} />{/if}
 {#if sharing && album}<AlbumMembers {album} {members} onchanged={load} onclose={() => (sharing = false)} />{/if}
 {#if menu}<Menu {...menu} onclose={() => (menu = null)} />{/if}

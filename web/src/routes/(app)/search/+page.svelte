@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import Loading from '#lib/components/Loading.svelte';
+	import Unloaded from '#lib/components/Unloaded.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { ScanText, Search, X } from '@lucide/svelte';
@@ -33,21 +34,29 @@
 	let results = $state<Node[]>([]);
 	let inside = $state<ContentHit[]>([]);
 	let loading = $state(true);
+	let failed = $state<unknown>(null); // why there is no list to show
 	let selected = $state(new Set<string>());
 
-	$effect(() => {
-		const query = q, f = filters, key = page.url.search;
+	let asked = 0; // only the newest search is looked at: an older answer said "Nothing found" of the one still on its way
+	async function look(query = q, f = filters) {
+		const mine = ++asked;
 		loading = true;
-		api.search(query, f)
-			.then((r) => {
-				if (key !== page.url.search) return;
-				results = r.items;
-				const named = new Set(r.items.map((n) => n.id));
-				inside = r.inside.filter((h) => !named.has(h.node.id));
-			})
-			.catch((e) => toasts.error(e))
-			.finally(() => (loading = false));
-	});
+		try {
+			const r = await api.search(query, f);
+			if (mine !== asked) return;
+			results = r.items;
+			const named = new Set(r.items.map((n) => n.id));
+			inside = r.inside.filter((h) => !named.has(h.node.id));
+			failed = null;
+		} catch (e) {
+			if (mine !== asked) return;
+			results = inside = [];
+			failed = e;
+		} finally {
+			if (mine === asked) loading = false;
+		}
+	}
+	$effect(() => void look(q, filters));
 
 	// To whoever runs the server: the words in photos are not read, or not all of them yet. An older server: nothing.
 	let words = $state<AdminPhotoText | null>(null);
@@ -88,7 +97,9 @@
 	</p>
 {/if}
 
-{#if loading && results.length === 0 && inside.length === 0}
+{#if failed}
+	<Unloaded why={failed} again={() => look()} />
+{:else if loading && results.length === 0 && inside.length === 0}
 	<Loading />
 {:else if !loading && results.length === 0 && inside.length === 0}
 	<EmptyState icon={Search} title={t('Nothing found')} body={anyFilter(filters) ? t('Nothing matches this search and its filters. Items in the trash are not searched.') : t('No file or folder has these letters in its name or text. Items in the trash are not searched.')} />

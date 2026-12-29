@@ -79,6 +79,7 @@ func readTexts(ctx context.Context, log *slog.Logger, d *drive.Drive, p *preview
 		if err != nil || len(waiting) == 0 {
 			return err
 		}
+		read := 0
 		for len(waiting) > 0 {
 			if on, err := d.PhotoTextOn(ctx); err != nil || !on {
 				return err
@@ -87,11 +88,13 @@ func readTexts(ctx context.Context, log *slog.Logger, d *drive.Drive, p *preview
 			waiting = waiting[len(part):]
 			var paths []string
 			of := make([]int, len(part)) // which of paths each is, from 1; none: there is nothing to read it from
+			away := make([]bool, len(part))
 			for i, n := range part {
 				key := fmt.Sprintf("%s-%d", n.ID, n.Rev)
 				path, ok := p.PreparedPath(key)
 				if !ok {
-					prepareOne(ctx, log, d, p, n)
+					_, here := prepareOne(ctx, log, d, p, n)
+					away[i] = !here
 					path, ok = p.PreparedPath(key)
 				}
 				if ok {
@@ -112,6 +115,9 @@ func readTexts(ctx context.Context, log *slog.Logger, d *drive.Drive, p *preview
 				}
 			}
 			for i, n := range part {
+				if away[i] {
+					continue // in the trash since the list was made: read when it comes back
+				}
 				var text string
 				if of[i] > 0 {
 					it := got[of[i]-1]
@@ -122,12 +128,16 @@ func readTexts(ctx context.Context, log *slog.Logger, d *drive.Drive, p *preview
 				if err := d.SavePhotoText(ctx, n, text); err != nil {
 					return err
 				}
+				read++
 			}
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-time.After(rest(took)):
 			}
+		}
+		if read == 0 {
+			return nil // all of them went to the trash meanwhile: the next round has a new list
 		}
 	}
 }

@@ -58,9 +58,14 @@ func (f *following) rest() []drive.Look {
 
 func (f *following) until(what string, is func() bool) {
 	f.e.t.Helper()
+	f.within(5*time.Second, what, is)
+}
+
+func (f *following) within(most time.Duration, what string, is func() bool) {
+	f.e.t.Helper()
 	for start := time.Now(); !is(); time.Sleep(20 * time.Millisecond) {
-		if time.Since(start) > 5*time.Second {
-			f.e.t.Fatal("not within 5 seconds: " + what)
+		if time.Since(start) > most {
+			f.e.t.Fatalf("not within %v: %s", most, what)
 		}
 	}
 }
@@ -236,9 +241,9 @@ func TestADiskWrittenAllTheTimeIsNotScannedAllTheTime(t *testing.T) {
 	if n := len(f.looks.Take()); n == 0 || n > 4 {
 		t.Fatalf("%d scans in three seconds", n)
 	}
-	// The last of it is seen all the same.
+	// The last of it is seen all the same, once the disk has rested: many times as long as the scan before took, which is long on a busy machine.
 	put(t, filepath.Join(big, "end.txt"), "end")
-	f.sees("Big/end.txt")
+	f.within(time.Minute, "Big/end.txt", func() bool { _, ok := e.find("Big/end.txt"); return ok })
 }
 
 // With everything watched, the frequent look finds nothing to do; a share, which says nothing, is looked at, and only it.

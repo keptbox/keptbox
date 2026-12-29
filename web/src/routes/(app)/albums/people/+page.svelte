@@ -7,10 +7,12 @@
 	import { api, type Person } from '#lib/api.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import Loading from '#lib/components/Loading.svelte';
+	import Unloaded from '#lib/components/Unloaded.svelte';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import MediaTabs from '#lib/components/MediaTabs.svelte';
 
 	let people = $state<Person[] | null>(null);
+	let failed = $state<unknown>(null); // why there is no list to show
 	let scanned = $state({ scanned: 0, total: 0 });
 	let off = $state(false); // no faces looked for on this server
 	let hidden = $state(false);
@@ -67,15 +69,22 @@
 		}
 	}
 
+	let loads = 0; // of two at once the newest: those hidden, or not
+	let withHidden = false; // what the list on the page was asked for
 	async function load() {
+		const mine = ++loads, all = hidden;
 		try {
-			const got = await api.people(hidden);
+			const got = await api.people(all);
+			if (mine !== loads) return;
+			withHidden = all;
+			failed = null;
 			people = got.items;
 			off = !got.available;
 			scanned = { scanned: got.scanned, total: got.total };
 		} catch (e) {
-			toasts.error(e);
-			people = [];
+			if (mine !== loads) return;
+			if (people && withHidden === all) toasts.error(e);
+			else failed = e;
 		}
 	}
 	$effect(() => {
@@ -96,7 +105,9 @@
 </div>
 <MediaTabs />
 
-{#if !people}
+{#if failed}
+	<Unloaded why={failed} again={load} />
+{:else if !people}
 	<Loading kind="faces" count={12} />
 {:else if people.length === 0}
 	<div class="px-6 py-16 text-center">

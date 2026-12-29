@@ -7,6 +7,7 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import Loading from '#lib/components/Loading.svelte';
+	import Unloaded from '#lib/components/Unloaded.svelte';
 	import { ArrowDownWideNarrow, File, HardDrive, History, FolderLock, Trash2 } from '@lucide/svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import { api, type FileFilter, type Node, type StorageReport } from '#lib/api.ts';
@@ -28,6 +29,7 @@
 
 	const user = untrack(() => session.me?.user.id ?? '');
 	let report = $state<StorageReport | null>(last?.user === user ? last.report : null);
+	let failed = $state<unknown>(null); // why there is no list to show
 	let selected = $state(new Set<string>());
 	let viewerId = $state<string | null>(null);
 	let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
@@ -36,8 +38,10 @@
 		try {
 			report = await api.storage();
 			last = { user, report };
+			failed = null;
 		} catch (e) {
-			toasts.error(e);
+			if (report) toasts.error(e);
+			else failed = e;
 		}
 	}
 	load();
@@ -66,7 +70,8 @@
 
 	// The clean-up list: filtered on the server, so it finds any file, not only the largest few.
 	let files = $state<Node[]>([]);
-	let listed = $state(false); // the list, or why it is not there, has come
+	let listed = $state(false); // the list has come
+	let unlisted = $state<unknown>(null); // why it has not
 	let filter = $state<FileFilter>({ sort: 'size' });
 	let seq = 0;
 	let more = $state(false), fetching = $state(false);
@@ -78,11 +83,16 @@
 			const list = got.items;
 			files = list;
 			more = !!got.more;
+			listed = true;
+			unlisted = null;
 			selected = new Set([...selected].filter((id) => list.some((n) => n.id === id)));
 		} catch (e) {
-			toasts.error(e);
-		} finally {
-			if (mine === seq) listed = true;
+			if (mine !== seq) return;
+			// Another choice of files than those shown, or none yet: these are not its answer.
+			files = [];
+			more = false;
+			selected = new Set();
+			unlisted = e;
 		}
 	}
 	// The next part, when the end of what is shown comes near (ADR 0052).
@@ -140,6 +150,9 @@
 </div>
 
 <Deleting ondone={() => load()} />
+{#if failed}
+	<Unloaded why={failed} again={() => Promise.all([load(), loadFiles()])} />
+{:else}
 	<div class="px-4 pb-8 md:px-6 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:items-start xl:gap-10">
 	<div class="min-w-0 space-y-8">
 		<section aria-label={t('By type')}>
@@ -239,7 +252,9 @@
 				</SelectionBar>
 				<p class="px-1 py-2 text-muted">{t('{size} selected. The space comes back when they leave the trash.', { size: formatSize(chosenBytes) })}</p>
 			{/if}
-			{#if !listed}
+			{#if unlisted}
+				<Unloaded small why={unlisted} again={loadFiles} />
+			{:else if !listed}
 				<Loading inset={false} />
 			{:else if files.length}
 				<!-- Here a click chooses, so that what goes is picked one by one; looking at a file is in its menu. -->
@@ -256,6 +271,7 @@
 		<DuplicateFiles onchanged={() => { load(); loadFiles(); }} />
 	</div>
 	</div>
+{/if}
 
 {#if menu}
 	<Menu {...menu} onclose={() => (menu = null)} />

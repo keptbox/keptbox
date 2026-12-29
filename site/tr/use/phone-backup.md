@@ -56,6 +56,9 @@ hangi alt klasörlerden geleceğini ve geri kalanların neden kalacağını söy
 **Baştan karşılaştır**, sunucunuzda bir şey eksik göründüğünde içindir. Her dosya orada aranır ve eksik olan yeniden gönderilir;
 orada sildikleriniz de. Orada zaten bulunanlar iki kez gönderilmez.
 
+Kasaya yedeklenen klasörlerde de aynı kural geçerlidir. Kasadan sildikleriniz kendiliğinden geri gelmez. **Baştan karşılaştır** düğmesine
+dokunursanız yeniden gönderilir. Kasayı tamamen boşaltırsanız her şey yeniden gönderilir.
+
 ### Gönderdikten sonra telefondan kaldırma {#remove-from-the-phone-after-sending}
 
 Ekran kayıtları, ses kayıtları ya da indirilenler için bir klasör kendi kendini boşaltabilir: **Gönderdikten sonra sil**, bir gün,

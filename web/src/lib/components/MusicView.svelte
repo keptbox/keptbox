@@ -18,6 +18,7 @@
 	import { confirm, prompt } from './Dialog.svelte';
 	import EmptyState from './EmptyState.svelte';
 	import Loading from './Loading.svelte';
+	import Unloaded from './Unloaded.svelte';
 	import Menu, { type MenuItem } from './Menu.svelte';
 	import OwnSongs from './OwnSongs.svelte';
 	import PhotoBar from './PhotoBar.svelte';
@@ -44,6 +45,7 @@
 
 	let all = $state.raw<Node[] | null>(null);
 	let arriving = $state(false);
+	let failed = $state<unknown>(null); // why there is no list to show
 	let query = $state('');
 	let sort = $state<SongSort>(keptSort());
 	let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
@@ -141,10 +143,13 @@
 		loadOwn();
 		try {
 			const got = await allTaken(['audio'], (type, offset, limit) => api.browsePage({ type, sort: 'date', ...fileView.listFilter }, offset, limit), first ? (some) => { all = some; arriving = true; } : undefined, () => mine === loads);
-			if (got) all = got;
+			if (!got) return;
+			all = got;
+			failed = null;
 		} catch (e) {
-			toasts.error(e);
-			all ??= [];
+			if (mine !== loads) return;
+			if (all) toasts.error(e);
+			else failed = e;
 		} finally {
 			if (mine === loads) arriving = false;
 		}
@@ -184,7 +189,9 @@
 {/snippet}
 
 {#if ownId}
-	{#key ownId}<OwnSongs id={ownId} all={all ?? []} onchanged={loadOwn} />{/key}
+	{#key ownId}<OwnSongs id={ownId} {all} unread={failed} again={load} onchanged={loadOwn} />{/key}
+{:else if failed}
+	<Unloaded why={failed} again={load} />
 {:else if all === null}
 	<Loading kind="rows" count={10} />
 {:else if all.length === 0 && !open}

@@ -2,6 +2,8 @@ package app.keptbox.keptbox
 
 import android.app.KeyguardManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
@@ -10,6 +12,7 @@ import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
+import androidx.biometric.QuestionReset
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import java.security.KeyStore
@@ -82,42 +85,88 @@ class VaultLock(private val activity: FragmentActivity) {
     // Android drops a question asked while the app is on its way out, and never answers it.
     private fun canAsk() = !activity.isFinishing && !activity.supportFragmentManager.isStateSaved
 
-    /** Only asks: for the lock on the whole app, which guards nothing that is encrypted by it. Null: it could not ask now. */
-    fun confirm(text: Texts, strong: Boolean = false, done: (Boolean?) -> Unit) {
+    /** Only asks: for the lock on the whole app, which guards nothing that is encrypted by it. Null: it could not ask now. [overtaken]: another
+     * question was asked in its place. */
+    fun confirm(text: Texts, strong: Boolean = false, overtaken: () -> Unit, done: (Boolean?) -> Unit) {
         if (!activity.getSystemService(KeyguardManager::class.java).isDeviceSecure) return done(true) // the phone has no lock of its own
         if (!canAsk()) return done(null)
         // A fingerprint reader that needs an update, say, is no reason to let anyone in: the PIN alone, then.
         val asks = BiometricManager.from(activity)
         val either = (if (strong) BIOMETRIC_STRONG else BIOMETRIC_WEAK) or DEVICE_CREDENTIAL
         val kinds = listOf(either, DEVICE_CREDENTIAL).firstOrNull { asks.canAuthenticate(it) == BiometricManager.BIOMETRIC_SUCCESS } ?: either
-        val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = done(true)
-            override fun onAuthenticationError(code: Int, message: CharSequence) = done(false)
-        })
-        prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle(text.title).setSubtitle(text.subtitle).setAllowedAuthenticators(kinds).build())
+        val info = BiometricPrompt.PromptInfo.Builder().setTitle(text.title).setSubtitle(text.subtitle).setAllowedAuthenticators(kinds).build()
+        ask(info, null, { if (it == OVERTAKEN) overtaken() else done(false) }) { done(true) }
     }
 
     class Texts(val title: String, val subtitle: String, val cancel: String)
 
     private fun ask(cipher: Cipher, text: Texts, failed: (String) -> Unit, cancelled: () -> Unit, passed: (Cipher) -> Unit) {
         if (!canAsk()) return cancelled()
-        val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                try {
-                    passed(result.cryptoObject!!.cipher!!)
-                } catch (e: Exception) {
-                    Diagnostics.note(activity, "vault lock", e)
-                    failed("failed")
-                }
-            }
-
-            override fun onAuthenticationError(code: Int, message: CharSequence) {
-                val gaveUp = code == BiometricPrompt.ERROR_USER_CANCELED || code == BiometricPrompt.ERROR_NEGATIVE_BUTTON || code == BiometricPrompt.ERROR_CANCELED
-                if (gaveUp) cancelled() else failed(message.toString())
-            }
-        })
         val info = BiometricPrompt.PromptInfo.Builder().setTitle(text.title).setSubtitle(text.subtitle).setAllowedAuthenticators(allowed)
         if (allowed and DEVICE_CREDENTIAL == 0) info.setNegativeButtonText(text.cancel)
-        prompt.authenticate(info.build(), BiometricPrompt.CryptoObject(cipher))
+        ask(info.build(), BiometricPrompt.CryptoObject(cipher), { why -> if (why == null) cancelled() else failed(why) }) { result ->
+            try {
+                passed(result.cryptoObject!!.cipher!!)
+            } catch (e: Exception) {
+                Diagnostics.note(activity, "vault lock", e)
+                failed("failed")
+            }
+        }
+    }
+
+    // One question at a time, each answered once. A new one ends the one before: whoever presses the button again sees no
+    // question, whatever the phone or the library think ([QuestionReset]).
+    private inner class Question(val not: (String?) -> Unit, val passed: (BiometricPrompt.AuthenticationResult) -> Unit) : BiometricPrompt.AuthenticationCallback() {
+        var prompt: BiometricPrompt? = null
+
+        fun over(): Boolean {
+            if (asked !== this) return false
+            asked = null
+            return true
+        }
+
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+            if (over()) passed(result)
+        }
+
+        override fun onAuthenticationError(code: Int, message: CharSequence) {
+            if (over()) not(whyNot(code))
+        }
+    }
+
+    private var asked: Question? = null
+
+    /** [not] hears why not: null when the person went back. */
+    private fun ask(info: BiometricPrompt.PromptInfo, crypto: BiometricPrompt.CryptoObject?, not: (String?) -> Unit, passed: (BiometricPrompt.AuthenticationResult) -> Unit) {
+        val question = Question(not, passed)
+        val before = asked
+        asked = question
+        if (before == null) return show(question, info, crypto)
+        before.prompt?.cancelAuthentication()
+        before.not(OVERTAKEN)
+        // The phone's late word on the one before must not end the new one.
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (canAsk()) show(question, info, crypto) else if (question.over()) not(null)
+        }, 300)
+    }
+
+    private fun show(question: Question, info: BiometricPrompt.PromptInfo, crypto: BiometricPrompt.CryptoObject?) {
+        if (asked !== question) return
+        QuestionReset.forget(activity)
+        val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), question)
+        question.prompt = prompt
+        if (crypto == null) prompt.authenticate(info) else prompt.authenticate(info, crypto)
+    }
+
+    companion object {
+        const val OVERTAKEN = "overtaken" // another question was asked in its place
+
+        /** Why the phone did not read the finger, as the app says it; null when the person closed the question themselves. */
+        fun whyNot(code: Int): String? = when (code) {
+            BiometricPrompt.ERROR_USER_CANCELED, BiometricPrompt.ERROR_NEGATIVE_BUTTON -> null
+            BiometricPrompt.ERROR_LOCKOUT -> "wait"
+            BiometricPrompt.ERROR_LOCKOUT_PERMANENT -> "locked out"
+            else -> "unread"
+        }
     }
 }

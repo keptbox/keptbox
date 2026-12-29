@@ -49,6 +49,9 @@ o restante fica.
 **Comparar do início** é para quando parecer que falta algo no seu servidor. Cada arquivo é procurado lá, e o que falta é
 enviado de novo, inclusive o que você excluiu lá. O que já está lá não é enviado duas vezes.
 
+O mesmo vale para as pastas que vão para o cofre. O que você exclui lá não volta sozinho. Para enviar esses arquivos de novo, toque em
+**Comparar do início**. Se você esvaziar o cofre por completo, tudo será enviado de novo.
+
 ### Remover do celular após enviar {#remove-from-the-phone-after-sending}
 
 Para gravações de tela, gravações de voz ou downloads, uma pasta pode se esvaziar sozinha: **Remover após enviar**, depois de um dia, uma semana ou do tempo que você disser. Fica

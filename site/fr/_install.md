@@ -245,6 +245,7 @@ conviennent pas à un serveur de fichiers ; voici les lignes importantes de ce f
 | `proxy_read_timeout 1h` | Permet les envois longs et les connexions en direct qui restent ouvertes |
 | `proxy_set_header Host $host` | Les clés d'accès et les liens ont besoin du vrai nom d'hôte |
 | `proxy_set_header X-Forwarded-Proto $scheme` | Les cookies sécurisés et les clés d'accès doivent savoir que la connexion est en HTTPS |
+| `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for` | KeptBox doit savoir d'où viennent les demandes pour limiter la fréquence des essais de mot de passe et savoir si le téléphone est à la maison ou à distance |
 
 Définissez `KEPT_TRUST_PROXY=true` et `KEPT_PUBLIC_URL=https://kept.example.com`.
 

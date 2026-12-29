@@ -115,6 +115,16 @@ func notVault(n string) string {
 	return ` AND ` + n + `id NOT IN (SELECT node_id FROM vault_items) AND NOT (` + n + `kind = 'dir' AND ` + n + `name_key = '` + names.Key(VaultFolder) + `' AND ` + n + `parent_id IN (SELECT id FROM nodes WHERE parent_id IS NULL AND kind = 'dir' AND trashed_at IS NULL))`
 }
 
+// notInTrashedFolder leaves out of a query on files what lies in a folder that is in the trash, however deep (n is "n." or
+// empty): only the folder itself is marked, and what is in it cannot be opened until it comes back.
+func notInTrashedFolder(n string) string {
+	return ` AND ` + n + `parent_id NOT IN (WITH RECURSIVE away(id) AS (
+		SELECT top.id FROM nodes top WHERE top.trashed_at IS NOT NULL AND top.kind = 'dir'
+		UNION ALL
+		SELECT sub.id FROM away CROSS JOIN nodes sub WHERE sub.parent_id = away.id AND sub.kind = 'dir' AND sub.trashed_at IS NULL
+	) SELECT id FROM away)`
+}
+
 // VaultItems lists the vault's files, without what is in the trash.
 func (d *Drive) VaultItems(ctx context.Context, userID string) ([]VaultItem, error) {
 	rows, err := d.db.QueryContext(ctx, liveTree+`SELECT n.id, n.rev, n.size, v.meta, v.created_at

@@ -1,7 +1,7 @@
 import 'dart:ui' show Tristate;
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show File;
+import 'dart:io' show Directory, File;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
@@ -13,7 +13,7 @@ import 'package:keptbox/api.dart';
 import 'package:keptbox/phone_delete.dart';
 import 'package:keptbox/offline.dart';
 import 'package:keptbox/phone_media.dart';
-import 'package:pdfrx/pdfrx.dart' show PdfViewerController;
+import 'package:pdfrx/pdfrx.dart' show PdfDocument, PdfDocumentRef, PdfDocumentRefByLoader, PdfDocumentRefKey, PdfException, PdfPasswordException, PdfPasswordProvider, PdfViewerController, PdfViewerParams;
 import 'package:keptbox/connection.dart';
 import 'package:keptbox/favorites.dart';
 import 'package:keptbox/media_exclusions.dart';
@@ -56,6 +56,38 @@ PhoneActions _actions({PhotoBadge? Function(PhonePhoto)? badge, Future<bool> Fun
       lock: lock ?? (_) async => false,
       tile: tile ?? (n) => n.id,
     );
+
+/// In the place of the reader of PDFs, whose library is not here: it loads, and shows what the page has for a fault.
+class _Reader extends StatefulWidget {
+  const _Reader(this.document, this.params);
+  final PdfDocumentRef document;
+  final PdfViewerParams params;
+  @override
+  State<_Reader> createState() => _ReaderState();
+}
+
+class _ReaderState extends State<_Reader> {
+  late final document = widget.document, listenable = document.resolveListenable();
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    listenable.addListener(_changed);
+    unawaited(listenable.load());
+  }
+
+  @override
+  void dispose() {
+    listenable.removeListener(_changed);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => listenable.error == null ? const SizedBox() : widget.params.errorBannerBuilder!(context, listenable.error!, listenable.stackTrace, document);
+}
 
 Node _file(String id, {bool favorite = false}) => Node(id, '$id.jpg', false, 10, 'image/jpeg', 1, 0, favorite: favorite);
 
@@ -1165,6 +1197,106 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    // Old Turkish notes and subtitles are often written in Windows-1254: the page turned for ever.
+    testWidgets('a text on the phone in other letters than UTF-8 is shown, and one that is not there said', (tester) async {
+      screen(tester);
+      final place = Directory.systemTemp.createTempSync('texts'), note = File('${place.path}/not.txt')..writeAsBytesSync([...'Al'.codeUnits, 0xfd, ...' ekmek'.codeUnits]);
+      addTearDown(() => place.deleteSync(recursive: true));
+      Future<void> show(File f) async {
+        await tester.runAsync(() async {
+          await tester.pumpWidget(_app(LocalViewer(key: ValueKey(f.path), file: f, name: 'not.txt', kind: Kind.text)));
+          for (var i = 0; i < 10; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+        });
+      }
+
+      await show(note);
+      expect(tester.widget<SelectableText>(find.byType(SelectableText)).data, 'Al\uFFFD ekmek');
+      await show(File('${place.path}/gone.txt'));
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('No preview available'), findsOneWidget);
+      // A log of a gigabyte does not come into memory whole.
+      final log = File('${place.path}/log.txt')..writeAsBytesSync(List.filled((4 << 20) + 5, 0x0a));
+      final (:text, :truncated, bom: _) = (await tester.runAsync(() => textIn(log)))!;
+      expect((text.length, truncated), (4 << 20, true));
+    });
+
+    testWidgets('a picture on the phone that cannot be drawn is said, on its own and out of an archive', (tester) async {
+      screen(tester);
+      await tester.runAsync(() async {
+        await tester.pumpWidget(_app(LocalViewer(file: File('/nowhere.jpg'), name: 'k.jpg', kind: Kind.image)));
+        for (var i = 0; i < 10; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      });
+      expect(tester.takeException(), isNull);
+      expect(find.text('Cannot show this picture'), findsOneWidget);
+      await tester.runAsync(() async {
+        await tester.pumpWidget(_app(ArchiveScreen(api: server([], body: {'entries': [{'path': 'in/a.jpg', 'size': 5}]}), node: _file('z'))));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump();
+        await tester.tap(find.text('in/a.jpg'));
+        for (var i = 0; i < 10; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      });
+      expect(tester.takeException(), isNull);
+      expect(find.text('Cannot show this picture'), findsOneWidget);
+    });
+
+    // What the reader of PDFs draws by itself is a blue page for programmers, with the stack trace on it.
+    testWidgets('a PDF that does not open says so in the app\'s words, and one with a password asks for it', (tester) async {
+      screen(tester);
+      Object wrong = const PdfException('Failed to load PDF document FPDF_ERR_FORMAT.');
+      var tries = 0;
+      final asked = <String?>[];
+      Future<PdfDocument> load(PdfPasswordProvider password) async {
+        tries++;
+        await Future<void>.delayed(const Duration(milliseconds: 1)); // the file is opened first
+        if (wrong is PdfPasswordException) {
+          for (String? said = ''; said != null;) {
+            asked.add(said = await password());
+          }
+        }
+        throw wrong;
+      }
+
+      Future<void> show(Api api) => tester.pumpWidget(_app(PdfScreen(key: UniqueKey(), name: 'a.pdf', api: api, node: _file('p'), viewer: (c, p, password) => _Reader(PdfDocumentRefByLoader((_) => load(password), key: PdfDocumentRefKey('a', [UniqueKey()])), p))));
+      await show(server([]));
+      await _settle(tester);
+      expect(find.text('No preview available'), findsOneWidget);
+      expect(find.textContaining('FPDF_ERR'), findsNothing);
+      expect(find.textContaining('errorBannerBuilder', findRichText: true), findsNothing);
+      await tester.tap(find.text('Try again'));
+      await _settle(tester);
+      expect(tries, 2);
+      wrong = const PdfPasswordException('No password supplied by PasswordProvider.');
+      await show(server([]));
+      await _settle(tester);
+      expect(find.text('This PDF is protected with a password'), findsOneWidget);
+      expect(find.text('Wrong password'), findsNothing);
+      await tester.enterText(find.byType(TextField), '1234');
+      await tester.tap(find.text('Open'));
+      await _settle(tester);
+      expect(find.text('Wrong password'), findsOneWidget, reason: 'asked again: it was not that');
+      await tester.tap(find.text('Cancel'));
+      await _settle(tester);
+      expect(asked, ['1234', null]);
+      expect(find.text('This PDF is protected with a password'), findsOneWidget, reason: 'the page says it now');
+      await tester.tap(find.text('Open'));
+      await _settle(tester);
+      expect(find.byType(TextField), findsOneWidget);
+      expect(find.text('Wrong password'), findsNothing, reason: 'asked anew');
+      await tester.tap(find.text('Cancel'));
+      await _settle(tester);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+    });
+
     testWidgets('a kept film or picture has the same bar', (tester) async {
       screen(tester);
       await tester.pumpWidget(_app(LocalViewer(file: File('/nowhere.jpg'), name: 'k.jpg', kind: Kind.image, api: server([]), node: _file('k'))));
@@ -2250,5 +2382,15 @@ void main() {
       await tester.tap(find.text('Undo'));
       expect(pressed, 1);
     });
+  });
+
+  testWidgets('a file the server does not take for text says that, and nothing of an error', (tester) async {
+    final api = Api('https://kept.test', client: MockClient((r) async => http.Response('{"error":{"code":"not_text","message":"this file is not text"}}', 415, headers: {'content-type': 'application/json'})));
+    final node = Node('n1', 'old-letters.txt', false, 52, 'text/plain', 1, 0);
+    await tester.pumpWidget(MaterialApp(theme: themeOf(KB.dark, Brightness.dark), home: TextScreen(api: api, node: node)));
+    await tester.pumpAndSettle();
+    expect(find.text('No preview available'), findsOneWidget);
+    expect(find.text('this file is not text'), findsOneWidget);
+    expect(find.text('Something went wrong'), findsNothing);
   });
 }

@@ -18,7 +18,8 @@ Se você perder tanto a senha quanto a chave de recuperação, os arquivos estar
 - Fotos e filmes abrem no mesmo visualizador de sempre. No aplicativo, um filme também reproduz em uma janela pequena ou em segundo plano, e o celular então diz só que algo do cofre está reproduzindo, não o quê.
 - **O que você exclui ali some de vez.** Não vai para a lixeira, onde ninguém conseguiria abrir.
 - Mover um arquivo para dentro criptografa o arquivo e depois exclui o original e suas versões. Cópias anteriores, como as de um backup, continuam como estavam: o arquivo fica protegido daqui para frente, não antes.
-- Um celular pode [fazer backup de pastas](/use/phone-backup) para dentro do cofre mesmo enquanto ele estiver trancado. Assim ele pode adicionar arquivos, mas não lê-los. Se você perder o celular, remova-o da lista em **Celulares**.
+- Um celular pode [fazer backup de pastas](/use/phone-backup) para dentro do cofre mesmo enquanto ele estiver trancado. Assim ele pode adicionar arquivos, mas não lê-los. Se você perder o celular, remova-o da lista em **Celulares**. Se o celular não estiver na lista ou se o cofre que ele conhece for diferente do que está no seu servidor,
+  ele não enviará nada até você abrir o cofre nesse celular.
 - No aplicativo, você pode escolher que o cofre abra **somente no aplicativo**. Um servidor invadido poderia alterar a página web que pede sua senha; o aplicativo não vem do servidor.
 
 ## O que o servidor ainda vê {#what-the-server-still-sees}
@@ -27,6 +28,6 @@ Quantos arquivos existem, qual é o tamanho deles e quando foram alterados.
 
 ## Como ele é protegido {#how-it-is-protected}
 
-Cada arquivo tem sua própria chave e é criptografado com AES-256-GCM. A chave de todos eles só abre com a senha do seu cofre (Argon2id) ou com sua chave de recuperação, e ambas ficam com você. [O projeto completo](https://github.com/keptbox/keptbox/blob/main/docs/adr/0017-vault.md) e [nossa própria revisão dele](https://github.com/keptbox/keptbox/blob/main/docs/reviews/2026-11-vault-review.md) são públicos, então qualquer pessoa pode verificá-los. Uma auditoria por uma empresa externa ainda não foi feita; ela está no [roadmap](/about/roadmap).
+Cada arquivo tem sua própria chave e é criptografado com AES-256-GCM. A chave de todos eles só abre com a senha do seu cofre (Argon2id) ou com sua chave de recuperação, e ambas ficam com você. [O projeto completo](https://github.com/keptbox/keptbox/blob/main/docs/adr/0017-vault.md) e [nossa própria revisão dele](https://github.com/keptbox/keptbox/blob/main/docs/reviews/2026-11-vault-review.md) são públicos, então qualquer pessoa pode verificá-los.
 
 Como tudo o que você não poderia substituir, mantenha uma segunda cópia do que está no cofre.

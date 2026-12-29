@@ -11,10 +11,12 @@ import '../offline.dart';
 import '../phone_media.dart';
 import '../put_where.dart';
 import '../i18n.dart';
+import '../network_wait.dart' show unreachable;
 import '../transfers.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'albums_settings.dart';
+import 'files.dart' show ThereAgain, notLoaded;
 import 'locked.dart' show openLocked;
 import 'map.dart' show MapScreen;
 import 'people_picker.dart';
@@ -22,7 +24,7 @@ import 'sections.dart' show FavoritesScreen;
 import 'photo_zoom.dart';
 import 'share_sheet.dart' show shareNodes;
 import 'photos.dart' show PhotoSource, PhotosScreen;
-import 'shell.dart' show App, Measured, Notice, capture, deferred, guard, navRoom, say;
+import 'shell.dart' show App, Measured, Notice, capture, deferred, guard, navRoom, say, wordsFor;
 
 // Albums (K301, ADR 0034): photos and videos gathered by event, not by folder, each held once wherever it
 // lies; shared with accounts that may add their own or only look. Nothing here moves, copies or deletes a
@@ -1013,7 +1015,7 @@ class _AlbumScreenState extends State<AlbumScreen> {
       if (!mounted) return;
       if (e.status == 404) {
         Navigator.pop(context); // gone, or no longer shared with me
-      } else {
+      } else if (!unreachable(e)) {
         say(context, e.message, kind: Notice.error);
       }
     }
@@ -1210,17 +1212,20 @@ class _MembersPanelState extends State<_MembersPanel> {
     super.dispose();
   }
 
-  Future<void> _reload() async {
-    final (_, m) = await widget.api.album(widget.album.id);
-    if (mounted) setState(() => members = m);
-    await widget.onChanged();
-  }
+  Future<void> _reload() => guard(context, () async {
+        final (_, m) = await widget.api.album(widget.album.id);
+        if (mounted) setState(() => members = m);
+        await widget.onChanged();
+      });
 
   Future<void> _add(String username) async {
     final name = username.trim();
     if (name.isEmpty) return;
     typing.clear();
-    if (await guard(context, () => widget.api.shareAlbum(widget.album.id, name))) await _reload();
+    final done = await guard(context, () => widget.api.shareAlbum(widget.album.id, name));
+    if (!mounted) return;
+    if (done) return _reload();
+    if (typing.text.isEmpty) typing.text = name; // back into the box to be corrected, as when sharing a folder
   }
 
   Future<void> _canAdd(AlbumMember m, bool v) async {
@@ -1311,7 +1316,7 @@ class _ShareAlbumsPanelState extends State<_ShareAlbumsPanel> {
     typing.clear();
     setState(() => busy = true);
     var added = 0, already = 0;
-    Object? failed;
+    String? failed;
     for (final a in widget.albums) {
       try {
         final (_, members) = await widget.api.album(a.id);
@@ -1321,8 +1326,8 @@ class _ShareAlbumsPanelState extends State<_ShareAlbumsPanel> {
         }
         await widget.api.shareAlbum(a.id, name, canAdd: canAdd);
         added++;
-      } catch (e) {
-        failed = e;
+      } catch (e, stack) {
+        failed = wordsFor(e, stack);
         break; // the same answer would come for the rest: no such person, or no server
       }
     }
@@ -1334,7 +1339,9 @@ class _ShareAlbumsPanelState extends State<_ShareAlbumsPanel> {
         done[name] = already == 0 ? t('Shared') : t('Shared; already a member of {n}', {'n': already});
       }
     });
-    if (failed != null) say(context, failed is ApiError ? failed.message : '$failed', kind: Notice.error);
+    if (failed == null) return;
+    if (typing.text.isEmpty) typing.text = name;
+    say(context, failed, kind: Notice.error);
   }
 
   @override
@@ -1379,7 +1386,7 @@ class PeopleScreen extends StatefulWidget {
   State<PeopleScreen> createState() => _PeopleScreenState();
 }
 
-class _PeopleScreenState extends State<PeopleScreen> {
+class _PeopleScreenState extends State<PeopleScreen> with ThereAgain {
   List<FacePerson>? people;
   bool off = false; // no faces looked for on the server
   bool hidden = false; // those taken off the list too
@@ -1411,25 +1418,41 @@ class _PeopleScreenState extends State<PeopleScreen> {
     }
   }
 
-  Future<void> _load() async {
-    await guard(context, () async {
+  @override
+  Future<void> loadAgain() => _load();
+
+  /// Whether they came.
+  Future<bool> _load() async {
+    try {
       final of = hidden, answer = await widget.app.api.peopleAnswer(hidden: of);
-      if (of != hidden) return; // asked for the others meanwhile
+      if (of != hidden) return true; // asked for the others meanwhile
       final (available, got) = Api.peopleFrom(answer);
       if (!of) unawaited(Offline.instance.saveAnswer(_AlbumsViewState._peopleAnswer, answer));
       if (mounted) {
         setState(() {
           off = !available;
           people = got;
+          failed = null;
           chosen.removeWhere((id) => !got.any((p) => p.id == id));
         });
       }
-    });
+      return true;
+    } on Exception catch (e) {
+      if (!mounted) return false;
+      if (people == null) {
+        setState(() => failed = e);
+      } else {
+        await guard(context, () async => throw e); // those of last time stay
+      }
+      return false;
+    }
   }
 
   Future<void> _showHidden(bool v) async {
     setState(() => hidden = v);
-    await _load();
+    if (await _load()) return;
+    if (mounted) setState(() => hidden = !v);
+    throw const Cancelled(); // and the switch goes back too
   }
 
   void _flip(FacePerson p) => setState(() => chosen.contains(p.id) ? chosen.remove(p.id) : chosen.add(p.id));
@@ -1488,7 +1511,9 @@ class _PeopleScreenState extends State<PeopleScreen> {
                   ),
                 ],
               ),
-        body: list == null
+        body: list == null && failed != null
+            ? notLoaded(failed!, LucideIcons.users, _load)
+            : list == null
             // The first time ever: the faces' places, not a ring.
             ? GridView.extent(
                 key: const ValueKey('people-loading'),

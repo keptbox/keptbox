@@ -7,7 +7,7 @@
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { freeName } from '#lib/names.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
-	import { api, type Node } from '#lib/api.ts';
+	import { ApiError, api, type Node } from '#lib/api.ts';
 	import { player } from '#lib/player.svelte.ts';
 	import { sortNodes } from '#lib/sort.ts';
 	import { fileView } from '#lib/view.svelte.ts';
@@ -18,6 +18,7 @@
 	import Field from '#lib/components/Field.svelte';
 	import FileIcon, { kindOf } from '#lib/components/FileIcon.svelte';
 	import FileList, { formatSize } from '#lib/components/FileList.svelte';
+	import Loading from '#lib/components/Loading.svelte';
 	import Menu, { type MenuItem } from '#lib/components/Menu.svelte';
 	import SelectionBar from '#lib/components/SelectionBar.svelte';
 	import ShareDialog from '#lib/components/ShareDialog.svelte';
@@ -75,6 +76,15 @@
 	const chosen = $derived(vault.files.filter((f) => selected.has(f.id)));
 	const fileOf = (n: Node) => vault.files.find((f) => f.id === n.id);
 
+	// One that came into force without having been shown is shown now; and what is on the screen counts as shown.
+	$effect(() => {
+		if (vault.late && !recovery) {
+			saved = false;
+			recovery = vault.late;
+		}
+		if (recovery && vault.status === 'open') vault.recoveryShown();
+	});
+
 	// Nothing stays selected or open across a lock.
 	$effect(() => {
 		if (vault.status !== 'open') {
@@ -85,7 +95,7 @@
 
 	onMount(() => {
 		// Over plain http the browser has no encryption to give: the page says so, and nothing is read (K1002).
-		if (secure) vault.load().catch((e) => toasts.error(e));
+		if (secure) load();
 		return () => (incoming.files = []); // left without opening the vault: the choice goes too
 	});
 
@@ -166,14 +176,20 @@
 		}
 	}
 
+	let problem = $state(''); // why there is no vault to show
+	async function load() {
+		problem = '';
+		await vault.load().catch((e) => (problem = e instanceof Error ? e.message : String(e)));
+	}
+
 	async function work(fn: () => Promise<void>, failure: string) {
 		busy = true;
 		error = '';
 		try {
 			await fn();
 			password = repeat = recoveryInput = '';
-		} catch {
-			error = failure;
+		} catch (e) {
+			error = e instanceof ApiError ? e.message : failure; // the server's word, or none from it: not a wrong password
 		} finally {
 			busy = false;
 		}
@@ -464,6 +480,14 @@
 			<label class="flex items-center gap-2"><input type="checkbox" bind:checked={saved} class="accent-[var(--kc-accent)]" /> {t('I have saved it')}</label>
 			<button type="button" disabled={!saved} class="h-10 rounded-md bg-accent px-4 font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50" onclick={() => (recovery = '')}>{t('Continue')}</button>
 		</section>
+	{:else if vault.status === 'loading'}
+		{#if problem}
+			<p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted" role="alert">
+				{problem} <button type="button" class="font-medium text-accent hover:underline" onclick={load}>{t('Try again')}</button>
+			</p>
+		{:else}
+			<Loading inset={false} count={4} />
+		{/if}
 	{:else if vault.status === 'app-only'}
 		<!-- Never the form to make a vault: there is one, kept from browsers by the owner's choice. -->
 		<section class="max-w-md space-y-3" data-app-only>
@@ -561,7 +585,15 @@
 				<h2 class="truncate font-semibold">{path}</h2>
 			</div>
 		{/if}
-		{#if vault.files.length === 0 && !vault.uploads.length}
+		{#if !vault.listed && !vault.uploads.length}
+			{#if vault.unlisted}
+				<p class="px-4 py-12 text-center text-muted" role="alert">
+					{vault.unlisted} <button type="button" class="ms-1 font-medium text-accent hover:underline" onclick={() => vault.look()}>{t('Try again')}</button>
+				</p>
+			{:else}
+				<Loading />
+			{/if}
+		{:else if vault.files.length === 0 && !vault.uploads.length}
 			<p class="py-12 text-center text-muted">{t('Nothing in the vault yet. Files you upload here are encrypted before they leave this browser.')}</p>
 		{:else}
 			<div>

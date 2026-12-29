@@ -6,6 +6,7 @@
 	import { api, type Album, type AlbumMember } from '#lib/api.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
+	import { ticked } from '#lib/tick.ts';
 	import { confirm } from './Dialog.svelte';
 	import PeopleField from './PeopleField.svelte';
 
@@ -32,15 +33,10 @@
 	async function canAdd(m: AlbumMember, on: boolean) {
 		const name = m.display_name || m.username;
 		if (!on && !(await confirm({ title: t('Only looking, for {name}?', { name }), body: t('What {name} put in leaves the album.', { name }), confirm: t('Only looking') }))) {
-			onchanged(); // the box goes back
-			return;
+			return false; // the box goes back
 		}
-		try {
-			await api.shareAlbum(album.id, m.username, on);
-			onchanged();
-		} catch (e) {
-			toasts.error(e);
-		}
+		await api.shareAlbum(album.id, m.username, on);
+		onchanged();
 	}
 
 	async function out(m: AlbumMember) {
@@ -85,7 +81,7 @@
 							<span class="text-sm text-muted">{m.can_add ? t('Can add') : t('Only looks')}</span>
 						{:else}
 						<label class="flex items-center gap-2 text-sm text-muted">
-							<input type="checkbox" class="size-4 accent-accent" checked={m.can_add} onchange={(e) => canAdd(m, e.currentTarget.checked)} aria-label={t('{name} can add to it', { name: m.display_name || m.username })} />
+							<input type="checkbox" class="size-4 accent-accent" checked={m.can_add} onchange={(e) => ticked(e, (on) => canAdd(m, on))} aria-label={t('{name} can add to it', { name: m.display_name || m.username })} />
 							{t('Can add')}
 						</label>
 						<button type="button" class="grid size-8 place-items-center rounded-md text-muted hover:bg-hover" aria-label={t('Remove {name}', { name: m.display_name || m.username })} onclick={() => out(m)}><X size={16} /></button>

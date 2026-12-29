@@ -51,6 +51,7 @@ class _LoginScreenState extends State<LoginScreen> {
   String? error;
 
   Future<void> _submit() async {
+    if (server.text.trim().isEmpty) return setState(() => error = t('Enter the server address first.'));
     setState(() {
       busy = true;
       error = null;

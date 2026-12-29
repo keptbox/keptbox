@@ -103,6 +103,7 @@ class _SubFoldersPageState extends State<SubFoldersPage> {
 /// Why files stay, in words.
 String staysText(Stays why) => switch (why) {
       Stays.sent => t('On your server already'),
+      Stays.gone => t('No longer in the vault'),
       Stays.folder => t('In a sub-folder you left out'),
       Stays.hidden => t('Hidden files'),
       Stays.type => t('Excluded file types'),
@@ -175,7 +176,9 @@ class _FolderLookPageState extends State<FolderLookPage> {
           const SizedBox(height: 4),
           Text(
               l.goes == 0
-                  ? t('All that is to go is on your server.')
+                  ? l.stays[Stays.gone] == null
+                      ? t('All that is to go is on your server.')
+                      : t('What was deleted in the vault does not go again by itself. “Compare from the start” sends it.')
                   : widget.folder.lastRun == null || widget.folder.doubts
                       ? t('At most this much goes. What your server has already is not sent again.')
                       : t('This much would go now.'),

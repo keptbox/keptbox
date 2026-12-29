@@ -183,7 +183,7 @@ var (
 			ORDER BY n.id LIMIT 100`
 	previewsWaiting = `SELECT ` + prefixed("n.", nodeCols) + `
 		FROM photo_facts p CROSS JOIN nodes n
-		WHERE n.id = p.node_id AND p.prepared_rev <> p.rev AND p.rev = n.rev AND n.kind = 'file' AND n.trashed_at IS NULL` + notVault("n.") + `
+		WHERE n.id = p.node_id AND p.prepared_rev <> p.rev AND p.rev = n.rev AND n.kind = 'file' AND n.trashed_at IS NULL` + notVault("n.") + notInTrashedFolder("n.") + `
 		ORDER BY p.taken_at IS NULL, p.taken_at DESC, n.mtime DESC LIMIT ?`
 )
 

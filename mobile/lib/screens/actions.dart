@@ -279,12 +279,12 @@ Future<void> selectionActions(BuildContext context, App app, List<Node> nodes, S
         // Kept on this phone to use without a connection; folders with what is in them.
         Future<void> keepOffline() async {
           Navigator.pop(c);
-          final ok = await guard(context, () async {
-            for (final n in nodes) {
-              await Offline.instance.keep(app.api, n);
-            }
-          });
-          if (ok && context.mounted) say(context, t('{n} kept on this phone', {'n': nodes.length}), kind: Notice.success);
+          var here = 0;
+          for (final n in nodes) {
+            if (!context.mounted) return;
+            if (await guard(context, () => Offline.instance.keep(app.api, n))) here++;
+          }
+          if (here > 0 && context.mounted) say(context, t('{n} kept on this phone', {'n': here}), kind: Notice.success);
         }
 
         Future<void> save() async {

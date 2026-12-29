@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:keptbox/backup_monitor.dart';
+import 'package:keptbox/notify.dart';
 import 'package:keptbox/api.dart';
 import 'package:keptbox/camera_backup.dart';
 import 'package:keptbox/data_limit.dart';
@@ -16,6 +18,8 @@ import 'package:keptbox/folder_backup.dart';
 import 'package:keptbox/vault.dart';
 import 'package:keptbox/vault_key.dart';
 import 'package:keptbox_folders/keptbox_folders.dart';
+
+import 'fake_phone.dart';
 
 // test/fixtures/vault was made by the web app's own code: tool/vault_web.mjs vectors.
 // With KEPT_VAULT_OUT set, this also leaves files for tool/vault_web.mjs check.
@@ -32,6 +36,7 @@ class _Phone implements FolderPhone {
   final _times = <String, int>{};
   Map<String, String> remembered = {};
   bool wifi = true;
+  String? broken; // one the phone does not open
 
   void change(String path, String text) {
     files[path] = text;
@@ -43,7 +48,7 @@ class _Phone implements FolderPhone {
   @override
   Future<List<FolderEntry>> list(WatchedFolder f, {void Function(int seen)? counted, bool Function()? stop}) async => [for (final e in files.entries) FolderEntry(e.key, e.key, e.value.length, _times[e.key] ?? 1)];
   @override
-  Future<UploadData> open(WatchedFolder f, FolderEntry e) async => FileData(File('${dir.path}/from-phone')..writeAsStringSync(files[e.path]!));
+  Future<UploadData> open(WatchedFolder f, FolderEntry e) async => e.path == broken ? throw PlatformException(code: 'gone') : FileData(File('${dir.path}/from-phone')..writeAsStringSync(files[e.path]!));
   @override
   Future<Map<String, String>> seen() async => remembered;
   @override
@@ -276,6 +281,8 @@ void main() {
     final inTrash = <String>{};
     var headerWrites = <String>[];
     var failMeta = 0;
+    Future<void> Function(String id)? naming; // before a name is stored
+    var saysGone = true; // a server from before that question does not
     var seq = 0;
 
     Api api() => Api('https://k', token: 't', client: MockClient((r) async {
@@ -289,7 +296,12 @@ void main() {
           if (path.endsWith('/me/vault/items')) {
             return http.Response(jsonEncode({'items': [for (final e in metas.entries) {'id': e.key, 'rev': 1, 'size': stored[e.key]?.length ?? 0, 'meta': e.value}]}), 200);
           }
+          if (path.endsWith('/files/gone')) {
+            if (!saysGone) return http.Response('', 404);
+            return http.Response(jsonEncode({'gone': [for (final id in jsonDecode(r.body)['ids'] as List) if (!metas.containsKey(id)) id]}), 200);
+          }
           if (path.contains('/me/vault/items/')) {
+            await naming?.call(path.split('/').last);
             if (failMeta-- > 0) return http.Response('', 503);
             metas[path.split('/').last] = jsonDecode(r.body)['meta'];
             return http.Response('{}', 200);
@@ -332,12 +344,14 @@ void main() {
           if (r.method == 'POST' && (path.endsWith('/nodes/trash') || path.endsWith('/trash/purge'))) {
             final trash = path.endsWith('/nodes/trash'), body = jsonDecode(r.body) as Map;
             final ids = [for (final x in body[trash ? 'items' : 'ids'] as List) trash ? '${x['id']}' : '$x'];
-            final went = [for (final id in ids) if (id != refused) id];
+            // A folder that only its files name is nothing the server knows.
+            bool stays(String id) => id == refused || id.contains(':');
+            final went = [for (final id in ids) if (!stays(id)) id];
             for (final id in went) {
               trash ? inTrash.add(id) : inTrash.remove(id);
               metas.remove(id);
             }
-            return http.Response(jsonEncode({trash ? 'trashed' : 'purged': went, 'refused': [for (final id in ids) if (id == refused) {'id': id, 'code': 'stale', 'message': 'changed'}]}), 200);
+            return http.Response(jsonEncode({trash ? 'trashed' : 'purged': went, 'refused': [for (final id in ids) if (stays(id)) {'id': id, 'code': 'stale', 'message': 'changed'}]}), 200);
           }
           if (r.method == 'DELETE') {
             final id = path.split('/').last;
@@ -479,7 +493,7 @@ void main() {
         phone._times['old/a.txt'] = DateTime(2026, 12, 25).millisecondsSinceEpoch;
         final late = await drop(d, folder.copyWith(from: () => DateTime(2026, 12, 25)));
         expect((late.sent, late.failed, late.stopped), (1, 0, null));
-        expect(phone.remembered.keys, ['vault|uri|old/a.txt']);
+        expect(phone.remembered.keys.where((k) => !k.contains('\n')), ['vault|uri|old/a.txt']);
       });
 
       test('it goes without the vault, opens to the same bytes, and from then on is an ordinary item', () async {
@@ -709,6 +723,170 @@ void main() {
         changed[changed.length - 1] ^= 1;
         stored[a.id] = changed;
         await expectLater(again.open(list.firstWhere((f) => f.name == 'a.txt')), throwsA(isA<VaultError>()));
+      });
+
+      // Issue #5: 18 folders were backed up, the vault was left while it took them in, and 11 of them were never seen again,
+      // on the phone and in the browser, though every file was there.
+      Iterable<VaultFile> sent(List<VaultFile> all) => all.where((f) => !f.isFolder && f.folder.startsWith('Backups/Signal/'));
+      Set<String> foldersIn(List<VaultFile> all) => {for (final f in all) if (f.isFolder) f.path};
+
+      for (final left in [18, 11, 1, 0]) {
+        test('the vault locked with $left of 18 names still to be taken in: every folder is seen the next time', () async {
+          phone = _Phone(dir, {for (var i = 0; i < 18; i++) 'sub$i/a.txt': 'text $i'});
+          final v = await opened(), d = await phoneOnList(v);
+          await v.lock();
+          expect((await drop(d)).sent, 18);
+          final again = await opened();
+          final going = again.list().then<void>((_) {}, onError: (_) {});
+          for (var i = 0; i < 100000 && metas.values.where((m) => m.startsWith(droppedPrefix)).length > left; i++) {
+            await Future<void>.delayed(Duration.zero);
+          }
+          await again.lock();
+          await going;
+          final all = await (await opened()).list();
+          expect(sent(all), hasLength(18));
+          expect(sent(all).where((f) => !foldersIn(all).contains(f.folder)), isEmpty, reason: 'a file in a folder nobody sees');
+          expect(foldersIn(all), containsAll(['Backups', 'Backups/Signal', for (var i = 0; i < 18; i++) 'Backups/Signal/sub$i']));
+        });
+      }
+
+      test('two looks at once make each folder once', () async {
+        phone = _Phone(dir, {for (var i = 0; i < 6; i++) 'sub$i/a.txt': 'text $i'});
+        final v = await opened(), d = await phoneOnList(v);
+        await drop(d);
+        calls.clear();
+        await Future.wait([v.list(), v.list(), v.list()]);
+        expect(calls.where((c) => c == 'POST /uploads'), hasLength(8), reason: 'made once, not made three times and tidied up');
+        final paths = [for (final f in await v.list()) if (f.isFolder) f.path]..sort();
+        expect(paths, ['Backups', 'Backups/Signal', for (var i = 0; i < 6; i++) 'Backups/Signal/sub$i']);
+        expect(metas, hasLength(8 + 6), reason: 'on the server too');
+      });
+
+      // The list is there before all of it is taken in: what the person does with it meanwhile counts.
+      test('renamed, moved or deleted while it is being taken in: it stays so', () async {
+        phone = _Phone(dir, {for (var i = 0; i < 12; i++) 'f$i.txt': 'text $i', 'x/g.txt': 'old'});
+        final v = await opened(), d = await phoneOnList(v);
+        await drop(d);
+        phone.change('x/g.txt', 'newer');
+        await drop(d); // two of one name: the older goes to the trash
+        final begun = <String>[], go = Completer<void>(), some = Completer<void>();
+        naming = (id) async {
+          if (!(metas[id]?.startsWith('d1.') ?? false) || begun.contains(id)) return; // a second word on one overtakes the first
+          begun.add(id);
+          if (begun.length == 6) some.complete();
+          await go.future;
+        };
+        addTearDown(() => naming = null);
+        final shown = Completer<List<VaultFile>>(), taken = v.list(first: shown.complete);
+        final list = await shown.future;
+        await some.future; // six names on their way, the others not yet
+        VaultFile of(bool Function(VaultFile f) which) => list.firstWhere((f) => !f.isFolder && which(f));
+        final onTheWay = of((f) => begun.contains(f.id) && f.folder == 'Backups/Signal'), later = of((f) => !begun.contains(f.id) && f.folder == 'Backups/Signal');
+        final twins = list.where((f) => f.name == 'g.txt').toList()..sort((a, b) => (a.meta['mtime'] as int).compareTo(b.meta['mtime'] as int));
+        expect(twins, hasLength(2));
+        final jobs = [
+          v.changing(v.renamed(list, onTheWay, 'one.txt'))(),
+          v.changing(v.renamed(list, later, 'two.txt'))(),
+          v.changing(v.renamed(list, twins.first, 'kept.txt'))(), // it has another name now: nothing takes its place
+        ];
+        await pumpEventQueue();
+        go.complete();
+        await Future.wait(jobs);
+        await taken;
+        final now = {for (final f in await v.list()) if (!f.isFolder) f.id: f.name};
+        expect((now[onTheWay.id], now[later.id]), ('one.txt', 'two.txt'));
+        expect((now[twins.first.id], now[twins.last.id]), ('kept.txt', 'g.txt'));
+        expect(now, hasLength(14));
+        expect(metas.values.where((m) => m.startsWith('d1.')), isEmpty);
+      });
+
+      test('emptied on the server: the look says that all of it would go, and it goes', () async {
+        final v = await opened(), d = await phoneOnList(v);
+        await drop(d);
+        var look = await lookOver(phone, folder, api: api(), rootId: 'root');
+        expect((look.goes, look.sent), (0, 2));
+        metas.clear();
+        look = await lookOver(phone, folder, api: api(), rootId: 'root');
+        expect((look.goes, look.sent), (2, 0), reason: 'nothing of it is on the server');
+        expect((await drop(d)).sent, 2);
+        expect(metas, hasLength(2));
+      });
+
+      test('one deleted in the vault does not come back by itself, the look says so, and compared from the start it goes', () async {
+        final v = await opened(), d = await phoneOnList(v);
+        await drop(d);
+        final a = (await v.list()).firstWhere((f) => f.name == 'a.txt');
+        await v.remove(a);
+        var look = await lookOver(phone, folder, api: api(), rootId: 'root');
+        expect((look.goes, look.sent), (0, 1));
+        expect(look.stays, {Stays.gone: 1});
+        expect((await drop(d)).sent, 0);
+        final again = folder.copyWith(fresh: true);
+        look = await lookOver(phone, again, api: api(), rootId: 'root');
+        expect((look.goes, look.sent), (1, 1));
+        expect((await drop(d, again)).sent, 1, reason: 'only that one');
+        expect((await v.list()).where((f) => !f.isFolder).map((f) => f.name), unorderedEquals(['a.txt', 'signal.backup']));
+      });
+
+      test('a server that cannot say what it has: nothing goes a second time', () async {
+        final v = await opened(), d = await phoneOnList(v);
+        await drop(d);
+        saysGone = false;
+        addTearDown(() => saysGone = true);
+        expect((await lookOver(phone, folder, api: api(), rootId: 'root')).goes, 0);
+        expect((await drop(d)).sent, 0);
+      });
+
+      test('sent by 0.10.6, which wrote down no ids: the emptied vault is seen all the same, one with something in it is believed', () async {
+        final v = await opened(), d = await phoneOnList(v);
+        await drop(d);
+        phone.remembered.removeWhere((k, _) => k.contains('\n'));
+        expect(phone.remembered, hasLength(2));
+        expect((await drop(d)).sent, 0);
+        // The open vault finds them by their names, and writes the ids down.
+        expect((await runVaultFolders(v, phone, [folder])).sent, 0);
+        expect(phone.remembered.keys.where((k) => k.contains('\n')), hasLength(2));
+        phone.remembered.removeWhere((k, _) => k.contains('\n'));
+        metas.clear();
+        expect((await lookOver(phone, folder, api: api(), rootId: 'root')).goes, 2);
+        expect((await drop(d)).sent, 2);
+      });
+
+      test('what went after this phone was taken off the list goes again once the vault is open: nobody could read it', () async {
+        final v = await opened(), d = await phoneOnList(v);
+        await v.removePhone(base64.encode(await d.public()));
+        offered = (vaultHeader!, 2);
+        addTearDown(() => offered = null);
+        await v.lock();
+        expect((await drop(d)).sent, 2);
+        final again = await opened();
+        await again.list();
+        expect((again.unreadable, await again.hasPhone(base64.encode(await d.public()))), (2, false));
+        expect((await runVaultFolders(again, phone, [folder])).sent, 2);
+        expect(sent(await again.list()).map((f) => f.name), ['a.txt']);
+        expect((await runVaultFolders(again, phone, [folder])).sent, 0);
+      });
+
+      test('a key is for its vault, also after a new password or recovery key, and not for one started over', () async {
+        final v = await opened(), d = await v.addPhone('Pixel');
+        final back = Dropper.fromJson(jsonDecode(jsonEncode(d)));
+        expect(back.of, d.of);
+        expect(await back.isFor(v.header!), true);
+        await v.changePassword('a new long password');
+        expect(await back.isFor(v.header!), true, reason: 'the recovery key is the same');
+        expect(await back.isFor((await createVault('quite another vault')).header), false);
+        expect(await Dropper(d.seed, d.box).isFor((await createVault('quite another vault')).header), true, reason: 'from before this was written down');
+      });
+
+      test('it says how much goes, how much went, and of which folder', () async {
+        final v = await opened(), d = await phoneOnList(v), heard = <({bool looking, bool inFolders, String? where, int total, int done, int bytes, int bytesTotal, int bytesDone})>[];
+        await runDroppedFolders(api(), phone, 'root', d, [folder], Directory('${dir.path}/drops'), onProgress: (p) => heard.add((looking: p.looking, inFolders: p.inFolders, where: p.where, total: p.total, done: p.done, bytes: p.bytes, bytesTotal: p.bytesTotal, bytesDone: p.bytesDone)));
+        final all = 'yesterday'.length + 'first'.length;
+        expect(heard.every((h) => h.inFolders), true, reason: 'never the photos');
+        expect(heard.skip(1).map((h) => h.where).toSet(), {'Signal'});
+        final last = heard.last;
+        expect((last.looking, last.total, last.done, last.bytes, last.bytesTotal, last.bytesDone), (false, 2, 2, all, all, all));
+        expect(heard.any((h) => h.done == 1 && h.bytes > 0 && h.bytes < all), true, reason: 'it moves with each file');
       });
 
       test('a name that cannot be saved stays dropped, is shown, and is taken in later', () async {
@@ -1192,31 +1370,71 @@ void main() {
       });
     });
 
+    group('folders of the vault', () {
+      Future<void> put(String id, String name, String type, {String folder = '', int size = 1}) async =>
+          metas[id] = await sealMeta(await vaultKeys(await unlockWithRecovery(jsonDecode(vaultHeader!), recovery)), {'file_id': id, 'name': name, 'type': type, 'size': size, 'mtime': 5, if (folder.isNotEmpty) 'folder': folder});
+
+      test('one that is nowhere but in its files is seen, and can be renamed, moved and deleted like any other', () async {
+        await put('f1', 'a.txt', '', folder: 'Backups/Phone');
+        await put('f2', 'b.txt', '', folder: 'Backups/Phone/sub');
+        await put('f3', 'c.txt', '', folder: 'Other');
+        final v = await opened();
+        var all = await v.list();
+        expect(all.where((f) => f.isFolder).map((f) => f.path), unorderedEquals(['Backups', 'Backups/Phone', 'Backups/Phone/sub', 'Other']));
+        calls.clear();
+        await v.changing(v.renamed(all, all.firstWhere((f) => f.path == 'Backups/Phone'), 'Pixel'))();
+        expect(calls.where((c) => c.startsWith('PUT')), unorderedEquals(['PUT /me/vault/items/f1', 'PUT /me/vault/items/f2']), reason: 'the server is asked nothing of what it does not have');
+        all = await v.list();
+        expect(all.map((f) => f.path), unorderedEquals(['Backups', 'Backups/Pixel', 'Backups/Pixel/sub', 'Other', 'Backups/Pixel/a.txt', 'Backups/Pixel/sub/b.txt', 'Other/c.txt']));
+        await v.changing(v.moved(all, [all.firstWhere((f) => f.path == 'Backups/Pixel')], 'Other'))();
+        all = await v.list();
+        expect(all.map((f) => f.path), unorderedEquals(['Other', 'Other/Pixel', 'Other/Pixel/sub', 'Other/Pixel/a.txt', 'Other/Pixel/sub/b.txt', 'Other/c.txt']));
+        expect(await v.removing(all, [all.firstWhere((f) => f.path == 'Other/Pixel')])(), isEmpty);
+        expect(metas.keys, ['f3']);
+      });
+
+      test('one that is there twice is shown once, and the one too many goes: whoever deleted it lost what is in both', () async {
+        await put('d2', 'Trips', vaultFolderType, size: 0);
+        await put('d1', 'Trips', vaultFolderType, size: 0);
+        await put('f1', 'a.txt', '', folder: 'Trips');
+        final all = await (await opened()).list();
+        expect([for (final f in all) (f.id, f.path)], unorderedEquals([('d1', 'Trips'), ('f1', 'Trips/a.txt')]));
+        await pumpEventQueue();
+        expect(metas.keys, unorderedEquals(['d1', 'f1']));
+      });
+
+      test('a path written in an odd way hides nothing', () async {
+        await put('f1', 'a.txt', '', folder: '/Trips//2026/');
+        final all = await (await opened()).list();
+        expect(all.map((f) => f.path), unorderedEquals(['Trips', 'Trips/2026', 'Trips/2026/a.txt']));
+      });
+    });
+
     group('folders backed up into the vault', () {
       final folder = WatchedFolder('uri', 'Signal', toVault: true, wifiOnly: false);
 
       test('from a date on: an older file stays out of it', () async {
         final v = await opened(), phone = _Phone(dir, {'old.txt': 'first', 'new.txt': 'other'});
         phone._times['new.txt'] = DateTime(2026, 12, 25).millisecondsSinceEpoch;
-        expect(await runVaultFolders(v, phone, [folder.copyWith(from: () => DateTime(2026, 12, 25))]), 1);
+        expect((await runVaultFolders(v, phone, [folder.copyWith(from: () => DateTime(2026, 12, 25))])).sent, 1);
         expect((await v.list()).where((f) => !f.isFolder).map((f) => f.path), ['Backups/Signal/new.txt']);
-        expect(await runVaultFolders(v, phone, [folder]), 1, reason: 'without the date it goes');
+        expect((await runVaultFolders(v, phone, [folder])).sent, 1, reason: 'without the date it goes');
       });
 
       test('are sealed into Backups, once, and a changed file replaces its copy', () async {
         final v = await opened();
         final phone = _Phone(dir, {'sub/a.txt': 'first', 'b.txt': 'other'});
-        expect(await runVaultFolders(v, phone, [folder, WatchedFolder('plain', 'Plain')]), 2);
+        expect((await runVaultFolders(v, phone, [folder, WatchedFolder('plain', 'Plain')])).sent, 2);
         var all = await v.list();
         expect(all.where((f) => !f.isFolder).map((f) => f.path).toSet(), {'Backups/Signal/sub/a.txt', 'Backups/Signal/b.txt'});
         expect(all.where((f) => f.isFolder).map((f) => f.path).toSet(), {'Backups', 'Backups/Signal', 'Backups/Signal/sub'});
         expect(stored.values.map(latin1.decode).join(), isNot(contains('first')));
         expect(v.temp.listSync(recursive: true), isEmpty);
 
-        expect(await runVaultFolders(v, phone, [folder]), 0, reason: 'nothing new');
+        expect((await runVaultFolders(v, phone, [folder])).sent, 0, reason: 'nothing new');
 
         phone.change('sub/a.txt', 'second!');
-        expect(await runVaultFolders(v, phone, [folder]), 1);
+        expect((await runVaultFolders(v, phone, [folder])).sent, 1);
         all = await v.list();
         final copies = all.where((f) => f.name == 'a.txt').toList();
         expect(copies, hasLength(1));
@@ -1236,27 +1454,65 @@ void main() {
         await runVaultFolders(v, phone, [folder]);
         phone.change('a.txt', 'second');
         failMeta = 99;
-        await expectLater(runVaultFolders(v, phone, [folder]), throwsA(isA<ApiError>()));
+        final res = await runVaultFolders(v, phone, [folder]);
+        expect((res.sent, res.stopped != null), (0, true));
         failMeta = 0;
         final copy = (await v.list()).firstWhere((f) => f.name == 'a.txt');
         expect(await (await v.open(copy)).readAsString(), 'first');
       });
 
+      // The page of the open vault goes through the run all backups go through, and leaving it is not "Stop".
+      test('the vault is left in the middle: the folder is not through, and goes on by itself', () async {
+        Notify.off = true;
+        lockFile = () async => File('${dir.path}/backup.lock');
+        SharedPreferences.setMockInitialValues({'camera-folders': [jsonEncode(folder)]});
+        final v = await opened(), phone = _Phone(dir, {'a.txt': 'x', 'b.txt': 'y', 'c.txt': 'z'}), names = <String>[];
+        var left = false;
+        Future<BackupResult> go() => BackupMonitor.runHere(api(), FakePhone([]), 'root', photos: false, only: {'uri'}, vault: v, folderPhone: phone, stop: () => left, onVaultFile: (name) {
+              names.add(name);
+              left = names.length == 2;
+            });
+        expect((await go()).sent, 1);
+        var f = (await watchedFolders()).single;
+        expect((f.unfinished, f.goesOn, f.lastRun, f.dueNow(DateTime.now(), charging: true)), (true, true, null, true));
+        left = false;
+        expect((await go()).sent, 2);
+        f = (await watchedFolders()).single;
+        expect((f.unfinished, f.goesOn, f.lastRun != null), (false, false, true));
+        expect((await v.list()).where((f) => !f.isFolder).map((f) => f.name), unorderedEquals(['a.txt', 'b.txt', 'c.txt']));
+      });
+
+      test('one the phone does not open keeps none of the others back', () async {
+        final v = await opened(), phone = _Phone(dir, {'a.txt': 'x', 'bad.txt': 'y', 'c.txt': 'z'})..broken = 'bad.txt';
+        final res = await runVaultFolders(v, phone, [folder]);
+        expect((res.sent, res.failed, res.stopped), (2, 1, null));
+        phone.broken = null;
+        expect((await runVaultFolders(v, phone, [folder])).sent, 1);
+      });
+
+      test('many files: the list of the vault is not asked for again with each of them', () async {
+        final v = await opened(), phone = _Phone(dir, {for (var i = 0; i < 30; i++) 'sub${i % 3}/$i.txt': 'text $i'});
+        calls.clear();
+        await runVaultFolders(v, phone, [folder]);
+        expect(calls.where((c) => c == 'GET /me/vault/items').length, lessThan(5));
+        expect((await v.list()).where((f) => f.isFolder).map((f) => f.path), unorderedEquals(['Backups', 'Backups/Signal', 'Backups/Signal/sub0', 'Backups/Signal/sub1', 'Backups/Signal/sub2']));
+      });
+
       test('wait for Wi-Fi if they should', () async {
         final v = await opened();
         final phone = _Phone(dir, {'a.txt': 'x'})..wifi = false;
-        expect(await runVaultFolders(v, phone, [WatchedFolder('uri', 'S', toVault: true)]), 0);
+        expect((await runVaultFolders(v, phone, [WatchedFolder('uri', 'S', toVault: true)])).sent, 0);
       });
 
       test('keep to the limit on mobile data: what fits goes and counts, the rest waits (K7207)', () async {
         final v = await opened();
         final phone = _Phone(dir, {'a.txt': 'x' * 5000, 'b.txt': 'small'})..wifi = false;
         final data = MobileData(limit: 1000);
-        expect(await runVaultFolders(v, phone, [folder], data: data), 1);
+        expect((await runVaultFolders(v, phone, [folder], data: data)).sent, 1);
         expect((await v.list()).where((f) => !f.isFolder).map((f) => f.name), ['b.txt']);
         expect(data.used, inInclusiveRange(5, 1000));
         phone.wifi = true;
-        expect(await runVaultFolders(v, phone, [folder], data: data), 1);
+        expect((await runVaultFolders(v, phone, [folder], data: data)).sent, 1);
       });
     });
 

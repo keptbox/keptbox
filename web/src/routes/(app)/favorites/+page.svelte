@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import Loading from '#lib/components/Loading.svelte';
+	import Unloaded from '#lib/components/Unloaded.svelte';
 	import { goto } from '$app/navigation';
 	import { FolderOpen, Heart, HeartOff } from '@lucide/svelte';
 	import { onDestroy } from 'svelte';
@@ -18,6 +19,7 @@
 	import Viewer from '#lib/components/Viewer.svelte';
 
 	let items = $state<Node[] | null>(null);
+	let failed = $state<unknown>(null); // why there is no list to show
 	let selected = $state(new Set<string>());
 	let viewerId = $state<string | null>(null);
 	let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
@@ -37,8 +39,10 @@
 	async function load() {
 		try {
 			items = await api.favorites();
+			failed = null;
 		} catch (e) {
-			toasts.error(e);
+			if (items) toasts.error(e);
+			else failed = e;
 		}
 	}
 	load();
@@ -82,7 +86,9 @@
 	</select>
 {/snippet}
 
-{#if !items}
+{#if failed}
+	<Unloaded why={failed} again={load} />
+{:else if !items}
 	<Loading />
 {:else if items.length === 0}
 	<EmptyState icon={Heart} title={t('No favorites yet')} body={t('Mark files and folders with a heart to find them here.')} />

@@ -385,6 +385,10 @@ func TestListsAreReadFromAnIndex(t *testing.T) {
 	if p := plan(previewsWaiting, 50); !strings.Contains(p, "photo_facts_waiting") || strings.Contains(p, "SCAN n") {
 		t.Errorf("what waits for a preview:\n%s", p)
 	}
+	// What lies in a folder in the trash is found from the trash, not from every folder there is.
+	if p := plan(previewsWaiting, 50); !strings.Contains(p, "nodes_trashed") || !strings.Contains(p, "nodes_folders (parent_id=?)") {
+		t.Errorf("what lies in the trash:\n%s", p)
+	}
 }
 
 // Names are sorted as before, and files of one name come in one order every time.

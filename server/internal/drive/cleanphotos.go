@@ -21,7 +21,7 @@ type PhotoLook struct {
 
 var looksWaiting = `SELECT ` + prefixed("n.", nodeCols) + `
 	FROM photo_facts p CROSS JOIN nodes n
-	WHERE n.id = p.node_id AND p.look_rev <> p.rev AND p.prepared_rev = p.rev AND p.rev = n.rev AND n.kind = 'file' AND n.trashed_at IS NULL AND n.category = 'images'` + notVault("n.") + `
+	WHERE n.id = p.node_id AND p.look_rev <> p.rev AND p.prepared_rev = p.rev AND p.rev = n.rev AND n.kind = 'file' AND n.trashed_at IS NULL AND n.category = 'images'` + notVault("n.") + notInTrashedFolder("n.") + `
 	ORDER BY n.id LIMIT ?`
 
 // PhotosToLook answers photos whose previews are made and were not looked at.

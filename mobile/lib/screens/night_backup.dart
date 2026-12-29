@@ -57,10 +57,10 @@ class Night extends ChangeNotifier {
     _look();
     if (_over || done || monitor.live != null) return;
     if (monitor.last?.$2.stopped == 'paused') return _end(Wait(Why.other, words: t('Stopped. {n} still to go.', {'n': formatCount(monitor.photoState?.left ?? 0)}))); // by the person, from the notification
-    final wait = monitor.wait, all = [?wait, for (final (_, w) in monitor.foldersWait) w];
+    final wait = monitor.wait, all = [?wait, for (final (_, w) in monitor.foldersWait) if (w.why != Why.vault) w];
     if (wait?.needsHelp ?? false) return _end(wait);
     final coming = all.where((w) => w.why != Why.time || w.left > 0);
-    if (coming.isEmpty && monitor.cutFolders.isEmpty) return _end(null); // nothing is left
+    if (coming.isEmpty && monitor.cutFolders.isEmpty) return _end(monitor.foldersWait.where((x) => x.$2.why == Why.vault).firstOrNull?.$2); // nothing is left that can go tonight
     // For the network or the server it waits all night; what simply does not go is not tried for ever.
     _idle = sent > _sentBefore || coming.any((w) => w.why != Why.soon && w.why != Why.time) ? 0 : _idle + 1;
     _sentBefore = sent;

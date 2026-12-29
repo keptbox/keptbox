@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import Loading from '#lib/components/Loading.svelte';
+	import Unloaded from '#lib/components/Unloaded.svelte';
 	import { copyText } from '#lib/clipboard.ts';
 	import { Check, Copy, FolderOpen, Images, Inbox, KeyRound, Link2, Pencil, Trash2, Users } from '@lucide/svelte';
 	import ShareDialog from '#lib/components/ShareDialog.svelte';
@@ -28,6 +29,7 @@
 
 	let items = $state<Item[]>([]);
 	let loading = $state(true);
+	let failed = $state<unknown>(null); // why there is no list to show
 	let copied = $state<string | null>(null);
 	let changing = $state<Node | null>(null); // its links open to change: name, what they allow, password, days (K602)
 	// Two tabs (K715): links anyone with them can use, and what is shared with people on this server.
@@ -44,8 +46,10 @@
 			items = all;
 			folders = mine.folders;
 			albums = mine.albums ?? [];
+			failed = null;
 		} catch (e) {
-			toasts.error(e);
+			if (items.length + folders.length + albums.length) toasts.error(e);
+			else failed = e;
 		} finally {
 			loading = false;
 		}
@@ -115,12 +119,14 @@
 <div class="flex gap-1 border-b border-line px-4 md:px-6" role="tablist" aria-label={t('Shared links')}>
 	{#each [['links', t('Links'), links.length], ['people', t('People'), folders.length + forPeople.length + albums.length]] as const as [id, label, n] (id)}
 		<button type="button" role="tab" aria-selected={tab === id} class={['-mb-px h-10 border-b-2 px-3 font-medium', tab === id ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg']} onclick={() => (tab = id)}>
-			{label} <span class="text-xs text-muted tabular-nums">{n}</span>
+			{label} <span class={['text-xs text-muted tabular-nums', (loading || failed) && 'invisible']}>{n}</span>
 		</button>
 	{/each}
 </div>
 
-{#if tab === 'people'}
+{#if failed}
+	<Unloaded why={failed} again={load} />
+{:else if tab === 'people'}
 	{#if loading}
 		<Loading />
 	{:else if folders.length === 0 && forPeople.length === 0 && albums.length === 0}

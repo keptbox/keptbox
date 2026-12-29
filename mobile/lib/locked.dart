@@ -21,6 +21,7 @@ import 'offline.dart';
 import 'phone.dart' show RealPhone, loadRules, forgetPhoneFiles, phoneFile;
 import 'phone_delete.dart' show PhoneDelete;
 import 'phone_media.dart' show PhoneFolder, PhoneLibrary, PhonePhoto, PhotoStatus;
+import 'phone_question.dart';
 import 'phone_words.dart';
 import 'pool.dart';
 import 'settings_now.dart';
@@ -28,6 +29,7 @@ import 'share_in.dart' show platform;
 import 'shared_place.dart' show ownPlace;
 import 'transfers.dart';
 import 'ui/widgets.dart';
+import 'went_wrong.dart';
 
 // The locked folder on the phone (ADR 0064): the door to it, and putting photos and videos in.
 
@@ -121,13 +123,16 @@ class LockedAssets {
 }
 
 /// What the phone said when it was asked for the key.
-enum KeyAnswer { back, gone, noScreenLock, failed }
+enum KeyAnswer { back, gone, noScreenLock, failed, overtaken }
 
 /// The key that opens the locked folder, behind the phone's own lock (LockedLock.kt). What is stored here is of no use
 /// without it.
 class LockedKeys {
   LockedKeys(this.account);
   final String account;
+
+  /// Called when the phone's question went away without an answer ([askPhone]).
+  void Function()? quiet;
   String get _name => 'locked-key-$account';
 
   Map<String, String> get _texts => {'title': t('Open the locked folder'), 'subtitle': phoneWords.askLock, 'cancel': t('Cancel')};
@@ -146,7 +151,7 @@ class LockedKeys {
   /// False when the phone would not keep it, or the person went back.
   Future<bool> save(String key) async {
     try {
-      final Map<dynamic, dynamic>? got = await platform.invokeMethod('lockedSeal', {'key': Uint8List.fromList(utf8.encode(key)), ..._texts});
+      final got = await askPhone<Map<dynamic, dynamic>>('lockedSeal', {'key': Uint8List.fromList(utf8.encode(key)), ..._texts}, quiet: quiet);
       if (got == null) return false;
       return await (await SharedPreferences.getInstance()).setString(_name, jsonEncode({'iv': base64.encode(got['iv']), 'sealed': base64.encode(got['sealed'])}));
     } on PlatformException {
@@ -157,7 +162,7 @@ class LockedKeys {
   /// The phone's own lock with nothing behind it: for what lies on this phone, with no key to open and no server to ask.
   Future<bool> ask() async {
     try {
-      return await platform.invokeMethod<bool>('askIdentity', _texts) ?? false;
+      return await askPhone<bool>('askIdentity', _texts, quiet: quiet) ?? false;
     } on PlatformException {
       return false;
     }
@@ -169,10 +174,10 @@ class LockedKeys {
     if (saved == null) return (null, KeyAnswer.gone);
     try {
       final j = jsonDecode(saved);
-      final got = await platform.invokeMethod<Uint8List>('lockedOpen', {'iv': base64.decode(j['iv']), 'sealed': base64.decode(j['sealed']), 'passed': passed, ..._texts});
+      final got = await askPhone<Uint8List>('lockedOpen', {'iv': base64.decode(j['iv']), 'sealed': base64.decode(j['sealed']), 'passed': passed, ..._texts}, quiet: quiet);
       return got == null ? (null, KeyAnswer.back) : (utf8.decode(got), null);
     } on PlatformException catch (e) {
-      return (null, switch (e.message) { 'gone' => KeyAnswer.gone, 'no screen lock' => KeyAnswer.noScreenLock, _ => KeyAnswer.failed });
+      return (null, switch (e.message) { 'gone' => KeyAnswer.gone, 'no screen lock' => KeyAnswer.noScreenLock, 'overtaken' => KeyAnswer.overtaken, _ => KeyAnswer.failed });
     } on Object {
       return (null, KeyAnswer.gone); // what was kept cannot be read: the password opens it, and makes another
     }
@@ -203,7 +208,14 @@ enum LockedDoor {
 /// The locked folder as it is open on this phone, one at a time. It closes when one leaves it, after a minute away from
 /// the app, and when nothing is done in it for a while.
 class LockedFolder extends ChangeNotifier {
-  LockedFolder(this.api, this.account) : keys = LockedKeys(account);
+  LockedFolder(this.api, this.account) : keys = LockedKeys(account) {
+    keys.quiet = () {
+      if (left || !working) return;
+      working = false; // the button can be pressed again
+      error = t('The phone did not answer. Try again.');
+      notifyListeners();
+    };
+  }
   final Api api;
   final String account;
   final LockedKeys keys;
@@ -262,18 +274,20 @@ class LockedFolder extends ChangeNotifier {
     return w.future;
   }
 
+  int _works = 0;
   Future<void> _work(Future<void> Function() work) async {
     if (working || left) return;
+    final mine = ++_works;
     working = true;
     error = null;
     notifyListeners();
     try {
       await work();
-    } on ApiError catch (e) {
+    } catch (e, stack) {
       // Nothing opened: what was to be done is still there to do.
-      _to(door == LockedDoor.looking ? LockedDoor.away : door, e.message);
+      _to(door == LockedDoor.looking ? LockedDoor.away : door, wordsFor(e, stack));
     } finally {
-      working = false;
+      if (mine == _works) working = false;
       if (!left) notifyListeners();
     }
   }
@@ -313,6 +327,7 @@ class LockedFolder extends ChangeNotifier {
     if (key == null) {
       return switch (why!) {
         KeyAnswer.back => _to(LockedDoor.shut),
+        KeyAnswer.overtaken => null, // the one asked after it says how it goes on
         KeyAnswer.noScreenLock => _to(LockedDoor.noScreenLock),
         KeyAnswer.gone => _noKey(),
         KeyAnswer.failed => _noKey(t('This phone could not open it. Use the account password.')),

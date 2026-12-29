@@ -28,7 +28,7 @@ import '../ui/widgets.dart';
 import 'actions.dart';
 import 'account.dart' show memoriesKey;
 import 'file_sheet.dart' show showFileSheet;
-import 'files.dart' show notHere, pulled, revealInFolder;
+import 'files.dart' show notHere, notLoaded, pulled, revealInFolder;
 import 'locked.dart' show lockNodes, openLocked;
 import 'map.dart';
 import 'photo_search.dart';
@@ -37,6 +37,7 @@ import 'memories.dart';
 import 'shell.dart';
 import 'viewer.dart';
 import '../media_exclusions.dart';
+import '../network_wait.dart' show unreachable;
 import 'albums.dart';
 import 'sections.dart' show CleanupScreen, ExcludedFoldersScreen;
 
@@ -121,6 +122,7 @@ List<(double, String)> railMarks(List<double> heights, List<DateTime?> months, {
 class _PhotosScreenState extends State<PhotosScreen> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   List<Node>? images, videos;
   bool stale = false; // the server is away: the newest of what was here last time
+  Object? failed; // why a list of its own did not come, with nothing of it to show
   List<Memory> memories = [];
   late String filter = widget.source == null && _tabOrder.contains(widget.first) ? widget.first : 'all';
   String _before = 'all'; // the tab before the map, to go back to
@@ -345,15 +347,18 @@ class _PhotosScreenState extends State<PhotosScreen> with SingleTickerProviderSt
   Future<void> _showKept(String name) async {
     final last = await Offline.instance.listing(name);
     if (!mounted || images != null || last == null || last.isEmpty) return;
+    final ended = failed != null; // the server failed before this was read: what is here is shown all the same
     setState(() {
       images = last;
       videos = const [];
-      _coming = {if (last.length == _keptMost) 'images'}; // more of it than was kept
+      failed = null;
+      _coming = {if (last.length == _keptMost && !ended) 'images'}; // more of it than was kept
     });
   }
 
   Future<void> _loadOnce({required bool firstPageOnly}) async {
     if (source case final from? when !_library) {
+      if (failed != null && mounted) setState(() => failed = null);
       try {
         final first = images == null;
         if (first && from.kept != null) unawaited(_showKept(from.kept!));
@@ -378,11 +383,16 @@ class _PhotosScreenState extends State<PhotosScreen> with SingleTickerProviderSt
             selected.removeWhere((id) => !ids.contains(id));
           });
         }
-      } on ApiError catch (e) {
-        if (mounted) {
-          setState(() => _coming = {});
-          say(context, e.message, kind: Notice.error);
-        }
+      } catch (e, stack) {
+        // What is shown stays. That the server is away stands on Home and nowhere else.
+        final away = unreachable(e), said = wordsFor(e, stack);
+        if (!mounted) return;
+        setState(() {
+          _coming = {};
+          stale = away;
+          failed = images == null ? e : null;
+        });
+        if (failed == null && !away) say(context, said, kind: Notice.error);
       }
       return;
     }
@@ -1428,7 +1438,9 @@ class _PhotosScreenState extends State<PhotosScreen> with SingleTickerProviderSt
                 ]),
               ),
             ),
-          if (images == null || (list.isEmpty && _moreComing(tab)))
+          if (failed case final why?)
+            SliverFillRemaining(hasScrollBody: false, child: notLoaded(why, source?.emptyIcon ?? LucideIcons.images, _load))
+          else if (images == null || (list.isEmpty && _moreComing(tab)))
             SliverPadding(
               padding: const EdgeInsets.all(Gap.screen),
               sliver: SliverGrid.count(crossAxisCount: columns, mainAxisSpacing: 4, crossAxisSpacing: 4, children: [for (var i = 0; i < 15; i++) const Skeleton(height: 100, radius: 12)]),

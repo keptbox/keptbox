@@ -373,7 +373,7 @@ void main() {
       Future<BackupResult> go() => BackupMonitor.runHere(api(), phone, 'root', folderPhone: folders, dropperFor: (_) async => Dropper(List.filled(32, 3), List.filled(32, 4)));
       final res = await go();
       expect((res.sent, res.over, res.stopped, began.length), (1, 1, 'data', 1));
-      expect(folders.remembered.keys, ['vault|v|small.backup']);
+      expect(folders.remembered.keys.where((k) => !k.contains('\n')), ['vault|v|small.backup']);
       expect((await folder('v')).overAt, isNotNull);
       await pumpEventQueue();
       expect((await loadMobileData()).used, bytes, reason: 'the sealed file, as it went');

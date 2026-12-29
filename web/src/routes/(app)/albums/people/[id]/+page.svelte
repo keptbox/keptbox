@@ -2,7 +2,7 @@
 	// One person's photos (K1711, ADR 0039), as Photos shows them: by day, with the rail. Their name, the
 	// same person found twice put together, hiding them, and a photo that is not them taken out.
 	import { ChevronLeft, Combine, Download, EllipsisVertical, Eye, EyeOff, FolderOpen, ImagePlus, Pencil, Trash2, UserX, X } from '@lucide/svelte';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { staying } from '#lib/leaving.svelte.ts';
@@ -10,6 +10,7 @@
 	import { allTaken } from '#lib/pages.ts';
 	import { t } from '#lib/i18n/index.svelte.ts';
 	import Loading from '#lib/components/Loading.svelte';
+	import Unloaded from '#lib/components/Unloaded.svelte';
 	import { toasts } from '#lib/toast.svelte.ts';
 	import { confirm, either, prompt } from '#lib/components/Dialog.svelte';
 	import AddToAlbum from '#lib/components/AddToAlbum.svelte';
@@ -28,6 +29,7 @@
 	let person = $state<Person | null>(null);
 	let others = $state<Person[]>([]);
 	let items = $state<Node[] | null>(null);
+	let failed = $state<unknown>(null); // why there is no list to show
 	let selected = $state(new Set<string>());
 	let viewerId = $state<string | null>(null);
 	let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
@@ -38,6 +40,7 @@
 	const title = $derived(person?.name || t('Add a name'));
 
 	let loads = 0;
+	onDestroy(() => loads++); // left: an answer that comes now sends nobody anywhere
 	async function load() {
 		const mine = ++loads, of = id;
 		try {
@@ -50,18 +53,20 @@
 			if (!person) return goto('/albums/people'); // merged into another, or gone
 			others = all.filter((p) => p.id !== id && !p.hidden);
 			const list = await photos;
-			if (!list) return;
+			if (!list || mine !== loads) return;
 			items = list;
+			failed = null;
 			selected = new Set([...selected].filter((x) => items!.some((n) => n.id === x)));
 		} catch (e) {
-			toasts.error(e);
-			items = [];
+			if (mine !== loads) return;
+			if (items) toasts.error(e);
+			else failed = e;
 		}
 	}
 	$effect(() => {
 		void id;
 		untrack(() => {
-			items = null;
+			items = failed = null;
 			load();
 		});
 	});
@@ -189,7 +194,9 @@
 	{/if}
 {/if}
 
-{#if !items}
+{#if failed}
+	<Unloaded why={failed} again={load} />
+{:else if !items}
 	<Loading kind="photos" count={18} />
 {:else}
 	<p class="px-4 pb-3 text-sm text-muted md:px-6">{t('{n} items', { n: items.length })}</p>

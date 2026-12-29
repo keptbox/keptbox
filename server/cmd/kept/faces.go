@@ -66,12 +66,15 @@ func scanFaces(ctx context.Context, log *slog.Logger, d *drive.Drive, p *preview
 		if err != nil || len(batch) == 0 {
 			return err
 		}
+		looked := 0
 		for _, n := range batch {
 			started := time.Now()
 			key := fmt.Sprintf("%s-%d", n.ID, n.Rev)
 			path, ok := p.PreparedPath(key)
 			if !ok {
-				prepareOne(ctx, log, d, p, n)
+				if _, here := prepareOne(ctx, log, d, p, n); !here {
+					continue // in the trash since the list was made: looked at when it comes back
+				}
 				path, ok = p.PreparedPath(key)
 			}
 			var found []drive.FoundFace
@@ -91,11 +94,15 @@ func scanFaces(ctx context.Context, log *slog.Logger, d *drive.Drive, p *preview
 			if err := d.SaveFaces(ctx, n, found); err != nil {
 				return err
 			}
+			looked++
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-time.After(time.Since(started)):
 			}
+		}
+		if looked == 0 {
+			return nil // all of them went to the trash meanwhile: the next round has a new list
 		}
 	}
 }

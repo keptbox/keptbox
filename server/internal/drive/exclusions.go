@@ -312,11 +312,13 @@ var mediaTree = `WITH RECURSIVE w(id, inn) AS (
 
 // leftOut is the folders Photos does not show of a user's (K1726): those under the folders they left out of
 // it, and, once they keep it to some folders, all not under those. Albums and people leave it out
-// too, as the map and On this day do (mediaTree). It starts a query and takes the user's ID twice; outOfPhotos
-// says whether a node is left out.
+// too, as the map and On this day do (mediaTree). It starts a query and takes the user's ID three times;
+// outOfPhotos says whether a node is left out. Folders in the trash are left out with all that is in them.
 // The vault's folders (each user's, at the top of My files) are always left out (K813).
 var leftOut = `WITH RECURSIVE left_out(id) AS (
 	SELECT folder_id FROM type_exclusions WHERE user_id = ? AND category IN ('images', 'videos')
+	UNION
+	SELECT top.id FROM nodes top WHERE top.owner_id = ? AND top.trashed_at IS NOT NULL AND top.kind = 'dir'
 	UNION
 	SELECT v.id FROM nodes v JOIN nodes r ON r.id = v.parent_id
 		WHERE r.parent_id IS NULL AND r.kind = 'dir' AND v.kind = 'dir' AND v.name_key = '` + names.Key(VaultFolder) + `'

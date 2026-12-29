@@ -11,13 +11,13 @@ import 'ui/widgets.dart';
 ///
 /// A release with something a person sees gets new [lines] and the next [number]. Small repairs do not.
 abstract final class WhatsNew {
-  static const number = 9;
+  static const number = 10;
   static const seenKey = 'whats-new-seen';
 
   static List<(IconData, String)> get lines => [
-        (LucideIcons.shieldCheck, t('On another Wi-Fi, the app sends nothing until it has made sure that it is your server.')),
-        (LucideIcons.gauge, t('An upload that has no room any more stops at once, and says why.')),
-        (LucideIcons.logIn, t('Choose what the app opens with: Settings, Appearance, Start page.')),
+        (LucideIcons.folderLock, t('Folders in the vault are all there, also when you left it while it was taking them in.')),
+        (LucideIcons.refreshCw, t('After you empty the vault, your folders go into it again.')),
+        (LucideIcons.cloudUpload, t('The Backup page shows which folder is on its way, and how far it is.')),
         (LucideIcons.monitorSmartphone, t('Update the server and the program on your computer too.')),
       ];
 
