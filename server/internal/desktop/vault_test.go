@@ -1154,11 +1154,13 @@ func TestTheVaultHasAllInTheEnd(t *testing.T) {
 			s.write("0.txt", "0")
 			s.keep()
 			var trouble bool
+			var one sync.Mutex // several files go at once, and each asks for its luck
+			luck := func(n int) int { one.Lock(); defer one.Unlock(); return rnd.IntN(n) }
 			s.first(func(q *http.Request) (*http.Response, error) {
-				if !trouble || rnd.IntN(6) != 0 {
+				if !trouble || luck(6) != 0 {
 					return nil, nil
 				}
-				if rnd.IntN(2) == 0 && q.Body == nil { // it did, and the answer does not come
+				if luck(2) == 0 && q.Body == nil { // it did, and the answer does not come
 					if res, err := http.DefaultTransport.RoundTrip(q); err == nil {
 						res.Body.Close()
 					}
