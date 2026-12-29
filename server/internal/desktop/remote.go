@@ -398,6 +398,12 @@ func (r *Remote) Upload(ctx context.Context, parent, name string, content io.Rea
 	return r.upload(ctx, parent, name, content, size, mtime, was, "", func(string) {})
 }
 
+// anywhere is content that can be read from any place on, each time anew: a request that was given up may still read from what it had.
+type anywhere interface {
+	At(offset int64) io.Reader
+	Broken() error // why there is no more to be had
+}
+
 // upload is Upload going on at a place on the server where it was cut off (loc, "" for none). began hears
 // the place of one begun anew; "" that the place it had is of no use any more.
 func (r *Remote) upload(ctx context.Context, parent, name string, content io.Reader, size int64, mtime time.Time, was *Entry, loc string, began func(string)) (string, error) {
@@ -418,12 +424,25 @@ func (r *Remote) upload(ctx context.Context, parent, name string, content io.Rea
 		meta += ",replaces " + b64(was.NodeID)
 	}
 	seeker, canSeek := content.(io.Seeker)
+	source, isSource := content.(anywhere)
+	canSeek = canSeek || isSource
+	goTo := func(at int64) (err error) { // what is sent next begins there
+		if isSource {
+			content = source.At(at)
+		} else if canSeek {
+			_, err = seeker.Seek(at, io.SeekStart)
+		}
+		return err
+	}
+	if isSource {
+		goTo(0)
+	}
 	var offset int64
 	if loc != "" {
 		at, err := r.arrived(ctx, loc, size)
 		switch {
 		case err == nil && canSeek:
-			if _, err := seeker.Seek(at, io.SeekStart); err != nil {
+			if err := goTo(at); err != nil {
 				return "", err
 			}
 			offset = at
@@ -437,7 +456,10 @@ func (r *Remote) upload(ctx context.Context, parent, name string, content io.Rea
 	var res *http.Response
 	var err error
 	if loc == "" {
-		headers["Upload-Metadata"] = meta + ",mtime " + b64(strconv.FormatInt(mtime.UnixMilli(), 10))
+		headers["Upload-Metadata"] = meta
+		if !mtime.IsZero() {
+			headers["Upload-Metadata"] += ",mtime " + b64(strconv.FormatInt(mtime.UnixMilli(), 10))
+		}
 		res, err = r.do(ctx, http.MethodPost, "/api/v1/uploads", nil, headers)
 		if IsStatus(err, http.StatusBadRequest) { // before 1970, or ahead of the server's clock: better there without its date than not at all
 			headers["Upload-Metadata"] = meta
@@ -470,6 +492,9 @@ func (r *Remote) upload(ctx context.Context, parent, name string, content io.Rea
 			}
 			return id, nil
 		}
+		if isSource && source.Broken() != nil {
+			return "", source.Broken() // asked again, it would say the same
+		}
 		var refused *APIError
 		again := !errors.As(err, &refused) || refused.Status == http.StatusConflict || refused.Status == http.StatusLocked
 		if !again {
@@ -493,7 +518,7 @@ func (r *Remote) upload(ctx context.Context, parent, name string, content io.Rea
 			}
 			return "", err
 		}
-		if _, serr := seeker.Seek(got, io.SeekStart); serr != nil {
+		if goTo(got) != nil {
 			return "", err
 		}
 		offset = got

@@ -39,6 +39,8 @@ Imagens, vídeos, músicas, PDFs, textos, arquivos zip e arquivos do Word, Excel
 Modelos 3D também abrem (`.glb`, `.gltf`, `.obj`, `.stl`): gire-os com o mouse ou o dedo, dê zoom e reproduza suas animações. Seu navegador é quem os desenha, então não
 pesam no seu servidor. Deixe as imagens de um modelo na pasta onde ele as procura. Um arquivo `.blend` mostra a imagem pequena que o Blender salvou nele.
 
+Os arquivos aparecem como folhas de papel. A cor varia conforme o tipo de arquivo. Em *Configurações → Aparência*, você escolhe o que aparece nas folhas, letras (PDF, XLS) ou símbolos, e como ficam suas pastas.
+
 Uma nota Markdown (`.md`) é exibida formatada, inclusive uma escrita no Obsidian: suas imagens, tabelas, blocos de destaque e links para outras notas funcionam.
 
 ## Encontrar arquivos {#finding-them}

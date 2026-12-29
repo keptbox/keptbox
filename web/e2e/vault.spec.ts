@@ -1,11 +1,11 @@
 import { expect, test, type Page } from './test.ts';
-import { ed25519, x25519 } from '@noble/curves/ed25519.js';
-import { createCipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
+import { ed25519 } from '@noble/curves/ed25519.js';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pdf, signedIn } from './helpers.ts';
-import { DROPPED, dropBoxPublic, sealMeta, sealPhones, unlockWithRecovery, vaultKeys, type Keys } from '../src/lib/vault/crypto.ts';
+import { droppedInto, pdf, signedIn } from './helpers.ts';
+import { DROPPED, sealMeta, sealPhones, unlockWithRecovery, vaultKeys, type Keys } from '../src/lib/vault/crypto.ts';
 
 // The whole vault in a real browser against a real server: what the server ends
 // up holding must never contain the file's text or name.
@@ -231,7 +231,7 @@ test('an open vault never goes back to an older header: a phone taken off the li
 	await page.reload();
 	await page.getByLabel('Vault password', { exact: true }).fill('a brand new password');
 	await page.getByRole('button', { name: 'Open the vault' }).click();
-	const phones = page.getByRole('button', { name: 'Phones' });
+	const phones = page.getByRole('button', { name: 'Devices' });
 	const stop = async (name: string) => {
 		await phones.click();
 		await page.getByRole('menuitem', { name: new RegExp(name) }).click();
@@ -806,30 +806,7 @@ test('folders: made, entered, renamed with what they hold, moved into, and trash
 });
 
 // What the app does on a phone with the vault locked, from outside the browser (docs/adr/0029).
-async function dropAsPhone(keys: Keys, phone: Uint8Array, name: string, content: string, mtime: number, folder = 'From the phone') {
-	const fileKey = randomBytes(32), fileId = randomBytes(16);
-	const cipher = createCipheriv('aes-256-gcm', fileKey, Buffer.from([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
-	cipher.setAAD(Buffer.concat([Buffer.from('KBV1'), fileId, Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 1])]));
-	const body = Buffer.concat([Buffer.from('KBV1'), fileId, Buffer.alloc(60), cipher.update(content), cipher.final(), cipher.getAuthTag()]);
-	const b64 = (s: string) => Buffer.from(s).toString('base64');
-	const home = (await (await page.request.post(`/api/v1/nodes/${(await (await page.request.get('/api/v1/me')).json()).root_id}/children`, { data: { name: 'KeptBox Vault', kind: 'dir', exist_ok: true } })).json()).id;
-	const made = await page.request.post('/api/v1/uploads', { headers: { 'Tus-Resumable': '1.0.0', 'Upload-Length': String(body.length), 'Upload-Metadata': `filename ${b64(`${randomBytes(8).toString('hex')}.kbv`)},parent_id ${b64(home)}` } });
-	const done = await page.request.patch(made.headers()['location'], { headers: { 'Tus-Resumable': '1.0.0', 'Upload-Offset': '0', 'Content-Type': 'application/offset+octet-stream' }, data: body });
-	const node = done.headers()['kept-node-id'];
-	const box = dropBoxPublic(keys);
-	const ephemeral = x25519.utils.randomSecretKey(), eph = x25519.getPublicKey(ephemeral);
-	const shared = x25519.getSharedSecret(ephemeral, box);
-	const key = hkdfSync('sha256', shared, Buffer.concat([eph, box]), 'KBD1 meta', 32);
-	const nonce = randomBytes(12);
-	const c = createCipheriv('aes-256-gcm', Buffer.from(key), nonce);
-	c.setAAD(Buffer.from('KBD1 meta'));
-	const sealed = Buffer.concat([nonce, c.update(JSON.stringify({ file_id: fileId.toString('base64'), name, type: '', size: Buffer.byteLength(content), mtime, folder, file_key: fileKey.toString('base64') })), c.final(), c.getAuthTag()]);
-	const id = createHash('sha256').update(ed25519.getPublicKey(phone)).digest().subarray(0, 8);
-	const signature = ed25519.sign(Buffer.concat([Buffer.from('KBD1 meta signature'), box, eph, id, sealed]), phone);
-	const meta = DROPPED + Buffer.concat([eph, id, sealed, signature]).toString('base64');
-	expect((await page.request.put(`/api/v1/me/vault/items/${node}`, { data: { meta } })).ok()).toBeTruthy();
-	return node as string;
-}
+const dropAsPhone = (keys: Keys, phone: Uint8Array, name: string, content: string, mtime: number, folder = 'From the phone') => droppedInto(page, keys, phone, name, content, mtime, folder);
 
 test('what a phone dropped while it was locked is there when it opens, and a phone can be stopped', async () => {
 	const stored = await (await page.request.get('/api/v1/me/vault')).json();
@@ -856,11 +833,11 @@ test('what a phone dropped while it was locked is there when it opens, and a pho
 	expect(items.find((i) => i.id === newest)!.meta.startsWith(DROPPED)).toBe(false);
 
 	// Stopped: what it sent stays, what it sends now does not count.
-	await page.getByRole('button', { name: 'Phones' }).click();
+	await page.getByRole('button', { name: 'Devices' }).click();
 	await page.getByRole('menuitem', { name: 'Stop Test phone backing up here' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Stop' }).click();
 	await expect(page.getByText('Test phone no longer backs up here.')).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Phones' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Devices' })).toHaveCount(0);
 	const refused = await dropAsPhone(keys, phone, 'daily.backup', 'from a stolen phone', 3000);
 	await page.reload();
 	await page.getByLabel('Vault password', { exact: true }).fill(' spaces count ');

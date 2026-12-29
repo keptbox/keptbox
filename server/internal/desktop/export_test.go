@@ -75,6 +75,14 @@ func (c *Client) UseHTTP(hc *http.Client) {
 	c.applyLimits()
 }
 
+// SetRemote has the client speak to another server than it signed in to, as when somebody sits between.
+func (c *Client) SetRemote(r *Remote) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.remote = r
+	c.applyLimits()
+}
+
 // Touched is what the watcher heard changed since the last pass.
 func (c *Client) Touched() map[string]time.Time {
 	c.mu.Lock()

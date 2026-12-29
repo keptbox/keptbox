@@ -23,9 +23,16 @@ func (c *Client) startFolder(p Pair, r *Remote) (*Engine, error) {
 	e, device, out, what := c.engines[p.RemoteID], c.s.Device, c.s.LeftOut[p.RemoteID], c.s.Files[p.RemoteID]
 	c.mu.Unlock()
 	if e != nil {
+		if p.Sealed() {
+			e.F.Vault = c.vaultKey()
+		}
 		return e, nil
 	}
 	f := Folder{Local: p.Local, RemoteID: p.RemoteID, State: c.statePath(p.RemoteID), Device: device, OnDemand: p.OnDemand}
+	if p.Sealed() {
+		f.OnDemand, f.Sealed, f.Place, f.Vault = false, true, p.RemotePath, c.vaultKey()
+		p.OnDemand = false
+	}
 	e, err := NewEngine(f, r)
 	if err != nil {
 		return nil, err
@@ -45,7 +52,8 @@ func (c *Client) startFolder(p Pair, r *Remote) (*Engine, error) {
 			return nil, err
 		}
 	}
-	e.F.UpOnly = p.Way == Up && !p.OnDemand
+	e.F.UpOnly = p.Way == Up && !p.OnDemand && !p.Sealed()
+	e.renewed = c.renewVaultKey
 	e.LeaveOut(out)
 	e.Choose(what)
 	c.watch(e)
@@ -107,8 +115,20 @@ func (c *Client) SetOnDemand(id string, on bool) error {
 		if p.OnDemand == on {
 			return nil
 		}
+		if p.Sealed() {
+			return errVaultOther
+		}
 		if on && within(c.path, p.Local) {
 			return errSettings
+		}
+		var kept []Out // by themselves, in it
+		if !on {
+			full := p
+			full.OnDemand, full.Way = false, Both
+			var err error
+			if kept, err = c.keptIn(full, true); err != nil { // of what was shown nothing is only here
+				return err
+			}
 		}
 		if err := c.stopFolder(id); err != nil {
 			return err
@@ -122,6 +142,8 @@ func (c *Client) SetOnDemand(id string, on bool) error {
 		if on { // all of it is shown now, and none of it downloaded
 			c.setOut(id, nil)
 			c.setFiles(id, Choice{})
+		} else {
+			c.setOut(id, kept)
 		}
 		err := c.save()
 		if err != nil {
@@ -172,6 +194,17 @@ func (c *Client) SetLeftOut(id string, out []Out) error {
 		c.mu.Unlock()
 		return errOutOnDemand
 	}
+	p := c.s.Folders[i]
+	c.mu.Unlock()
+	if p.Sealed() {
+		return errVaultOther
+	}
+	if p.Way != Up {
+		if err := c.staysOut(p, out); err != nil {
+			return err
+		}
+	}
+	c.mu.Lock()
 	was := c.s.LeftOut[id]
 	c.setOut(id, out)
 	err := c.save()
@@ -244,9 +277,24 @@ func (c *Client) SetWay(id, way string) error {
 		c.mu.Unlock()
 		return errOutOnDemand
 	}
+	if c.s.Folders[i].Sealed() || way == InVault {
+		c.mu.Unlock()
+		return errVaultOther
+	}
 	was, out := c.s.Folders[i], c.s.LeftOut[id]
+	var kept []Out // by themselves, in it
+	if was.Way == Up && way != Up {
+		c.mu.Unlock()
+		now := was
+		now.Way = way
+		var err error
+		if kept, err = c.keptIn(now, false); err != nil {
+			return err
+		}
+		c.mu.Lock()
+	}
 	c.s.Folders[i].Way = way
-	c.setOut(id, nil) // a backup brings no folder, and a file here under the name of one left out is backed up too
+	c.setOut(id, kept) // a backup brings no folder, and a file here under the name of one left out is backed up too
 	err := c.save()
 	if err == nil && (was.Way == Up) != (way == Up) {
 		err = parted(c.statePath(id))

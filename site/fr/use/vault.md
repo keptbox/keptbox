@@ -1,6 +1,7 @@
 # Le coffre
 
-Le coffre est destiné aux quelques fichiers que personne d'autre ne doit pouvoir lire, pas même la personne qui gère le serveur. Ils sont chiffrés dans votre navigateur ou sur votre téléphone avant d'être envoyés. Le serveur ne voit ni leur nom ni leur contenu.
+Le coffre est destiné aux quelques fichiers que personne d'autre ne doit pouvoir lire, pas même la personne qui gère le serveur. Ils sont chiffrés dans votre
+navigateur, sur votre téléphone ou sur votre ordinateur avant d'être envoyés. Le serveur ne voit ni leur nom ni leur contenu.
 
 <Shot name="vault" alt="Le coffre, ouvert" />
 
@@ -18,8 +19,12 @@ Si vous perdez à la fois le mot de passe et la clé de récupération, les fich
 - Les photos et les films s'ouvrent dans le même lecteur que partout ailleurs. Dans l'application, un film se lit aussi dans une petite fenêtre ou en arrière-plan, et le téléphone indique alors seulement que quelque chose du coffre se lit, sans dire quoi.
 - **Ce que vous y supprimez disparaît immédiatement.** Rien ne passe par la corbeille, où personne ne pourrait l'ouvrir.
 - Déplacer un fichier dans le coffre le chiffre, puis supprime l'original et ses anciennes versions. Les copies antérieures, comme celles d'une sauvegarde, restent telles quelles : le fichier est protégé à partir de ce moment, pas rétroactivement.
-- Un téléphone peut [sauvegarder des dossiers](/use/phone-backup) dans le coffre même lorsque celui-ci est verrouillé. Il peut y ajouter des fichiers, mais pas les lire. Si vous perdez le téléphone, retirez-le de la liste sous **Téléphones**. Si le téléphone ne figure pas dans cette liste ou s'il est associé à un autre coffre que celui de votre serveur,
-  il n'envoie rien tant que vous n'avez pas ouvert le coffre sur ce téléphone.
+- Dans un navigateur, vous pouvez faire glisser un dossier entier dans le coffre ouvert ou le choisir avec **Envoyer un dossier**. L'envoi s'est interrompu ? Ajoutez à nouveau le même dossier.
+  Les fichiers déjà dans le coffre ne seront pas renvoyés.
+- Un téléphone peut [sauvegarder des dossiers](/use/phone-backup) dans le coffre même lorsque celui-ci est verrouillé. Il peut y ajouter des fichiers, mais pas
+  les lire. Un ordinateur peut faire de même avec [le programme de bureau](/use/computer#into-the-vault). Si vous perdez votre téléphone ou votre ordinateur, retirez-le de la
+  liste sous **Appareils**. Si un appareil ne figure pas dans cette liste ou s'il est associé à un autre coffre que celui de votre serveur, il n'envoie rien tant que vous n'avez pas saisi
+  le mot de passe du coffre sur cet appareil.
 - Dans l'application, vous pouvez choisir que le coffre s'ouvre **uniquement dans l'application**. Un serveur compromis pourrait modifier la page web qui vous demande votre mot de passe ; l'application, elle, ne vient pas du serveur.
 
 ## Ce que le serveur voit encore {#what-the-server-still-sees}

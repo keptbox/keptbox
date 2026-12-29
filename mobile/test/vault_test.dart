@@ -671,8 +671,11 @@ void main() {
         expect((await v.phones()).map((p) => p['name']), ['Pixel', 'Second']);
         await drop(d);
         await v.list(); // adopted
+        Future<String> number(Dropper p) async => base64.encode((await Sha256().hash(await p.public())).bytes.sublist(0, 8));
+        expect((jsonDecode(vaultHeader!) as Map)['dropper_ids'], [await number(d), await number(other)]);
         await v.removePhone(base64.encode(await d.public()));
         expect((await v.phones()).map((p) => p['name']), ['Second']);
+        expect((jsonDecode(vaultHeader!) as Map)['dropper_ids'], [await number(other)], reason: 'how a computer sees that it was taken off');
         phone.change('signal.backup', 'from a stolen phone');
         await drop(d);
         final again = await opened();
@@ -1006,10 +1009,32 @@ void main() {
         }
       });
 
+      test('a stolen device does not get out of its folders by a name that leads back up', () async {
+        final given = {base64.encode(await d.public()): ['Backups/PC']};
+        Future<Map<String, dynamic>> dropped(Map<String, dynamic> as) async => openDropped(vaultKey, allowed, await sealDropped(d, {...meta, ...as}), places: given);
+        expect((await dropped({'folder': 'Backups/PC/2026..old/...'}))['folder'], 'Backups/PC/2026..old/...');
+        for (final folder in ['Backups/PC/..', 'Backups/PC/../../Private', 'Backups/PC/./x', 'Backups/PC/a/..//b', '../Backups/PC']) {
+          await expectLater(dropped({'folder': folder}), rejected, reason: folder);
+        }
+        for (final name in ['..', '.']) {
+          await expectLater(dropped({'folder': 'Backups/PC', 'name': name}), rejected, reason: name);
+        }
+      });
+
       test('a sealed name of the vault, or a file key seal, is no dropped name', () async {
         final plain = await sealMeta(keys, meta);
         await expectLater(openDropped(vaultKey, allowed, plain), rejected);
         await expectLater(openDropped(vaultKey, allowed, '$droppedPrefix$plain'), rejected);
+      });
+
+      test('what a computer dropped opens here too', () async {
+        final f = jsonDecode(File('test/fixtures/vault/dropped-computer.json').readAsStringSync()) as Map<String, dynamic>;
+        expect(headerIsSafe(jsonDecode(f['header'])), isTrue);
+        final m = await openDropped(vaultKey, [f['computer']], f['meta'], places: {f['computer']: ['Backups/Bilgisayarım/Belgeler']});
+        expect([m['name'], m['folder']], [f['name'], f['folder']]);
+        final out = File('${dir.path}/computer');
+        await openFile(await vaultKeys(vaultKey), File('test/fixtures/vault/dropped-computer.kbv'), out, fileId: m['file_id'], size: m['size'], ownKey: base64.decode(m['file_key']));
+        expect(await out.readAsString(), f['text']);
       });
 
       test('the fixture the web checks opens here too', () async {

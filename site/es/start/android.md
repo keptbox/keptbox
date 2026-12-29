@@ -38,5 +38,5 @@ KeptBox nunca desactiva Tailscale. Para que esto funcione, necesitas la aplicaci
 - **Bloquear la app** (*Ajustes → Seguridad*): pide tu huella o el bloqueo de pantalla al abrirla.
 - **Página inicial** (*Ajustes → Apariencia*): elige qué ver al abrir la aplicación. Puedes elegir Inicio, Mis archivos, todas las fotos y todos los vídeos, solo fotos,
   solo vídeos, álbumes o música. En la barra, un punto junto a Inicio indica que tienes algo pendiente allí.
-- **Estilo** e **Inicio** (*Ajustes → Apariencia*): qué aspecto tiene y qué muestra la página de Inicio.
+- **Estilo** e **Inicio** (*Ajustes → Apariencia*): qué aspecto tiene, qué iconos puedes elegir para tus archivos (letras o símbolos) y qué muestra la página de Inicio.
 - **Registros** (*Ajustes*): qué ha hecho la aplicación, por si una copia de seguridad o una subida no sale como debería.

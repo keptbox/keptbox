@@ -69,7 +69,7 @@ gratuito e já vem na versão que você pode baixar hoje.
 
 ## Privacidade e segurança {#private-and-safe}
 
-- Um **[cofre criptografado](/use/vault)**. A criptografia é feita no seu aparelho antes do envio, então nem o seu servidor consegue ler o conteúdo.
+- Um **[cofre criptografado](/use/vault)**. A criptografia é feita no seu aparelho antes do envio, então nem o seu servidor consegue ler o conteúdo. Você pode fazer backup de pastas do celular e do computador no cofre mesmo quando ele está trancado.
 - **[Chaves de acesso e login em duas etapas](/use/signing-in)**, uma lista dos seus aparelhos e uma senha de aplicativo para cada programa.
 - **Sem telemetria, sem anúncios e sem conta com a gente.** [O que sai do seu servidor](/about/security)
 

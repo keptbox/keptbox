@@ -89,6 +89,8 @@ Lo eliges para cada carpeta al añadirla, y puedes cambiarlo después en **Folde
 | Un archivo es nuevo o se modifica en el servidor | Viene al ordenador | No viene |
 | Un archivo se borra en el servidor | También se quita del ordenador | Se queda en el ordenador y solo vuelve a enviarse si lo cambias |
 
+Una tercera forma, **Back up into the vault**, está [más abajo](#into-the-vault).
+
 Cambiarlo no borra nada. Cuando vuelves a **Keep both the same**, lo que solo está en el servidor también viene al ordenador.
 
 ### Solo algunas carpetas o archivos {#only-some}
@@ -105,10 +107,24 @@ Esto nunca elimina ningún archivo. Uno que deja de sincronizarse se queda en el
 
 **Files on demand** (Linux) muestra todos los archivos y descarga uno cuando lo abres. Necesita `fuse3`. Actívalo cuando añadas una carpeta, o más tarde en **Folders**.
 
+### En la caja fuerte {#into-the-vault}
+
+Una carpeta puede tener copia de seguridad en tu [caja fuerte](/use/vault), donde ni siquiera el servidor puede leerla. Elige **Back up into the vault** al añadir la carpeta y
+escribe una vez la contraseña de la caja fuerte. A partir de entonces va sola, también mientras la caja fuerte está bloqueada.
+
+- Cada archivo se cifra en el ordenador antes de enviarse. El ordenador no guarda ni la contraseña ni ninguna clave que abra la caja fuerte, y no puede leer lo que hay en ella.
+- **Los archivos de tu ordenador se quedan como están**, legibles para cualquiera que use el ordenador. Cifra también el disco del ordenador si este pudiera perderse o ser robado.
+- Lo que borras o renombras en el ordenador se queda en la caja fuerte. Cuando un archivo cambia, la caja fuerte conserva el más nuevo.
+- Lo que eliminas en la caja fuerte no vuelve por sí solo. Si se eliminan todos los archivos de una carpeta allí, se vuelven a enviar todos.
+- ¿Perdiste el ordenador? Abre la caja fuerte en un navegador o en la aplicación y quítalo de la lista en **Dispositivos**.
+
+Una carpeta que ya sincronizas o de la que ya haces copia no se mueve a la caja fuerte por esto. Deja primero de sincronizarla, vuelve a añadirla con **Back up into the vault** y elimina del servidor y de su papelera la copia
+que no está cifrada.
+
 ## Escritorio, Documentos e Imágenes {#own-folders}
 
 **Hacer copia de este ordenador**, en la primera página y en **Carpetas**, guarda estas tres en tu servidor al instante. Se quedan donde están. En el servidor están
-en una carpeta con el nombre del ordenador. Solo tienen copia de seguridad, así que lo que borras en el ordenador se queda en el servidor; elige **Keep both the same** si lo prefieres de otro modo. Las carpetas que mantiene OneDrive quedan fuera, y también las bibliotecas de Fotos, Música y TV en un Mac.
+en una carpeta con el nombre del ordenador. Solo tienen copia de seguridad, así que lo que borras en el ordenador se queda en el servidor; elige **Keep both the same** si lo prefieres de otro modo. ¿También tienes todo **Mis archivos** en este ordenador? Entonces esa carpeta se deja fuera allí, para que nada esté dos veces en el ordenador. Las carpetas que mantiene OneDrive quedan fuera, y también las bibliotecas de Fotos, Música y TV en un Mac.
 
 ## Con batería {#on-battery}
 

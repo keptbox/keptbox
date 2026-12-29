@@ -199,6 +199,7 @@ func New(d Deps) http.Handler {
 	mux.Handle("POST /api/v1/me/vault/delete", s.authed(s.deleteVault))
 	mux.Handle("GET /api/v1/me/vault/items", s.authed(s.vaultItems))
 	mux.Handle("PUT /api/v1/me/vault/items/{id}", s.authed(s.putVaultItem))
+	mux.Handle("DELETE /api/v1/me/vault/items/{id}", s.authed(s.trashVaultItem))
 	mux.Handle("GET /api/v1/me/phones", s.authed(s.phones))
 	mux.Handle("PUT /api/v1/me/phones/{id}", s.authed(s.keepPhone))
 	mux.Handle("DELETE /api/v1/me/phones/{id}", s.authed(s.forgetPhone))

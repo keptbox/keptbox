@@ -545,6 +545,11 @@
 	<span class="peer truncate" use:watchCut={name}>{name}</span>{#if ext}<span class="hidden shrink-0 peer-data-cut:inline" aria-hidden="true">{ext}</span>{/if}
 {/snippet}
 
+<!-- On a film's picture in a row; its icon has a sign of its own (2026-12-29). -->
+{#snippet filmMark()}
+	<span class="pointer-events-none absolute inset-0 grid place-items-center" data-video-mark><span class="grid size-4 place-items-center rounded-full bg-black/55 text-white"><Play size={9} fill="currentColor" /></span></span>
+{/snippet}
+
 <!-- Someone else's folder kept among mine (K908): people in the folder's middle, a little below it, where
      the folder's body is. -->
 {#snippet sharedMark(size: number, icon: number | string)}
@@ -670,9 +675,8 @@
 						<!-- A page drawn 36 px wide is a white square: in the small list a document keeps its icon, and
 						     the larger views show its first page (seen in the promo, 2026-12-06). The picture is still
 						     there, unseen, so that one is made where the server cannot make it. -->
-						<Thumbnail {entry} {source} class="absolute inset-0 size-full rounded-file-picture bg-subtle object-cover {view !== 'large' && pages.has(kindOf(entry.name)) ? 'opacity-0' : ''}" />
+						<Thumbnail {entry} {source} class="absolute inset-0 size-full rounded-file-picture bg-subtle object-cover {view !== 'large' && pages.has(kindOf(entry.name)) ? 'opacity-0' : ''}" mark={kindOf(entry.name) === 'video' ? filmMark : undefined} />
 						{#if entry.shared_by}{@render sharedMark(view === 'large' ? 13 : 10, view === 'large' ? 44 : 34)}{/if}
-						{#if kindOf(entry.name) === 'video'}<span class="pointer-events-none absolute inset-0 grid place-items-center" data-video-mark><span class="grid size-4 place-items-center rounded-full bg-black/55 text-white"><Play size={9} fill="currentColor" /></span></span>{/if}
 						<span class="absolute inset-0 grid place-items-center sm:hidden">{@render checkbox(entry, i, isSelected)}</span>
 					</span>
 					<span class="min-w-0 flex-1">

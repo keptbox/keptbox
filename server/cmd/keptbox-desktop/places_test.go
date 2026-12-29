@@ -99,6 +99,8 @@ func chooseWorld(t *testing.T, another bool, places func(got func([]place, error
 				"arch": {{"id": "before", "name": fmt.Sprintf(T("%s backup"), "ada-laptop"), "kind": "dir"}}, "before": {{"id": "desk", "name": "Desktop", "kind": "dir"}},
 				"desk": {{"id": "x", "name": "x.txt", "kind": "file"}}}[id]
 			json.NewEncoder(w).Encode(map[string]any{"items": append([]map[string]any{}, in...)})
+		case q.URL.Path == "/api/v1/me/vault":
+			w.Write([]byte(`{"header":null,"revision":0}`))
 		case strings.HasPrefix(q.URL.Path, "/api/v1/nodes/"):
 			json.NewEncoder(w).Encode(map[string]any{"id": id, "name": id, "kind": "dir"})
 		default:

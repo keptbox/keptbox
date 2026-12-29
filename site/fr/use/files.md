@@ -38,6 +38,8 @@ Les images, vidéos, musiques, PDF, fichiers texte, archives zip ainsi que les d
 
 Les modèles 3D s'ouvrent aussi (`.glb`, `.gltf`, `.obj`, `.stl`) : faites-les pivoter à la souris ou au doigt, zoomez et lancez leurs animations. Votre navigateur les affiche, ce qui ne charge pas votre serveur. Gardez les images d'un modèle dans le dossier où il les cherche. Un fichier `.blend` affiche l'aperçu que Blender a enregistré dedans.
 
+Les fichiers ressemblent à des feuilles de papier dont la couleur dépend du type de fichier. Dans *Paramètres → Apparence*, vous choisissez ce qui apparaît sur les feuilles, des lettres (PDF, XLS) ou des symboles, ainsi que l'apparence de vos dossiers.
+
 Une note Markdown (`.md`) s'affiche mise en forme, y compris une note rédigée dans Obsidian : ses images, tableaux, encadrés et liens vers d'autres notes fonctionnent.
 
 ## Les retrouver {#finding-them}

@@ -145,7 +145,7 @@ func (e *Engine) Mark(rel string) string {
 	}
 	if !fi.IsDir() {
 		b, ok := lk.base[rel]
-		if ok && !b.Dir && !b.Online && b.Size == fi.Size() && b.Mtime == fi.ModTime().UnixNano() {
+		if ok && !b.Dir && !b.Online && b.kept() && b.Size == fi.Size() && b.Mtime == fi.ModTime().UnixNano() {
 			return MarkKept
 		}
 		return MarkGoing
@@ -302,7 +302,7 @@ func (e *Engine) node(rel string) (Entry, bool) {
 		return Entry{}, false
 	}
 	b, ok := lk.base[rel]
-	return b, ok && !b.Gone
+	return b, ok && b.kept()
 }
 
 // WebAddress is the web app's address that shows p (absolute, in a kept folder) as see asks.
@@ -328,6 +328,12 @@ func (c *Client) WebAddress(p, see string) (string, error) {
 	c.mu.Unlock()
 	if !found || server == "" {
 		return "", ErrNotThereYet
+	}
+	if pair.Sealed() { // the web shows the vault as one, and only to who opens it there
+		if see == SeeFolder {
+			return server + "/vault", nil
+		}
+		return "", errVaultSee
 	}
 	rel := relOf(filepath.Clean(pair.Local), p)
 	idOf := func(rel string) (string, bool, bool) {
@@ -386,7 +392,7 @@ func (c *Client) Kept() (files int, bytes int64) {
 	for _, e := range es {
 		if lk := e.seen.Load(); lk != nil {
 			for _, b := range lk.base {
-				if !b.Dir && !b.Online && !b.Gone {
+				if !b.Dir && !b.Online && b.kept() {
 					files++
 					bytes += b.Size
 				}

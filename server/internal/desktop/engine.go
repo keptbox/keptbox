@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/keptbox/keptbox/server/internal/names"
+	"github.com/keptbox/keptbox/server/internal/vaultdrop"
 	"github.com/zeebo/blake3"
 	"golang.org/x/text/unicode/norm"
 )
@@ -67,7 +68,14 @@ type Entry struct {
 	Mtime     int64        `json:"mtime,omitempty"` // nanoseconds, the local file's
 	Ino       uint64       `json:"ino,omitempty"`   // the local file's identity, to follow a rename (K1805)
 	Gone      bool         `json:"gone,omitempty"`  // Only in a folder that is backed up: sent once, and deleted there since.
+	// Only in a folder that goes into the vault (vault.go).
+	Said    int64  `json:"said,omitempty"`    // the date its name there has, ms
+	Name    string `json:"name,omitempty"`    // the SHA-256 of its sealed name
+	Unnamed string `json:"unnamed,omitempty"` // the sealed name, while the server could not be told it
 }
+
+// kept says whether the server has it, as far as is known: not once it was deleted there, nor while the vault was not told what it is.
+func (b Entry) kept() bool { return !b.Gone && b.Unnamed == "" }
 
 // Folder is one folder kept in sync: where it is here, which folder on the server.
 type Folder struct {
@@ -77,6 +85,10 @@ type Folder struct {
 	RemoteID string // the server folder's ID
 	State    string // the file the base is kept in, outside the folder
 	Device   string // this computer's name, in conflict copies' names
+	// Sealed: it goes into the vault, to Place in it, under Vault (vault.go). Without that nothing goes at all.
+	Sealed bool
+	Place  string
+	Vault  *vaultdrop.Dropper
 }
 
 // Report says what a pass did.
@@ -151,7 +163,10 @@ type Engine struct {
 	lone                  map[string]bool // Folders here with nothing else in them, not on the server.
 	pruned                map[string]Node // The server's that are not here, taken out of this pass.
 
-	places places // big uploads cut off, to go on with
+	places  places                   // big uploads cut off, to go on with
+	box     string                   // the vault that the base is of
+	told    map[string]string        // what the journal says of each node, while somebody wants to know
+	renewed func(*vaultdrop.Dropper) // hears that F.Vault is another by now
 
 	F     Folder
 	R     *Remote
@@ -211,7 +226,16 @@ func NewEngine(f Folder, r *Remote) (*Engine, error) {
 	b, err := os.ReadFile(f.State)
 	if err == nil {
 		var st state
-		if err := json.Unmarshal(b, &st); err == nil && (st.Base != nil || st.OneWay) {
+		if err := json.Unmarshal(b, &st); err == nil && st.Vault != nil {
+			if !f.Sealed { // its files are in the vault: nothing of this may be taken for what is in a folder there
+				return nil, fmt.Errorf("the sync's state %s is of a folder that goes into the vault", f.State)
+			}
+			e.box, e.cursor, e.atHead = st.Vault.Box, st.Cursor, st.Head
+			e.tail, e.tailAt, e.back, e.mark, e.sent = st.Tail, st.TailAt, st.Back, st.Mark, st.Unread
+			maps.Copy(e.base, st.Vault.Sent)
+		} else if f.Sealed {
+			return nil, fmt.Errorf("the sync's state %s is not of a folder that goes into the vault", f.State)
+		} else if err == nil && (st.Base != nil || st.OneWay) {
 			e.review = st.Review
 			e.origins, e.lockedAway = st.Origins, st.Locked
 			e.base, e.cursor, e.atHead = st.Base, st.Cursor, st.Head
@@ -238,7 +262,7 @@ func NewEngine(f Folder, r *Remote) (*Engine, error) {
 		return nil, err
 	}
 	for p := range e.base {
-		if !validPath(p) {
+		if !validPath(p) && !(f.Sealed && utf8.ValidString(p) && vaultdrop.PlainPath(p)) {
 			delete(e.base, p) // never one of this folder's, whatever wrote it
 		}
 	}
@@ -288,6 +312,7 @@ type state struct {
 	// delete what is missing on one side. Without a Base it does not start on it.
 	OneWay bool             `json:"one_way,omitempty"`
 	Sent   map[string]Entry `json:"sent,omitempty"`
+	Vault  *vaultState      `json:"vault,omitempty"` // likewise, of one that goes into the vault
 }
 
 // FullListingEvery bounds how many passes go on the journal alone: changes others make in a folder shared
@@ -336,6 +361,9 @@ func (e *Engine) journal(ctx context.Context) (head int64, at string, changed, b
 		}
 		tail = tail || slices.ContainsFunc(entries, func(c Change) bool { return c.Seq == e.tail && c.NodeID == e.tailAt })
 		for _, c := range entries {
+			if e.told != nil {
+				e.told[c.NodeID] = c.Op
+			}
 			if c.Seq > e.tail && !e.spot.foreign {
 				delete(unread, c.NodeID)
 			}
@@ -536,6 +564,9 @@ func (e *Engine) snapshot(own *change) state {
 	if e.oneWay {
 		st.OneWay, st.Sent, st.Base = true, st.Base, nil
 	}
+	if e.F.Sealed {
+		st.OneWay, st.Vault, st.Base = false, &vaultState{Box: e.box, Sent: st.Base}, nil
+	}
 	return st
 }
 
@@ -683,6 +714,7 @@ func (e *Engine) scanLocal() (map[string]*local, error) {
 	if err := e.folderHere(); err != nil {
 		return nil, err
 	}
+	var changed changeTimes
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) && p != root {
 			return nil // deleted while it was listed
@@ -717,7 +749,7 @@ func (e *Engine) scanLocal() (map[string]*local, error) {
 		}
 		rel, _ := filepath.Rel(root, p)
 		rel = asTheServerWrites(root, filepath.ToSlash(rel), d)
-		if clean, err := names.Clean(path.Base(rel)); err != nil || clean != path.Base(rel) {
+		if !e.takes(path.Base(rel)) {
 			e.report.Skipped++
 			e.skipped[relOf(root, p)] = true
 			e.problem(relOf(root, p), "The server cannot use this name.")
@@ -737,13 +769,22 @@ func (e *Engine) scanLocal() (map[string]*local, error) {
 		}
 		l := &local{dir: d.IsDir(), ino: inode(fi)}
 		if !l.dir {
-			l.size, l.mtime, l.ctime = fi.Size(), fi.ModTime().UnixNano(), ctime(fi)
+			l.size, l.mtime, l.ctime = fi.Size(), fi.ModTime().UnixNano(), changed.of(p, fi)
 		}
 		out[rel] = l
 		return nil
 	})
 	e.forgetAside()
 	return out, err
+}
+
+// takes says whether a file or folder here can go there under its name. In the vault the server never sees it, and it may be any.
+func (e *Engine) takes(name string) bool {
+	if e.F.Sealed {
+		return utf8.ValidString(name) && PlainFolder(name)
+	}
+	clean, err := names.Clean(name)
+	return err == nil && clean == name
 }
 
 // asTheServerWrites is rel, of the file or folder d, with each letter as one character, as the server holds names. macOS and its programs
@@ -778,6 +819,10 @@ func (e *Engine) blind(p string) bool {
 // save from this one: disks keep times in steps, up to two seconds on a USB stick.
 const settled = int64(2 * time.Second)
 
+// longAfter is how much later than its reading a file must have changed to be read again when it was not written down then when it
+// had last changed: a file that came from the server has its reading from the beginning of the way here.
+const longAfter = int64(time.Hour)
+
 // asRead reports whether a file looks exactly as it did when its hash was taken, in a way that a save since
 // then could not.
 func asRead(b Entry, l *local) bool {
@@ -786,6 +831,9 @@ func asRead(b Entry, l *local) bool {
 	}
 	if b.Ctime != 0 && l.ctime != 0 && b.Ctime != l.ctime {
 		return false // a program may put a file's time back; this one it cannot
+	}
+	if b.Ctime == 0 && l.ctime != 0 && b.Read != 0 && l.ctime-b.Read >= longAfter {
+		return false // from before this was kept (noteCtimes)
 	}
 	return b.Read == 0 || b.Read-b.Mtime >= settled || b.Mtime-b.Read >= settled
 }
@@ -957,6 +1005,10 @@ func (e *Engine) Sync(ctx context.Context) (rep Report, err error) {
 	defer func() { e.edits = nil }()
 	defer func() { e.publish(err == nil) }() // what is kept, for the file manager's marks (K1815)
 	e.report, e.listed, e.twin = &Report{}, nil, false
+	if e.F.Sealed {
+		err = e.intoVault(ctx)
+		return *e.report, err
+	}
 	if e.F.UpOnly {
 		err = e.backUp(ctx)
 		return *e.report, err
@@ -1176,7 +1228,7 @@ func (e *Engine) Sync(ctx context.Context) (rep Report, err error) {
 		case inL && !inR:
 			l := loc[p]
 			if l == nil || l.dir != fi.IsDir() {
-				l = &local{dir: fi.IsDir(), size: fi.Size(), mtime: fi.ModTime().UnixNano(), ctime: ctime(fi)}
+				l = &local{dir: fi.IsDir(), size: fi.Size(), mtime: fi.ModTime().UnixNano(), ctime: ctimeAt(e.abs(p), fi)}
 			}
 			err = e.goneThere(ctx, p, l, b, rem)
 		default:
@@ -1197,6 +1249,7 @@ func (e *Engine) Sync(ctx context.Context) (rep Report, err error) {
 	e.cleanCopies(ctx)
 	e.askLocked(ctx)
 	e.noteInodes()
+	e.noteCtimes(loc)
 	e.cursor, e.atHead = head, at
 	e.noteTail(ctx)
 	maps.Copy(rem, e.pruned)
@@ -1418,6 +1471,16 @@ func (e *Engine) noteInodes() {
 	for p, b := range e.base {
 		if b.Ino == 0 && !b.Online && !e.changedSinceScan(p) {
 			b.Ino = fileID(e.abs(p))
+			e.base[p] = b
+		}
+	}
+}
+
+// noteCtimes keeps when each file last changed for those it is not known of: from a version that did not read it on this system.
+func (e *Engine) noteCtimes(loc map[string]*local) {
+	for p, l := range loc {
+		if b, ok := e.base[p]; ok && b.Ctime == 0 && l.ctime != 0 && asRead(b, l) && !e.changedSinceScan(p) {
+			b.Ctime = l.ctime
 			e.base[p] = b
 		}
 	}
@@ -1888,7 +1951,7 @@ func (e *Engine) renamedThere(ctx context.Context, p string, l *local, n Node, h
 	if err != nil {
 		return err
 	}
-	l = &local{size: fi.Size(), mtime: fi.ModTime().UnixNano(), ctime: ctime(fi), ino: inode(fi), read: l.read}
+	l = &local{size: fi.Size(), mtime: fi.ModTime().UnixNano(), ctime: ctimeAt(e.abs(to), fi), ino: inode(fi), read: l.read}
 	e.base[to] = e.entry(to, n, hash, l)
 	rem[to] = n
 	e.report.Uploaded++
@@ -2069,7 +2132,7 @@ func (e *Engine) download(ctx context.Context, p string, n Node, want *local) er
 	if err != nil {
 		return err
 	}
-	e.base[p] = Entry{Virtual: b.Online && b.NodeID == n.ID, Ino: inode(fi), NodeID: n.ID, Rev: n.Rev, Hash: hash, Read: read, Ctime: ctime(fi), Size: fi.Size(), Mtime: fi.ModTime().UnixNano()}
+	e.base[p] = Entry{Virtual: b.Online && b.NodeID == n.ID, Ino: inode(fi), NodeID: n.ID, Rev: n.Rev, Hash: hash, Read: read, Ctime: ctimeAt(dst, fi), Size: fi.Size(), Mtime: fi.ModTime().UnixNano()}
 	e.follow(p)
 	return nil
 }
@@ -2164,7 +2227,7 @@ func (e *Engine) conflict(ctx context.Context, p string, l *local, r Node, rem m
 	if err != nil {
 		return err
 	}
-	moved := &local{size: fi.Size(), mtime: fi.ModTime().UnixNano(), ctime: ctime(fi), ino: inode(fi)}
+	moved := &local{size: fi.Size(), mtime: fi.ModTime().UnixNano(), ctime: ctimeAt(e.abs(copyRel), fi), ino: inode(fi)}
 	if err := e.send(ctx, copyRel, moved, rem, nil); err != nil {
 		e.problem(copyRel, words(err))
 	}

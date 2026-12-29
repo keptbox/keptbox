@@ -36,5 +36,5 @@ Elle ne désactive jamais Tailscale. Pour que cela fonctionne, l'application Tai
 - **Verrouiller l'application** (*Paramètres → Sécurité*) : demande votre empreinte ou le verrouillage d'écran à l'ouverture.
 - **Page de démarrage** (*Paramètres → Apparence*) : choisissez ce qui s'affiche à l'ouverture de l'application. Accueil, Mes fichiers, toutes les photos et vidéos,
   les photos seules, les vidéos seules, les albums ou la musique. Dans la barre, un point sur Accueil indique que quelque chose vous y attend.
-- **Style** et **Accueil** (*Paramètres → Apparence*) : l'apparence de l'application et ce qu'affiche la page Accueil.
+- **Style** et **Accueil** (*Paramètres → Apparence*) : l'apparence de l'application, avec un choix d'icônes pour vos fichiers (lettres ou symboles), et ce qu'affiche la page Accueil.
 - **Journaux** (*Paramètres*) : ce que l'application a fait, si une sauvegarde ou un envoi ne se passe pas comme prévu.

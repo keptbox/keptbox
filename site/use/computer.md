@@ -95,6 +95,8 @@ You choose it for each folder when you add it, and can change it later under **F
 | A file is new or changed on the server | It comes to the computer | It does not come |
 | A file is deleted on the server | It goes from the computer too | It stays on the computer, and goes again only when you change it |
 
+A third way, **Back up into the vault**, is [below](#into-the-vault).
+
 Changing it deletes nothing. When you go back to **Keep both the same**, what is only on the server comes to the computer too.
 
 ### Only some folders or files {#only-some}
@@ -112,10 +114,24 @@ This never deletes a file. One that is no longer synced stays on the computer an
 
 **Files on demand** (Linux) shows every file and downloads one when you open it. It needs `fuse3`. Turn it on when you add a folder, or later under **Folders**.
 
+### Into the vault {#into-the-vault}
+
+A folder can be backed up into your [vault](/use/vault), where not even the server can read it. Choose **Back up into the vault** when you add the folder and
+type the vault's password once. From then on it goes by itself, also while the vault is locked.
+
+- Each file is encrypted on the computer before it is sent. The computer keeps neither the password nor a key that opens the vault, and cannot read what is in it.
+- **The files on your computer stay as they are**, readable to whoever uses the computer. Encrypt the computer's disk too if it could be lost or stolen.
+- What you delete or rename on the computer stays in the vault. When a file changes, the vault keeps the newer one.
+- What you delete in the vault does not come back by itself. If all of a folder's files are deleted there, all go again.
+- Lost the computer? Open the vault in a browser or in the app and take it off the list under **Devices**.
+
+A folder that you already sync or back up is not moved into the vault by this. Stop syncing it first, add it again with **Back up into the vault**, and delete the copy
+that is not encrypted from the server and its trash.
+
 ## Desktop, Documents and Pictures {#own-folders}
 
 **Back up this computer**, on the first page and under **Folders**, keeps these three on your server at once. They stay where they are. On the server they are
-in a folder named after the computer. They are only backed up, so what you delete on the computer stays on the server; choose **Keep both the same** if you want it otherwise. Folders that OneDrive keeps are left out, and so are the libraries of Photos, Music and TV on a Mac.
+in a folder named after the computer. They are only backed up, so what you delete on the computer stays on the server; choose **Keep both the same** if you want it otherwise. Do you also keep all of **My files** on this computer? Then that folder is left out there, so that nothing is on the computer twice. Folders that OneDrive keeps are left out, and so are the libraries of Photos, Music and TV on a Mac.
 
 ## On battery
 

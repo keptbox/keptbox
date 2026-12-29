@@ -31,6 +31,9 @@ type place struct {
 	Size     int64  `json:"size"`
 	Mtime    int64  `json:"mtime"`
 	At       int64  `json:"at"`
+	// Of one that goes into the vault: its name there, and its key and what it is of, sealed for this computer (vaultdrop.Dropper.Keep).
+	Name   string `json:"name,omitempty"`
+	Sealed string `json:"sealed,omitempty"`
 }
 
 func (p place) same(q place) bool {

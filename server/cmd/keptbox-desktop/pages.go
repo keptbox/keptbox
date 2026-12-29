@@ -148,6 +148,8 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 	at := place{name: T("My files")} // where on the server; its id once the server said it
 	var all []place
 	remoteLine := text(newFolderIn(at, s.Device), cMuted, 13, false)
+	password := widget.NewPasswordEntry() // the vault's, for a folder that goes into it
+	way := desktop.Both
 	if another {
 		local = ""
 		localLine.SetText(T("Not chosen yet"))
@@ -158,13 +160,19 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 	ready := func() {
 		kept := "" // said now, not after "Start syncing"
 		for _, p := range s.Folders {
-			if p.RemoteID == remoteID {
+			if p.RemoteID == remoteID && way != desktop.InVault {
 				kept = fmt.Sprintf(T("“%s” is already synced with %s. Choose another folder."), remotePath, p.Local)
 			} else if local != "" && filepath.Clean(p.Local) == filepath.Clean(local) {
 				kept = fmt.Sprintf(T("“%s” is already synced with %s. Choose another folder."), local, p.RemotePath)
 			}
 		}
 		wrong.Say(kept)
+		if way == desktop.InVault {
+			if start.Enable(); local == "" || password.Text == "" || kept != "" {
+				start.Disable()
+			}
+			return
+		}
 		if all == nil || another && (local == "" || remoteID == "") || kept != "" {
 			start.Disable()
 		} else {
@@ -179,7 +187,6 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 		})
 	})
 	var what desktop.Choice // which files go
-	way := desktop.Both
 	files, filesAgain := u.filesRow(&what, &way)
 	filesRow := card(cPage, cLine, 14, files)
 	var out []desktop.Out
@@ -187,7 +194,11 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 	hasFolders := false // in the server's folder that was chosen
 	var outRow fyne.CanvasObject
 	var demand *toggle
-	var demandRow, ways fyne.CanvasObject
+	var demandRow, ways, there fyne.CanvasObject
+	where := card(cPage, cLine, 14, blank()) // the server's disks, when it has more than its own
+	where.Hide()
+	asked := vaultAsk(password)
+	asked.Hide()
 	showOut := func() { // on demand all of it is shown, and nothing downloaded; a backup brings nothing
 		if filesRow.Hidden = demand.On; !demand.On {
 			filesRow.Refresh()
@@ -195,13 +206,24 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 		if ways.Show(); demand.On {
 			ways.Hide()
 		}
-		if demandRow.Show(); way == desktop.Up || runtime.GOOS != "linux" {
+		if demandRow.Show(); way != desktop.Both || runtime.GOOS != "linux" {
 			demandRow.Hide()
 		}
-		if hasFolders && !demand.On && way != desktop.Up {
+		if hasFolders && !demand.On && way == desktop.Both {
 			outRow.Show()
 		} else {
 			outRow.Hide()
+		}
+		if way == desktop.InVault { // it has a place of its own there
+			there.Hide()
+			where.Hide()
+			asked.Show()
+			return
+		}
+		there.Show()
+		asked.Hide()
+		if len(all) > 1 {
+			where.Show()
 		}
 	}
 	pickRemote := button(T("Choose…"), "", "plain", func() {
@@ -231,22 +253,32 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 		demandRow.Hide()
 	}
 	start = button(T("Start syncing"), "", "main", nil)
-	ways = wayCard(&way, func() {
+	ways = wayCard(&way, true, func() {
 		start.SetText(T("Start syncing"))
-		if way == desktop.Up {
+		if way != desktop.Both {
 			start.SetText(T("Back up"))
 		}
 		filesAgain()
 		showOut()
+		ready()
 	})
+	password.OnChanged = func(string) { ready() }
+	password.OnSubmitted = func(string) {
+		if !start.Disabled() {
+			start.Tapped(nil)
+		}
+	}
 	start.OnTapped = func() {
-		on, to, way := demand.On, at, way
+		on, to, way, typed := demand.On, at, way, password.Text
 		start.Disable()
 		wrong.Say("")
 		go func() {
 			err := func() error {
 				if err := os.MkdirAll(local, 0o755); err != nil {
 					return err
+				}
+				if way == desktop.InVault {
+					return u.keepInVault(local, typed, what)
 				}
 				id, path := remoteID, remotePath
 				if id == "" { // the computer's own folder in the place chosen, made now
@@ -264,6 +296,7 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 					wrong.Say(said(err))
 					return
 				}
+				password.SetText("")
 				if another {
 					u.adding, u.built = false, false
 					u.refresh()
@@ -273,8 +306,7 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 	}
 	pickRemote.Disable()
 	ready()
-	where := card(cPage, cLine, 14, blank()) // the server's disks, when it has more than its own
-	where.Hide()
+	there = side("server", fmt.Sprintf(T("On %s"), host(s.Server)), remoteLine, pickRemote)
 	var page fyne.CanvasObject
 	var ask func()
 	ask = func() {
@@ -301,7 +333,9 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 					ready()
 				})
 				where.Objects[len(where.Objects)-1] = pad(12, 6, 6, 6, column(4, pad(0, 0, 10, 10, text(T("Disk on the server"), cText, 14, true)), rows))
-				where.Show()
+				if way != desktop.InVault {
+					where.Show()
+				}
 			}
 			pickRemote.Enable()
 			ready()
@@ -324,8 +358,7 @@ func (u *ui) choosePage(another bool) fyne.CanvasObject {
 		own.Hide()
 	}
 	page = lone(560, title, T("Choose a folder on this computer, and where it goes on your server."),
-		column(8, side("laptop", T("On this computer"), localLine, pickLocal), where,
-			side("server", fmt.Sprintf(T("On %s"), host(s.Server)), remoteLine, pickRemote), ways, outRow, filesRow),
+		column(8, side("laptop", T("On this computer"), localLine, pickLocal), where, there, ways, asked, outRow, filesRow),
 		demandRow, wrong.box, container.NewHBox(left, layout.NewSpacer(), own, start))
 	return page
 }
@@ -739,15 +772,20 @@ func (u *ui) showProblems(st desktop.Status) {
 		file, reason string
 		dir          bool
 		retry        func()
+		does         string
 	}
 	var items []item
 	for _, f := range st.Folders {
 		if f.Err != "" && !f.ManyGone {
-			items = append(items, item{f.Pair.Local, reason(f.Err), true, u.c.SyncNow})
+			it := item{f.Pair.Local, reason(f.Err), true, u.c.SyncNow, T("Try again")}
+			if desktop.AsksVaultPassword(f.Err) {
+				it.retry, it.does = func() { u.vaultAgain(it.reason) }, T("Enter password…")
+			}
+			items = append(items, it)
 		}
 	}
 	for _, f := range st.Failures {
-		it := item{f.Pair.Local, reason(f.Reason), f.Path == "", func() { u.run(func() error { return u.c.Retry(context.Background(), f) }) }}
+		it := item{f.Pair.Local, reason(f.Reason), f.Path == "", func() { u.run(func() error { return u.c.Retry(context.Background(), f) }) }, T("Try again")}
 		if f.Path != "" {
 			it.file = filepath.Join(f.Pair.Local, filepath.FromSlash(f.Path))
 		}
@@ -769,7 +807,7 @@ func (u *ui) showProblems(st desktop.Status) {
 		}
 		p.problems.Add(newRow(sides(12, filePic(it.file, it.dir, 30),
 			column(1, text(filepath.Base(it.file), cText, 14, true), words(it.reason, cBad, 13), text(where, cFaint, 12, false)),
-			button(T("Try again"), "", "plain", it.retry)), func() { u.openFolder(where) }, nil))
+			button(it.does, "", "plain", it.retry)), func() { u.openFolder(where) }, nil))
 	}
 	p.problemTop.Hidden = len(items) == 0
 }
@@ -982,7 +1020,13 @@ func (u *ui) foldersPage(s desktop.Settings) fyne.CanvasObject {
 func (u *ui) pairCard(s desktop.Settings, p desktop.Pair) fyne.CanvasObject {
 	parts := pairParts{facts: text("", cMuted, 13, false), state: newRing(20)}
 	u.status.pairs[p.RemoteID] = parts
-	web := func() { u.openWeb(s.Server + "/folder/" + p.RemoteID) }
+	sealed := p.Sealed()
+	onServer, page := host(s.Server)+"  ·  "+p.RemotePath, s.Server+"/folder/"+p.RemoteID
+	if sealed {
+		p.Way = desktop.InVault // an older version may have written it otherwise
+		onServer, page = host(s.Server)+"  ·  "+vaultPlaceSays(p), s.Server+"/vault"
+	}
+	web := func() { u.openWeb(page) }
 	more := menuButton("", "ellipsis", "quiet", func() *fyne.Menu {
 		item := func(label, icon string, do func()) *fyne.MenuItem {
 			i := fyne.NewMenuItem(label, do)
@@ -990,7 +1034,7 @@ func (u *ui) pairCard(s desktop.Settings, p desktop.Pair) fyne.CanvasObject {
 			return i
 		}
 		stop := T("Stop syncing this folder…")
-		if p.Way == desktop.Up {
+		if p.Way == desktop.Up || sealed {
 			stop = T("Stop backing up this folder…")
 		}
 		m := fyne.NewMenu("", item(T("Open here"), "folder-open", func() { u.openFolder(p.Local) }), item(T("Open on the web"), "globe", web))
@@ -1006,13 +1050,16 @@ func (u *ui) pairCard(s desktop.Settings, p desktop.Pair) fyne.CanvasObject {
 	}
 	in := column(14, sides(16, filePic("", true, 44), column(3, text(filepath.Base(p.Local), cText, 16, true),
 		sides(7, parts.state, parts.facts, blank())), across(6, open, more)),
-		column(5, where("laptop", p.Local), where("server", host(s.Server)+"  ·  "+p.RemotePath)))
-	if !p.OnDemand {
+		column(5, where("laptop", p.Local), where("server", onServer)))
+	if !p.OnDemand || sealed {
 		icon, says := waySay(p.Way)
+		change := fyne.CanvasObject(blank()) // what is in the vault stays there
+		if !sealed {
+			change = button(T("Change…"), "", "plain", func() { u.changeWay(p) })
+		}
 		in.Add(widget.NewSeparator())
-		in.Add(sides(12, icon_(icon, cMuted, 20), column(2, text(T("How it works"), cText, 14, true), text(says, cMuted, 13, false)),
-			button(T("Change…"), "", "plain", func() { u.changeWay(p) })))
-		if p.Way != desktop.Up { // from a backup nothing comes here, whichever folders are there
+		in.Add(sides(12, icon_(icon, cMuted, 20), column(2, text(T("How it works"), cText, 14, true), text(says, cMuted, 13, false)), change))
+		if p.Way != desktop.Up && !sealed { // from a backup nothing comes here, whichever folders are there
 			var pick *btn
 			pick = button(T("Choose folders…"), "", "plain", func() { u.changeFolders(p, pick) })
 			in.Add(widget.NewSeparator())
@@ -1022,7 +1069,7 @@ func (u *ui) pairCard(s desktop.Settings, p desktop.Pair) fyne.CanvasObject {
 		in.Add(sides(12, icon_("list-filter", cMuted, 20), column(2, text(filesTitle(p.Way), cText, 14, true), text(filesSay(s.Files[p.RemoteID]), cMuted, 13, false)),
 			button(T("Choose files…"), "", "plain", func() { u.changeFiles(p) })))
 	}
-	if runtime.GOOS != "linux" || p.Way == desktop.Up {
+	if runtime.GOOS != "linux" || p.Way == desktop.Up || sealed {
 		return card(cCard, cLine, 18, in)
 	}
 	demand := newToggle(p.OnDemand, nil)
@@ -1083,11 +1130,15 @@ func (u *ui) changeFolders(p desktop.Pair, pick *btn) {
 
 func (u *ui) forget(p desktop.Pair) {
 	ask, says := T("Stop syncing this folder?"), T("%s and %s stay as they are; nothing is deleted. They are no longer kept the same.")
-	if p.Way == desktop.Up {
+	there := p.RemotePath
+	if p.Way == desktop.Up || p.Sealed() {
 		ask, says = T("Stop backing up this folder?"), T("%s and %s stay as they are; nothing is deleted. New files are no longer sent.")
 	}
+	if p.Sealed() {
+		there = vaultPlaceSays(p)
+	}
 	dialog.ShowConfirm(ask, fmt.Sprintf(says,
-		filepath.Base(p.Local), p.RemotePath), func(ok bool) {
+		filepath.Base(p.Local), there), func(ok bool) {
 		if ok {
 			u.run(func() error {
 				if err := u.c.Forget(p.RemoteID); err != nil {
@@ -1451,6 +1502,9 @@ func describe(st desktop.Status, s desktop.Settings, files int, size int64) inWo
 	case desktop.NeedsYou:
 		return inWords{T("Needs you"), T("Sync has stopped for the folders below. Choose what to do with the missing files."), "triangle-alert", cWarn, cWarnSoft, 2}
 	case desktop.Trouble:
+		if desktop.AsksVaultPassword(st.Err) { // it does not go by itself
+			return bad(T("The vault needs its password"), reason(st.Err))
+		}
 		return bad(T("Cannot sync now"), fmt.Sprintf(T("%s It tries again by itself."), sentence(reason(st.Err))))
 	}
 	for _, p := range s.Folders {
@@ -1463,7 +1517,7 @@ func describe(st desktop.Status, s desktop.Settings, files int, size int64) inWo
 	}
 	if len(s.Folders) > 0 && !st.Last.IsZero() { // "Up to date" looked as if nothing had begun
 		says := T("Put files into %s and they go to your server. What is added there comes here.")
-		if s.Folders[0].Way == desktop.Up {
+		if s.Folders[0].Way == desktop.Up || s.Folders[0].Sealed() {
 			says = T("Put files into %s and they go to your server.")
 		}
 		return inWords{T("Sync is on. There are no files yet"), fmt.Sprintf(says, s.Folders[0].Local), "folder", cAccent, cAccentSoft, 2}

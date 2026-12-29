@@ -74,6 +74,11 @@ Future<void> chooseFolderLook(FolderLook look) async {
   (await SharedPreferences.getInstance()).setInt('folder-look', look.index);
 }
 
+Future<void> chooseFileLook(FileLook look) async {
+  fileLook.value = look;
+  (await SharedPreferences.getInstance()).setInt('file-look', look.index);
+}
+
 Future<void> chooseFolderColour(Accent colour) async {
   folderColour.value = colour;
   (await SharedPreferences.getInstance()).setInt('folder-colour', colour.index);
@@ -85,6 +90,7 @@ void loadLook(SharedPreferences prefs) {
   accentChoice.value = Accent.values[(prefs.getInt('accent') ?? Accent.blue.index).clamp(0, Accent.values.length - 1)];
   folderLook.value = FolderLook.values[(prefs.getInt('folder-look') ?? FolderLook.twoTone.index).clamp(0, FolderLook.values.length - 1)];
   if (folderLook.value == FolderLook.shaded) folderLook.value = FolderLook.gradient; // one gradient now (K910)
+  fileLook.value = FileLook.values.elementAtOrNull(prefs.getInt('file-look') ?? 0) ?? FileLook.letters;
   folderColour.value = Accent.values[(prefs.getInt('folder-colour') ?? Accent.iYellow.index).clamp(0, Accent.values.length - 1)];
 }
 

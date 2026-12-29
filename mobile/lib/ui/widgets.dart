@@ -916,9 +916,10 @@ Future<Uint8List?> Function(Node node)? phonePicture;
 
 /// The server's picture could not be had: the phone's own, if it has the file, or else [fallback].
 class _PhonePreview extends StatefulWidget {
-  const _PhonePreview({required this.node, required this.fallback});
+  const _PhonePreview({required this.node, required this.fallback, required this.marked});
   final Node node;
   final Widget fallback;
+  final Widget Function(Widget picture) marked;
   static final _made = <String, Future<Uint8List?>>{};
   @override
   State<_PhonePreview> createState() => _PhonePreviewState();
@@ -937,7 +938,7 @@ class _PhonePreviewState extends State<_PhonePreview> {
       ? widget.fallback
       : FutureBuilder<Uint8List?>(
           future: picture,
-          builder: (_, got) => got.data == null ? widget.fallback : Image.memory(got.data!, fit: BoxFit.cover, gaplessPlayback: true, excludeFromSemantics: true),
+          builder: (_, got) => got.data == null ? widget.fallback : widget.marked(Image.memory(got.data!, fit: BoxFit.cover, gaplessPlayback: true, excludeFromSemantics: true)),
         );
 }
 
@@ -964,6 +965,17 @@ class TileIcon extends StatelessWidget {
       );
 }
 
+/// A film's small picture with the play mark in its middle.
+class FilmMarked extends StatelessWidget {
+  const FilmMarked(this.picture, {super.key});
+  final Widget picture;
+  @override
+  Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [
+        picture,
+        Center(child: Container(padding: const EdgeInsets.all(4), decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle), child: const Icon(LucideIcons.play, size: 10, color: Colors.white))),
+      ]);
+}
+
 /// A file's picture, or its icon until there is one or when there is none.
 class Preview extends StatelessWidget {
   const Preview({super.key, required this.api, required this.node, this.size = 44, this.radius = filePictureRadius, this.fill = false});
@@ -976,21 +988,23 @@ class Preview extends StatelessWidget {
     final kind = kindOf(node);
     final fallback = fill ? TileIcon(kind, name: node.name) : Glyph(kind, size: size, name: node.name);
     if (!hasThumbnail(node)) return fill ? ClipRRect(borderRadius: BorderRadius.circular(radius), child: fallback) : fallback;
+    // A film's small picture in a row has the mark in its middle; its icon has a sign of its own (2026-12-29).
+    Widget marked(Widget picture) => kind == Kind.video && !fill ? FilmMarked(picture) : picture;
     Widget image(int tries, double width) {
       return UntilThere(key: ValueKey(tries), (failed) => Image(
       image: gridImage(api, node, context, width),
       fit: BoxFit.cover,
       gaplessPlayback: true,
       // Of a model there may be none: its icon stays until there is, and does not come and go.
-      frameBuilder: (_, child, frame, sync) => sync ? child : frame == null && isModel(node) ? fallback : AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: const Duration(milliseconds: 220), child: child),
+      frameBuilder: (_, child, frame, sync) => marked(sync ? child : frame == null && isModel(node) ? fallback : AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: const Duration(milliseconds: 220), child: child)),
       errorBuilder: (_, _, _) {
         failed();
         forgetThumbnail(api, node, gridPixels);
         if ((kind == Kind.video || kind == Kind.pdf || unreadThere(node.name)) && node.trashedAt == null && node is! LockedCopy) Posters.instance.want(api, node);
         // Without the server (or before it has made one): the phone's own picture, else the colours
         // under it, else the icon. The icon used to cover the colours, which looked like nothing at all.
-        final none = thumbhashImage(node.thumbhash) != null ? const SizedBox() : fallback;
-        return node.locked ? none : _PhonePreview(node: node, fallback: none);
+        final none = thumbhashImage(node.thumbhash) != null ? marked(const SizedBox()) : fallback;
+        return node.locked ? none : _PhonePreview(node: node, fallback: none, marked: marked);
       },
       ));
     }
@@ -1005,12 +1019,10 @@ class Preview extends StatelessWidget {
         child: Stack(fit: StackFit.expand, children: [
           if (thumbhashImage(node.thumbhash) case final hint?) Image(image: hint, fit: BoxFit.cover, gaplessPlayback: true, excludeFromSemantics: true, errorBuilder: (_, _, _) => const SizedBox()),
           ColoredBox(color: thumbhashImage(node.thumbhash) == null && !isModel(node) ? context.kb.raised : Colors.transparent, child: kind == Kind.video || unreadThere(node.name) ? ValueListenableBuilder(valueListenable: Posters.instance.made, builder: (_, tries, _) => sized(tries)) : sized(0)),
-          // A tile: top right, out of the way of the picture. A small row picture: in the middle.
+          // A tile: top right, out of the way of the picture. A small row picture: in the middle, see above.
           // Five or more to a row leaves no room for the time: the mark alone then.
           if (kind == Kind.video && fill)
             Positioned.fill(child: LayoutBuilder(builder: (_, c) => Stack(children: [videoCorner(node, c.maxWidth)]))),
-          if (kind == Kind.video && !fill)
-            Center(child: Container(padding: const EdgeInsets.all(4), decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle), child: const Icon(LucideIcons.play, size: 10, color: Colors.white))),
         ]),
       ),
     );

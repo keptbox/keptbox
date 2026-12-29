@@ -87,6 +87,8 @@ Bunu her klasör için eklerken seçersiniz; daha sonra **Klasörler** altında 
 | Sunucuda bir dosya yeni eklenir veya değiştirilirse | Bilgisayara gelir | Gelmez |
 | Sunucuda bir dosya silinirse | Bilgisayardan da silinir | Bilgisayarda kalır ve yalnızca siz değiştirdiğinizde tekrar sunucuya gider |
 
+Üçüncü seçenek olan **Kasaya yedekle** ile ilgili bilgileri [aşağıda](#into-the-vault) bulabilirsiniz.
+
 Bunu değiştirmek hiçbir şeyi silmez. Tekrar **Eşitle** seçeneğine döndüğünüzde, yalnızca sunucuda bulunan dosyalar bilgisayara da gelir.
 
 ### Yalnızca bazı klasörler veya dosyalar {#only-some}
@@ -103,10 +105,24 @@ Bu hiçbir zaman bir dosyayı silmez. Artık eşitlenmeyen bir dosya bilgisayard
 
 **İsteğe bağlı dosyalar** (Linux) her dosyayı gösterir ve açtığınızda dosyayı indirir. `fuse3` gerektirir. Bir klasör eklerken veya daha sonra **Klasörler** altında açabilirsiniz.
 
+### Kasaya {#into-the-vault}
+
+Bir klasörü [kasanıza](/use/vault) yedekleyebilirsiniz. Kasadaki dosyaları sunucu bile okuyamaz. Klasörü eklerken **Kasaya yedekle** seçeneğini seçin ve
+kasa parolasını bir kez girin. Bundan sonra kasa kilitliyken bile klasör kendiliğinden yedeklenir.
+
+- Her dosya gönderilmeden önce bilgisayarda şifrelenir. Bilgisayar ne parolayı ne de kasayı açan bir anahtarı saklar. Kasadakileri okuyamaz.
+- **Bilgisayarınızdaki dosyalar olduğu gibi kalır** ve bilgisayarı kullanan herkes bu dosyaları okuyabilir. Bilgisayarınızın kaybolma veya çalınma ihtimali varsa diskini de şifreleyin.
+- Bilgisayarda sildiğiniz veya adını değiştirdiğiniz dosyalar kasada kalır. Bir dosya değiştiğinde kasada yeni sürümü saklanır.
+- Kasadan sildikleriniz kendiliğinden geri gelmez. Ancak bir klasördeki dosyaların tümü kasadan silinirse hepsi yeniden gönderilir.
+- Bilgisayarınızı mı kaybettiniz? Tarayıcıda veya uygulamada kasayı açın ve bilgisayarı **Cihazlar** altındaki listeden çıkarın.
+
+Bu işlem, zaten eşitlediğiniz veya yedeklediğiniz bir klasörü kasaya taşımaz. Önce klasörü eşitlemeyi durdurun, sonra **Kasaya yedekle** seçeneğiyle yeniden ekleyin.
+Şifrelenmemiş kopyayı hem sunucudan hem de sunucunun çöp kutusundan silin.
+
 ## Masaüstü, Belgeler ve Resimler {#own-folders}
 
 İlk sayfada ve **Klasörler** altında bulunan **Bu bilgisayarı yedekle**, bu üç klasörü bir anda sunucunuzda tutar. Oldukları yerde kalırlar. Sunucuda
-bilgisayarın adını taşıyan bir klasörün içinde dururlar. Bunlar yalnızca yedeklenir, bu yüzden bilgisayarda sildikleriniz sunucuda kalır; aksini istiyorsanız **Eşitle** seçeneğini seçin. OneDrive'ın tuttuğu klasörler ve Mac'te Fotoğraflar, Müzik ve TV arşivleri dışarıda bırakılır.
+bilgisayarın adını taşıyan bir klasörün içinde dururlar. Bunlar yalnızca yedeklenir, bu yüzden bilgisayarda sildikleriniz sunucuda kalır; aksini istiyorsanız **Eşitle** seçeneğini seçin. **Dosyalarım** klasörünün tamamını da bu bilgisayarda mı tutuyorsunuz? Bu durumda aynı dosyalar bilgisayarda iki kez yer kaplamasın diye yedeklerin bulunduğu klasör eşitlemenin dışında bırakılır. OneDrive'ın tuttuğu klasörler ve Mac'te Fotoğraflar, Müzik ve TV arşivleri dışarıda bırakılır.
 
 ## Pildeyken {#on-battery}
 

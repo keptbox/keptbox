@@ -69,7 +69,7 @@ Hepsi ücretsiz ve hepsi bugün indirebileceğiniz sürümde var.
 
 ## Gizlilik ve güvenlik {#private-and-safe}
 
-- **[Şifreli kasa](/use/vault)**. Dosyalarınız gönderilmeden önce cihazınızda şifrelenir. Sunucunuz bile okuyamaz.
+- **[Şifreli kasa](/use/vault)**. Dosyalarınız gönderilmeden önce cihazınızda şifrelenir. Sunucunuz bile okuyamaz. Kasa kilitliyken bile telefonunuz ve bilgisayarınız klasörleri kasaya yedekleyebilir.
 - **[Geçiş anahtarları ve iki adımlı giriş](/use/signing-in)**, cihazlarınızın listesi ve her program için ayrı bir uygulama parolası.
 - **Telemetri yok, reklam yok, bizde hesap yok.** [Sunucunuzdan dışarı ne gider?](/about/security)
 

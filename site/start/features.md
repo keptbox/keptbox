@@ -69,7 +69,7 @@ free, and all of it is in the version you download today.
 
 ## Private and safe
 
-- An **[encrypted vault](/use/vault)**: encrypted on your device before it is sent, so that not even your server can read it.
+- An **[encrypted vault](/use/vault)**: encrypted on your device before it is sent, so that not even your server can read it. Phones and computers can back folders up into it while it is locked.
 - **[Passkeys and two-factor sign-in](/use/signing-in)**, a list of your devices, and an app password for each program.
 - **No telemetry, no ads, no account with us.** [What leaves your server](/about/security)
 

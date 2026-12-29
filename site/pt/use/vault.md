@@ -1,6 +1,7 @@
 # O cofre
 
-O cofre é para aqueles poucos arquivos que ninguém mais deve ler, nem mesmo quem administra o servidor. Eles são criptografados no seu navegador ou no seu celular antes de serem enviados. O servidor não vê nem os nomes nem o conteúdo deles.
+O cofre é para aqueles poucos arquivos que ninguém mais deve ler, nem mesmo quem administra o servidor. Eles são criptografados no seu
+navegador, no seu celular ou no seu computador antes de serem enviados. O servidor não vê nem os nomes nem o conteúdo deles.
 
 <Shot name="vault" alt="O cofre aberto" />
 
@@ -18,8 +19,12 @@ Se você perder tanto a senha quanto a chave de recuperação, os arquivos estar
 - Fotos e filmes abrem no mesmo visualizador de sempre. No aplicativo, um filme também reproduz em uma janela pequena ou em segundo plano, e o celular então diz só que algo do cofre está reproduzindo, não o quê.
 - **O que você exclui ali some de vez.** Não vai para a lixeira, onde ninguém conseguiria abrir.
 - Mover um arquivo para dentro criptografa o arquivo e depois exclui o original e suas versões. Cópias anteriores, como as de um backup, continuam como estavam: o arquivo fica protegido daqui para frente, não antes.
-- Um celular pode [fazer backup de pastas](/use/phone-backup) para dentro do cofre mesmo enquanto ele estiver trancado. Assim ele pode adicionar arquivos, mas não lê-los. Se você perder o celular, remova-o da lista em **Celulares**. Se o celular não estiver na lista ou se o cofre que ele conhece for diferente do que está no seu servidor,
-  ele não enviará nada até você abrir o cofre nesse celular.
+- No navegador, você pode arrastar uma pasta inteira e soltá-la no cofre aberto ou escolher uma pasta com **Enviar pasta**. O envio parou no meio? Adicione a mesma pasta
+  de novo. O que já está no cofre não será enviado outra vez.
+- Um celular pode [fazer backup de pastas](/use/phone-backup) para dentro do cofre mesmo enquanto ele estiver trancado. Assim ele pode adicionar arquivos, mas não
+  lê-los. Um computador pode fazer o mesmo com [o programa para computador](/use/computer#into-the-vault). Se você perder o celular ou o computador, remova o aparelho da
+  lista em **Dispositivos**. Se o aparelho não estiver na lista ou se o cofre que ele conhece for diferente do que está no seu servidor, ele não enviará nada até você digitar
+  a senha do cofre nesse aparelho.
 - No aplicativo, você pode escolher que o cofre abra **somente no aplicativo**. Um servidor invadido poderia alterar a página web que pede sua senha; o aplicativo não vem do servidor.
 
 ## O que o servidor ainda vê {#what-the-server-still-sees}

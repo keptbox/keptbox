@@ -87,6 +87,8 @@ Vous choisissez cela pour chaque dossier lorsque vous l'ajoutez, et vous pouvez 
 | Un fichier est nouveau ou modifié sur le serveur | Il arrive sur l'ordinateur | Il n'arrive pas |
 | Un fichier est supprimé sur le serveur | Il est aussi retiré de l'ordinateur | Il reste sur l'ordinateur et n'est renvoyé que si vous le modifiez |
 
+Une troisième option, **Back up into the vault**, est décrite [plus bas](#into-the-vault).
+
 Changer cela ne supprime rien. Quand vous revenez à **Keep both the same**, ce qui est seulement sur le serveur arrive aussi sur l'ordinateur.
 
 ### Seulement certains dossiers ou fichiers {#only-some}
@@ -103,9 +105,24 @@ Cela ne supprime jamais de fichier. Un fichier qui n'est plus synchronisé reste
 
 **Files on demand** (Linux) affiche tous les fichiers et en télécharge un lorsque vous l'ouvrez. Il a besoin de `fuse3`. Activez-le lorsque vous ajoutez un dossier, ou plus tard sous **Folders**.
 
+### Dans le coffre {#into-the-vault}
+
+Vous pouvez sauvegarder un dossier dans votre [coffre](/use/vault), où même le serveur ne peut pas en lire le contenu. Choisissez **Back up into the vault** quand vous ajoutez le dossier et
+saisissez le mot de passe du coffre une seule fois. Ensuite, la sauvegarde se fait toute seule, même quand le coffre est verrouillé.
+
+- Chaque fichier est chiffré sur l'ordinateur avant l'envoi. L'ordinateur ne garde ni le mot de passe ni aucune clé permettant d'ouvrir le coffre. Il ne peut pas en lire le contenu.
+- **Les fichiers sur votre ordinateur restent tels quels**. Toute personne qui utilise l'ordinateur peut les lire. Si vous risquez de perdre votre ordinateur ou de vous le faire voler, chiffrez aussi son disque.
+- Ce que vous supprimez ou renommez sur l'ordinateur reste dans le coffre. Si vous modifiez un fichier, le coffre garde la version la plus récente.
+- Ce que vous supprimez dans le coffre ne revient pas tout seul. Mais si vous y supprimez tous les fichiers d'un dossier, l'ordinateur les renvoie tous.
+- Vous avez perdu votre ordinateur ? Ouvrez le coffre dans un navigateur ou dans l'application et retirez l'ordinateur de la liste sous **Appareils**.
+
+Cette option ne déplace pas dans le coffre les dossiers que vous synchronisez ou sauvegardez déjà. Pour un tel dossier, arrêtez d'abord la synchronisation, ajoutez-le à nouveau avec **Back up into the vault**, puis supprimez la copie
+non chiffrée du serveur et de sa corbeille.
+
 ## Bureau, Documents et Images {#own-folders}
 
-**Sauvegarder cet ordinateur**, sur la première page et sous **Dossiers**, garde ces trois dossiers sur votre serveur aussitôt. Ils restent là où ils sont. Sur le serveur, ils se trouvent dans un dossier portant le nom de l'ordinateur. Ils sont seulement sauvegardés, donc ce que vous supprimez sur l'ordinateur reste sur le serveur ; choisissez **Keep both the same** si vous voulez faire autrement. Les dossiers que OneDrive garde sont laissés de côté, tout comme les bibliothèques Photos, Musique et TV sur un Mac.
+**Sauvegarder cet ordinateur**, sur la première page et sous **Dossiers**, garde ces trois dossiers sur votre serveur aussitôt. Ils restent là où ils sont. Sur le serveur, ils se trouvent
+dans un dossier portant le nom de l'ordinateur. Ils sont seulement sauvegardés, donc ce que vous supprimez sur l'ordinateur reste sur le serveur ; choisissez **Keep both the same** si vous voulez faire autrement. Vous gardez aussi tout le contenu de **Mes fichiers** sur cet ordinateur ? Le dossier de sauvegarde est alors exclu de **Mes fichiers** sur cet ordinateur pour éviter les doublons. Les dossiers que OneDrive garde sont laissés de côté, tout comme les bibliothèques Photos, Musique et TV sur un Mac.
 
 ## Sur batterie {#on-battery}
 

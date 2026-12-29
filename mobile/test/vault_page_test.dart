@@ -249,6 +249,15 @@ void main() {
     expect(find.descendant(of: find.widgetWithText(FileTile, 'Trips'), matching: find.byIcon(Icons.folder_rounded)), findsOneWidget);
   });
 
+  // As in My files: the mark is for a picture, the icon has a sign of its own (2026-12-29).
+  testWidgets('a film without a picture has one play sign in the list, not two', (tester) async {
+    await open(tester, list: true);
+    final row = find.widgetWithText(FileTile, 'film.mp4');
+    await until(tester, () => find.descendant(of: row, matching: find.byKey(const ValueKey('badge-video'))).evaluate().isNotEmpty);
+    await moment(tester);
+    expect(find.descendant(of: row, matching: find.byIcon(LucideIcons.play)), findsNothing);
+  });
+
   testWidgets('in a folder the way back up is above the list, as in My files', (tester) async {
     await open(tester);
     expect(find.byType(PathBar), findsNothing);

@@ -435,8 +435,8 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver, 
 
           return SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Padding(padding: const EdgeInsets.fromLTRB(22, 2, 22, 4), child: Text(t('Phones'), style: c.type.titleMedium)),
-              Padding(padding: const EdgeInsets.fromLTRB(22, 0, 22, 8), child: Text(t('A phone on this list can back up folders into the vault while it is locked, only into the vault\'s folders it backs up to. It can add files, and can read nothing here, not even what it sent. The server can neither read the list nor add to it. A folder added later counts once the vault has been opened on that phone.'), style: c.type.bodySmall)),
+              Padding(padding: const EdgeInsets.fromLTRB(22, 2, 22, 4), child: Text(t('Devices'), style: c.type.titleMedium)),
+              Padding(padding: const EdgeInsets.fromLTRB(22, 0, 22, 8), child: Text(t('A phone or computer on this list can back up folders into the vault while it is locked, only into the vault\'s folders it backs up to. It can add files, and can read nothing here, not even what it sent. The server can neither read the list nor add to it. A folder added later counts once the vault has been opened on that phone.'), style: c.type.bodySmall)),
               Row2(
                 icon: LucideIcons.smartphone,
                 title: t('This phone'),
@@ -1531,17 +1531,23 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver, 
     final node = _node(f), kind = kindOf(node);
     final icon = small ? Glyph(kind, name: f.name) : TileIcon(kind, name: f.name);
     if (!_hasPicture(f)) return icon;
+    final film = kind == Kind.video;
     final picture = FutureBuilder<ImageProvider?>(
       future: _picture(f),
-      builder: (_, s) => s.data == null ? icon : Image(image: s.data!, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => icon),
+      builder: (_, s) => s.data == null
+          ? icon
+          : Image(
+              image: s.data!,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              frameBuilder: film && small ? (_, child, _, _) => FilmMarked(child) : null, // on the picture, not on the icon
+              errorBuilder: (_, _, _) => icon,
+            ),
     );
-    if (kind != Kind.video) return picture;
+    if (!film || small) return picture;
     return Stack(fit: StackFit.expand, children: [
       picture,
-      if (small)
-        Center(child: Container(padding: const EdgeInsets.all(4), decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle), child: const Icon(LucideIcons.play, size: 10, color: Colors.white)))
-      else
-        Positioned(top: 5, right: 5, child: VideoMark(node: node)),
+      Positioned(top: 5, right: 5, child: VideoMark(node: node)),
     ]);
   }
 
@@ -1688,7 +1694,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver, 
                     for (final (value, icon, label, on) in [
                       ('password', LucideIcons.keyRound, t('Change vault password'), false),
                       ('recovery', LucideIcons.lifeBuoy, t('New recovery key'), false),
-                      ('phones', LucideIcons.smartphone, t('Phones'), false),
+                      ('phones', LucideIcons.smartphone, t('Devices'), false),
                       ('finger', LucideIcons.fingerprintPattern, phoneWords.useFinger, fingerprint),
                       ('app', LucideIcons.shieldCheck, t('Open only in the app'), vault?.appOnly ?? false),
                     ])

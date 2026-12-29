@@ -66,7 +66,7 @@ func (e *Engine) pinned(p string) bool {
 
 func (l *local) matches(fi fs.FileInfo) bool {
 	return fi.Mode().IsRegular() && fi.Size() == l.size && fi.ModTime().UnixNano() == l.mtime &&
-		(l.ino == 0 || inode(fi) == l.ino) && (l.ctime == 0 || l.ctime == ctime(fi))
+		(l.ino == 0 || inode(fi) == l.ino) && (l.ctime == 0 || ctime(fi) == 0 || l.ctime == ctime(fi))
 }
 
 // Check the bytes again. A size and a date are not enough to give up a copy.

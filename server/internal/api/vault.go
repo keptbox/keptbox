@@ -149,6 +149,23 @@ func (s *server) putVaultItem(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// trashVaultItem moves a sealed file to the trash while its sealed name is the one the caller gave it (If-Match: its SHA-256).
+func (s *server) trashVaultItem(w http.ResponseWriter, r *http.Request) {
+	if s.refusedInBrowser(w, r) {
+		return
+	}
+	sum := strings.Trim(r.Header.Get("If-Match"), `"`)
+	if sum == "" {
+		writeError(w, http.StatusPreconditionRequired, "rev_required", "send If-Match with the SHA-256 of the sealed name")
+		return
+	}
+	if err := s.Drive.TrashVaultItem(r.Context(), userFrom(r.Context()).ID, r.PathValue("id"), sum); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // deleteVault starts the vault over, for whoever lost both its password and recovery key. The
 // account password is asked again: a session left open must not be enough to wipe it.
 func (s *server) deleteVault(w http.ResponseWriter, r *http.Request) {

@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { isBlend } from '#lib/model-files.ts';
+	import type { Snippet } from 'svelte';
 	import { hasThumbnail, ownerSource, type FileSource, type Node } from '#lib/api.ts';
 	import { madeByBrowser, requestThumbnail } from '#lib/thumbnails.ts';
 	import { thumbhashUrl } from '#lib/thumbhash.ts';
 
-	let { entry, source, class: className = '', sizes = '48px' }: { entry: Node; source: FileSource; class?: string; sizes?: string } = $props();
+	let { entry, source, class: className = '', sizes = '48px', mark }: { entry: Node; source: FileSource; class?: string; sizes?: string; mark?: Snippet } = $props(); // mark: lies on the picture, and not on the icon where there is none
 
 	const url = $derived(source.thumbnailUrl(entry));
 	// A card on a sharp screen needs more than 256 pixels; a row's small picture does not. 768 is what the
@@ -58,7 +59,7 @@
 {#if source.thumbnail}
 	{#if hasThumbnail(entry) || madeByBrowser(entry)}
 		<span use:whenSeen class="pointer-events-none absolute inset-0">
-			{#if onRequest}<img src={onRequest} alt="" draggable="false" class={className} />{/if}
+			{#if onRequest}<img src={onRequest} alt="" draggable="false" class={className} />{@render mark?.()}{/if}
 		</span>
 	{/if}
 {:else if hasThumbnail(entry) || madeByBrowser(entry) || (entry.kind === 'file' && isBlend(entry.name))}
@@ -67,4 +68,5 @@
 	{#key made}
 		<img use:whenNear src={url} srcset={sharper} sizes={sizes} alt="" loading="lazy" decoding="async" draggable="false" class={[className, missing === url && 'hidden']} style:background-color={hint ? 'transparent' : null} {onerror} />
 	{/key}
+	{#if missing !== url}{@render mark?.()}{/if}
 {/if}

@@ -80,7 +80,8 @@ export type Header = {
 	by_password: string;
 	by_recovery: string;
 	by_passkeys?: PasskeyWrap[]; // the app leaves these as they are
-	droppers?: string; // the phones that may drop here while it is locked, sealed: docs/adr/0029
+	droppers?: string; // the phones and computers that may drop here while it is locked, sealed: docs/adr/0029
+	dropper_ids?: string[]; // their short numbers, in the open: how a computer sees that it was taken off the list (docs/adr/0122)
 };
 
 /** The vault key for one passkey. Only the passkey's PRF output opens it, and that never leaves the browser. */
@@ -241,6 +242,10 @@ export async function sealPhones(keys: Keys, phones: Phone[]): Promise<string> {
 	return toBase64(await seal(keys.meta, text.encode(JSON.stringify(phones)), 'KBV1 droppers'));
 }
 
+/** The number of each one on the list that its dropped names carry in the open. */
+export const phoneIds = (phones: Phone[]): Promise<string[]> =>
+	Promise.all(phones.map(async (p) => toBase64(new Uint8Array(await crypto.subtle.digest('SHA-256', fromBase64(p.key))).slice(0, 8))));
+
 /**
  * The meta of a dropped file, if a phone on the list made it for this vault. Rejects otherwise. The
  * same as openDropped in mobile/lib/vault.dart, which is what makes these.
@@ -272,6 +277,8 @@ export async function openDropped(keys: Keys, phones: Phone[], value: string): P
 	if (fromBase64(meta.file_key).length !== 32 || meta.type === 'application/x-keptbox-folder' || meta.type === 'application/x-keptbox-thumbnail') throw new Error('not a dropped name');
 	// Every field of the kind it must be: a folder of 1 would break the vault's list (review F5).
 	if (!Number.isSafeInteger(meta.size) || meta.size < 0 || !Number.isSafeInteger(meta.mtime) || meta.name === '' || meta.name.includes('/') || (meta.folder !== undefined && typeof meta.folder !== 'string') || (meta.type !== undefined && typeof meta.type !== 'string')) throw new Error('not a dropped name');
+	// No name that leads back up: "Backups/PC/../../Private" begins with a folder it was given, and is not in it.
+	if (`${meta.folder ?? ''}/${meta.name}`.split('/').some((part) => part === '..' || part === '.')) throw new Error('not a dropped name');
 	// Only into the folders it was given: a stolen phone cannot put files anywhere else in the vault.
 	if (Array.isArray(from?.folders) && !dropAllowed(meta.folder ?? '', from.folders)) throw new Error('outside the folders this phone was given');
 	return meta;

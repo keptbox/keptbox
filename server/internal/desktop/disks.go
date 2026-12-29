@@ -60,7 +60,20 @@ func (r *Remote) Room(ctx context.Context) (int64, error) {
 // above is a folder and all it is in, the nearest first, as far up as the person may look: of a disk somebody else's files hold, up to
 // the disk.
 func (r *Remote) above(ctx context.Context, id string) ([]string, error) {
-	chain := []string{}
+	chain, err := r.chain(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(chain))
+	for _, n := range chain {
+		ids = append(ids, n.ID)
+	}
+	return ids, nil
+}
+
+// chain is above, with the folders themselves.
+func (r *Remote) chain(ctx context.Context, id string) ([]Node, error) {
+	chain := []Node{}
 	for range 256 {
 		n, err := r.Get(ctx, id)
 		if len(chain) > 0 && (IsStatus(err, http.StatusNotFound) || IsStatus(err, http.StatusForbidden)) {
@@ -69,7 +82,8 @@ func (r *Remote) above(ctx context.Context, id string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		chain = append(chain, id)
+		n.ID = id
+		chain = append(chain, n)
 		if n.ParentID == nil {
 			break
 		}

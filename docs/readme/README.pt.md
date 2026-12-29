@@ -116,7 +116,7 @@ Veja a lista completa de **[tudo o que o KeptBox faz](https://keptbox.github.io/
 
 ## Apps
 
-A versão mais recente é a **0.10.7** ([novidades](../releases/0.10.7.md)).
+A versão mais recente é a **0.10.8** ([novidades](../releases/0.10.8.md)).
 
 | | |
 |---|---|

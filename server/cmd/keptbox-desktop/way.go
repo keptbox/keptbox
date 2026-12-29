@@ -14,29 +14,36 @@ import (
 
 // waySay is what a kept folder's card says of the way it goes (ADR 0106).
 func waySay(way string) (icon, says string) {
-	if way == desktop.Up {
+	switch way {
+	case desktop.Up:
 		return "arrow-up", T("Back up only")
+	case desktop.InVault:
+		return "lock", T("Back up into the vault")
 	}
 	return "arrow-right-left", T("Keep both the same")
 }
 
 // filesTitle names the choice of files, for a folder that goes this way.
 func filesTitle(way string) string {
-	if way == desktop.Up {
+	if way != desktop.Both && way != "" {
 		return T("Files to back up")
 	}
 	return T("Files to sync")
 }
 
-// wayQuestion asks which way a folder goes: two answers, each with what becomes of a deleted file. It writes the answer to way, and
-// says when it changed.
-func wayQuestion(way *string, changed func()) (rows *fyne.Container, by map[string]*tapRow) {
+// wayQuestion asks which way a folder goes: two answers, or three with the vault, each with what becomes of a deleted file. It writes the
+// answer to way, and says when it changed.
+func wayQuestion(way *string, vault bool, changed func()) (rows *fyne.Container, by map[string]*tapRow) {
 	rows, by = column(0), map[string]*tapRow{}
 	var signs []func()
 	for _, w := range []struct{ way, says string }{
 		{desktop.Both, T("What is added, changed or deleted on one side is on the other too.")},
 		{desktop.Up, T("Files go to the server. What you delete here stays there, and nothing comes from there.")},
+		{desktop.InVault, T("Files are locked on this computer before they go, and the server cannot read them. What you delete here stays in the vault.")},
 	} {
+		if w.way == desktop.InVault && !vault {
+			continue
+		}
 		tap := func() {
 			if *way == w.way {
 				return
@@ -66,8 +73,8 @@ func wayQuestion(way *string, changed func()) (rows *fyne.Container, by map[stri
 }
 
 // wayCard is the question on a page where a folder is added.
-func wayCard(way *string, changed func()) fyne.CanvasObject {
-	rows, _ := wayQuestion(way, changed)
+func wayCard(way *string, vault bool, changed func()) fyne.CanvasObject {
+	rows, _ := wayQuestion(way, vault, changed)
 	return card(cPage, cLine, 6, column(4, pad(8, 0, 10, 10, text(T("How should this folder work?"), cText, 14, true)), rows))
 }
 
@@ -78,7 +85,7 @@ func (u *ui) changeWay(p desktop.Pair) {
 		was = desktop.Both
 	}
 	now := was
-	rows, _ := wayQuestion(&now, func() {})
+	rows, _ := wayQuestion(&now, false, func() {})
 	var d *dialog.CustomDialog
 	save := widget.NewButtonWithIcon(T("Save"), theme.ConfirmIcon(), func() {
 		d.Hide()

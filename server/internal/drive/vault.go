@@ -2,7 +2,9 @@ package drive
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 
 	"github.com/keptbox/keptbox/server/internal/names"
@@ -171,6 +173,25 @@ func (d *Drive) SetVaultItem(ctx context.Context, userID, nodeID, meta string) e
 		_, err = tx.ExecContext(ctx, `INSERT INTO vault_items (node_id, meta, created_at) VALUES (?, ?, ?)
 			ON CONFLICT (node_id) DO UPDATE SET meta = excluded.meta`, nodeID, meta, d.now().UnixMilli())
 		return err
+	})
+}
+
+// TrashVaultItem moves one of the user's sealed files to the trash, only while its sealed name is still the one of this SHA-256 (hex): for a
+// computer that backs up into the locked vault, and has put a newer copy beside the one it sent before. The vault gives a file that it takes
+// in a name of its own; from then on the file is the vault's, and stays. ErrStale then. Asked and done in one.
+func (d *Drive) TrashVaultItem(ctx context.Context, userID, nodeID, sum string) error {
+	n, err := d.Get(ctx, userID, nodeID)
+	if err != nil {
+		return err
+	}
+	return d.trashIf(ctx, userID, nodeID, n.Rev, func(tx *sql.Tx) (bool, error) {
+		var meta string
+		err := tx.QueryRowContext(ctx, `SELECT meta FROM vault_items WHERE node_id = ?`, nodeID).Scan(&meta)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil // no sealed file at all
+		}
+		now := sha256.Sum256([]byte(meta))
+		return err == nil && hex.EncodeToString(now[:]) == sum, err
 	})
 }
 

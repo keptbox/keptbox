@@ -87,6 +87,8 @@ Você escolhe isso para cada pasta ao adicioná-la e pode mudar depois em **Fold
 | Um arquivo é novo ou alterado no servidor | Vem para o computador | Não vem |
 | Um arquivo é excluído no servidor | Também sai do computador | Fica no computador e só é enviado de novo quando você o altera |
 
+Veja [abaixo](#into-the-vault) uma terceira opção, **Back up into the vault**.
+
 Mudar isso não exclui nada. Quando você volta para **Keep both the same**, o que está apenas no servidor também vem para o computador.
 
 ### Apenas algumas pastas ou arquivos {#only-some}
@@ -103,10 +105,24 @@ Isso nunca exclui um arquivo. Um arquivo que deixa de ser sincronizado continua 
 
 **Files on demand** (Linux) mostra todos os arquivos e baixa um quando você o abre. Precisa do `fuse3`. Ative-o ao adicionar uma pasta ou mais tarde em **Folders**.
 
+### Para o cofre {#into-the-vault}
+
+Você pode fazer backup de uma pasta no seu [cofre](/use/vault), onde nem o servidor consegue ler o conteúdo dela. Ao adicionar a pasta, escolha **Back up into the vault** e
+digite a senha do cofre uma única vez. Daí em diante, o backup é automático, mesmo com o cofre trancado.
+
+- Cada arquivo é criptografado no computador antes do envio. O computador não guarda a senha nem uma chave que abra o cofre e não consegue ler o que está nele.
+- **Os arquivos no computador ficam como estão** e qualquer pessoa que usar o computador pode lê-los. Se houver risco de perda ou roubo, criptografe também o disco do computador.
+- O que você exclui ou renomeia no computador continua no cofre. Quando você altera um arquivo, o cofre guarda a versão mais recente.
+- O que você exclui no cofre não volta sozinho. Se você excluir do cofre todos os arquivos de uma pasta, todos serão enviados de novo.
+- Perdeu o computador? Abra o cofre no navegador ou no aplicativo e remova o computador da lista em **Dispositivos**.
+
+Se você já sincroniza uma pasta ou faz backup dela, essa opção não move a pasta para o cofre. Primeiro, pare de sincronizar a pasta. Depois, adicione-a de novo com **Back up into the vault** e exclua a cópia
+sem criptografia do servidor e da lixeira dele.
+
 ## Área de trabalho, Documentos e Imagens {#own-folders}
 
 **Fazer backup deste computador**, na página inicial e em **Pastas**, mantém essas três pastas no seu servidor na hora. Elas continuam onde estão. No servidor, elas ficam
-em uma pasta com o nome do computador. Elas têm apenas backup, então o que você exclui no computador fica no servidor; escolha **Keep both the same** se quiser de outro jeito. Pastas mantidas pelo OneDrive ficam de fora, assim como as bibliotecas de Fotos, Música e TV no Mac.
+em uma pasta com o nome do computador. Elas têm apenas backup, então o que você exclui no computador fica no servidor; escolha **Keep both the same** se quiser de outro jeito. Você também mantém todo o conteúdo de **Meus arquivos** neste computador? Nesse caso, a pasta com o nome do computador fica de fora da sincronização para que nada fique duplicado no computador. Pastas mantidas pelo OneDrive ficam de fora, assim como as bibliotecas de Fotos, Música e TV no Mac.
 
 ## Na bateria {#on-battery}
 

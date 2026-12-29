@@ -69,7 +69,7 @@ Tout est gratuit et déjà inclus dans la version que vous pouvez télécharger 
 
 ## Confidentialité et sécurité {#private-and-safe}
 
-- Un **[coffre chiffré](/use/vault)** dont le contenu est chiffré sur votre appareil avant l'envoi. Même votre serveur ne peut pas le lire.
+- Un **[coffre chiffré](/use/vault)** dont le contenu est chiffré sur votre appareil avant l'envoi. Même votre serveur ne peut pas le lire. Vous pouvez y sauvegarder des dossiers depuis votre téléphone ou votre ordinateur, même quand le coffre est verrouillé.
 - **[Clés d'accès et connexion à deux facteurs](/use/signing-in)**, liste de vos appareils et mot de passe d'application pour chaque programme.
 - **Aucune télémétrie, aucune publicité, aucun compte chez nous.** [Ce qui quitte votre serveur](/about/security)
 

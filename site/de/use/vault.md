@@ -1,7 +1,7 @@
 # Der Tresor
 
 Der Tresor ist für die wenigen Dateien gedacht, die niemand sonst lesen soll – nicht einmal die Person, die den Server betreibt. Sie werden in deinem
-Browser oder auf deinem Telefon verschlüsselt, bevor sie übertragen werden. Der Server sieht weder ihre Namen noch ihren Inhalt.
+Browser, auf deinem Telefon oder auf deinem Computer verschlüsselt, bevor sie übertragen werden. Der Server sieht weder ihre Namen noch ihren Inhalt.
 
 <Shot name="vault" alt="Der geöffnete Tresor" />
 
@@ -22,9 +22,12 @@ Verlierst du sowohl das Passwort als auch den Wiederherstellungsschlüssel, sind
 - **Was du dort löschst, ist weg.** Es landet nicht im Papierkorb, wo es niemand öffnen könnte.
 - Wenn du eine Datei hineinverschiebst, wird sie verschlüsselt, und das Original samt seiner Versionen wird gelöscht. Ältere Kopien, etwa in einer Sicherung, bleiben wie sie
   waren: Die Datei ist ab jetzt geschützt, nicht rückwirkend.
+- Im Browser kannst du einen ganzen Ordner in den geöffneten Tresor ziehen oder mit **Ordner hochladen** einen auswählen. Ist der Upload abgebrochen? Füge denselben Ordner
+  noch einmal hinzu. Was schon da ist, wird nicht erneut hochgeladen.
 - Ein Telefon kann [Ordner in den Tresor sichern](/use/phone-backup), während er gesperrt ist. Auf diese Weise kann es Dateien hinzufügen, aber nicht
-  lesen. Geht das Telefon verloren, entferne es aus der Liste unter **Handys**. Steht das Telefon nicht auf der Liste oder ist darauf ein anderer Tresor
-  eingerichtet als auf deinem Server, sendet es erst wieder etwas, wenn du den Tresor auf dem Telefon öffnest.
+  lesen. Auf dem Computer geht das auch mit dem [Desktop-Programm](/use/computer#into-the-vault). Geht dein Telefon oder Computer verloren, entferne das Gerät aus der
+  Liste unter **Geräte**. Steht das Gerät nicht auf der Liste oder ist darauf ein anderer Tresor eingerichtet als auf deinem Server, sendet es erst wieder etwas, wenn du
+  darauf das Tresorpasswort eingibst.
 - In der App kannst du festlegen, dass sich der Tresor **nur in der App** öffnen lässt. Ein übernommener Server könnte die Webseite verändern,
   die nach deinem Passwort fragt – die App kommt dagegen nicht vom Server.
 

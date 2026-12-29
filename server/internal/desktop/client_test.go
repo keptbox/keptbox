@@ -173,6 +173,16 @@ func TestSeveralFoldersAreKeptEachAlone(t *testing.T) {
 	if err := c.Choose(w.local, w.synced.ID, "Laptop"); err != nil {
 		t.Fatal(err)
 	}
+	// With files of it here, one folder is not taken out of the other (nested_test.go has the rest).
+	w.write("Inside/here.txt", "in the first")
+	os.MkdirAll(filepath.Join(third, "Laptop"), 0o755)
+	os.WriteFile(filepath.Join(third, "Laptop", "here.txt"), []byte("in the third"), 0o644)
+	var also *desktop.AlsoHereError
+	for id, name := range map[string]string{inLaptop.ID: "Inside", w.root.ID: "Laptop"} {
+		if err := c.Choose(third, id, "x"); !errors.As(err, &also) || also.Name != name {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 	for _, bad := range []struct {
 		local, remote string
 		want          error
@@ -182,8 +192,6 @@ func TestSeveralFoldersAreKeptEachAlone(t *testing.T) {
 		{w.local + "/.", phone.ID, desktop.ErrOverlapHere},                // the first, written otherwise
 		{link, phone.ID, desktop.ErrOverlapHere},                          // the first, through a link
 		{third, w.synced.ID, desktop.ErrOverlapThere},                     // the same server folder
-		{third, inLaptop.ID, desktop.ErrOverlapThere},                     // in it
-		{third, w.root.ID, desktop.ErrOverlapThere},                       // holding it
 		{filepath.Join(third, "nothing"), phone.ID, desktop.ErrNoFolder},
 	} {
 		if err := c.Choose(bad.local, bad.remote, "x"); !errors.Is(err, bad.want) {

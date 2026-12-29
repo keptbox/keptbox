@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"strings"
 	"testing"
@@ -77,5 +78,62 @@ func TestDeleteVaultLeavesAFolderOfOwnFiles(t *testing.T) {
 			}
 			c.expect(c.do("GET", "/api/v1/nodes/"+sealed, ""), 404) // the sealed file still goes
 		})
+	}
+}
+
+// A computer that adds to the locked vault takes away what it sent before, once a newer copy is there: only that, only while the vault did
+// not take it in, and nothing that is no sealed file.
+func TestASealedFileGoesOnlyUnderTheNameItWasGiven(t *testing.T) {
+	c := newClient(t)
+	root := c.setup()
+	_, other, _ := c.addUser("other", "")
+	c.expect(c.do("PUT", "/api/v1/me/vault", `{"header":"one","revision":0}`), 200)
+	folder := c.mkdir(root, "KeptBox Vault").ID
+	sealed, unnamed, plain := c.tusUpload(folder, "a.kbv", "ciphertext one"), c.tusUpload(folder, "b.kbv", "no name yet"), c.tusUpload(root, "keep.txt", "not in the vault")
+	at := func(id string) string { return "/api/v1/me/vault/items/" + id }
+	sum := func(s string) string { return fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(s))) }
+	c.expect(c.do("PUT", at(sealed), `{"meta":"d1.first"}`), 204)
+
+	c.expect(c.do("DELETE", at(sealed), ""), 428)
+	c.expect(c.do("DELETE", at(sealed), "", "If-Match", `""`), 428)
+	c.expect(c.do("DELETE", at(sealed), "", "If-Match", sum("d1.other")), 412)
+	c.expect(c.do("DELETE", at(sealed), "", "If-Match", "1"), 412) // its revision is not asked for
+	for _, id := range []string{unnamed, plain, folder, root} {
+		for _, name := range []string{"", "d1.first"} {
+			if res := c.do("DELETE", at(id), "", "If-Match", sum(name)); res.StatusCode != 412 && res.StatusCode != 409 && res.StatusCode != 400 {
+				t.Fatalf("%s: %d %s", id, res.StatusCode, res.body)
+			}
+		}
+	}
+	other.expect(other.do("DELETE", at(sealed), "", "If-Match", sum("d1.first")), 404)
+	c.anon().expect(c.anon().do("DELETE", at(sealed), "", "If-Match", sum("d1.first")), 401)
+	for _, id := range []string{sealed, unnamed, plain, folder} {
+		c.expect(c.do("GET", "/api/v1/nodes/"+id, ""), 200)
+	}
+
+	// The vault took it in: the name it had before does not open the way any more.
+	c.expect(c.do("PUT", at(sealed), `{"meta":"the vault's own"}`), 204)
+	c.expect(c.do("DELETE", at(sealed), "", "If-Match", sum("d1.first")), 412)
+	c.expect(c.do("GET", "/api/v1/nodes/"+sealed, ""), 200)
+
+	// Only in the app: not from a browser's session, as nothing else of the vault.
+	c.expect(c.do("PUT", "/api/v1/me/vault/app-only", `{"on":true}`), 204)
+	c.expect(c.do("DELETE", at(sealed), "", "If-Match", sum("the vault's own")), 403)
+	c.expect(c.do("GET", "/api/v1/nodes/"+sealed, ""), 200)
+
+	second := newClient(t)
+	root = second.setup()
+	folder = second.mkdir(root, "KeptBox Vault").ID
+	sealed = second.tusUpload(folder, "a.kbv", "ciphertext one")
+	second.expect(second.do("PUT", at(sealed), `{"meta":"d1.first"}`), 204)
+	second.expect(second.do("DELETE", at(sealed), "", "If-Match", sum("d1.first")), 204)
+	second.expect(second.do("DELETE", at(sealed), "", "If-Match", sum("d1.first")), 404)
+	if got := string(second.expect(second.do("GET", "/api/v1/me/vault/items", ""), 200).body); strings.Contains(got, sealed) {
+		t.Fatal("still in the vault")
+	}
+	// In the trash, not gone: it can be put back, and is the vault's again.
+	second.expect(second.do("POST", "/api/v1/trash/"+sealed+"/restore", ""), 200)
+	if got := string(second.expect(second.do("GET", "/api/v1/me/vault/items", ""), 200).body); !strings.Contains(got, "d1.first") {
+		t.Fatalf("not back: %s", got)
 	}
 }

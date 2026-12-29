@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 )
 
 // OwnFolder is one of the folders every person has on a computer, wherever the system keeps it.
@@ -71,6 +72,10 @@ func (c *Client) KeepOwn(ctx context.Context, own []OwnFolder, parent, path, nam
 	if r == nil {
 		return errors.New("not signed in")
 	}
+	apart, err := c.roomFor(ctx, r, own, parent, name)
+	if err != nil {
+		return err // before anything is made
+	}
 	top, err := r.Mkdir(ctx, parent, name)
 	if err != nil {
 		return err
@@ -80,11 +85,55 @@ func (c *Client) KeepOwn(ctx context.Context, own []OwnFolder, parent, path, nam
 		if err != nil {
 			return err
 		}
-		if err := c.Keep(Pair{Local: f.Local, RemoteID: n.ID, RemotePath: path + " / " + top.Name + " / " + n.Name, Way: way}, nil, what); err != nil {
+		as := n.ID
+		if apart {
+			as = top.ID
+		}
+		if err := c.keepIn(Pair{Local: f.Local, RemoteID: n.ID, RemotePath: path + " / " + top.Name + " / " + n.Name, Way: way}, nil, what, as); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// roomFor looks whether a kept folder these go into can leave them out, and whether it can leave out the whole folder name for them: not
+// with other things in it.
+func (c *Client) roomFor(ctx context.Context, r *Remote, own []OwnFolder, parent, name string) (apart bool, err error) {
+	above, err := r.chain(ctx, parent)
+	if err != nil {
+		return false, err
+	}
+	in, err := r.Children(ctx, parent)
+	if err != nil {
+		return false, err
+	}
+	top := Node{Name: name}
+	apart = true
+	if i := slices.IndexFunc(in, func(n Node) bool { return n.IsDir() && n.Name == name }); i >= 0 {
+		top = in[i]
+		has, err := r.Children(ctx, top.ID)
+		if err != nil {
+			return false, err
+		}
+		for _, n := range has {
+			apart = apart && slices.ContainsFunc(own, func(f OwnFolder) bool { return filepath.Base(f.Local) == n.Name })
+		}
+	}
+	s := c.Settings()
+	for _, f := range own {
+		one := Node{ID: "new", Name: filepath.Base(f.Local)}
+		which := one.ID
+		if apart {
+			which = top.ID
+		}
+		chain := append([]Node{one, top}, above...)
+		for _, p := range s.Folders {
+			if _, err := room(p, s.LeftOut[p.RemoteID], chain, which, false); err != nil {
+				return false, err
+			}
+		}
+	}
+	return apart, nil
 }
 
 // OwnThere says which of these are on the server already with something in them, from this computer before or from another.

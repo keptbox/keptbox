@@ -37,5 +37,5 @@ Tailscale'i hiçbir zaman kapatmaz. Bunun için telefonunuzda Tailscale uygulama
 - **Uygulamayı kilitle** (*Ayarlar → Güvenlik*): Açılırken parmak izi veya ekran kilidi sorar.
 - **Başlangıç sayfası** (*Ayarlar → Görünüm*): Uygulama açıldığında ilk neyi göreceğinizi seçin. Ana sayfa, Dosyalarım, tüm fotoğraf ve videolar,
   yalnızca fotoğraflar, yalnızca videolar, albümler ya da müzik. Çubukta Ana sayfa simgesindeki nokta, orada sizi bekleyen bir şey olduğunu gösterir.
-- **Stil** ve **Ana sayfa** (*Ayarlar → Görünüm*): Uygulamanın nasıl görüneceği ve Ana sayfanın neleri göstereceği.
+- **Stil** ve **Ana sayfa** (*Ayarlar → Görünüm*): Uygulamanın nasıl görüneceği, dosya simgelerinde ne kullanılacağı (harfler veya şekiller) ve Ana sayfanın neleri göstereceği.
 - **Günlükler** (*Ayarlar*): Bir yedekleme veya yükleme beklendiği gibi gitmezse uygulamanın ne yaptığını gösterir.

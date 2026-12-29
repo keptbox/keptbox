@@ -14,6 +14,7 @@ import {
 	HEADER_BYTES,
 	openDropped,
 	openPhones,
+	phoneIds,
 	sealPhones,
 	type Phone,
 	changePassword,
@@ -54,6 +55,8 @@ const IDLE_MS = 15 * 60_000;
 const BATCH_CHUNKS = 8; // chunks sent per request, and fetched per download request
 const MAX_RETRIES = 8;
 const STORE_KEY = 'kept-vault-uploads';
+const MAX_META = 8 << 10; // the server's (drive.MaxVaultMeta)
+const LIST_EVERY = 5000; // while many files go in the list is read this often, not after each
 
 const TEXT_BYTES = 1 << 20; // as much of a text file as is shown
 const PICTURE_EDGE = 512;
@@ -254,15 +257,22 @@ class Vault {
 	}
 
 	/** The first list of a vault that was opened. When it does not come the vault is open all the same, and the page says why. */
-	async look() {
-		this.unlisted = '';
-		try {
-			await this.finishPending();
-			await this.refresh();
-		} catch (e) {
-			this.unlisted = e instanceof Error ? e.message : String(e);
-		}
+	look(): Promise<void> {
+		if (this.looking) return this.looking;
+		const mine: Promise<void> = (async () => {
+			this.unlisted = '';
+			try {
+				await this.finishPending();
+				await this.refresh();
+			} catch (e) {
+				this.unlisted = e instanceof Error ? e.message : String(e);
+			}
+		})().finally(() => {
+			if (this.looking === mine) this.looking = null;
+		});
+		return (this.looking = mine);
 	}
+	private looking: Promise<void> | null = null;
 
 	/** Resets the timer that locks the vault after a while without use. */
 	touch() {
@@ -284,6 +294,8 @@ class Vault {
 		this.vaultKey = null;
 		this.keys = null;
 		this.files = [];
+		this.landed.clear();
+		this.looking = null; // opened again, it is read anew
 		this.listed = false;
 		this.unlisted = '';
 		this.late = '';
@@ -562,6 +574,7 @@ class Vault {
 		if (this.retire) await this.retireOldPassword(); // what a broken line left
 		await this.showLate();
 		const before = new Set(this.leaving);
+		const landed = [...this.landed];
 		const items = await api.vaultItems();
 		if (!this.keys) return; // locked meanwhile
 		const files: VaultFile[] = [];
@@ -587,6 +600,7 @@ class Vault {
 		}
 		const { all, spare } = withFolders(files.filter((f) => !before.has(f.id) && !this.leaving.has(f.id)));
 		this.files = all;
+		for (const u of landed) this.landed.delete(u);
 		this.listed = true;
 		this.unlisted = '';
 		this.thumbs = thumbs;
@@ -724,7 +738,7 @@ class Vault {
 	async removePhone(key: string) {
 		if (!(await this.readPhones(true))) throw new Error(t('This vault looks changed on the server and is not safe to open.'));
 		const left = this.phones.filter((p) => p.key !== key);
-		await this.saveHeader({ ...this.header!, droppers: await sealPhones(this.keys!, left) });
+		await this.saveHeader({ ...this.header!, droppers: await sealPhones(this.keys!, left), dropper_ids: await phoneIds(left) });
 		this.phones = left;
 	}
 
@@ -786,10 +800,54 @@ class Vault {
 	}
 
 	add(files: Iterable<File>, folder = '') {
-		for (const file of files) {
-			this.uploads.push({ id: this.nextUpload++, file, folder, sent: 0, total: sealedSize(paddedSize(file.size)), status: 'queued' });
-		}
+		this.queue([...files].map((file) => ({ file, folder })));
+	}
+
+	private queue(list: { file: File; folder: string }[]) {
+		this.uploads.push(...list.map(({ file, folder }): VaultUpload => ({ id: this.nextUpload++, file, folder, sent: 0, total: sealedSize(paddedSize(file.size)), status: 'queued' })));
 		this.pump();
+	}
+
+	/**
+	 * Adds what is in folders: "A/B/c.txt" goes into A/B of the folder into. What is there already, the same by name, size and
+	 * date, does not go again: a folder that was cut off in the middle is added once more, and goes on. Answers how many those were.
+	 * What is there has to be known for that: until the list has come nothing goes.
+	 */
+	async addTree(entries: { file: File; path: string }[], into = ''): Promise<number> {
+		const still = this.samePerson();
+		if (!this.listed) await this.look();
+		still();
+		if (!this.keys) return 0; // locked meanwhile
+		if (!this.listed) throw new Error(this.unlisted);
+		const mark = (folder: string, name: string, size: number, mtime: number) => JSON.stringify([folder, name, size, mtime]);
+		const there = new Set(this.files.filter((f) => !isFolder(f)).map((f) => mark(f.folder ?? '', f.name, f.size, f.mtime)));
+		const folders = new Set(this.files.filter((f) => isFolder(f) && !isImplied(f)).map(pathOf));
+		for (const u of [...this.uploads, ...this.landed]) {
+			if (u.file.type === FOLDER_TYPE) folders.add(pathOf({ folder: u.folder, name: u.file.name }));
+			else if (u.status !== 'error') there.add(mark(u.folder ?? '', u.file.name, u.file.size, u.file.lastModified));
+		}
+		const list: { file: File; folder: string }[] = [];
+		let known = 0;
+		for (const { file, path } of entries) {
+			let folder = into;
+			for (const part of path.split('/').slice(0, -1).filter(Boolean)) {
+				const parent = folder;
+				folder = parent ? `${parent}/${part.normalize('NFC')}` : part.normalize('NFC');
+				if (folders.has(folder)) continue;
+				folders.add(folder);
+				const item = new File([], part.normalize('NFC'), { type: FOLDER_TYPE });
+				this.making.add(item);
+				list.push({ file: item, folder: parent });
+			}
+			const own = mark(folder, file.name, file.size, file.lastModified);
+			if (there.has(own)) known++;
+			else {
+				there.add(own);
+				list.push({ file, folder });
+			}
+		}
+		this.queue(list);
+		return known;
 	}
 
 	retry(u: VaultUpload) {
@@ -798,12 +856,32 @@ class Vault {
 		this.pump();
 	}
 
-	async cancel(u: VaultUpload) {
-		this.uploads = this.uploads.filter((x) => x.id !== u.id);
-		const running = this.cancels.get(u.id);
-		if (running) return running.abort(); // send() cleans up, also what it was just starting
-		const p = this.keys && (await this.findPending(this.keys, u.file));
-		if (p) await this.abandon(p);
+	cancel(u: VaultUpload) {
+		return this.cancelThese([u]);
+	}
+
+	/** All but the folders that what was dropped is taken into. */
+	cancelAll() {
+		return this.cancelThese(this.uploads.filter((u) => !(this.making.has(u.file) && this.waiting.has(u.id))));
+	}
+
+	private async cancelThese(list: VaultUpload[]) {
+		const ids = new Set(list.map((u) => u.id));
+		this.uploads = this.uploads.filter((x) => !ids.has(x.id));
+		const waited: VaultUpload[] = [];
+		for (const u of list) {
+			const running = this.cancels.get(u.id);
+			if (running) running.abort(); // send() cleans up, also what it was just starting
+			else {
+				this.answer(u); // whoever waits for it would wait for ever
+				waited.push(u);
+			}
+		}
+		if (!this.pending().length) return;
+		for (const u of waited) {
+			const p = this.keys && (await this.findPending(this.keys, u.file, u.folder));
+			if (p) await this.abandon(p);
+		}
 	}
 
 	private async dropCancelled(job: { p: Pending } | null) {
@@ -820,7 +898,8 @@ class Vault {
 		if (this.pumping) return;
 		this.pumping = true;
 		for (;;) {
-			const next = this.uploads.find((u) => u.status === 'queued');
+			// Folders first: a list that is being read may wait for them.
+			const next = this.uploads.find((u) => u.status === 'queued' && this.making.has(u.file)) ?? this.uploads.find((u) => u.status === 'queued');
 			if (!next) break;
 			await this.send(next);
 		}
@@ -828,12 +907,13 @@ class Vault {
 		this.savePending(this.pending());
 	}
 
-	private async findPending(keys: Keys, file: File): Promise<Pending | undefined> {
+	/** The upload of this file that was cut off, into this very folder: its name is sealed already, and says where it goes. */
+	private async findPending(keys: Keys, file: File, folder = ''): Promise<Pending | undefined> {
 		for (const p of this.pending()) {
 			if (p.node) continue;
 			try {
 				const m = await openMeta(keys, p.meta);
-				if (m.name === file.name && m.size === file.size && m.mtime === file.lastModified) return p;
+				if (m.name === file.name && m.size === file.size && m.mtime === file.lastModified && (m.folder ?? '') === folder) return p;
 			} catch {} // from a vault that no longer exists
 		}
 		return undefined;
@@ -871,8 +951,11 @@ class Vault {
 	}
 
 	private async start(keys: Keys, file: File, inFolder = ''): Promise<Job> {
-		const folder = await api.mkdir(session.me!.root_id, FOLDER, true);
 		const sealer = await sealFile(keys);
+		const meta = await sealMeta(keys, { file_id: sealer.fileId, name: file.name, type: file.type, size: file.size, mtime: file.lastModified, ...(inFolder ? { folder: inFolder } : {}) });
+		// Said before anything goes: the server refuses it after, and the file would be there without a name.
+		if (meta.length > MAX_META) throw new Permanent(t('Its name and folders are too long for the vault.'));
+		const folder = await api.mkdir(session.me!.root_id, FOLDER, true);
 		const name = `${crypto.randomUUID()}.kbv`;
 		const res = await pageFetch('/api/v1/uploads', {
 			method: 'POST',
@@ -887,8 +970,7 @@ class Vault {
 			const message = ((await res.json().catch(() => null))?.error?.message as string) ?? t('Upload failed');
 			throw res.status >= 500 ? new Error(t(message)) : new Permanent(t(message));
 		}
-		const meta: Meta = { file_id: sealer.fileId, name: file.name, type: file.type, size: file.size, mtime: file.lastModified, ...(inFolder ? { folder: inFolder } : {}) };
-		const p: Pending = { url, folder: folder.id, name, header: toBase64(sealer.header), meta: await sealMeta(keys, meta), hashes: await sealHashes(keys, new Map()) };
+		const p: Pending = { url, folder: folder.id, name, header: toBase64(sealer.header), meta, hashes: await sealHashes(keys, new Map()) };
 		this.keepPending(p);
 		return { p, sealer, hashes: new Map() };
 	}
@@ -934,8 +1016,32 @@ class Vault {
 		this.sealedHeaders.set(node, p.header); // a move checks what it sent with it
 		u.node = node;
 		this.dropPending(p);
+		this.landed.add(u);
 		this.uploads = this.uploads.filter((x) => x.id !== u.id);
-		if (!this.making.has(u.file)) await this.refresh().catch(() => {});
+	}
+	private landed = new Set<VaultUpload>(); // since the list was last read: neither in it nor among the uploads
+
+	/**
+	 * The list once more, with what just arrived. The next upload does not wait for it: what a phone dropped meanwhile is taken in
+	 * with it, and its folders are uploads themselves, which would wait for this one for ever.
+	 */
+	private async arrivedIn(u: VaultUpload) {
+		if (!this.waiting.has(u.id)) return this.listAgain();
+		await this.refresh().catch(() => {});
+		this.answer(u);
+	}
+	private listing: Promise<void> | null = null; // one that is still to begin: it will have all that arrived by then
+	private listedAt = 0;
+	private last: Promise<unknown> = Promise.resolve();
+	private listAgain(): Promise<void> {
+		return (this.listing ??= (async () => {
+			await this.last; // of two at once the older could come last, without what arrived since
+			while (this.uploads.some((u) => u.status === 'queued') && Date.now() - this.listedAt < LIST_EVERY) await sleep(200);
+			this.listing = null;
+			this.listedAt = Date.now();
+			this.last = this.refresh().catch(() => {});
+			await this.last;
+		})());
 	}
 
 	private async send(u: VaultUpload) {
@@ -945,7 +1051,12 @@ class Vault {
 			await this.sendWith(u, abort);
 		} finally {
 			this.cancels.delete(u.id);
-			this.answer(u);
+			if (u.node && u.status !== 'error' && !this.making.has(u.file)) void this.arrivedIn(u);
+			else {
+				// A folder that was not made is seen all the same, by its files (withFolders).
+				if (this.making.has(u.file) && u.status === 'error') this.uploads = this.uploads.filter((x) => x.id !== u.id);
+				this.answer(u);
+			}
 		}
 	}
 
@@ -1000,7 +1111,7 @@ class Vault {
 			try {
 				if (abort.signal.aborted) return await this.dropCancelled(job);
 				if (!job) {
-					const found = await this.findPending(keys, u.file);
+					const found = await this.findPending(keys, u.file, u.folder);
 					job = found ? await this.resume(keys, u.file, found) : null;
 					job ??= await this.start(keys, u.file, u.folder);
 				}

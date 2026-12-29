@@ -94,6 +94,17 @@ func (u *ui) ownPage(back func()) fyne.CanvasObject {
 		list.Add(newRow(sides(14, middle(icon_(icon, cMuted, 22)), column(3, text(label, colour, 14, true), text(note, cMuted, 13, false)), end), pick, nil))
 	}
 	to := text(newFolderIn(at, name), cMuted, 13, false)
+	apart := words("", cFaint, 12.5) // My files may be kept the same here too
+	sayApart := func() {
+		apart.Hide()
+		for _, p := range s.Folders {
+			if p.RemoteID == at.id && p.Way != desktop.Up && !p.OnDemand {
+				apart.SetText(fmt.Sprintf(T("It is left out of %s, so that nothing is on this computer twice."), p.Local))
+				apart.Show()
+			}
+		}
+	}
+	sayApart()
 	where := card(cPage, cLine, 14, blank()) // the server's disks, when it has more than its own
 	where.Hide()
 	wrong := newTrouble("")
@@ -175,10 +186,12 @@ func (u *ui) ownPage(back func()) fyne.CanvasObject {
 			}
 			wrong.Say("")
 			all, at = got, got[0]
+			sayApart()
 			if len(all) > 1 {
 				rows, _ := placeRows(all, func(p place) {
 					at = p
 					to.SetText(newFolderIn(p, name))
+					sayApart()
 				})
 				where.Objects[len(where.Objects)-1] = pad(12, 6, 6, 6, column(4, pad(0, 0, 10, 10, text(T("Disk on the server"), cText, 14, true)), rows))
 				where.Show()
@@ -189,8 +202,8 @@ func (u *ui) ownPage(back func()) fyne.CanvasObject {
 	ask()
 	page = lone(560, T("Back up this computer"), T("The folders stay where they are. What is in them goes to your server."),
 		card(cPage, cLine, 6, list), where,
-		card(cPage, cLine, 14, sides(14, disc("server", cAccent, cAccentSoft, 40), column(3, text(fmt.Sprintf(T("On %s"), host(s.Server)), cText, 14, true), to), blank())),
-		wayCard(&way, filesAgain), card(cPage, cLine, 14, files),
+		card(cPage, cLine, 14, sides(14, disc("server", cAccent, cAccentSoft, 40), column(3, text(fmt.Sprintf(T("On %s"), host(s.Server)), cText, 14, true), to, apart), blank())),
+		wayCard(&way, false, filesAgain), card(cPage, cLine, 14, files),
 		wrong.box, container.NewHBox(button(T("Cancel"), "", "quiet", back), layout.NewSpacer(), start))
 	return page
 }

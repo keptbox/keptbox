@@ -181,6 +181,9 @@ const accentChoices = [Accent.iBlue, Accent.iIndigo, Accent.iPurple, Accent.iCya
 /// gradient goes from nearly white to the colour; shaded, quieter, from a little lighter.
 enum FolderLook { outline, soft, filled, gradient, shaded, twoTone }
 
+/// What is on a file's page: a few letters, or a symbol of its type (the owner, 2026-12-29). Stored by position.
+enum FileLook { letters, symbols }
+
 /// [Accent.blue], the first one's place, is "not chosen": see [shownAccent].
 final accentChoice = ValueNotifier(Accent.blue);
 
@@ -199,6 +202,9 @@ Accent shownAccent(Accent a, {required bool dark}) => switch (a) {
       _ => Accent.iBlue,
     };
 final folderLook = ValueNotifier(FolderLook.twoTone);
+
+/// Letters unless chosen otherwise: people know their files by them.
+final fileLook = ValueNotifier(FileLook.letters);
 
 /// The folders' colour, one of [accentChoices] and apart from the accent: yellow unless chosen (the owner, 2026-12-21).
 final folderColour = ValueNotifier(Accent.iYellow);

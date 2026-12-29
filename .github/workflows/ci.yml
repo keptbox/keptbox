@@ -110,6 +110,20 @@ jobs:
           name: windows
           path: dist/windows/KeptBox-Setup.exe
 
+  # What it asks of a disk's own times and names (ADR 0120), on a real Windows with NTFS.
+  windows-files:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - run: go test -count=1 -v ./internal/winfs
+        working-directory: server
+        env:
+          CGO_ENABLED: "0"
+
   image:
     runs-on: ubuntu-latest
     needs: [server, web, e2e]

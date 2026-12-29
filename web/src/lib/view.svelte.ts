@@ -4,6 +4,9 @@ export type ViewMode = 'list' | 'large' | 'grid' | 'compact'; // large: a list w
 // One gradient, the gentle one (K910); 'shaded' stored before is read as it.
 export const folderLooks = ['two-tone', 'soft', 'outline', 'filled', 'gradient'] as const;
 export type FolderLook = (typeof folderLooks)[number];
+/** What is on a file's page: a few letters, or a symbol of its type (the owner, 2026-12-29). */
+export const fileLooks = ['letters', 'symbols'] as const;
+export type FileLook = (typeof fileLooks)[number];
 
 function read(key: string): string | null {
 	try {
@@ -57,6 +60,8 @@ class FileView {
 	photoAscending = $state(read('kept-photo-ascending') === 'true');
 	// How a folder's icon is drawn (K606): two-tone unless chosen otherwise.
 	folderLook = $state<FolderLook>(folderLooks.find((l) => l === (read('kept-folder-look') === 'shaded' ? 'gradient' : read('kept-folder-look'))) ?? 'two-tone');
+	// Letters unless chosen otherwise: people know their files by them.
+	fileLook = $state<FileLook>(fileLooks.find((l) => l === read('kept-file-look')) ?? 'letters');
 	// The side menu's width, dragged by its edge: from its own up to half as wide again (K607).
 	sideWidth = $state(Math.min(SIDE_MAX, Math.max(SIDE_MIN, Number(read('kept-side-width')) || SIDE_MIN)));
 
@@ -88,6 +93,11 @@ class FileView {
 	setFolderLook(look: FolderLook) {
 		this.folderLook = look;
 		write('kept-folder-look', look);
+	}
+
+	setFileLook(look: FileLook) {
+		this.fileLook = look;
+		write('kept-file-look', look);
 	}
 
 	setPhotoSize(i: number) {

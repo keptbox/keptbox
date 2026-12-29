@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons_500.dart';
 
+import 'theme.dart' show FileLook, fileLook;
 import 'widgets.dart' show Kind;
 
 /// A file's type, as the web's FileIcon.svelte names it: the same table, so a file is drawn alike on both.
@@ -16,8 +18,8 @@ const fileTypes = <String, String>{
   'docx': 'word', 'odt': 'word', 'rtf': 'word', 'pages': 'word', 'txt': 'doc', 'md': 'doc', 'log': 'doc',
   'xls': 'sheet', 'xlsx': 'sheet', 'ods': 'sheet', 'csv': 'sheet', 'tsv': 'sheet', 'numbers': 'sheet',
   'ppt': 'slides', 'pptx': 'slides', 'odp': 'slides', 'xlsm': 'sheet', 'epub': 'book', 'mobi': 'book',
-  'azw': 'book', 'azw3': 'book', 'fb2': 'book', 'djvu': 'book', 'cbz': 'book', 'cbr': 'book', 'apk': 'app',
-  'aab': 'app', 'xapk': 'app', 'ipa': 'app', 'exe': 'app', 'msi': 'app', 'app': 'app', 'appimage': 'app',
+  'azw': 'book', 'azw3': 'book', 'fb2': 'book', 'djvu': 'book', 'cbz': 'book', 'cbr': 'book', 'apk': 'android',
+  'aab': 'android', 'xapk': 'android', 'ipa': 'app', 'exe': 'app', 'msi': 'app', 'app': 'app', 'appimage': 'app',
   'deb': 'package', 'rpm': 'package', 'pkg': 'package', 'dmg': 'package', 'flatpak': 'package',
   'snap': 'package', 'jar': 'package', 'whl': 'package', 'crx': 'package', 'iso': 'disk', 'img': 'disk',
   'vhd': 'disk', 'vhdx': 'disk', 'vmdk': 'disk', 'qcow2': 'disk', 'bin': 'disk', 'ttf': 'font', 'otf': 'font',
@@ -60,34 +62,57 @@ const fileBadges = <String, (int, String)>{
   'pdf': (0xFFE5483B, 'PDF'), 'sheet': (0xFF1E9E5A, 'XLS'), 'word': (0xFF2F74E0, 'DOC'), 'audio': (0xFFF08A24, '♪'),
   'video': (0xFF8A4FE0, '▶'), 'image': (0xFF14A3B8, 'IMG'), 'archive': (0xFFA0703C, 'ZIP'), 'slides': (0xFFE8622C, 'PPT'),
   'doc': (0xFF6B7785, 'TXT'), 'book': (0xFFC2577A, 'BOOK'), 'code': (0xFF475569, '</>'), 'script': (0xFF334155, '>_'),
-  'app': (0xFF3AA757, 'APP'), 'package': (0xFF8D6E63, 'PKG'), 'disk': (0xFF607D8B, 'ISO'), 'font': (0xFFB4532A, 'Aa'),
+  'android': (0xFF3AA757, 'APP'), 'app': (0xFF3AA757, 'APP'), 'package': (0xFF8D6E63, 'PKG'), 'disk': (0xFF607D8B, 'ISO'), 'font': (0xFFB4532A, 'Aa'),
   'data': (0xFF5C6BC0, 'DB'), 'key': (0xFFB8860B, 'KEY'), 'mail': (0xFF0E8FD6, 'MAIL'), 'calendar': (0xFFD9480F, 'CAL'),
   'contact': (0xFF00897B, 'VCF'), 'subtitle': (0xFF78909C, 'SUB'), 'torrent': (0xFF43A047, 'TOR'), 'map': (0xFF2E7D32, 'MAP'),
   'model': (0xFF7D8F1D, '3D'), 'other': (0xFF8E959E, ''),
 };
 
+/// The symbol in place of the letters, for those who choose it (ADR 0121); the same on the web. A PDF keeps its letters, which
+/// everybody knows it by. An APK has a robot's head, drawn below. Of a weight of the font this alone uses: a build keeps only these.
+const fileSigns = <String, IconData>{
+  'sheet': LucideIcons500.table, 'word': LucideIcons500.textAlignStart, 'doc': LucideIcons500.notepadText, 'slides': LucideIcons500.presentation,
+  'image': LucideIcons500.image, 'audio': LucideIcons500.music, 'video': LucideIcons500.play, 'archive': LucideIcons500.archive, 'code': LucideIcons500.code,
+  'script': LucideIcons500.terminal, 'book': LucideIcons500.bookOpen, 'app': LucideIcons500.appWindow, 'package': LucideIcons500.package, 'disk': LucideIcons500.disc3,
+  'font': LucideIcons500.type, 'data': LucideIcons500.database, 'key': LucideIcons500.keyRound, 'mail': LucideIcons500.mail, 'calendar': LucideIcons500.calendar,
+  'contact': LucideIcons500.userRound, 'subtitle': LucideIcons500.captions, 'torrent': LucideIcons500.magnet, 'map': LucideIcons500.mapPin, 'model': LucideIcons500.box,
+};
+
 /// A file as a coloured page with a folded corner and its type on it, [size] square (the page is a little
 /// narrower, as a page is).
 class FileBadge extends StatelessWidget {
-  const FileBadge(this.kind, {super.key, this.name, this.size = 40});
+  const FileBadge(this.kind, {super.key, this.name, this.size = 40, this.look});
   final Kind kind;
   final String? name;
   final double size;
+  final FileLook? look; // drawn so whatever was chosen, for showing the choices
   @override
   Widget build(BuildContext context) {
     final type = fileType(kind, name);
     final (color, label) = fileBadges[type] ?? fileBadges['other']!;
     return Semantics(
       excludeSemantics: true,
-      child: CustomPaint(size: Size.square(size), painter: _Page(Color(color), label), key: ValueKey('badge-$type')),
+      child: ValueListenableBuilder(
+        valueListenable: fileLook,
+        builder: (_, chosen, _) {
+          final symbols = (look ?? chosen) == FileLook.symbols;
+          return CustomPaint(
+            size: Size.square(size),
+            painter: _Page(Color(color), label, sign: symbols ? fileSigns[type] : null, robot: symbols && type == 'android'),
+            key: ValueKey('badge-$type'),
+          );
+        },
+      ),
     );
   }
 }
 
 class _Page extends CustomPainter {
-  _Page(this.color, this.label);
+  _Page(this.color, this.label, {this.sign, this.robot = false});
   final Color color;
   final String label;
+  final IconData? sign; // in place of the letters
+  final bool robot;
 
   // In 24 units, as the web's svg: the page, its corner, and the two signs.
   static final _sheet = Path()
@@ -131,6 +156,14 @@ class _Page extends CustomPainter {
     canvas.drawPath(_sheet, Paint()..color = color);
     canvas.drawPath(_corner, Paint()..color = Colors.white.withValues(alpha: .45));
     final white = Paint()..color = Colors.white;
+    if (sign case final sign?) {
+      final text = TextPainter(
+        text: TextSpan(text: String.fromCharCode(sign.codePoint), style: TextStyle(color: Colors.white, fontSize: 9.8, height: 1, fontFamily: sign.fontFamily, package: sign.fontPackage)),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      return text.paint(canvas, Offset(11.5 - text.width / 2, 14.5 - text.height / 2));
+    }
+    if (robot) return _robot(canvas);
     if (label == '▶') return canvas.drawPath(_play, white);
     if (label == '♪') return canvas.drawPath(_note, white);
     if (label.isEmpty) return;
@@ -142,6 +175,29 @@ class _Page extends CustomPainter {
     text.paint(canvas, Offset(11.5 - text.width / 2, 17.5 - baseline));
   }
 
+  // A head with two feelers and two eyes, in the web's 24 units: FileIcon.svelte.
+  void _robot(Canvas canvas) {
+    Paint line(double width) => Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final head = Path()
+      ..moveTo(2.5, 18.5)
+      ..arcToPoint(const Offset(21.5, 18.5), radius: const Radius.circular(9.5))
+      ..close();
+    canvas
+      ..translate(6.6, 9.6)
+      ..scale(.41)
+      ..drawPath(head, Paint()..color = Colors.white)
+      ..drawPath(head, line(1.6))
+      ..drawLine(const Offset(7, 10.4), const Offset(4.9, 6.6), line(2.2))
+      ..drawLine(const Offset(17, 10.4), const Offset(19.1, 6.6), line(2.2))
+      ..drawCircle(const Offset(8.2, 14.4), 1.45, Paint()..color = color)
+      ..drawCircle(const Offset(15.8, 14.4), 1.45, Paint()..color = color);
+  }
+
   @override
-  bool shouldRepaint(_Page old) => old.color != color || old.label != label;
+  bool shouldRepaint(_Page old) => old.color != color || old.label != label || old.sign != sign || old.robot != robot;
 }

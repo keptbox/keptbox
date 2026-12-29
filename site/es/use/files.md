@@ -42,6 +42,8 @@ pero no se editan: para cambiar un documento, descárgalo o ábrelo por [WebDAV]
 También se abren modelos 3D (`.glb`, `.gltf`, `.obj`, `.stl`): gíralos con el ratón o el dedo, acércalos y reproduce sus animaciones. Los dibuja tu navegador, así que no suponen
 carga para el servidor. Guarda las imágenes de un modelo en la carpeta donde las busca. Un `.blend` muestra la imagen pequeña que Blender guardó en él.
 
+Los archivos se ven como hojas de papel. El color depende del tipo de archivo. En *Ajustes → Apariencia* puedes elegir qué aparece en las hojas, letras (PDF, XLS) o símbolos, y qué aspecto tienen tus carpetas.
+
 Una nota de Markdown (`.md`) se muestra con su formato, incluso una escrita en Obsidian: funcionan sus imágenes, tablas, recuadros de aviso y enlaces a otras notas.
 
 ## Encontrarlos {#finding-them}

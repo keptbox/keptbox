@@ -11,9 +11,10 @@
 	import { player } from '#lib/player.svelte.ts';
 	import { sortNodes } from '#lib/sort.ts';
 	import { fileView } from '#lib/view.svelte.ts';
+	import { filesFromDrop } from '#lib/uploads.svelte.ts';
 	import { incoming } from '#lib/vault/incoming.ts';
 	import { passkeysSupported } from '#lib/webauthn.ts';
-	import { THUMB_TYPE, isFolder, nodeOf, pathOf, vault, type VaultFile } from '#lib/vault/session.svelte.ts';
+	import { FOLDER_TYPE, THUMB_TYPE, isFolder, nodeOf, pathOf, vault, type VaultFile } from '#lib/vault/session.svelte.ts';
 	import { confirm, prompt } from '#lib/components/Dialog.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import FileIcon, { kindOf } from '#lib/components/FileIcon.svelte';
@@ -36,6 +37,7 @@
 	let busy = $state(false);
 	let error = $state('');
 	let input = $state<HTMLInputElement>();
+	let folderInput = $state<HTMLInputElement>();
 	let selected = $state(new Set<string>());
 	let viewerId = $state<string | null>(null);
 	let menu = $state<{ x: number; y: number; above?: boolean; items: MenuItem[] } | null>(null);
@@ -72,7 +74,9 @@
 		)
 	);
 	const folders = $derived(vault.files.filter(isFolder));
-	const uploading = $derived(vault.uploads.filter((u) => u.file.type !== THUMB_TYPE)); // those go by themselves
+	const uploading = $derived(vault.uploads.filter((u) => u.file.type !== THUMB_TYPE && u.file.type !== FOLDER_TYPE)); // those go by themselves
+	const UPLOADS_SHOWN = 30; // of a folder of thousands: what goes now, what failed, and the next ones
+	const uploadsShown = $derived([...uploading.filter((u) => u.status !== 'queued'), ...uploading.filter((u) => u.status === 'queued')].slice(0, UPLOADS_SHOWN));
 	const chosen = $derived(vault.files.filter((f) => selected.has(f.id)));
 	const fileOf = (n: Node) => vault.files.find((f) => f.id === n.id);
 
@@ -182,18 +186,29 @@
 		await vault.load().catch((e) => (problem = e instanceof Error ? e.message : String(e)));
 	}
 
+	let turn = 0;
 	async function work(fn: () => Promise<void>, failure: string) {
+		const mine = ++turn;
 		busy = true;
 		error = '';
 		try {
 			await fn();
-			password = repeat = recoveryInput = '';
+			if (mine === turn) opened();
 		} catch (e) {
-			error = e instanceof ApiError ? e.message : failure; // the server's word, or none from it: not a wrong password
+			if (mine === turn) error = e instanceof ApiError ? e.message : failure; // the server's word, or none from it: not a wrong password
 		} finally {
-			busy = false;
+			if (mine === turn) busy = false;
 		}
 	}
+	// What was typed goes as soon as the vault is open, not when its list has come: locked before that, it would still be in the field.
+	function opened() {
+		turn++;
+		password = repeat = recoveryInput = '';
+		busy = false;
+	}
+	$effect(() => {
+		if (vault.status === 'open') untrack(opened);
+	});
 
 	function create(e: SubmitEvent) {
 		e.preventDefault();
@@ -244,16 +259,29 @@
 		if (input) input.value = '';
 	}
 
+	async function addTree(list: { file: File; path: string }[], into: string) {
+		const known = await vault.addTree(list, into);
+		if (known) toasts.success(known === 1 ? t('1 file is in the vault already.') : t('{n} files are in the vault already.', { n: known }));
+	}
+	function addFolder() {
+		addTree([...(folderInput?.files ?? [])].map((file) => ({ file, path: file.webkitRelativePath || file.name })), path).catch((e) => toasts.error(e));
+		if (folderInput) folderInput.value = '';
+	}
+
 	let dragging = $state(0);
-	function ondrop(e: DragEvent) {
+	async function ondrop(e: DragEvent) {
 		e.preventDefault();
 		dragging = 0;
-		if (vault.status !== 'open') return;
-		if ([...(e.dataTransfer?.items ?? [])].some((i) => i.webkitGetAsEntry()?.isDirectory)) {
-			toasts.error(new Error(t('Folders cannot be uploaded here. Drop the files instead, or put them in a zip file.')));
-			return;
+		if (vault.status !== 'open' || recovery || !e.dataTransfer) return;
+		const into = path; // a folder of thousands takes a while to read, and another may be on the screen by then
+		try {
+			const list = await filesFromDrop(e.dataTransfer);
+			if (vault.status !== 'open') return; // locked meanwhile
+			if (list.some((i) => i.path.includes('/'))) await addTree(list, into);
+			else vault.add(list.map((i) => i.file), into);
+		} catch (err) {
+			toasts.error(err);
 		}
-		add(e.dataTransfer?.files);
 	}
 
 	async function download(list: VaultFile[]) {
@@ -272,7 +300,7 @@
 		if (name && name !== f.name) (isFolder(f) ? vault.renameFolder(f, name) : vault.rename(f, name)).catch((e) => toasts.error(e));
 	}
 
-	// The phones that back up here while it is locked. They are added from the app, on the phone itself.
+	// The phones and computers that back up here while it is locked. Each is added on itself.
 	function phonesMenu(el: HTMLElement) {
 		const r = el.getBoundingClientRect();
 		menu = {
@@ -282,7 +310,7 @@
 				label: t('Stop {name} backing up here', { name: p.name }),
 				icon: X,
 				action: async () => {
-					const ok = await confirm({ title: t('Stop {name} backing up here', { name: p.name }), body: t('What it sent stays; what it sends from now on is refused. For a lost or stolen phone.'), confirm: t('Stop') });
+					const ok = await confirm({ title: t('Stop {name} backing up here', { name: p.name }), body: t('What it sent stays; what it sends from now on is refused. For a lost or stolen device.'), confirm: t('Stop') });
 					if (!ok) return;
 					try {
 						await vault.removePhone(p.key);
@@ -434,14 +462,16 @@
 			</button>
 		{/if}
 		{#if vault.phones.length}
-			<button type="button" class="flex h-9 items-center gap-2 rounded-md border border-line px-3 hover:bg-hover max-md:hidden" title={t('Phones that back up here while the vault is locked')} onclick={(e) => phonesMenu(e.currentTarget)}>
-				<Smartphone size={16} /> {t('Phones')}
+			<button type="button" class="flex h-9 items-center gap-2 rounded-md border border-line px-3 hover:bg-hover max-md:hidden" title={t('Devices that back up here while the vault is locked')} onclick={(e) => phonesMenu(e.currentTarget)}>
+				<Smartphone size={16} /> {t('Devices')}
 			</button>
 		{/if}
 		<ViewToggle />
 		<input bind:this={input} type="file" multiple hidden aria-label={t('Add to the vault')} onchange={() => add(input?.files)} />
+		<input bind:this={folderInput} type="file" webkitdirectory hidden aria-label={t('Upload folder')} onchange={addFolder} />
 		<input bind:this={media} type="file" accept="image/*,video/*" multiple hidden aria-label={t('Upload photos or videos')} onchange={() => add(media?.files)} />
 		<button type="button" aria-label={t('New folder')} class="flex h-9 items-center gap-2 rounded-md border border-line px-3 hover:bg-hover max-md:hidden" onclick={newFolder}><FolderPlus size={16} /></button>
+		<button type="button" aria-label={t('Upload folder')} title={t('Upload folder')} class="flex h-9 items-center gap-2 rounded-md border border-line px-3 hover:bg-hover max-md:hidden" onclick={() => folderInput?.click()}><FolderInput size={16} /></button>
 	{/if}
 </div>
 
@@ -547,13 +577,19 @@
 		{#if uploading.length}
 			<!-- At the foot, as My files' uploads are (K915), not above the search. -->
 			<ul class="fixed end-4 bottom-4 z-40 max-h-80 w-[min(24rem,calc(100vw-2rem))] space-y-1 overflow-y-auto rounded-lg border border-line bg-bg p-2 shadow-pop" aria-label={t('Uploads')}>
-				{#each uploading as u (u.id)}
+				{#if uploading.length > UPLOADS_SHOWN}
+					<li class="flex items-center gap-2 px-3 py-1 text-muted">
+						<span class="flex-1">{t('{n} files', { n: uploading.length })}</span>
+						<button type="button" class="font-medium text-accent hover:underline" onclick={() => vault.cancelAll()}>{t('Cancel all')}</button>
+					</li>
+				{/if}
+				{#each uploadsShown as u (u.id)}
 					<li class="flex items-center gap-3 rounded-lg border border-line px-3 py-2">
 						<FileIcon kind={kindOf(u.file.name)} />
 						<div class="min-w-0 flex-1">
 							<div class="truncate">{u.file.name}</div>
 							{#if u.status === 'error'}
-								<div class="truncate text-xs text-danger">{u.error}</div>
+								<div class="text-xs break-words text-danger">{u.error}</div>
 							{:else if u.status === 'queued'}
 								<div class="text-xs text-muted">{t('Waiting')}</div>
 							{:else if u.status === 'retrying'}
@@ -640,6 +676,7 @@
 				items: [
 					{ label: t('Upload photos or videos'), icon: Images, now: true, action: () => media?.click() },
 					{ label: t('Upload files'), icon: Upload, now: true, action: () => input?.click() },
+					{ label: t('Upload folder'), icon: FolderInput, now: true, action: () => folderInput?.click() },
 					{ label: t('New folder'), icon: FolderPlus, action: newFolder }
 				]
 			};

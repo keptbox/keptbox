@@ -282,6 +282,8 @@ Future<Map<String, dynamic>> openDropped(List<int> vaultKey, Iterable<String> dr
   final String name = meta['name'];
   if ((meta['size'] as int) < 0 || (meta['size'] as int) > _most || name.isEmpty || name.contains('/') || (meta['folder'] != null && meta['folder'] is! String) || (meta['type'] != null && meta['type'] is! String)) throw VaultError('not a dropped name');
   if (base64.decode(meta['file_key']).length != 32 || meta['type'] == vaultFolderType || meta['type'] == vaultThumbType) throw VaultError('not a dropped name');
+  // No name that leads back up: "Backups/PC/../../Private" begins with a folder it was given, and is not in it.
+  if ('${meta['folder'] ?? ''}/$name'.split('/').any((part) => part == '..' || part == '.')) throw VaultError('not a dropped name');
   // Only into the folders it was given: a stolen phone cannot put files anywhere else in the vault.
   final mine = places[base64.encode(signer)];
   if (mine != null && !dropAllowed(meta['folder'] as String? ?? '', mine)) throw VaultError('outside the folders this phone was given');
@@ -1148,7 +1150,12 @@ class Vault {
   }
 
   Future<void> _savePhones(List<Map<String, dynamic>> list) async {
-    final next = {...header!, 'droppers': base64.encode(await _seal(_keys!.meta, utf8.encode(jsonEncode(list)), 'KBV1 droppers'))};
+    final next = {
+      ...header!,
+      'droppers': base64.encode(await _seal(_keys!.meta, utf8.encode(jsonEncode(list)), 'KBV1 droppers')),
+      // Their short numbers, in the open: how a computer sees that it was taken off the list (ADR 0122).
+      'dropper_ids': [for (final p in list) base64.encode(await _dropperId(base64.decode(p['key'] as String)))],
+    };
     await _store(jsonEncode(next));
   }
 

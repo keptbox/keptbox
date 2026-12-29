@@ -1669,6 +1669,54 @@ test('the account menu holds what is frequent, the settings page the rest, each 
 	await expect(page.locator('#kb-folder-shade')).toHaveCount(1);
 });
 
+// The owner (2026-12-29): files with a symbol of their type in place of the letters, for those who choose it. Nobody's pages change by themselves.
+test('file icons with letters or with symbols, as chosen', async () => {
+	const dir = await folder('File icons');
+	for (const name of ['a.pdf', 'b.xlsx', 'c.apk', 'd.exe', 'e.dmg', 'f.txt', 'g.docx', 'h.unknown']) await put(name, 'x', dir);
+	const icon = (name: string) => row(name).locator('svg[data-type]').first();
+	await page.goto(`/folder/${dir}`);
+	const letters = { 'a.pdf': 'PDF', 'b.xlsx': 'XLS', 'c.apk': 'APP', 'd.exe': 'APP', 'e.dmg': 'PKG', 'f.txt': 'TXT', 'g.docx': 'DOC' };
+	for (const [name, text] of Object.entries(letters)) await expect(icon(name).locator('text')).toHaveText(text);
+
+	await page.goto('/settings#appearance');
+	const looks = page.getByRole('radiogroup', { name: 'File icons' });
+	await expect(looks.getByRole('radio')).toHaveCount(2);
+	await expect(looks.getByRole('radio', { name: 'Letters' })).toHaveAttribute('aria-checked', 'true');
+	await expect(looks.getByRole('radio', { name: 'Symbols' }).locator('svg[data-type] text')).toHaveCount(0); // each choice drawn as it is
+	await looks.getByRole('radio', { name: 'Symbols' }).click();
+	await expect(looks.getByRole('radio', { name: 'Symbols' })).toHaveAttribute('aria-checked', 'true');
+	await expect(looks.getByRole('radio', { name: 'Letters' }).locator('svg[data-type] text')).not.toHaveCount(0);
+
+	await page.goto(`/folder/${dir}`); // a new page: it was kept
+	await expect(icon('a.pdf').locator('text')).toHaveText('PDF'); // its letters are its sign, as they were
+	for (const [name, sign] of [['b.xlsx', 'table'], ['d.exe', 'app-window'], ['e.dmg', 'package'], ['f.txt', 'notepad-text'], ['g.docx', 'text-align-start']]) {
+		await expect(icon(name).locator(`path[data-sign="${sign}"]`)).toBeAttached();
+		await expect(icon(name).locator('text')).toHaveCount(0);
+	}
+	await expect(icon('c.apk').locator('[data-robot]')).toBeAttached();
+	await expect(icon('h.unknown').locator('text, [data-sign], [data-robot]')).toHaveCount(0); // of an unknown type: the page alone
+	// The page keeps its colour, and the whole sign is on it.
+	await expect(icon('b.xlsx').locator('path[fill="#1e9e5a"]')).toBeAttached();
+	const paper = (await icon('b.xlsx').boundingBox())!, sign = (await icon('b.xlsx').locator('[data-sign]').boundingBox())!;
+	expect(sign.x).toBeGreaterThan(paper.x);
+	expect(sign.x + sign.width).toBeLessThan(paper.x + paper.width);
+	expect(sign.y + sign.height).toBeLessThan(paper.y + paper.height);
+
+	await page.goto('/settings#appearance');
+	await looks.getByRole('radio', { name: 'Letters' }).click();
+	await page.goto(`/folder/${dir}`);
+	await expect(icon('b.xlsx').locator('text')).toHaveText('XLS');
+});
+
+// A film's row says "a film" once: over its picture with the mark, without a picture with the icon's own sign (2026-12-29).
+test('a film without a picture has one play sign in the list, not two', async () => {
+	const dir = await folder('Film icons');
+	await put('broken-film.mp4', 'not a film', dir);
+	await page.goto(`/folder/${dir}`);
+	await expect(row('broken-film.mp4').locator('svg[data-type="video"]')).toBeVisible();
+	await expect(row('broken-film.mp4').locator('[data-video-mark]')).toHaveCount(0);
+});
+
 test('the storage line in the sidebar looks like the link it is', async () => {
 	await page.goto('/');
 	const line = page.getByRole('link', { name: 'Storage report' });

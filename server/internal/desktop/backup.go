@@ -121,6 +121,7 @@ func (e *Engine) backUp(ctx context.Context) error {
 			}
 		}
 		e.forgetMissing(loc)
+		e.noteCtimes(loc)
 		e.cursor, e.atHead = head, at
 		return e.save()
 	}
@@ -204,6 +205,7 @@ func (e *Engine) backUp(ctx context.Context) error {
 	}
 	e.cleanCopies(ctx) // of the time before, when it was kept in sync
 	e.noteInodes()
+	e.noteCtimes(loc)
 	e.cursor, e.atHead = head, at
 	e.noteTail(ctx)
 	if r := e.report; len(r.Problems) == 0 && !(e.spot.foreign && r.Uploaded+r.Moved > 0) {

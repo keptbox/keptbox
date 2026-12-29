@@ -7,7 +7,7 @@
 	import { session } from '#lib/session.svelte.ts';
 	import { accents, theme, type Accent } from '#lib/theme.svelte.ts';
 	import { toasts } from '#lib/toast.svelte.ts';
-	import { fileView, folderLooks } from '#lib/view.svelte.ts';
+	import { fileLooks, fileView, folderLooks } from '#lib/view.svelte.ts';
 	import FileIcon from '#lib/components/FileIcon.svelte';
 	import AppPasswords from '#lib/components/AppPasswords.svelte';
 	import Backup from '#lib/components/Backup.svelte';
@@ -64,6 +64,7 @@
 	});
 	let mapTiles = $state(mapTilesChosen());
 	const lookNames = $derived({ 'two-tone': t('Two-tone'), soft: t('Soft fill'), outline: t('Outline'), filled: t('Filled'), gradient: t('Gradient') });
+	const fileLookNames = $derived({ letters: t('Letters'), symbols: t('Symbols') });
 
 	async function exportAll() {
 		const ok = await confirm({
@@ -218,6 +219,22 @@
 						onclick={() => fileView.setFolderLook(look)}
 					>
 						<FileIcon kind="folder" size={24} {look} />
+					</button>
+				{/each}
+			</div>
+			<div class="flex flex-wrap items-center gap-3 px-3 py-2.5" role="radiogroup" aria-label={t('File icons')}>
+				<span class="me-auto font-medium max-sm:w-full">{t('File icons')}</span>
+				{#each fileLooks as look (look)}
+					<button
+						type="button"
+						role="radio"
+						aria-checked={fileView.fileLook === look}
+						aria-label={fileLookNames[look]}
+						title={fileLookNames[look]}
+						class={['flex h-11 items-center gap-1 rounded-md border px-2', fileView.fileLook === look ? 'border-accent bg-accent-soft' : 'border-line hover:bg-hover']}
+						onclick={() => fileView.setFileLook(look)}
+					>
+						{#each ['sheet', 'slides', 'archive', 'android'] as const as kind (kind)}<FileIcon {kind} size={26} files={look} />{/each}
 					</button>
 				{/each}
 			</div>

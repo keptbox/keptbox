@@ -1,5 +1,6 @@
 import { expect, test } from './test.ts';
 import { readFileSync } from 'node:fs';
+import { ed25519, x25519 } from '@noble/curves/ed25519.js';
 import {
 	CHUNK,
 	HEADER_BYTES,
@@ -35,6 +36,7 @@ import {
 	openPhones,
 	sealPhones,
 	toBase64,
+	type Header,
 	type Keys
 } from '../src/lib/vault/crypto.ts';
 import { makeFragment, openLinked, readFragment, shownType } from '../src/lib/vault/link.ts';
@@ -435,6 +437,51 @@ test.describe('dropped by a phone while the vault was locked', () => {
 		const b = fromBase64(fixture.meta.slice(DROPPED.length));
 		b.fill(0, 0, 32);
 		await expect(openDropped(keys, phones, DROPPED + toBase64(b))).rejects.toThrow();
+	});
+
+	// What a stolen phone could sign: its own key, the vault's box, and whatever it likes in the name.
+	const signedBy = async (seed: Uint8Array<ArrayBuffer>, keys: Keys, meta: object) => {
+		const box = dropBoxPublic(keys);
+		const once = crypto.getRandomValues(new Uint8Array(32));
+		const eph = x25519.getPublicKey(once);
+		const hkdf = await crypto.subtle.importKey('raw', x25519.getSharedSecret(once, box) as Uint8Array<ArrayBuffer>, 'HKDF', false, ['deriveKey']);
+		const label = (s: string) => new TextEncoder().encode(s);
+		const key = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array([...eph, ...box]), info: label('KBD1 meta') }, hkdf, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+		const iv = crypto.getRandomValues(new Uint8Array(12));
+		const plain = label(JSON.stringify({ file_id: toBase64(new Uint8Array(16)), name: 'a.txt', type: '', size: 1, mtime: 1, file_key: toBase64(new Uint8Array(32)), ...meta }));
+		const inside = new Uint8Array([...iv, ...new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: label('KBD1 meta') }, key, plain))]);
+		const id = new Uint8Array(await crypto.subtle.digest('SHA-256', ed25519.getPublicKey(seed) as Uint8Array<ArrayBuffer>)).slice(0, 8);
+		const signature = ed25519.sign(new Uint8Array([...label('KBD1 meta signature'), ...box, ...eph, ...id, ...inside]), seed);
+		return DROPPED + toBase64(new Uint8Array([...eph, ...id, ...inside, ...signature]));
+	};
+
+	test('a stolen device does not get out of its folders by a name that leads back up', async () => {
+		const keys = await opened();
+		const seed = crypto.getRandomValues(new Uint8Array(32));
+		const list = [{ key: toBase64(ed25519.getPublicKey(seed)), name: 'Stolen', folders: ['Backups/PC'] }];
+		expect((await openDropped(keys, list, await signedBy(seed, keys, { folder: 'Backups/PC/2026..old/...' }))).folder).toBe('Backups/PC/2026..old/...');
+		for (const folder of ['Backups/PC/..', 'Backups/PC/../../Private', 'Backups/PC/./x', 'Backups/PC/a/..//b', '../Backups/PC'])
+			await expect(openDropped(keys, list, await signedBy(seed, keys, { folder })), folder).rejects.toThrow();
+		for (const name of ['..', '.', 'a/b', '', 7]) await expect(openDropped(keys, list, await signedBy(seed, keys, { folder: 'Backups/PC', name })), String(name)).rejects.toThrow();
+	});
+
+	test('what a computer dropped opens here, with the list it wrote itself on', async () => {
+		const computer = JSON.parse(readFileSync(new URL('dropped-computer.json', place), 'utf8'));
+		const file = new Uint8Array(readFileSync(new URL('dropped-computer.kbv', place)));
+		const header: Header = JSON.parse(computer.header);
+		expect(headerIsSafe(header)).toBe(true);
+		expect({ ...header, droppers: undefined, dropper_ids: undefined }).toEqual(vaultJson.header);
+		const keys = await vaultKeys(await unlockWithPassword(header, vaultJson.password));
+		const list = await openPhones(keys, header.droppers);
+		expect(list).toEqual([{ key: computer.computer, name: 'Bilgisayarım', folders: ['Backups/Bilgisayarım/Belgeler'] }]);
+		const meta = await openDropped(keys, list, computer.meta);
+		expect([meta.name, meta.folder]).toEqual([computer.name, computer.folder]);
+		const opener = await openFile(keys, file.slice(0, HEADER_BYTES), meta.file_key);
+		expect(opener.fileId).toBe(meta.file_id);
+		expect(plainIn(file.length, meta.size)).toBe(paddedSize(meta.size));
+		const plain = await opener.chunk(file.slice(HEADER_BYTES), 0, true);
+		expect(new TextDecoder().decode(plain.slice(0, meta.size))).toBe(computer.text);
+		expect(plain.slice(meta.size).every((b) => b === 0)).toBe(true);
 	});
 
 	test('the list of phones is sealed: a server cannot add to it', async () => {

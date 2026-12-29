@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/keptbox/keptbox/server/internal/vaultdrop"
 	gokeyring "github.com/zalando/go-keyring"
 )
 
@@ -49,6 +50,7 @@ type Pair struct {
 const (
 	Both = "both" // in sync: what changes or is deleted on one side does so on the other
 	Up   = "up"   // only backed up (backup.go)
+	// and InVault: backed up into the vault (vault.go)
 )
 
 // Settings are what the program keeps between starts, in the person's own settings folder.
@@ -65,6 +67,10 @@ type Settings struct {
 	Folders []Pair `json:"folders,omitempty"` // each kept the same as its folder on the server (K1806)
 	// LeftOut are folders of the server's not kept on this computer, by the kept folder they are in.
 	LeftOut map[string][]Out `json:"left_out,omitempty"`
+	// Vault is what this computer puts files into the vault with. It opens nothing (vaultdrop.Dropper). In the file only when the system has
+	// no keyring; VaultKey is its public half, by which it is known there.
+	Vault    *vaultdrop.Dropper `json:"vault,omitempty"`
+	VaultKey string             `json:"vault_key,omitempty"`
 	// Files say which files of a kept folder are synced, for those where it is not all of them (ADR 0105).
 	Files  map[string]Choice `json:"files,omitempty"`
 	Device string            `json:"device,omitempty"`
@@ -177,6 +183,7 @@ type Client struct {
 	hearers       map[int]hearer // the socket's connections, each for as long as it lasts
 	hearerN       int
 	stored        string        // the session as the keyring has it
+	vaultStored   string        // the same of what this computer puts files into the vault with
 	Interval      time.Duration // between passes when nothing is heard; 30 s at first
 	Show          func()        // brings the window up: a second KeptBox started asks for it, on the socket
 	power         power         // rests on battery (power.go)
@@ -220,6 +227,7 @@ func Open(path string) (*Client, error) {
 			c.status.Err = "the session could not be read from the system's keyring"
 		}
 	}
+	c.readVaultKey()
 	if c.s.Device == "" {
 		c.s.Device = hostname()
 	}
@@ -270,6 +278,7 @@ func (c *Client) save() error {
 		s.InKeyring = false
 	}
 	c.s.InKeyring = s.InKeyring
+	c.keepVaultKey(&s)
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
@@ -359,7 +368,7 @@ func (c *Client) SignIn(ctx context.Context, server, login, password, code strin
 	}
 	c.mu.Lock()
 	if another { // the folders here are of who was signed in before: they stay as they are, on both sides
-		c.engines, c.s = map[string]*Engine{}, c.ofComputer()
+		c.engines, c.s = map[string]*Engine{}, c.forAnother()
 		os.Remove(c.activityPath())
 		c.status = Status{}
 	}
@@ -388,6 +397,11 @@ func (c *Client) anothers(ctx context.Context, r *Remote, me account, server str
 	if len(s.Folders) == 0 || s.Server == server && me.is(s.Username) {
 		return false, nil
 	}
+	for _, f := range s.Folders {
+		if f.Sealed() {
+			return true, nil // the vault is of one person, and there is no folder to see by whose it is
+		}
+	}
 	for _, f := range s.Folders { // the same person by another name or address: one of the folders is in their own files
 		chain, err := r.above(ctx, f.RemoteID)
 		if err != nil && !IsStatus(err, http.StatusNotFound) && !IsStatus(err, http.StatusForbidden) {
@@ -406,6 +420,16 @@ func (c *Client) ofComputer() Settings {
 		InFileManager: c.s.InFileManager && marksWhenAsked.Load(), InSidebar: c.s.InSidebar, Sidebar: c.s.Sidebar, StartSet: c.s.StartSet}
 }
 
+// forAnother are the settings for whoever signs in next: those of the computer. What it puts files into the vault with goes too. c.mu is
+// held.
+func (c *Client) forAnother() Settings {
+	if c.vaultStored != "" {
+		keyring.Delete(vaultAccount(c.s.VaultKey))
+		c.vaultStored = ""
+	}
+	return c.ofComputer()
+}
+
 // SignOut forgets the session and the folders; nothing is deleted on either side.
 func (c *Client) SignOut() error {
 	c.lockWindow(true)
@@ -417,7 +441,7 @@ func (c *Client) SignOut() error {
 	c.remote, c.engines = nil, map[string]*Engine{}
 	c.s.Token = ""
 	err := c.save() // out of the keyring, under the name it was kept by
-	c.s = c.ofComputer()
+	c.s = c.forAnother()
 	os.Remove(c.activityPath())
 	if e := c.save(); err == nil {
 		err = e
@@ -434,8 +458,8 @@ var (
 	ErrOverlapThere = errors.New("that server folder is in, or holds, a server folder already kept")
 )
 
-// Choose adds a pair: the folder here and the folder on the server kept the same, and starts. Neither may
-// be in or hold one already kept: two pairs would then sync the same files twice.
+// Choose adds a pair: the folder here and the folder on the server kept the same, and starts. The one here may not be in or hold one
+// already kept, and the one on the server is then left out of the other: two pairs would sync the same files twice.
 func (c *Client) Choose(local, remoteID, remotePath string) error {
 	return c.ChooseMode(local, remoteID, remotePath, false)
 }
@@ -452,9 +476,18 @@ func (c *Client) ChooseWithout(local, remoteID, remotePath string, on bool, out 
 
 // Keep keeps a pair the same, without the folders left out, and only what is chosen of its files: nothing else ever goes or comes.
 func (c *Client) Keep(pair Pair, out []Out, what Choice) error {
+	return c.keepIn(pair, out, what, pair.RemoteID)
+}
+
+// keepIn is Keep for a folder that is made for it with others in the folder top on the server: that one is what a kept folder around them
+// leaves out.
+func (c *Client) keepIn(pair Pair, out []Out, what Choice, top string) error {
 	local, remoteID, on := pair.Local, pair.RemoteID, pair.OnDemand
 	if fi, err := os.Stat(local); err != nil || !fi.IsDir() {
 		return ErrNoFolder
+	}
+	if pair.Sealed() {
+		return errVaultOther // KeepInVault alone knows how
 	}
 	local, err := canonical(local)
 	if err != nil {
@@ -476,46 +509,48 @@ func (c *Client) Keep(pair Pair, out []Out, what Choice) error {
 			return ErrOverlapHere
 		}
 	}
-	// On the server: none of the new folder's above it is kept, and it is above none kept.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	above := func(id string) (map[string]bool, error) {
-		chain, err := r.above(ctx, id)
-		seen := map[string]bool{}
-		for _, id := range chain {
-			seen[id] = true
-		}
-		return seen, err
-	}
-	mine, err := above(remoteID)
-	if err != nil {
-		return err
-	}
-	for _, p := range have {
-		if mine[p.RemoteID] {
-			return ErrOverlapThere
-		}
-		theirs, err := above(p.RemoteID)
-		if err != nil && !IsStatus(err, 404) {
-			return err
-		}
-		if theirs[remoteID] {
-			return ErrOverlapThere
-		}
-	}
-	c.mu.Lock()
-	was := c.s
 	pair.Local = local
 	if pair.Way != Up || on {
 		pair.Way = Both
-	} else {
-		out = nil // nothing comes from there anyway
 	}
-	c.s.Folders = append(c.s.Folders, pair)
+	// On the server it may be in a kept folder, or hold one: the outer then leaves the inner out (nested.go).
+	mine, err := r.chain(ctx, remoteID)
+	if err != nil {
+		return err
+	}
+	lists := map[string][]Out{}
+	for _, p := range have {
+		more, err := room(p, c.Settings().LeftOut[p.RemoteID], mine, top, false)
+		if err != nil {
+			return err
+		}
+		if more != nil {
+			lists[p.RemoteID] = append(slices.Clone(c.Settings().LeftOut[p.RemoteID]), *more)
+		}
+	}
+	in, err := c.hold(ctx, r, remoteID)
+	if err != nil {
+		return err
+	}
+	if pair.Way == Up || on {
+		out = nil // nothing comes from there anyway, or all of it is shown
+	}
+	if out, err = apart(pair, out, in, false); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	was := c.s
+	c.s.Folders = append(slices.Clone(c.s.Folders), pair)
 	if on {
-		out, what = nil, Choice{}
+		what = Choice{}
 	}
 	c.setOut(remoteID, out)
+	for id, list := range lists {
+		c.setOut(id, list)
+		delete(c.engines, id) // it has no mount; it starts anew with the list
+	}
 	c.setFiles(remoteID, what)
 	c.s.Paused, c.s.PausedUntil = false, 0
 	delete(c.engines, remoteID) // a state of this folder kept from before is read again
@@ -759,7 +794,9 @@ func (c *Client) pass(ctx context.Context) {
 		rep, err := e.Sync(ctx)
 		f := FolderStatus{Pair: p, Report: rep, Review: e.review, ManyGone: e.review != nil}
 		if err != nil {
-			err = remote.ofFolder(ctx, p.RemoteID, err)
+			if !p.Sealed() {
+				err = remote.ofFolder(ctx, p.RemoteID, err)
+			}
 			f.Err = words(err)
 			if firstErr == nil || errors.Is(firstErr, ErrManyGone) && !errors.Is(err, ErrManyGone) {
 				firstErr = err // trouble said before a question
@@ -933,7 +970,7 @@ func (c *Client) hearServer(ctx context.Context) {
 func (c *Client) anyDown() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return slices.ContainsFunc(c.s.Folders, func(p Pair) bool { return p.Way != Up })
+	return slices.ContainsFunc(c.s.Folders, Pair.comes)
 }
 
 // Run makes passes until ctx ends: when asked, when something changes in the folder (a moment after),

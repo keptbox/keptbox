@@ -37,5 +37,5 @@ macht KeptBox von selbst weiter. KeptBox schaltet Tailscale nie aus. Für diese 
 - **App sperren** (*Einstellungen → Sicherheit*): fragt beim Öffnen nach deinem Fingerabdruck oder der Displaysperre.
 - **Startseite** (*Einstellungen → Darstellung*): Wähle, was die App beim Öffnen zeigt. Zur Wahl stehen „Start“, „Meine Dateien“, alle Fotos und Videos,
   nur Fotos, nur Videos, Alben oder Musik. Ein Punkt bei „Start“ in der Leiste zeigt dir, dass dort etwas auf dich wartet.
-- **Stil** und **Start** (*Einstellungen → Darstellung*): wie die App aussieht und was die Startseite zeigt.
+- **Stil** und **Start** (*Einstellungen → Darstellung*): wie die App aussieht, welche Dateisymbole du verwenden möchtest (Buchstaben oder Bildzeichen) und was die Startseite zeigt.
 - **Protokolle** (*Einstellungen*): was die App getan hat, falls eine Sicherung oder ein Upload nicht wie erwartet klappt.

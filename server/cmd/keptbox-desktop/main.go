@@ -491,6 +491,8 @@ func (u *ui) refresh() {
 func said(err error) string {
 	var a *desktop.APIError
 	var on *desktop.SentOnError
+	var also *desktop.AlsoHereError
+	var apart *desktop.KeptApartError
 	switch {
 	case errors.As(err, &on):
 		return T("The server sends on to another address. If it is yours, sign in with that one:") + " " + on.Address // desktop.SentOnWords
@@ -508,6 +510,10 @@ func said(err error) string {
 		return T("That folder is in a folder already kept the same, or holds one. Choose another.")
 	case errors.Is(err, desktop.ErrOverlapThere):
 		return T("That server folder is in a folder already kept the same, or holds one. Choose another.")
+	case errors.As(err, &also):
+		return fmt.Sprintf(T("“%s” has files in %s on this computer too. Leave it out there first, with “Choose folders…”."), also.Name, also.Local)
+	case errors.As(err, &apart):
+		return fmt.Sprintf(T("“%s” is already kept on this computer, in %s. It stays left out here."), apart.Name, apart.Local)
 	case errors.Is(err, desktop.ErrNoFolder):
 		return T("That folder is not there.")
 	case errors.Is(err, desktop.ErrDiskAway):
@@ -517,7 +523,7 @@ func said(err error) string {
 	case desktop.NotThere(err):
 		return T("The server cannot be reached. Check its address.") // desktop.NotThereWords
 	}
-	return err.Error()
+	return T(err.Error())
 }
 
 // reason is why a file is not kept, in words: without the status and code the server's answers begin with.

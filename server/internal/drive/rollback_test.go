@@ -27,9 +27,10 @@ func (e *env) body(n drive.Node) string {
 }
 
 func mark() int64 {
-	time.Sleep(3 * time.Millisecond)
+	const tick = 12 * time.Millisecond // a file's date can be behind the clock by a tick of the kernel, 4 ms on Debian and up to 10
+	time.Sleep(tick)
 	at := time.Now().UnixMilli()
-	time.Sleep(3 * time.Millisecond)
+	time.Sleep(tick)
 	return at
 }
 

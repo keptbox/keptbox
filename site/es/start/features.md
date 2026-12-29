@@ -69,7 +69,7 @@ gratis, y todo está en la versión que descargas hoy.
 
 ## Privado y seguro {#private-and-safe}
 
-- Una **[caja fuerte cifrada](/use/vault)**: se cifra en tu dispositivo antes de enviarse, así que ni tu servidor puede leerla.
+- Una **[caja fuerte cifrada](/use/vault)**: se cifra en tu dispositivo antes de enviarse, así que ni tu servidor puede leerla. Los teléfonos y ordenadores pueden hacer copia de carpetas en ella mientras está bloqueada.
 - **[Claves de acceso e inicio de sesión en dos pasos](/use/signing-in)**, una lista de tus dispositivos y una contraseña de aplicación para cada programa.
 - **Sin telemetría, sin anuncios, sin cuenta con nosotros.** [Qué sale de tu servidor](/about/security)
 

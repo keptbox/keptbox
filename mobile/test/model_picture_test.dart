@@ -11,6 +11,7 @@ import 'package:keptbox/screens/gallery.dart';
 import 'package:keptbox/screens/viewer.dart';
 import 'package:keptbox/ui/theme.dart';
 import 'package:keptbox/ui/widgets.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 final _pixel = base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
@@ -73,6 +74,21 @@ void main() {
       expect(behind.where((b) => b.color.a > 0), isEmpty, reason: 'no box behind the icon, as with every other file in a list');
     });
   }
+
+  // A film's row says "a film" once: over its picture with the mark, without a picture with the icon's own sign (2026-12-29).
+  testWidgets('the play mark of a film in a row lies on its picture, never on its icon', (tester) async {
+    final icon = find.byKey(const ValueKey('badge-video')), mark = find.byIcon(LucideIcons.play);
+    Widget one(String name) => Center(child: Preview(key: ValueKey(name), api: api, node: _file(name)));
+    final decoded = await tester.runAsync(() => decodeImageFromList(_pixel));
+    thumbnailOf = (_, _, _) => _Later(Future.value(ImageInfo(image: decoded!)));
+    await show(tester, one('party.mp4'));
+    await tester.pumpAndSettle();
+    expect((icon.evaluate().length, mark.evaluate().length), (0, 1), reason: 'a picture: the mark on it');
+    thumbnailOf = (_, _, _) => _Later(Future<ImageInfo>.error('none')..ignore());
+    await show(tester, one('broken.mp4'));
+    await tester.pumpAndSettle();
+    expect((icon.evaluate().length, mark.evaluate().length), (1, 0), reason: 'no picture: the icon has its own');
+  });
 
   testWidgets('a tap shows the picture larger, with the ways to open the file', (tester) async {
     thumbnailOf = (_, _, _) => MemoryImage(_pixel);

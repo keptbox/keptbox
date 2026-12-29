@@ -69,7 +69,7 @@ Alles ist kostenlos und schon in der Version enthalten, die du heute herunterlad
 
 ## Privat und sicher {#private-and-safe}
 
-- Ein **[verschlüsselter Tresor](/use/vault)**. Dein Gerät verschlüsselt den Inhalt vor dem Senden. So kann nicht einmal dein Server ihn lesen.
+- Ein **[verschlüsselter Tresor](/use/vault)**. Dein Gerät verschlüsselt den Inhalt vor dem Senden. So kann nicht einmal dein Server ihn lesen. Auch wenn der Tresor gesperrt ist, können Telefone und Computer darin Ordner sichern.
 - **[Passkeys und Zwei-Faktor-Anmeldung](/use/signing-in)**, eine Liste deiner Geräte und ein eigenes App-Passwort für jedes Programm.
 - **Keine Telemetrie, keine Werbung, kein Konto bei uns.** [Was deinen Server verlässt](/about/security)
 

@@ -37,5 +37,5 @@ off. This needs the Tailscale app on your phone.
 - **Lock the app** (*Settings → Security*): ask for your fingerprint or screen lock when it opens.
 - **Start page** (*Settings → Appearance*): what the app opens with. Home, My files, all photos and videos, only photos, only videos, albums
   or music. A dot on Home in the bar says that something waits there.
-- **Style** and **Home** (*Settings → Appearance*): how it looks, and what the Home page shows.
+- **Style** and **Home** (*Settings → Appearance*): how it looks, with icons for your files to choose from (letters or symbols), and what the Home page shows.
 - **Logs** (*Settings*): what the app did, if a backup or upload does not go as it should.

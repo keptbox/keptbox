@@ -89,6 +89,8 @@ Du wählst das für jeden Ordner beim Hinzufügen aus und kannst es später unte
 | Eine Datei ist auf dem Server neu oder geändert | Sie kommt auf den Computer | Sie kommt nicht |
 | Eine Datei wird auf dem Server gelöscht | Sie wird auch auf dem Computer entfernt | Sie bleibt auf dem Computer und wird erst wieder gesendet, wenn du sie änderst |
 
+Die dritte Möglichkeit, **Back up into the vault**, findest du [weiter unten](#into-the-vault).
+
 Wenn du das änderst, wird nichts gelöscht. Wenn du zu **Keep both the same** zurückwechselst, kommt alles, was nur auf dem Server ist, auch auf den Computer.
 
 ### Nur bestimmte Ordner oder Dateien {#only-some}
@@ -105,10 +107,24 @@ Dadurch wird nie eine Datei gelöscht. Eine Datei, die nicht mehr synchronisiert
 
 **Files on demand** (Linux) zeigt jede Datei an und lädt sie herunter, wenn du sie öffnest. Es braucht `fuse3`. Schalte es ein, wenn du einen Ordner hinzufügst, oder später unter **Folders**.
 
+### In den Tresor {#into-the-vault}
+
+Du kannst einen Ordner in deinem [Tresor](/use/vault) sichern. Dort kann nicht einmal der Server ihn lesen. Wähle beim Hinzufügen des Ordners **Back up into the vault** und
+gib einmal dein Tresorpasswort ein. Danach läuft die Sicherung automatisch, auch wenn der Tresor gesperrt ist.
+
+- Dein Computer verschlüsselt jede Datei vor dem Senden. Er speichert weder das Passwort noch einen Schlüssel, der den Tresor öffnet. Er kann den Inhalt des Tresors nicht lesen.
+- **Die Dateien auf deinem Computer bleiben, wie sie sind.** Wer den Computer benutzt, kann sie lesen. Wenn dein Computer verloren gehen oder gestohlen werden könnte, verschlüssele auch seine Festplatte.
+- Was du auf dem Computer löschst oder umbenennst, bleibt im Tresor. Änderst du eine Datei, behält der Tresor die neuere Version.
+- Was du im Tresor löschst, kommt nicht von selbst zurück. Löschst du dort alle Dateien eines Ordners, werden sie alle erneut gesichert.
+- Computer verloren? Öffne den Tresor im Browser oder in der App und entferne den Computer unter **Geräte** aus der Liste.
+
+Ein Ordner, den du schon synchronisierst oder sicherst, wird dadurch nicht in den Tresor verschoben. Beende zuerst die Synchronisierung für diesen Ordner, füge ihn mit **Back up into the vault** erneut hinzu und lösche die unverschlüsselte Kopie
+vom Server und aus seinem Papierkorb.
+
 ## Schreibtisch, Dokumente und Bilder {#own-folders}
 
 **Diesen Computer sichern**, auf der ersten Seite und unter **Ordner**, hält diese drei sofort auf deinem Server. Sie bleiben, wo sie sind. Auf dem Server liegen sie
-in einem Ordner, der nach dem Computer benannt ist. Sie werden nur gesichert. Was du auf dem Computer löschst, bleibt also auf dem Server. Wähle **Keep both the same**, wenn du es anders möchtest. Ordner, die OneDrive verwaltet, bleiben außen vor, ebenso die Mediatheken von Fotos, Musik und TV auf einem Mac.
+in einem Ordner, der nach dem Computer benannt ist. Sie werden nur gesichert. Was du auf dem Computer löschst, bleibt also auf dem Server. Wähle **Keep both the same**, wenn du es anders möchtest. Hast du auch den gesamten Inhalt von **Meine Dateien** auf diesem Computer? Dann wird der nach dem Computer benannte Ordner dort ausgelassen, damit du auf dem Computer nichts doppelt hast. Ordner, die OneDrive verwaltet, bleiben außen vor, ebenso die Mediatheken von Fotos, Musik und TV auf einem Mac.
 
 ## Im Akkubetrieb {#on-battery}
 

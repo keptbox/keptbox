@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -162,9 +163,17 @@ func TestChoosingAFolderOnADisk(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(disk, "This computer", "x.txt")); err != nil || string(b) != "on the big one" {
 		t.Fatalf("%q %v", b, err)
 	}
-	// The disk itself is above that folder: it cannot be kept too.
-	if err := c.Choose(t.TempDir(), list[0].NodeID, "Big"); !errors.Is(err, desktop.ErrOverlapThere) {
-		t.Fatalf("overlap: %v", err)
+	// The disk itself is above that folder: kept too, it leaves it out.
+	all := t.TempDir()
+	if err := c.Choose(all, list[0].NodeID, "Big"); err != nil {
+		t.Fatal(err)
+	}
+	c.Pass(w.ctx)
+	if out := c.Settings().LeftOut[list[0].NodeID]; len(out) != 1 || out[0] != (desktop.Out{ID: n.ID, Path: "This computer"}) {
+		t.Fatalf("left out: %v", out)
+	}
+	if has, err := os.ReadDir(all); err != nil || slices.ContainsFunc(has, func(d os.DirEntry) bool { return d.Name() == "This computer" }) {
+		t.Fatalf("here twice: %v %v", has, err)
 	}
 	unplug(t, disk)
 	c.Pass(w.ctx)

@@ -817,6 +817,26 @@ paths:
         "204": { description: Stored }
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: trashVaultItem
+      summary: Move a sealed file to the trash while its sealed name is still yours
+      description: |
+        For a program that adds to a locked vault and has sent a newer copy of a file: it takes the one before away,
+        unless the vault took that in and gave it a name of its own meanwhile (412).
+      tags: [account]
+      parameters:
+        - $ref: "#/components/parameters/NodeId"
+        - name: If-Match
+          in: header
+          required: true
+          description: The SHA-256 of the sealed name (`meta`) as you stored it, in hex and quotes
+          schema: { type: string }
+      responses:
+        "204": { description: In the trash }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "412": { $ref: "#/components/responses/Error" }
+        "428": { $ref: "#/components/responses/Error" }
 
   /me/backup:
     get:

@@ -67,12 +67,16 @@ func TestThePagesDraw(t *testing.T) {
 		u.places = disks
 		u.w.SetContent(u.choosePage(false))
 		shot("2b-choose-a-disk")
+		u.w.SetContent(u.choosePage(false))
+		rowNamed(t, u.w.Content(), T("Back up into the vault")).Tapped(nil)
+		shot("2c-choose-the-vault")
 		// Signed in with two pairs (K1806).
 		two := filepath.Join(dir, "two.json")
 		os.WriteFile(two, []byte(`{"server":"https://box.example","token":"t","username":"ada","files":{"n2":{"mode":"only","kinds":["music"],"exts":["flac"],"no_hidden":true}},"folders":[`+
 			`{"local":"/home/ada/KeptBox","remote_id":"n1","remote_path":"My files / ada-laptop","on_demand":true},`+
 			`{"local":"/home/ada/Documents/Thesis","remote_id":"n2","remote_path":"My files / Thesis"},`+
-			`{"local":"/home/ada/Pictures","remote_id":"n3","remote_path":"My files / ada-laptop backup / Pictures","way":"up"}],"left_out":{"n2":[{"id":"a","path":"Old/Drafts"},{"id":"b","path":"Films"}]}}`), 0o600)
+			`{"local":"/home/ada/Pictures","remote_id":"n3","remote_path":"My files / ada-laptop backup / Pictures","way":"up"},`+
+			`{"local":"/home/ada/Papers","remote_id":"vault-0011223344556677","remote_path":"Backups/ada-laptop/Papers","way":"vault"}],"left_out":{"n2":[{"id":"a","path":"Old/Drafts"},{"id":"b","path":"Films"}]}}`), 0o600)
 		c2, err := desktop.Open(two)
 		if err != nil {
 			t.Fatal(err)
@@ -140,6 +144,12 @@ func TestThePagesDraw(t *testing.T) {
 		u.statusPage(desktop.Status{State: desktop.Trouble, Err: "the server cannot be reached.", Folders: []desktop.FolderStatus{
 			{Pair: c2.Settings().Folders[1], Err: "the server cannot be reached"}}})
 		shot("5-trouble")
+		u.statusPage(desktop.Status{State: desktop.Trouble, Err: desktop.ErrVaultRemoved.Error(), Folders: []desktop.FolderStatus{
+			{Pair: c2.Settings().Folders[3], Err: desktop.ErrVaultRemoved.Error()}}})
+		shot("5c-vault-password")
+		buttonIn(t, u.w.Content(), T("Enter password…"), 0).Tapped(nil)
+		shot("5d-vault-password-asked")
+		u.w.Canvas().Overlays().Top().Hide()
 		quota := int64(30_000_000_000)
 		failed := desktop.Status{State: desktop.Trouble, Storage: &desktop.Storage{Used: 25_000_000_000, Limit: &quota}, Last: at}
 		for i := range 7 {

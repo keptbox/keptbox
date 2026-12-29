@@ -1,7 +1,7 @@
 # La caja fuerte
 
 La caja fuerte es para esos pocos archivos que nadie más debería leer, ni siquiera quien administra el servidor. Se cifran en tu
-navegador o en tu teléfono antes de enviarse. El servidor no ve ni sus nombres ni lo que contienen.
+navegador, en tu teléfono o en tu ordenador antes de enviarse. El servidor no ve ni sus nombres ni lo que contienen.
 
 <Shot name="vault" alt="La caja fuerte abierta" />
 
@@ -22,9 +22,12 @@ Si pierdes tanto la contraseña como la clave de recuperación, los archivos se 
 - **Lo que eliminas ahí desaparece.** No va a la papelera, donde nadie podría abrirlo.
 - Al mover un archivo dentro, se cifra y luego se eliminan el original y sus versiones. Las copias anteriores, como las de una copia de seguridad, quedan tal como
   estaban: queda protegido a partir de ahora, no hacia atrás.
+- En un navegador puedes soltar una carpeta entera sobre la caja fuerte abierta, o elegir una con **Subir carpeta**. ¿Se detuvo a medias? Añade la misma carpeta
+  otra vez: lo que ya está allí no se envía dos veces.
 - Un teléfono puede [hacer copia de carpetas](/use/phone-backup) en la caja fuerte mientras está bloqueada. Así puede añadir archivos, pero no
-  leerlos. Si pierdes el teléfono, quítalo de la lista en **Teléfonos**. Un teléfono que no esté en la lista, o que conozca otra caja fuerte distinta de la que
-  hay en tu servidor, no envía nada hasta que abras la caja fuerte en él.
+  leerlos. Un ordenador puede hacer lo mismo con [el programa de escritorio](/use/computer#into-the-vault). Si se pierde el teléfono o el ordenador, quítalo de la
+  lista en **Dispositivos**. Uno que no esté en la lista, o que conozca otra caja fuerte distinta de la que hay en tu servidor, no envía nada hasta que escribas la
+  contraseña de la caja fuerte en él.
 - En la aplicación puedes elegir que la caja fuerte se abra **solo en la aplicación**. Un servidor comprometido podría cambiar la página web
   que te pide la contraseña; la aplicación no viene del servidor.
 

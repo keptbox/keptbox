@@ -1,7 +1,7 @@
 # Kasa
 
 Kasa, sunucuyu yöneten kişi dahil başka kimsenin okumaması gereken birkaç dosyanız içindir. Bu dosyalar gönderilmeden önce
-tarayıcınızda veya telefonunuzda şifrelenir. Sunucu ne adlarını ne de içindekileri görür.
+tarayıcınızda, telefonunuzda veya bilgisayarınızda şifrelenir. Sunucu ne adlarını ne de içindekileri görür.
 
 <Shot name="vault" alt="Açık durumdaki Kasa" />
 
@@ -21,9 +21,12 @@ Hem parolayı hem de kurtarma anahtarını kaybederseniz dosyalar kalıcı olara
 - **Burada sildikleriniz kalıcı olarak gider.** Kimsenin açamayacağı çöp kutusuna gitmez.
 - Kasaya taşınan dosya önce şifrelenir, ardından aslı ve eski sürümleri silinir. Yedekler gibi daha önceki kopyalar olduğu
   gibi kalır: dosya bundan sonrası için güvendedir, öncesi için değil.
+- Tarayıcıda bir klasörü olduğu gibi açık kasaya sürükleyip bırakabilir veya **Klasör yükle** ile seçebilirsiniz. Yükleme yarıda mı kaldı? Aynı klasörü
+  yeniden ekleyin. Kasada zaten bulunan dosyalar tekrar gönderilmez.
 - Bir telefon, kasa kilitliyken bile [klasörleri kasaya yedekleyebilir](/use/phone-backup). Bu şekilde dosya ekleyebilir ama
-  okuyamaz. Telefon kaybolursa **Telefonlar** altındaki listeden çıkarın. Telefon listede yoksa ya da tanıdığı kasa sunucunuzdakinden
-  farklıysa kasayı o telefonda açana kadar hiçbir şey göndermez.
+  okuyamaz. Bilgisayarınız da [masaüstü programıyla](/use/computer#into-the-vault) aynısını yapabilir. Telefonunuz veya bilgisayarınız kaybolursa
+  cihazı **Cihazlar** altındaki listeden çıkarın. Cihaz listede yoksa ya da tanıdığı kasa sunucunuzdakinden farklıysa
+  o cihazda kasa parolasını girene kadar hiçbir şey göndermez.
 - Uygulamada kasanın **yalnızca uygulamada** açılmasını seçebilirsiniz. Ele geçirilen bir sunucu parolanızı isteyen web
   sayfasını değiştirebilir; ancak uygulama sunucudan gelmez.
 

@@ -43,6 +43,8 @@ Auch 3D-Modelle öffnen sich (`.glb`, `.gltf`, `.obj`, `.stl`): Drehe sie mit de
 Dein Browser zeichnet sie selbst, daher belasten sie deinen Server nicht. Lass die Bilder eines Modells in dem Ordner, in dem es danach sucht.
 Eine `.blend`-Datei zeigt das kleine Bild, das Blender darin gespeichert hat.
 
+Dateien sehen aus wie kleine Blätter Papier. Die Farbe hängt vom Dateityp ab. Unter *Einstellungen → Darstellung* wählst du, was auf den Blättern zu sehen ist (Buchstaben wie PDF und XLS oder Bildzeichen) und wie deine Ordner aussehen.
+
 Eine Markdown-Notiz (`.md`), auch eine in Obsidian geschriebene, wird formatiert angezeigt: Ihre Bilder, Tabellen, Hinweisboxen und Links zu anderen Notizen funktionieren.
 
 ## Dateien finden {#finding-them}

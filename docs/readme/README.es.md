@@ -116,7 +116,7 @@ La lista completa, con una página sobre cada cosa: **[todo lo que hace](https:/
 
 ## Aplicaciones
 
-La versión más reciente es la **0.10.7** ([novedades](../releases/0.10.7.md)).
+La versión más reciente es la **0.10.8** ([novedades](../releases/0.10.8.md)).
 
 | | |
 |---|---|
