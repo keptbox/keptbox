@@ -1963,8 +1963,9 @@ test('a grid takes up to 12 columns, fewer when the side menu is dragged wider (
 	for (let i = 0; i < 12 && (await smaller.isEnabled()); i++) await smaller.click();
 	await expect(smaller).toBeDisabled();
 	const grid = page.getByRole('grid');
-	const columns = () => grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);
-	expect(await columns()).toBe(12);
+	// Waited for each time: the grid hears of its new width a moment after the window has it.
+	const columns = () => expect.poll(() => grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length));
+	await columns().toBe(12);
 	const edge = page.getByRole('button', { name: 'Side menu width' });
 	const nav = page.getByRole('navigation', { name: 'Main' }).first();
 	const before = (await nav.boundingBox())!.width;
@@ -1977,12 +1978,12 @@ test('a grid takes up to 12 columns, fewer when the side menu is dragged wider (
 	expect(after).toBeGreaterThan(before);
 	expect(after).toBeLessThanOrEqual(before * 1.5 + 1); // at most half as wide again
 	await page.setViewportSize({ width: 1000, height: 800 });
-	expect(await columns()).toBeLessThan(12); // fewer rather than squeezed
+	await columns().toBeLessThan(12); // fewer rather than squeezed
 	// Larger: fewer columns; the compact view takes the same steps.
 	await page.setViewportSize({ width: 1600, height: 900 });
-	const before12 = await columns();
+	await columns().toBe(12); // also beside the wider side menu
 	await page.getByRole('button', { name: 'Larger tiles' }).first().click();
-	expect(await columns()).toBeLessThan(before12);
+	await columns().toBeLessThan(12);
 	await page.getByRole('button', { name: 'Compact view' }).first().click();
 	await expect(page.getByRole('button', { name: 'Larger tiles' }).first()).toBeVisible();
 	await page.evaluate(() => {
