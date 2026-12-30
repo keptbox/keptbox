@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -205,8 +206,8 @@ func (s *server) trashMany(w http.ResponseWriter, r *http.Request) {
 	}
 	var mine []drive.TrashItem
 	for _, it := range in.Items {
-		if vault, err := s.Drive.IsVaultFolder(ctx, user.ID, it.ID); err == nil && vault {
-			say(it.ID, drive.ErrVaultFolder) // as one at a time (review D1)
+		if vault, err := s.Drive.IsVaultFolder(ctx, user.ID, it.ID); err != nil || vault {
+			say(it.ID, cmp.Or(err, drive.ErrVaultFolder)) // as one at a time (review D1); what cannot be asked now is not "no"
 			continue
 		}
 		mine = append(mine, it)

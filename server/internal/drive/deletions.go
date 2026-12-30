@@ -250,6 +250,16 @@ func (d *Drive) deleteRound(ctx context.Context) (bool, error) {
 		}
 		finished = append(finished, *j)
 	}
+	// On the disk before it is forgotten that they were to go (ADR 0134).
+	left := map[string]bool{}
+	for _, j := range finished {
+		if j.path != "" {
+			left[filepath.Dir(j.path)] = true
+		}
+	}
+	for dir := range left {
+		d.syncDir(dir)
+	}
 	d.progressMu.Lock()
 	d.awaited = awaited
 	d.progressMu.Unlock()

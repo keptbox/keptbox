@@ -26,8 +26,9 @@
 	});
 
 	async function allow() {
+		if (!me) return;
 		try {
-			const { code } = await api.appCode(challenge);
+			const { code } = await api.appCode(challenge, me.user.id);
 			done = true;
 			location.href = `keptbox://signed-in?code=${encodeURIComponent(code)}&state=${encodeURIComponent(returnTo)}`;
 		} catch (e) {

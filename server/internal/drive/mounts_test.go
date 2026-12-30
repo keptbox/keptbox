@@ -98,6 +98,33 @@ func TestAnEmptyMountPointIsStillAway(t *testing.T) {
 	if diskReady(dir) {
 		t.Fatal("KeptBox's own folder alone does not make it there")
 	}
+	put := func(name string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(keptOnDisk + "/uploads/left")
+	if diskReady(dir) {
+		t.Fatal("what an older version left on its way there does not either (ADR 0132)")
+	}
+	if err := makeEachFolder(dir, "bob"); !errors.Is(err, ErrDiskAway) {
+		t.Fatalf("a person's folder on the mount point: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, eachFolder)); err == nil {
+		t.Fatal("a person's folder was made on the mount point")
+	}
+	if _, _, err := (mountPoint{Path: dir}).open(".", true); !errors.Is(err, ErrDiskAway) {
+		t.Fatalf("opened: %v", err)
+	}
+	put(keptOnDisk + "/trash/deleted")
+	if !diskReady(dir) {
+		t.Fatal("a disk with everything on it in the trash is there")
+	}
+	os.RemoveAll(filepath.Join(dir, keptOnDisk, "trash"))
 	if err := (&Drive{}).MarkDisk(dir); err != nil || !diskReady(dir) {
 		t.Fatalf("marked: %v", err)
 	}

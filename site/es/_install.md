@@ -317,8 +317,33 @@ y modificados se conservan 30 días. Cifrarla es opcional. **En la nube**, siemp
 frase de contraseña que solo conoces tú.
 
 **Otras nubes.** Ejecuta `rclone config` una vez en el servidor, con el usuario con el que se ejecuta
-KeptBox. El servicio aparecerá entonces en Administración → Almacenamiento y copia de seguridad → Otra nube. rclone habla
-directamente con el servicio, así que no hace falta montarlo como disco.
+KeptBox. El servicio aparecerá en Administración → Almacenamiento y copia de seguridad → Un servicio en la nube. rclone se comunica
+directamente con el servicio, así que no hace falta montarlo como disco. Si el servidor no tiene navegador, responde `n` cuando rclone
+te pregunte si puedes usar uno. Te indicará qué comando ejecutar en un equipo que sí lo tenga.
+
+**Con Docker**, la imagen ya incluye rclone. Ejecuta este comando en la carpeta donde está `compose.yml`:
+
+```sh
+docker compose exec kept rclone config
+```
+
+Si arrancaste KeptBox de otra forma (CasaOS, Umbrel, `docker run`), usa `docker exec -it <container> rclone config`. Los
+ajustes y los datos de acceso al servicio se guardan en `.kept/rclone`, dentro de la carpeta de datos. Así se conservan
+aunque cambies de imagen o ejecutes `kept move`.
+
+Si ya tienes rclone configurado y quieres usar esos ajustes, monta la **carpeta** entera en vez de montar solo
+`rclone.conf` e indica dónde está el archivo:
+
+```yaml
+    volumes:
+      - /path/to/rclone:/rclone
+    environment:
+      RCLONE_CONFIG: /rclone/rclone.conf
+```
+
+El usuario con el que se ejecuta KeptBox (uid 1000 salvo que `KEPT_UID` indique otro) debe poder escribir en esa carpeta.
+Cada vez que renueva el acceso al servicio, rclone sustituye el archivo por uno nuevo. Si montas el archivo por separado,
+rclone no puede sustituirlo y las copias de seguridad dejarán de hacerse cuando caduque el acceso.
 
 **Recuperar archivos.** En la ventana de Copia de seguridad elige Recuperar y una fecha. Los archivos
 vuelven en una carpeta nueva dentro de Mis archivos, sin tocar nada de lo que ya tienes ahí. En un
@@ -384,11 +409,13 @@ sudo systemctl start keptbox
 
 Si la nueva versión actualizó la base de datos, esto se detiene y te explica por qué. Añade
 `--restore-database` para restaurar la copia hecha antes de actualizar: las cuentas, los elementos
-compartidos y los ajustes cambiados desde entonces también vuelven atrás. Se reactivan las sesiones que cerraste desde entonces en tus dispositivos.
-Vuelven a funcionar tu contraseña anterior y los enlaces y contraseñas de aplicación que eliminaste. Las personas que quitaste de una carpeta vuelven a tener acceso.
-Revisa todo esto cuando arranque el servidor. Los archivos añadidos desde
-entonces siguen en el disco y el siguiente escaneo los detecta. La base de datos actual se guarda al lado
-como `.before-rollback-<time>`.
+compartidos y los ajustes cambiados desde entonces también vuelven atrás. Las sesiones que cerraste en tus dispositivos siguen cerradas,
+los enlaces y las contraseñas de aplicación que eliminaste siguen sin funcionar y las personas que quitaste de una carpeta siguen sin acceso.
+Se mantienen las contraseñas actuales. Las fotos que pasaste a la carpeta bloqueada vuelven a su sitio anterior, así que vuelve a ponerlas en la carpeta bloqueada.
+Los archivos añadidos desde entonces siguen en el disco y el siguiente escaneo los detecta. La base de datos actual se guarda al lado como `.before-rollback-<time>`.
+
+Si restauras a mano una copia de la base de datos, todo queda como el día de la copia, con los dispositivos, enlaces y
+contraseñas de entonces. Revísalos cuando arranque el servidor.
 
 No pueden ejecutarse dos servidores sobre la misma carpeta de datos: el segundo se niega a arrancar.
 
@@ -593,8 +620,8 @@ abrir hasta que vuelva a estar disponible. Consulta [ADR 0014](adr/0014-attached
 `<target>/<username>/files/`, conservando los archivos eliminados y modificados durante 30 días en
 `.deleted/`; cifrarla es opcional. En la nube siempre va cifrada.
 
-Para una nube, instala rclone en el servidor, ejecuta `rclone config` una vez para añadir un remoto (aquí
-llamado `mycloud`) como el usuario con el que se ejecuta KeptBox y después configura
+Para una nube, instala rclone en el servidor (la imagen de Docker ya lo incluye). Ejecuta `rclone config` una vez para añadir un remoto
+(aquí llamado `mycloud`) con el usuario con el que se ejecuta KeptBox (con Docker, `docker compose exec kept rclone config`) y después configura
 `KEPT_BACKUP_TARGETS=cloud=rclone:mycloud:KeptBox`.
 
 Para restaurar una copia de seguridad cifrada, incluso en un equipo nuevo, solo con el destino y la frase
@@ -604,6 +631,13 @@ de contraseña:
 kept restore --target /mnt/usb/backup --to /some/empty/folder
 kept restore --target rclone:mycloud:KeptBox --to /some/empty/folder
 ```
+
+Si en el destino de la copia faltan archivos o hay algunos dañados, se restauran todos los demás. Junto a ellos encontrarás `Not brought back.txt`,
+con la lista de los que no se pudieron recuperar. Para evitarlo, cada vez que hace una copia, KeptBox lee
+algunos archivos del destino y vuelve a enviar los que faltan o están dañados. Cuando eso ocurre, te avisa en la ventana de Copia de seguridad.
+
+Si el destino no admite un archivo, KeptBox lo omite y muestra su nombre en la ventana de Copia de seguridad. Puede pasar con un archivo de más de 4 GB en un disco FAT32 o, en una copia normal,
+con un nombre que lleve signos como `:` o `?` en un disco formateado para Windows (exFAT, FAT32). Una copia cifrada admite cualquier nombre.
 
 La papelera, las versiones antiguas y los enlaces compartidos no se incluyen en la copia. Consulta
 [ADR 0019](adr/0019-encrypted-backup.md).

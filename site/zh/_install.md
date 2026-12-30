@@ -238,7 +238,34 @@ kept.example.com {
 
 **备份到磁盘时**，备份结果是不依赖 KeptBox 就能直接打开的普通文件；已删除和被更改的文件会保留 30 天。是否加密可以自行选择。**备份到云端时**，备份始终会加密，使用只有你知道的口令。
 
-**其他云服务。** 在服务器上以 KeptBox 运行所用的用户身份执行一次 `rclone config`。完成后，该服务就会出现在“管理 → 存储空间与备份 → 其他云服务”中。rclone 会直接与云服务通信，不需要把它挂载成磁盘。
+**其他云服务。** 在服务器上以 KeptBox 运行所用的用户身份执行一次 `rclone config`。完成后，
+该服务就会出现在“管理 → 存储空间与备份 → 云服务”中。rclone 会直接与云服务通信，
+不需要把它挂载成磁盘。如果服务器上没有浏览器，请在 rclone 询问是否使用浏览器时输入 `n`。
+它会告诉你该在有浏览器的电脑上运行什么命令。
+
+**如果使用 Docker**，镜像里已包含 rclone。请在 `compose.yml` 所在的文件夹中运行：
+
+```sh
+docker compose exec kept rclone config
+```
+
+如果是用其他方式（CasaOS、Umbrel、`docker run`）启动的，请运行 `docker exec -it <container> rclone config`。
+设置和云服务的登录信息都保存在数据文件夹下的 `.kept/rclone` 中，
+换用新镜像或运行 `kept move` 都不会丢失这些信息。
+
+如果想沿用已有的 rclone 设置，请挂载配置文件所在的**文件夹**，不要单独挂载 `rclone.conf`，
+并指定配置文件的位置：
+
+```yaml
+    volumes:
+      - /path/to/rclone:/rclone
+    environment:
+      RCLONE_CONFIG: /rclone/rclone.conf
+```
+
+运行 KeptBox 的用户（uid 默认为 1000，可通过 `KEPT_UID` 更改）必须有权写入这个文件夹。
+rclone 每次更新登录凭据时都会用新文件替换旧文件。单独挂载的文件无法替换，
+一旦登录凭据过期，备份就会停止。
 
 **恢复文件。** 在“备份”窗口中选择“恢复”并指定日期。文件会作为一个新文件夹恢复到“我的文件”中，现有内容不会受到任何改动。如果是在新服务器上或重装之后：先添加相同的备份位置，打开“备份”窗口，选择“恢复较早的备份”并输入口令。云端备份必须凭借口令才能打开，请务必把口令保存在这台服务器以外的地方。
 磁盘上的普通副本不需要口令。重装后，你可以在备份磁盘的 `<your username>/files` 文件夹里找到这些文件，
@@ -283,7 +310,15 @@ sudo chown -R kept:kept /srv/kept/.kept    # 让 root 恢复的文件重新归�
 sudo systemctl start keptbox
 ```
 
-如果新版本升级过数据库，命令会停下来并给出说明。加上 `--restore-database` 即可恢复升级前保存的副本：此期间更改过的账户、共享和设置也会一并回到升级前的状态。在这期间退出登录的设备会恢复登录，已删除的应用密码和链接会重新生效，被移出文件夹的人又能访问该文件夹，旧密码也能再次使用。请在服务启动后逐一检查。之后新增的文件仍保留在磁盘上，下次扫描就会发现它们。当前的数据库则会以 `.before-rollback-<time>` 的名称保留在旁边。
+如果新版本升级过数据库，命令会停下来并给出说明。加上 `--restore-database` 即可
+恢复升级前保存的副本。在这期间更改过的账户、共享和设置也会一并回到升级前的状态。
+在这期间退出登录的设备不会自动恢复登录，已删除的应用密码和链接仍然无效，
+被移出文件夹的人仍无法访问该文件夹。登录时仍用回滚前的密码。在这期间放入锁定文件夹的照片
+会回到原来的位置，请重新放入锁定文件夹。之后新增的文件仍保留在磁盘上，
+下次扫描就会发现它们。当前的数据库则会以 `.before-rollback-<time>` 的名称保留在旁边。
+
+如果你手动用副本替换数据库，设备的登录状态、链接和密码都会恢复到制作副本当天的状态。
+请在服务启动后逐一检查。
 
 同一个数据文件夹不能同时运行两个服务器：第二个会拒绝启动。
 
@@ -427,7 +462,9 @@ ReadWritePaths=/mnt/hdd
 
 `KEPT_BACKUP_TARGETS` 用于在*设置 → 文件 → 备份*中向用户提供备份位置：可以是另一块磁盘上的文件夹，也可以是通过 [rclone](https://rclone.org) 连接的云服务。备份到磁盘时，文件会以普通副本的形式保存在 `<target>/<username>/files/` 中，已删除和被更改的文件会在 `.deleted/` 中保留 30 天；是否加密可自行选择。备份到云端时始终加密。
 
-如需备份到云端，请先在服务器上安装 rclone，以 KeptBox 运行所用的用户身份运行一次 `rclone config` 添加远程存储（这里假设命名为 `mycloud`），然后设置 `KEPT_BACKUP_TARGETS=cloud=rclone:mycloud:KeptBox`。
+如需备份到云端，请先在服务器上安装 rclone（Docker 镜像已内置），再以运行 KeptBox 的用户身份
+运行一次 `rclone config`（使用 Docker 时运行 `docker compose exec kept rclone config`）添加远程存储（这里假设命名为 `mycloud`），然后设置
+`KEPT_BACKUP_TARGETS=cloud=rclone:mycloud:KeptBox`。
 
 只需提供目标位置和口令，即可恢复加密备份（即使在新机器上也可以）：
 
@@ -436,7 +473,15 @@ kept restore --target /mnt/usb/backup --to /some/empty/folder
 kept restore --target rclone:mycloud:KeptBox --to /some/empty/folder
 ```
 
-回收站、旧版本和共享链接不包含在备份中。请参阅 [ADR 0019](adr/0019-encrypted-backup.md)。
+即使备份位置有文件损坏或丢失，其他文件也会照常恢复。恢复后的文件旁边会有一份 `Not brought back.txt`，
+列出未能恢复的文件。为避免这种情况，KeptBox 每次备份都会从备份位置读回一部分文件进行检查，
+发现文件损坏或丢失就会重新发送，并在“备份”窗口中提示你。
+
+备份位置不支持的文件会被跳过，文件名会列在“备份”窗口中。例如，FAT32 磁盘无法存放超过 4 GB 的文件。
+在为 Windows 格式化的磁盘（exFAT、FAT32）上保存普通副本时，文件名不能含有 `:` 或 `?` 等字符。加密备份支持任何文件名。
+
+回收站、旧版本和共享链接不包含在备份中。请参阅
+[ADR 0019](adr/0019-encrypted-backup.md)。
 
 <!-- #endregion backup-targets -->
 

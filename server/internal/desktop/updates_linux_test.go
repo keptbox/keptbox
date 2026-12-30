@@ -37,7 +37,7 @@ type release struct {
 	image string
 }
 
-const oldOne = "#!/bin/sh\necho the old one\n"
+const oldOne = "#!/bin/sh\n[ \"$1\" = version ] || exit 3\necho keptbox-desktop 1.0.0\n"
 
 func newRelease(t *testing.T, version string) *release {
 	t.Helper()
@@ -112,6 +112,26 @@ func TestANewVersionIsPutInTheAppImagesPlace(t *testing.T) {
 	}
 	if n, err := r.ups.Look(t.Context()); n != nil || err != nil {
 		t.Fatal("offered again before the restart: ", n, err)
+	}
+}
+
+// The person said yes to a version newer than the one that runs. Another one put there meanwhile, by hand or by a second window, is not
+// replaced for that: it may be newer still.
+func TestAnotherVersionPutThereMeanwhileStays(t *testing.T) {
+	r := newRelease(t, "1.1.0")
+	n, err := r.ups.Look(t.Context())
+	if err != nil || n == nil {
+		t.Fatal(n, err)
+	}
+	other := strings.Replace(oldOne, "1.0.0", "1.2.0", 1)
+	if err := os.WriteFile(r.image, []byte(other), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ups.Install(t.Context(), n); !errors.Is(err, update.ErrAnotherVersion) {
+		t.Error("it says", err)
+	}
+	if b, err := os.ReadFile(r.image); err != nil || string(b) != other {
+		t.Errorf("in its place: %q %v", b, err)
 	}
 }
 

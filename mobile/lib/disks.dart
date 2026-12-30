@@ -28,6 +28,18 @@ class Disks extends ChangeNotifier {
 
   Disk? get chosen => current == null ? null : list.where((d) => d.nodeId == current).firstOrNull;
 
+  /// The disks as folders of My files instead of tabs beside it (ADR 0137), once chosen from its ⋮; on this phone.
+  static const _inside = 'disks-inside';
+  bool inside = false;
+
+  void loadLook(SharedPreferences prefs) => inside = prefs.getBool(_inside) ?? false;
+
+  Future<void> setInside(bool on) async {
+    inside = on;
+    notifyListeners();
+    await (await SharedPreferences.getInstance()).setBool(_inside, on);
+  }
+
   /// Asks again in a while when a disk is being listed, so that what it found grows where it shows (K1777).
   Timer? _again;
   static Duration every = const Duration(seconds: 4); // tests make it short

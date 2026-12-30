@@ -66,7 +66,7 @@ func (d *Drive) inParts(ctx context.Context, count int, step func(tx *sql.Tx, i 
 				part = append(part, i)
 			}
 			for dir := range flush { // once each, not once an item
-				syncDir(dir)
+				d.syncDir(dir)
 			}
 			return rollback, nil
 		})

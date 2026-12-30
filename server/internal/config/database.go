@@ -114,24 +114,4 @@ func isPostgres(s string) bool {
 }
 
 // writeSecret writes text to path for the server's user alone, whole or not at all.
-func writeSecret(path, text string) error {
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.WriteString(text + "\n")
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp, path)
-	}
-	if err != nil {
-		os.Remove(tmp)
-	}
-	return err
-}
+func writeSecret(path, text string) error { return replaceWith(path, text+"\n", 0o600) }

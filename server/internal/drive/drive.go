@@ -32,6 +32,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/keptbox/keptbox/server/internal/config"
@@ -42,6 +43,7 @@ import (
 
 var (
 	ErrNotFound   = errors.New("not found")
+	ErrBusy       = errors.New("the server has too much open at once") // for now: whoever asks later gets it
 	ErrConflict   = errors.New("an item with this name already exists")
 	ErrStale      = errors.New("the item was changed by someone else; reload and try again")
 	ErrNotDir     = errors.New("not a folder")
@@ -100,15 +102,20 @@ type Drive struct {
 	bringing    atomic.Int32 // files an import is writing now
 	broughtAt   atomic.Int64 // when the last of them ended, in Unix nanoseconds
 
-	mu             sync.Mutex      // serialises writes
-	after          []func()        // run after the current write commits; guarded by mu
-	changed        map[string]bool // owners whose journal grew in the current write; guarded by mu
+	mu             sync.Mutex             // serialises writes
+	after          []func()               // run after the current write commits; guarded by mu
+	changed        map[string]bool        // owners whose journal grew in the current write; guarded by mu
+	late           []lateBack             // what could not be taken back yet; guarded by mu
+	moved          map[string]fs.FileInfo // what the renames of this write put where, on attached disks (noteMoved)
+	movedMu        sync.Mutex
 	uploads        uploadState
 	holds          map[*Hold]struct{}   // room kept for what is on its way in; guarded by mu
 	limits         map[string]limitSeen // see sawLimit; guarded by mu
 	marker         string               // a file that is only there when the disk is
 	events         *Hub
 	statfs         func(path string) (free, total int64, ok bool)
+	tight          atomic.Int64                             // how often something did not fit since there was much room; see isTight
+	syncDir        func(dir string)                         // tests watch it
 	disks          map[string]map[string]mountPoint         // attached disks: username, name, where and how
 	disksMu        sync.RWMutex                             // changes when a disk is added in the web app
 	disksChanged   chan struct{}                            // the disks were read again
@@ -197,19 +204,23 @@ func New(db *sql.DB, cfg config.Config, log *slog.Logger) *Drive {
 		UploadQuiet:  10 * time.Second,
 		events:       newHub(),
 		statfs:       statfs,
-		marker:       markerOf(cfg.StateDir()),
+		syncDir:      syncDir,
+		marker:       markerOf(cfg.DataMark(), cfg.StateDir()),
 		postgres:     dbpkg.DialectOf(db) == dbpkg.Postgres,
 	}
 }
 
-// markerOf is what says the data disk is there: the state folder in the data folder, gone with the disk.
-// It was the SQLite file, which a server on PostgreSQL does not have (ADR 0040): it never noticed a disk
-// gone, nor gave up its reserve on a full one. Empty when the folder is not there at the start.
-func markerOf(path string) string {
-	if _, err := os.Stat(path); err != nil {
-		return ""
+// markerOf is what says the data disk is there: the mark a server leaves in its state folder at each start, or that folder where it could
+// not be written, gone with the disk. Not the folder alone: whatever writes just when the disk goes could make that one anew. It was the
+// SQLite file, which a server on PostgreSQL does not have (ADR 0040): it never noticed a disk gone, nor gave up its reserve on a full one.
+// Empty when neither is there at the start.
+func markerOf(paths ...string) string {
+	for _, p := range paths {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
 	}
-	return path
+	return ""
 }
 
 // DiskReserve is space kept free on the data disk: uploads that would eat
@@ -571,7 +582,7 @@ func (d *Drive) CreateRoot(ctx context.Context, tx *sql.Tx, userID, username str
 		return Node{}, err
 	}
 	p := filepath.Join(d.filesDir, username)
-	if err := os.MkdirAll(p, 0o750); err != nil {
+	if err := d.ownFolder(p); err != nil {
 		return Node{}, err
 	}
 	return n, d.recordStat(ctx, tx, n.ID, p)
@@ -756,6 +767,20 @@ func (d *Drive) Open(ctx context.Context, userID, id string) (*os.File, Node, er
 	return d.open(ctx, func() (Node, []Node, error) { return d.live(ctx, d.db, userID, id) })
 }
 
+var openFails atomic.Pointer[func(p string) error] // tests imagine a server that has too much open
+
+func mayOpen(p string) error {
+	if fails := openFails.Load(); fails != nil {
+		return (*fails)(p)
+	}
+	return nil
+}
+
+// IsBusy says whether err is of a moment in which the server, or the whole machine, had no more files to open or no memory.
+func IsBusy(err error) bool {
+	return errors.Is(err, ErrBusy) || errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) || errors.Is(err, syscall.ENOMEM)
+}
+
 // open opens the file that find names, with its ancestors. A folder on the way may be getting another name at this very moment, and the disk
 // has it a little before the list does: what is not where the list says is looked up once more while nothing is being changed.
 func (d *Drive) open(ctx context.Context, find func() (Node, []Node, error)) (*os.File, Node, error) {
@@ -777,10 +802,20 @@ func (d *Drive) open(ctx context.Context, find func() (Node, []Node, error)) (*o
 		if err == nil {
 			return f, n, nil
 		}
+		// The file is there, and nothing may be concluded from this about it.
+		if IsBusy(err) {
+			return nil, Node{}, fmt.Errorf("%w: %w", ErrBusy, err)
+		}
 		if !again && errors.Is(err, fs.ErrNotExist) {
 			d.mu.Lock()
 			defer d.mu.Unlock()
 			continue
+		}
+		if m, on := d.diskAt(p); on && !m.ready() {
+			return nil, Node{}, onDiskAway{}
+		}
+		if err := d.StorageProblem(); err != nil {
+			return nil, Node{}, err
 		}
 		d.log.Warn("file missing, not a regular file, or reached through a link on disk", "node", n.ID, "path", p, "err", err)
 		return nil, Node{}, ErrNotFound
@@ -899,17 +934,25 @@ func (d *Drive) OpenWithin(ctx context.Context, ownerID, rootID, id string) (*os
 
 // --- Writes ------------------------------------------------------------------
 
-// write runs fn in a transaction while holding the write lock. fn returns an
-// undo function for its disk changes, which runs if the commit fails. Cleanup
-// that must only happen once the change is durable goes in afterCommit.
 // afterCommit registers f to run after the current write commits. Only call
 // it from inside a write function.
 func (d *Drive) afterCommit(f func()) { d.after = append(d.after, f) }
 
+// write runs fn in a transaction while holding the write lock. fn returns an
+// undo function for its disk changes, which runs if the commit fails. Cleanup
+// that must only happen once the change is durable goes in afterCommit.
+// Its turn come, it asks allowedNow first.
 func (d *Drive) write(ctx context.Context, fn func(tx *sql.Tx) (undo func(), err error)) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.renameBackLate()
+	if err := allowedNow(ctx); err != nil {
+		return err
+	}
 	d.after = nil
+	d.movedMu.Lock()
+	d.moved = nil
+	d.movedMu.Unlock()
 	d.changed = map[string]bool{}
 	// The one who asked may go at any moment; the transaction does not end with them. Cut while it is being
 	// committed, PostgreSQL may have kept it and the driver says it failed: the disk would be put back and the
@@ -927,12 +970,19 @@ func (d *Drive) write(ctx context.Context, fn func(tx *sql.Tx) (undo func(), err
 		return ctx.Err()
 	}
 	if err != nil {
-		return err
+		return d.OrAway(err)
 	}
 	if d.beforeCommit != nil {
 		if err := d.beforeCommit(); err != nil {
 			return err
 		}
+	}
+	// A file that was not there may be missing, or its disk: what was done about it holds only for the first. On PostgreSQL nothing else would say so.
+	if err := d.StorageProblem(); err != nil {
+		if undo != nil {
+			undo()
+		}
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		if undo != nil {
@@ -948,6 +998,104 @@ func (d *Drive) write(ctx context.Context, fn func(tx *sql.Tx) (undo func(), err
 		d.events.publish(owner)
 	}
 	return nil
+}
+
+// lateBack is a rename that has still to be undone, on a disk that went in the middle of it, or with no to, a folder made there.
+type lateBack struct {
+	disk, from, to string
+	was            fs.FileInfo // what the rename had put at from, where that is known: another disk may be in the place of this one by then
+}
+
+// renameBack undoes a rename of a write that did not go through. The disk may have gone just then: what cannot be taken back now is before the
+// next write (renameBackLate). Only call it from inside a write function or as what it returned.
+func (d *Drive) renameBack(from, to string) {
+	d.undoOrLate(lateBack{disk: d.attachedDiskOf(from, to), from: from, to: to})
+}
+
+// removeBack is renameBack for a folder that was made: it goes again, unless something is in it by now.
+func (d *Drive) removeBack(p string) { d.undoOrLate(lateBack{disk: d.attachedDiskOf(p), from: p}) }
+
+// undoOrLate does it now, or notes it for when the disk is there again.
+func (d *Drive) undoOrLate(l lateBack) {
+	d.movedMu.Lock()
+	l.was = d.moved[l.from]
+	d.movedMu.Unlock()
+	// What is of the same disk goes in its order: a place may be free only once the one before is back.
+	if !slices.ContainsFunc(d.late, func(o lateBack) bool { return o.disk == l.disk }) && !IsAway(d.undoStep(l)) {
+		return
+	}
+	d.late = append(d.late, l)
+}
+
+var errOther = errors.New("another disk is in its place, or the file was changed there")
+
+// undoStep does it, and answers that the disk is away wherever it may be that: a step left out for "nothing is there" lets the next one find its
+// place taken, and what was replaced has no place to go back to.
+func (d *Drive) undoStep(l lateBack) error {
+	for tries := 1; ; tries++ {
+		var err error
+		if l.was != nil {
+			if now, lerr := d.lstat(l.from); lerr == nil && !sameAfterwards(l.was, now) {
+				return errOther
+			}
+		}
+		if l.to == "" {
+			err = d.remove(l.from)
+		} else {
+			err = d.rename(l.from, l.to)
+		}
+		if err = d.OrAway(err); !errors.Is(err, fs.ErrNotExist) || tries == 5 || !d.exists(l.from) {
+			return err
+		} // it was away for a moment, and what is to go back is there
+	}
+}
+
+// attachedDiskOf is the attached disk one of these is on, or "".
+func (d *Drive) attachedDiskOf(paths ...string) string {
+	for _, p := range paths {
+		if m, _, ok := d.inKeptOnDisk(p); ok {
+			return m.Path
+		}
+		if m, ok := d.diskAt(p); ok {
+			return m.Path
+		}
+	}
+	return ""
+}
+
+// IsAway says that something failed because the disk it is on is not there.
+func IsAway(err error) bool {
+	return errors.Is(err, ErrDiskAway) || errors.Is(err, ErrStorageUnavailable) || errors.Is(err, ErrStorageOffline)
+}
+
+// renameBackLate takes back what renameBack could not, once the disk is there again, before anything else is changed: what comes next goes by
+// what is where, and a scan does not look for what is missing in a folder that has gone to the trash since. After a stop of the server the
+// first scan puts it back instead (interrupted.go).
+func (d *Drive) renameBackLate() {
+	if len(d.late) == 0 {
+		return
+	}
+	var still []lateBack
+	away := map[string]bool{}
+	for _, l := range d.late {
+		if !away[l.disk] {
+			var err error
+			if l.to != "" {
+				_, err = d.lstat(filepath.Dir(l.to)) // never made: a disk that is attached no more has no place to go back to
+			}
+			if err = d.OrAway(err); err == nil {
+				err = d.undoStep(l)
+			}
+			if err != nil && !IsAway(err) && !errors.Is(err, fs.ErrNotExist) {
+				d.log.Warn("a change that did not go through could not be taken back; the next scan looks for it", "from", l.from, "to", l.to, "err", err)
+			}
+			away[l.disk] = IsAway(err)
+		}
+		if away[l.disk] {
+			still = append(still, l)
+		}
+	}
+	d.late = still
 }
 
 // Mkdir creates a folder. With existOK, an existing folder of the same name
@@ -1000,7 +1148,7 @@ func (d *Drive) Mkdir(ctx context.Context, userID, parentID, name string, existO
 			d.remove(p)
 			return nil, err
 		}
-		return func() { d.remove(p) }, nil
+		return func() { d.removeBack(p) }, nil
 	})
 	return out, err
 }
@@ -1107,10 +1255,10 @@ func (d *Drive) updateTx(ctx context.Context, tx *sql.Tx, userID, id string, bas
 		return Node{}, nil, "", err
 	}
 	if err := d.recordStat(ctx, tx, n.ID, newPath); err != nil {
-		d.rename(newPath, oldPath)
+		d.renameBack(newPath, oldPath)
 		return Node{}, nil, "", err
 	}
-	return n, func() { d.rename(newPath, oldPath) }, parentPath, nil
+	return n, func() { d.renameBack(newPath, oldPath) }, parentPath, nil
 }
 
 // Trash moves a node (and everything inside it) to the trash.
@@ -1132,57 +1280,65 @@ func (d *Drive) TrashChecked(ctx context.Context, userID, id string, baseRev int
 
 // trashIf moves an item to the trash if may says so, asked under the same lock; else it answers ErrStale.
 func (d *Drive) trashIf(ctx context.Context, userID, id string, baseRev int64, may func(tx *sql.Tx) (bool, error)) error {
-	return d.write(ctx, func(tx *sql.Tx) (func(), error) {
-		n, anc, err := d.live(ctx, tx, userID, id)
-		if err != nil {
-			return nil, err
-		}
-		if n.ParentID == nil {
-			return nil, ErrRoot
-		}
-		if n.Rev != baseRev {
-			return nil, ErrStale
-		}
+	return d.write(ctx, func(tx *sql.Tx) (func(), error) { return d.trashTx(ctx, tx, userID, id, baseRev, may) })
+}
+
+// trashTx is trashIf's change, in a transaction under way: how to put the file back.
+func (d *Drive) trashTx(ctx context.Context, tx *sql.Tx, userID, id string, baseRev int64, may func(tx *sql.Tx) (bool, error)) (func(), error) {
+	n, anc, err := d.live(ctx, tx, userID, id)
+	if err != nil {
+		return nil, err
+	}
+	if n.ParentID == nil {
+		return nil, ErrRoot
+	}
+	if n.Rev != baseRev {
+		return nil, ErrStale
+	}
+	if may != nil {
 		if ok, err := may(tx); err != nil {
 			return nil, err
 		} else if !ok {
 			return nil, ErrStale
 		}
-		from, err := d.diskPath(ctx, tx, anc)
-		if err != nil {
-			return nil, err
-		}
-		now := d.now().UnixMilli()
-		n.Rev++
-		if _, err := tx.ExecContext(ctx, `UPDATE nodes SET trashed_at = ?, rev = ? WHERE id = ?`, now, n.Rev, n.ID); err != nil {
-			return nil, err
-		}
-		if err := d.logChange(ctx, tx, n, "trash"); err != nil {
-			return nil, err
-		}
-		if err := d.checkWrite(from); err != nil {
-			return nil, err // before anything is made on a disk that is away
-		}
-		trash, err := d.trashOf(ctx, tx, anc)
-		if err != nil {
-			return nil, err
-		}
-		if err := d.makeTrash(trash); err != nil {
-			return nil, err
-		}
-		if d.goneFromDisk(from) {
-			return nil, nil // nothing on the disk to move: its rows alone go to the trash (K1792)
-		}
-		to := filepath.Join(trash, n.ID)
-		if err := d.rename(from, to); err != nil {
-			return nil, err
-		}
-		if err := d.recordStat(ctx, tx, n.ID, to); err != nil {
-			d.rename(to, from)
-			return nil, err
-		}
-		return func() { d.rename(to, from) }, nil
-	})
+	}
+	from, err := d.diskPath(ctx, tx, anc)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.checkWrite(from); err != nil {
+		return nil, err // before anything is made on a disk that is away
+	}
+	if from, err = d.liesAt(ctx, tx, n.ID, from, orphans{}); err != nil {
+		return nil, err
+	}
+	now := d.now().UnixMilli()
+	n.Rev++
+	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET trashed_at = ?, rev = ? WHERE id = ?`, now, n.Rev, n.ID); err != nil {
+		return nil, err
+	}
+	if err := d.logChange(ctx, tx, n, "trash"); err != nil {
+		return nil, err
+	}
+	trash, err := d.trashOf(ctx, tx, anc)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.makeTrash(trash); err != nil {
+		return nil, err
+	}
+	if from == "" {
+		return nil, nil // nothing on the disk to move: its rows alone go to the trash (K1792)
+	}
+	to := filepath.Join(trash, n.ID)
+	if err := d.rename(from, to); from != to && err != nil {
+		return nil, err
+	}
+	if err := d.recordStat(ctx, tx, n.ID, to); err != nil {
+		d.renameBack(to, from)
+		return nil, err
+	}
+	return func() { d.renameBack(to, from) }, nil
 }
 
 // goneFromDisk reports whether what is at p is gone from the disk while the folder that held it is there
@@ -1296,10 +1452,10 @@ func (d *Drive) restoreTx(ctx context.Context, tx *sql.Tx, userID, id string, sy
 		return Node{}, nil, "", err
 	}
 	if err := d.recordStat(ctx, tx, n.ID, to); err != nil {
-		d.rename(to, from)
+		d.renameBack(to, from)
 		return Node{}, nil, "", err
 	}
-	return n, func() { d.rename(to, from) }, parentPath, nil
+	return n, func() { d.renameBack(to, from) }, parentPath, nil
 }
 
 // Purge deletes an item in the trash for good: it is gone for everyone at once, and its rows and files go in

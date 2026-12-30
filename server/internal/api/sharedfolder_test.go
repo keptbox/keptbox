@@ -323,6 +323,7 @@ func TestFavoritesArePersonal(t *testing.T) {
 	o.anon().expect(o.anon().do("GET", "/api/v1/me/favorites", ""), 401)
 	vault := o.mkdir(me.RootID, "KeptBox Vault").ID
 	sealed := o.tusUpload(vault, "a.kbv", "ciphertext")
+	o.expect(o.do("PUT", "/api/v1/me/vault", `{"header":"one","revision":0}`), 200)
 	o.expect(o.do("PUT", "/api/v1/me/vault/items/"+sealed, `{"meta":"m"}`), 204)
 	put(o, sealed, 400)
 	put(o, vault, 400)
@@ -969,6 +970,28 @@ func TestTrashManyLeavesTheVaultFolder(t *testing.T) {
 	}
 	c.expect(c.do("GET", "/api/v1/nodes/"+vault.ID, ""), 200)
 	c.expect(c.do("POST", "/api/v1/nodes/trash", `{"items":[]}`), 200)
+}
+
+// Nor is it moved among many, and what is beside it is.
+func TestMoveManyLeavesTheVaultFolder(t *testing.T) {
+	c := newClient(t)
+	root := c.setup()
+	vault, into := c.mkdir(root, "KeptBox Vault"), c.mkdir(root, "into")
+	other := c.tusUpload(root, "other.txt", "other")
+	body := func() string {
+		return fmt.Sprintf(`{"parent_id":"%s","items":[{"id":"%s","rev":%s},{"id":"%s","rev":%s}]}`, into.ID, vault.ID, strings.Trim(c.rev(vault.ID), `"`), other, strings.Trim(c.rev(other), `"`))
+	}
+	var a struct {
+		Moved   []struct{ ID string }
+		Refused []struct{ ID, Code string }
+	}
+	c.expect(c.do("POST", "/api/v1/nodes/move", body()), 200).json(&a)
+	if len(a.Moved) != 1 || a.Moved[0].ID != other || len(a.Refused) != 1 || a.Refused[0].ID != vault.ID || a.Refused[0].Code != "vault_folder" {
+		t.Fatalf("%+v", a)
+	}
+	if got := string(c.expect(c.do("GET", "/api/v1/nodes/"+vault.ID, ""), 200).body); !strings.Contains(got, `"parent_id":"`+root+`"`) {
+		t.Fatalf("the vault's folder: %s", got)
+	}
 }
 
 // K1783 (audit A6): an upload a member started goes on only while their rights still let it. Taken away

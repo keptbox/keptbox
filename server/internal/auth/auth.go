@@ -402,15 +402,18 @@ func (s *Service) whileIn(ctx context.Context, userID, session string, f func(*s
 	return tx.Commit()
 }
 
+// shortText is what is kept of a name others chose: at most n bytes, cut between two letters, and text whatever came.
+// PostgreSQL refuses anything else.
+func shortText(s string, n int) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(s[:min(len(s), n)], ""), "\x00", "")
+}
+
 // CreateSession returns a new session token for the user, if by still holds.
 func (s *Service) CreateSession(ctx context.Context, userID string, by Proof, meta SessionMeta) (token string, expires time.Time, err error) {
 	token = ids.Token()
 	now := s.now()
 	expires = now.Add(SessionTTL)
-	ua := meta.UserAgent
-	if len(ua) > 300 {
-		ua = ua[:300]
-	}
+	ua := shortText(meta.UserAgent, 300)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return "", time.Time{}, err
@@ -836,6 +839,9 @@ func (s *Service) ChangePassword(ctx context.Context, userID, current, next, kee
 		return ErrWrongPassword
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`, userID, hashToken(keepToken)); err != nil {
+		return err
+	}
+	if err := totpDrop(ctx, tx, userID); err != nil {
 		return err
 	}
 	if !keepApps {

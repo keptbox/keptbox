@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -131,6 +132,24 @@ func TestAttachingADiskInTheWebApp(t *testing.T) {
 	if got := string(f.admin.expect(f.admin.do("GET", "/api/v1/nodes/"+items.Items[0].ID+"/content", ""), 200).body); got != "on the disk" {
 		t.Fatalf("content: %q", got)
 	}
+	user, secret, _ := f.admin.appPassword("player")
+	d, inDav := davClient{t, f.admin.url, user, secret}, "/Old%20photos/"+items.Items[0].Name
+	d.expect(200, "GET", inDav, "")
+	// Unplugged, the file is away and not gone: "not found" is what a program that keeps a copy deletes it for.
+	if err := os.Rename(photos, photos+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(photos, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(f.admin.expect(f.admin.do("GET", "/api/v1/nodes/"+items.Items[0].ID+"/content", ""), 409).body); !strings.Contains(got, `"disk_away"`) {
+		t.Errorf("on a disk that is away: %s", got)
+	}
+	d.expect(503, "GET", inDav, "")
+	if err := errors.Join(os.Remove(photos), os.Rename(photos+"-away", photos)); err != nil {
+		t.Fatal(err)
+	}
+	f.admin.expect(f.admin.do("GET", "/api/v1/nodes/"+items.Items[0].ID+"/content", ""), 200)
 
 	// Read-only, like one from the settings.
 	f.admin.expect(f.admin.do("DELETE", "/api/v1/nodes/"+items.Items[0].ID, "", "If-Match", `"1"`), 403)

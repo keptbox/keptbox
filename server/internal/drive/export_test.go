@@ -3,14 +3,19 @@ package drive
 import (
 	"context"
 	"io"
+	"os"
 	"slices"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
 
 // SetStatfs replaces the disk space probe, for tests.
 func (d *Drive) SetStatfs(f func(string) (free, total int64, ok bool)) { d.statfs = f }
+
+// SetSyncDir runs f in place of writing a folder's entries out.
+func (d *Drive) SetSyncDir(f func(dir string)) { d.syncDir = f }
 
 // SetBeforeRestoreCommit runs f just before a restored version is committed.
 func (d *Drive) SetBeforeRestoreCommit(f func()) { d.beforeRestoreCommit = f }
@@ -128,4 +133,43 @@ func (d *Drive) ArrangeLooks(ctx context.Context, userID string, in Arrangement)
 		n += len(went)
 	}
 	return n, nil
+}
+
+// RenameBack undoes a rename, as a write that did not go through does.
+func (d *Drive) RenameBack(from, to string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.renameBack(from, to)
+}
+
+// ImagineFree has f asked for the free space at a start, until the answer is called.
+func ImagineFree(f func(string) (free, total int64, ok bool)) (stop func()) {
+	was := statfsAtStart
+	statfsAtStart = f
+	return func() { statfsAtStart = was }
+}
+
+// TooMuchOpen has every file below dir fail to open as when the server may open no more, until the answer is called.
+func TooMuchOpen(dir string) (stop func()) {
+	fails := func(p string) error {
+		if !inside(p, dir) {
+			return nil
+		}
+		return &os.PathError{Op: "open", Path: p, Err: syscall.EMFILE}
+	}
+	openFails.Store(&fails)
+	return func() { openFails.Store(nil) }
+}
+
+// ImagineQuota has the data folder take nothing more when full says so, whatever the numbers of the disk are.
+func ImagineQuota(t *testing.T, full func() bool) {
+	room, much := tryRoom, tryMuch
+	tryRoom = func(string) error {
+		if full() {
+			return &os.PathError{Op: "write", Path: "room", Err: syscall.EDQUOT}
+		}
+		return nil
+	}
+	tryMuch = tryRoom
+	t.Cleanup(func() { tryRoom, tryMuch = room, much })
 }

@@ -73,5 +73,5 @@ test('an upload with no room any more stops on the way, and says why at once', a
 	await send('other.bin');
 	await expect(tray.getByText('no room on this disk for them')).toBeVisible({ timeout: 4000 });
 	await theirs.close();
-	await page.request.delete(`/api/v1/admin/users/${id}`, { data: { confirm: bob.username } });
+	await page.request.delete(`/api/v1/admin/users/${id}`, { data: { confirm: bob.username, own_password: account.password } });
 });

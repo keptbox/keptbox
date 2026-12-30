@@ -12,7 +12,7 @@ func TestAnEndedSessionChangesNoWayIn(t *testing.T) {
 	s, u := service(t)
 	here, gone := session(t, s, u), session(t, s, u)
 	const password = "the first password"
-	secret, _, err := s.TOTPStart(t.Context(), u, here, password)
+	begun, _, err := s.TOTPStart(t.Context(), u, gone, password)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,10 +26,17 @@ func TestAnEndedSessionChangesNoWayIn(t *testing.T) {
 		}
 	}
 	refused("a new password", s.ChangePassword(t.Context(), u.ID, password, "what the thief wanted", gone, false))
+	_, err = s.TOTPConfirm(t.Context(), u.ID, gone, code(t, s, begun))
+	refused("two-factor on", err)
+	secret, _, err := s.TOTPStart(t.Context(), u, here, password)
+	if err != nil {
+		t.Fatal(err)
+	}
 	_, _, err = s.TOTPStart(t.Context(), u, gone, password)
 	refused("two-factor begun", err)
-	_, err = s.TOTPConfirm(t.Context(), u.ID, gone, code(t, s, secret))
-	refused("two-factor on", err)
+	if _, err := s.TOTPConfirm(t.Context(), u.ID, session(t, s, u), code(t, s, secret)); !errors.Is(err, ErrTOTPBegin) {
+		t.Error("finished by another session:", err)
+	}
 	if _, err := s.TOTPConfirm(t.Context(), u.ID, here, code(t, s, secret)); err != nil {
 		t.Fatal("the secret of whoever is still there was replaced:", err)
 	}

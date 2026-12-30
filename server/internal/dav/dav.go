@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,7 +42,38 @@ type FS struct {
 	Size int64
 	// Full is why what was being written did not fit, when it did not.
 	Full error
+	// Alone is a COPY of a folder without what is in it (Depth: 0).
+	Alone bool
+	// Wants is what If-Match and If-None-Match say about the file a PUT writes to. Stale is set when that is not so (any more).
+	Wants Wants
+	Stale bool
+
+	over *drive.TrashItem // what a MOVE or a COPY goes over: it makes way in the step that puts the other in its place
 }
+
+// Wants are the conditions a client writes under: the tags of If-Match, "*" for anything, and If-None-Match: *.
+type Wants struct {
+	Tags    []string
+	Nothing bool
+}
+
+// Met says whether what is at a path, or nothing (nil), is what was asked for.
+func (w Wants) Met(there os.FileInfo) bool {
+	if w.Nothing && there != nil {
+		return false
+	}
+	if w.Tags == nil {
+		return true
+	}
+	i, ok := there.(*fileInfo)
+	if !ok || i == nil {
+		return false
+	}
+	tag, _ := i.ETag(context.Background())
+	return slices.Contains(w.Tags, "*") || slices.Contains(w.Tags, tag)
+}
+
+var errStale = errors.New("it is not what the condition says (any more)")
 
 // room notes err when it is about room, or a disk or database that takes nothing now, for an answer that says so: the
 // webdav package has none, and answers 405, which programs take for "never".
@@ -49,9 +81,10 @@ func (f *FS) room(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, drive.ErrQuotaExceeded) || errors.Is(err, drive.ErrDiskFull) || errors.Is(err, drive.ErrDiskLimit) {
+	err = f.D.OrAway(err)
+	if errors.Is(err, drive.ErrQuotaExceeded) || errors.Is(err, drive.ErrDiskFull) || errors.Is(err, drive.ErrDiskLimit) || errors.Is(err, drive.ErrBusy) || drive.IsAway(err) {
 		f.Full = err
-	} else if known := drive.StorageError(err); errors.Is(known, drive.ErrDiskFull) || errors.Is(known, drive.ErrStorageReadOnly) || errors.Is(known, drive.ErrStorageOffline) {
+	} else if known := f.D.StorageError(err); errors.Is(known, drive.ErrDiskFull) || errors.Is(known, drive.ErrStorageReadOnly) || errors.Is(known, drive.ErrStorageOffline) {
 		f.Full = known
 	}
 	return err
@@ -120,7 +153,21 @@ func (f *FS) Mkdir(ctx context.Context, name string, _ os.FileMode) error {
 	if err != nil {
 		return err
 	}
+	if f.Method == "COPY" {
+		return f.copyTo(ctx, p.ID, base)
+	}
 	_, err = f.D.Mkdir(ctx, f.UserID, p.ID, base, false)
+	return osErr(f.room(err))
+}
+
+// copyTo is all of a COPY, asked for where the package makes the first thing at the destination: whole or not at all, and only then what was
+// there goes. The package would copy a folder file by file, and leave what it had when it stops.
+func (f *FS) copyTo(ctx context.Context, parentID, name string) error {
+	from, err := f.resolve(ctx, f.From)
+	if err != nil {
+		return err
+	}
+	_, err = f.D.CopyOver(ctx, f.UserID, from.ID, parentID, name, f.over, f.Alone)
 	return osErr(f.room(err))
 }
 
@@ -143,33 +190,11 @@ func (f *FS) RemoveAll(ctx context.Context, name string) error {
 	if n.ParentID == nil {
 		return os.ErrPermission
 	}
-	if f.Method == "COPY" { // what is there makes way for the copy: not for one that has no room
-		if err := f.roomForCopy(ctx, *n.ParentID); err != nil {
-			return osErr(f.room(err))
-		}
+	if f.Method == "COPY" || f.Method == "MOVE" {
+		f.over = &drive.TrashItem{ID: n.ID, Rev: n.Rev} // not yet: what is to take its place may fail
+		return nil
 	}
 	return osErr(f.room(f.D.Trash(ctx, f.UserID, n.ID, n.Rev)))
-}
-
-func (f *FS) roomForCopy(ctx context.Context, parentID string) error {
-	from, err := f.resolve(ctx, f.From)
-	if err != nil {
-		return err
-	}
-	size := from.Size
-	if from.IsDir() {
-		sizes, err := f.D.FolderSizes(ctx, f.UserID, []string{from.ID})
-		if err != nil {
-			return err
-		}
-		size = sizes[from.ID]
-	}
-	hold, err := f.D.HoldIn(ctx, f.UserID, parentID, size)
-	if err != nil {
-		return err
-	}
-	hold.Release()
-	return nil
 }
 
 func (f *FS) Rename(ctx context.Context, oldName, newName string) error {
@@ -181,7 +206,11 @@ func (f *FS) Rename(ctx context.Context, oldName, newName string) error {
 	if err != nil {
 		return err
 	}
-	_, err = f.D.Update(ctx, f.UserID, n.ID, n.Rev, drive.Change{Name: &base, ParentID: &p.ID})
+	if f.over != nil {
+		_, err = f.D.MoveOver(ctx, f.UserID, drive.TrashItem{ID: n.ID, Rev: n.Rev}, p.ID, base, *f.over)
+	} else {
+		_, err = f.D.Update(ctx, f.UserID, n.ID, n.Rev, drive.Change{Name: &base, ParentID: &p.ID})
+	}
 	return osErr(f.room(err))
 }
 
@@ -209,12 +238,15 @@ func (f *FS) OpenFile(ctx context.Context, name string, flag int, _ os.FileMode)
 		if err != nil {
 			return nil, err
 		}
+		if f.Method == "COPY" {
+			return &done{n: n}, nil // it is read where it is copied (copyTo)
+		}
 		if n.IsDir() {
 			return &dir{fs: f, ctx: ctx, n: n}, nil
 		}
 		file, node, err := f.D.Open(ctx, f.UserID, n.ID)
 		if err != nil {
-			return nil, osErr(err)
+			return nil, osErr(f.room(err)) // of a file on a disk that is away "not found" would say that it was deleted
 		}
 		return &readFile{File: file, n: node}, nil
 	}
@@ -228,10 +260,27 @@ func (f *FS) OpenFile(ctx context.Context, name string, flag int, _ os.FileMode)
 		// dropped, so they never clutter the drive.
 		return &discard{name: base}, nil
 	}
-	if existing, err := f.D.ResolvePath(ctx, f.UserID, name); err == nil && existing.IsDir() {
+	if f.Method == "COPY" {
+		return &done{}, f.copyTo(ctx, p.ID, base)
+	}
+	existing, err := f.D.ResolvePath(ctx, f.UserID, name)
+	if err == nil && existing.IsDir() {
 		return nil, os.ErrExist
 	} else if err == nil && flag&os.O_EXCL != 0 {
 		return nil, os.ErrExist
+	}
+	// What the client expects is asked now, before it sends a film for nothing, and again when the file is put in place.
+	exp := drive.Expected{Nothing: f.Wants.Nothing || f.Method == "LOCK"}
+	var there os.FileInfo
+	if err == nil {
+		there = info(existing)
+		if f.Wants.Tags != nil {
+			exp.Same = &drive.TrashItem{ID: existing.ID, Rev: existing.Rev}
+		}
+	}
+	if !f.Wants.Met(there) {
+		f.Stale = true
+		return nil, errStale
 	}
 	var hold *drive.Hold
 	if f.Size > 0 {
@@ -247,8 +296,26 @@ func (f *FS) OpenFile(ctx context.Context, name string, flag int, _ os.FileMode)
 		hold.Release()
 		return nil, err
 	}
-	return &writeFile{Temp: tmp, hold: hold, fs: f, ctx: drive.WithHold(ctx, hold), parentID: p.ID, name: base}, nil
+	w := &writeFile{Temp: tmp, hold: hold, fs: f, ctx: drive.WithHold(ctx, hold), parentID: p.ID, name: base, exp: exp}
+	if f.Method == "LOCK" { // the package makes an empty file to lock, and does not look whether that went
+		if err := w.Close(); err != nil && !f.Stale { // somebody else put one there: that one is locked
+			return nil, err
+		}
+		f.Stale = false
+		return &done{}, nil
+	}
+	return w, nil
 }
+
+// done is a file with nothing left to do: what it stands for was done when it was opened.
+type done struct{ n drive.Node }
+
+func (d *done) Read([]byte) (int, error)           { return 0, io.EOF }
+func (d *done) Write(p []byte) (int, error)        { return len(p), nil }
+func (d *done) Seek(int64, int) (int64, error)     { return 0, nil }
+func (d *done) Close() error                       { return nil }
+func (d *done) Readdir(int) ([]fs.FileInfo, error) { return nil, nil }
+func (d *done) Stat() (fs.FileInfo, error)         { return info(d.n), nil }
 
 // --- File infos -------------------------------------------------------------
 
@@ -364,6 +431,26 @@ type writeFile struct {
 	parentID string
 	name     string
 	closed   bool
+	exp      drive.Expected
+	made     *drive.Node // once it is in place
+}
+
+// Stat is asked before the file is in place, and for its tag only after.
+func (w *writeFile) Stat() (fs.FileInfo, error) {
+	fi, err := w.Temp.Stat()
+	return &written{fi, w}, err
+}
+
+type written struct {
+	fs.FileInfo
+	w *writeFile
+}
+
+func (i *written) ETag(ctx context.Context) (string, error) {
+	if i.w.made == nil {
+		return "", os.ErrNotExist
+	}
+	return info(*i.w.made).ETag(ctx)
 }
 
 func (w *writeFile) Readdir(int) ([]fs.FileInfo, error) { return nil, os.ErrInvalid }
@@ -411,10 +498,12 @@ func (w *writeFile) Close() error {
 	if err := w.Temp.Close(); err != nil {
 		return err
 	}
-	n, err := w.fs.D.ImportFile(w.ctx, w.fs.UserID, w.parentID, w.name, w.Temp.Name())
+	n, err := w.fs.D.ImportFileIf(w.ctx, w.fs.UserID, w.parentID, w.name, w.Temp.Name(), w.exp)
 	if err != nil {
+		w.fs.Stale = errors.Is(err, drive.ErrStale)
 		return osErr(w.fs.room(err))
 	}
+	w.made = &n
 	if w.fs.Mtime != nil {
 		if _, err := w.fs.D.SetMtime(w.ctx, w.fs.UserID, n.ID, *w.fs.Mtime); err != nil {
 			return osErr(err)

@@ -77,6 +77,9 @@ const askedAtOnce = 500
 // one that was taken out of it again, or that is not in the trash here any more.
 func (e *Engine) askLocked(ctx context.Context) {
 	defer e.showLocked()
+	if e.folderHere() != nil {
+		return // gone with its disk, and not out of the trash
+	}
 	ids := map[string]bool{}
 	for p, f := range e.lockedAway {
 		if !strings.HasPrefix(p, trashDir+"/") || !fs.ValidPath(p) {

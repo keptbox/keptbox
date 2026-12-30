@@ -60,7 +60,7 @@ func (d *Drive) IndexSongs(ctx context.Context) (int, error) {
 			var song tags.Song // the vault's say nothing
 			if !in {
 				f, _, err := d.Open(ctx, n.OwnerID, n.ID)
-				if errors.Is(err, ErrNotFound) {
+				if errors.Is(err, ErrNotFound) || errors.Is(err, ErrBusy) {
 					continue
 				}
 				if err == nil {

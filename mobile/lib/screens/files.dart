@@ -20,6 +20,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'shell.dart';
 import 'actions.dart';
+import 'disk_deck.dart' show diskSays;
 import 'file_sheet.dart';
 import 'rewind.dart';
 import 'sections.dart' show SharedScreen;
@@ -29,10 +30,11 @@ import 'search.dart';
 export '../ui/widgets.dart' show formatSize;
 
 /// What comes before the rest in lists of files, whatever the order: folders (on unless turned off),
-/// favorites, what is on this phone. Chosen in the sort menu, and kept for every list.
+/// favorites, what is on this phone; and in My files the disks, where they are among its folders (ADR 0137; on unless turned off).
+/// Chosen in the sort menu, and kept for every list.
 class SortFirsts extends ChangeNotifier {
   static SortFirsts instance = SortFirsts();
-  bool folders = true, favorites = false, phone = false, shared = false;
+  bool folders = true, favorites = false, phone = false, shared = false, disks = true;
   bool _loaded = false;
   static const _key = 'files-first';
 
@@ -45,20 +47,23 @@ class SortFirsts extends ChangeNotifier {
     favorites = had.contains('favorites');
     phone = had.contains('phone');
     shared = had.contains('shared');
+    disks = !had.contains('no-disks'); // the other way round: what was kept before knows nothing of them
     notifyListeners();
   }
 
-  Future<void> set({bool? folders, bool? favorites, bool? phone, bool? shared}) async {
+  Future<void> set({bool? folders, bool? favorites, bool? phone, bool? shared, bool? disks}) async {
+    this.disks = disks ?? this.disks;
     this.shared = shared ?? this.shared;
     this.folders = folders ?? this.folders;
     this.favorites = favorites ?? this.favorites;
     this.phone = phone ?? this.phone;
     _loaded = true;
     notifyListeners();
-    await (await SharedPreferences.getInstance()).setStringList(_key, [if (this.folders) 'folders', if (this.favorites) 'favorites', if (this.phone) 'phone', if (this.shared) 'shared']);
+    await (await SharedPreferences.getInstance()).setStringList(_key, [if (this.folders) 'folders', if (this.favorites) 'favorites', if (this.phone) 'phone', if (this.shared) 'shared', if (!this.disks) 'no-disks']);
   }
 
   int compare(Node a, Node b) {
+    if (disks && (a.disk != null) != (b.disk != null)) return a.disk != null ? -1 : 1;
     // Someone else's folders kept in My files, above my own (K1033).
     if (shared && (a.sharedBy != null) != (b.sharedBy != null)) return a.sharedBy != null ? -1 : 1;
     if (folders && a.isDir != b.isDir) return a.isDir ? -1 : 1;
@@ -343,6 +348,13 @@ class _FilesScreenState extends State<FilesScreen> {
     if (widget.hideDisks && Disks.instance.many) {
       final disks = {for (final d in Disks.instance.list) d.nodeId};
       own = [for (final n in own) if (!disks.contains(n.id)) n];
+    } else if (_top) {
+      // Or among them (ADR 0137), each with a disk's mark: one's own, which lie there, and those one was let into.
+      final disks = {if (Disks.instance.inside) for (final d in Disks.instance.list) d.nodeId: d};
+      for (final n in own) {
+        n.disk = disks.remove(n.id);
+      }
+      if (disks.isNotEmpty) own = [...own, for (final d in disks.values) if (d.owner != null) Node(d.nodeId, d.name, true, -1, null, 0, 0)..disk = d];
     }
     final kept = [
       for (final f in pinned)
@@ -395,7 +407,7 @@ class _FilesScreenState extends State<FilesScreen> {
   bool get _folder => widget.load == null && widget.parts == null;
   int get _hiddenHere => _folder && !HiddenFiles.instance.shown ? (items ?? const <Node>[]).where(HiddenFiles.isHidden).length : 0;
 
-  List<Node> get chosen => list.where((n) => selected.contains(n.id) && n.sharedBy == null).toList();
+  List<Node> get chosen => list.where((n) => selected.contains(n.id) && n.mine).toList();
   Map<String, dynamic>? _keptOf(Node n) => n.sharedBy == null ? null : pinned.where((f) => f['node']['id'] == n.id).firstOrNull;
 
   @override
@@ -703,7 +715,7 @@ class _FilesScreenState extends State<FilesScreen> {
   void _tap(Node n, int i) {
     if (selected.isEmpty) {
       _open(n);
-    } else {
+    } else if (n.mine) {
       setState(() {
         selected.contains(n.id) ? selected.remove(n.id) : selected.add(n.id);
         range.last = i;
@@ -714,12 +726,13 @@ class _FilesScreenState extends State<FilesScreen> {
   // A second long press selects everything between, as on the web.
   void _hold(int i) {
     final all = list;
-    if (all[i].sharedBy != null) {
+    if (!all[i].mine) {
       _menu(all[i]); // not mine to choose for moving or deleting
       return;
     }
     setState(() {
       if (!range.hold([for (final n in all) n.id], i, selected)) selected.contains(all[i].id) ? selected.remove(all[i].id) : selected.add(all[i].id);
+      selected.removeAll([for (final n in all) if (!n.mine) n.id]); // lying between two that are
     });
   }
 
@@ -742,9 +755,9 @@ class _FilesScreenState extends State<FilesScreen> {
     await _load();
   }
 
-  Future<void> _menu(Node n, {Set<String> onBar = const {}}) => _keptOf(n) != null ? _keptMenu(n) : showFileSheet(context, api, n, onBar: onBar, app: widget.app, inShared: widget.inShared, rights: widget.rights, changed: _after, here: widget.app == null ? null : _here, trash: () => _trash([n]), reveal: widget.load != null ? _reveal : null);
+  Future<void> _menu(Node n, {Set<String> onBar = const {}}) => _keptOf(n) != null ? _keptMenu(n) : n.disk != null ? _diskMenu(n) : showFileSheet(context, api, n, onBar: onBar, app: widget.app, inShared: widget.inShared, rights: widget.rights, changed: _after, here: widget.app == null ? null : _here, trash: () => _trash([n]), reveal: widget.load != null ? _reveal : null);
 
-  void _options() => showSortMenu(context, firsts: true, () => (sortKey, descending), (key, down) {
+  void _options() => showSortMenu(context, firsts: true, disks: _top && !widget.hideDisks && Disks.instance.inside && Disks.instance.many, () => (sortKey, descending), (key, down) {
         // For every list that has no order of its own, those open behind too.
         if (_common) {
           SortOrder.instance.set(key, down);
@@ -778,8 +791,8 @@ class _FilesScreenState extends State<FilesScreen> {
         ]),
         actions: [
           // With everything chosen the same button undoes it.
-          if (selected.length < list.length)
-            IconButton(tooltip: t('Select all'), icon: const Icon(LucideIcons.checkCheck), onPressed: () => setState(() => selected.addAll([for (final n in list) if (n.sharedBy == null) n.id])))
+          if (selected.length < list.where((n) => n.mine).length)
+            IconButton(tooltip: t('Select all'), icon: const Icon(LucideIcons.checkCheck), onPressed: () => setState(() => selected.addAll([for (final n in list) if (n.mine) n.id])))
           else
             IconButton(tooltip: t('Deselect all'), icon: const Icon(LucideIcons.squareMinus), onPressed: () => setState(selected.clear)),
           // The rest is in the bar at the bottom, where the thumb is (K601).
@@ -815,24 +828,32 @@ class _FilesScreenState extends State<FilesScreen> {
             key: const ValueKey('folder-more'),
             tooltip: t('More options'),
             icon: const Icon(LucideIcons.ellipsisVertical, size: 21),
-            onSelected: (what) => what == 'rewind' ? _rewind() : HiddenFiles.instance.set(!HiddenFiles.instance.shown),
+            onSelected: (what) => switch (what) {
+              'rewind' => _rewind(),
+              'disks' => Disks.instance.setInside(!Disks.instance.inside),
+              _ => HiddenFiles.instance.set(!HiddenFiles.instance.shown),
+            },
             // A box, empty or ticked, as on the web: Flutter's own checked item shows nothing while off, and
             // did not read as a thing to tick (the owner, 2026-12-09).
             itemBuilder: (c) => [
               if (widget.app != null && !widget.inShared) menuLine(c, 'rewind', LucideIcons.history, t('Go back to a date…')),
-              PopupMenuItem(
-                value: 'hidden',
-                child: MergeSemantics(
-                  child: Semantics(
-                    checked: HiddenFiles.instance.shown,
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(HiddenFiles.instance.shown ? LucideIcons.squareCheck : LucideIcons.square, size: 20, color: HiddenFiles.instance.shown ? Theme.of(c).colorScheme.primary : null),
-                      const SizedBox(width: 12),
-                      Flexible(child: Text(t('Show hidden files'))),
-                    ]),
+              for (final (value, on, label) in [
+                ('hidden', HiddenFiles.instance.shown, t('Show hidden files')),
+                if (Disks.instance.many && (_top || widget.below != null)) ('disks', Disks.instance.inside, t('Show disks in My files')),
+              ])
+                PopupMenuItem(
+                  value: value,
+                  child: MergeSemantics(
+                    child: Semantics(
+                      checked: on,
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(on ? LucideIcons.squareCheck : LucideIcons.square, size: 20, color: on ? Theme.of(c).colorScheme.primary : null),
+                        const SizedBox(width: 12),
+                        Flexible(child: Text(label)),
+                      ]),
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
         const SizedBox(width: 6),
@@ -893,6 +914,21 @@ class _FilesScreenState extends State<FilesScreen> {
           Builder(builder: (c) => SheetItem(dense: true, icon: LucideIcons.folderMinus, label: t('Remove from My files'), onTap: () => _leaveKept(c, n, leave: false))),
           Builder(builder: (c) => SheetItem(dense: true, icon: LucideIcons.logOut, label: t('Leave this folder'), danger: true, onTap: () => _leaveKept(c, n, leave: true))),
         ],
+      );
+
+  // A disk's, among my folders (ADR 0137): what does not change it.
+  Future<void> _diskMenu(Node n) => showFileSheet(
+        context,
+        api,
+        n,
+        app: widget.app,
+        inShared: n.disk!.owner != null,
+        rights: const Rights(add: false, change: false, delete: false),
+        onBar: const {'copy'}, // not a whole disk
+        changed: _after,
+        here: widget.app?.me.rootId,
+        trash: () async {},
+        note: [diskSays(n.disk!), if (n.disk!.owner case final owner?) t('From {name}', {'name': owner})].join(' · '),
       );
 
   Future<void> _leaveKept(BuildContext sheet, Node n, {required bool leave}) async {
@@ -1356,8 +1392,8 @@ class ViewMenu extends StatelessWidget {
 }
 
 /// The way to sort: a tap on the one in use turns it round.
-/// [firsts]: also what comes first (folders, favorites, on this phone), for lists of server files.
-void showSortMenu(BuildContext context, (String, bool) Function() now, void Function(String key, bool descending) change, {bool firsts = false}) => showPanel(
+/// [firsts]: also what comes first (folders, favorites, on this phone), for lists of server files; [disks]: some are among them.
+void showSortMenu(BuildContext context, (String, bool) Function() now, void Function(String key, bool descending) change, {bool firsts = false, bool disks = false}) => showPanel(
       context,
       (c) => StatefulBuilder(
         builder: (c, set) {
@@ -1377,6 +1413,7 @@ void showSortMenu(BuildContext context, (String, bool) Function() now, void Func
                 child: Align(alignment: AlignmentDirectional.centerStart, child: Text(t('Show first'), style: c.type.labelLarge?.copyWith(color: c.kb.muted))),
               ),
               for (final (label, on, turn) in [
+                if (disks) (t('Disks'), SortFirsts.instance.disks, (bool v) => SortFirsts.instance.set(disks: v)),
                 (t('Folders'), SortFirsts.instance.folders, (bool v) => SortFirsts.instance.set(folders: v)),
                 (t('Favorites'), SortFirsts.instance.favorites, (bool v) => SortFirsts.instance.set(favorites: v)),
                 (t('On this phone'), SortFirsts.instance.phone, (bool v) => SortFirsts.instance.set(phone: v)),
@@ -1440,7 +1477,7 @@ class FileCard extends StatelessWidget {
               if (selected) Positioned(top: 7, left: 7, child: Icon(LucideIcons.circleCheck, size: 20, color: context.kb.onAccent)),
               IgnorePointer(child: AnimatedOpacity(opacity: marked ? 1 : 0, duration: const Duration(milliseconds: 180), child: Container(decoration: BoxDecoration(color: context.kb.accent.withValues(alpha: .35), borderRadius: BorderRadius.circular(5.5))))),
               if (marks) Positioned(right: 6, bottom: 6, child: OnPhoneMark(node: node, boxed: true)),
-              if (node.sharedBy != null) SharedMark(size: 16),
+              if (!node.mine) SharedMark(size: 16, disk: node.disk != null),
               // Top left: a video says how long it runs top right (the owner, 2026-11-12). The tick of a
               // choice takes its place while chosen.
               if (marks && !selected) Positioned(left: 6, top: 6, child: FavoriteMark(node: node)),
@@ -1462,7 +1499,7 @@ class FileCard extends StatelessWidget {
                       // Good at two to a row, too big at three.
                       // Semibold in every column count: three across had read thin (2026-12-20, the owner).
                       FileName(node.name, style: (box.maxWidth < 140 ? context.type.labelMedium?.copyWith(fontSize: 12) : context.type.labelLarge)?.copyWith(color: context.kb.text, fontWeight: FontWeight.w600)),
-                      if (!node.isDir || node.size > 0) Text(formatSize(node.size), maxLines: 1, style: context.type.labelSmall?.copyWith(color: context.kb.muted)),
+                      if (!node.isDir || node.size > 0 || node.disk != null) Text(node.disk != null ? diskSays(node.disk!) : formatSize(node.size), overflow: TextOverflow.ellipsis, maxLines: 1, style: context.type.labelSmall?.copyWith(color: context.kb.muted)),
                     ]),
                   ),
                 ),
@@ -1479,10 +1516,11 @@ class FileCard extends StatelessWidget {
 }
 
 /// Someone else's folder kept among mine (K908): people in the folder's middle, a little below it, where
-/// the folder's body is.
+/// the folder's body is. A disk shown among them (ADR 0137) has a disk there.
 class SharedMark extends StatelessWidget {
-  const SharedMark({super.key, required this.size});
+  const SharedMark({super.key, required this.size, this.disk = false});
   final double size;
+  final bool disk;
 
   @override
   Widget build(BuildContext context) {
@@ -1494,10 +1532,10 @@ class SharedMark extends StatelessWidget {
       child: Align(
         alignment: const Alignment(0, .18),
         child: Container(
-          key: const ValueKey('shared-mark'),
+          key: ValueKey(disk ? 'disk-mark' : 'shared-mark'),
           padding: const EdgeInsets.all(2),
           decoration: dark ? null : BoxDecoration(color: kb.bg.withValues(alpha: .9), shape: BoxShape.circle),
-          child: Icon(LucideIcons.users, size: dark ? size + 2 : size, color: dark && solid ? kb.bg : kb.accent),
+          child: Icon(disk ? LucideIcons.hardDrive : LucideIcons.users, size: dark ? size + 2 : size, color: dark && solid ? kb.bg : kb.accent),
         ),
       ),
     );
@@ -1545,7 +1583,7 @@ class FileTile extends StatelessWidget {
               else
                 Glyph(kindOf(node), size: _picture, name: node.name),
               if (marks) Positioned(right: -3, bottom: -3, child: OnPhoneMark(node: node, boxed: true, small: true)),
-              if (node.sharedBy != null) Positioned.fill(child: SharedMark(size: large ? 13 : 10)),
+              if (!node.mine) Positioned.fill(child: SharedMark(size: large ? 13 : 10, disk: node.disk != null)),
               if (marks) Positioned(right: -3, top: -3, child: FavoriteMark(node: node, small: true)),
             ]),
             SizedBox(width: large ? 14 : 12),
@@ -1556,7 +1594,7 @@ class FileTile extends StatelessWidget {
                     : context.type.bodyMedium?.copyWith(fontSize: _small ? 15 : null, fontWeight: _small ? FontWeight.w600 : FontWeight.w500)),
                 SizedBox(height: large ? 2 : 0),
                 // A folder's size is what is in it (K728); not known yet, or offline, the date alone (K1603).
-                Text(detail ?? (node.size < 0 ? shortDate(context, node.mtime) : '${formatSize(node.size)} · ${shortDate(context, node.mtime)}'), maxLines: _lined ? 1 : null, overflow: _lined ? TextOverflow.ellipsis : null, style: large ? context.type.bodySmall?.copyWith(fontSize: 13, color: context.kb.muted) : context.type.bodySmall),
+                Text(detail ?? (node.disk != null ? diskSays(node.disk!) : node.size < 0 ? shortDate(context, node.mtime) : '${formatSize(node.size)} · ${shortDate(context, node.mtime)}'), maxLines: _lined ? 1 : null, overflow: _lined ? TextOverflow.ellipsis : null, style: large ? context.type.bodySmall?.copyWith(fontSize: 13, color: context.kb.muted) : context.type.bodySmall),
               ]),
             ),
             if (selecting)

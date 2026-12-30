@@ -371,7 +371,7 @@ func TestARollbackThatStopsHalfWayMovesNothing(t *testing.T) {
 		}
 		inTheWay = append(inTheWay, p)
 	}
-	if err := restoreDatabase(context.Background(), cfg, backup, r.Schema); err == nil {
+	if err := restoreDatabase(context.Background(), cfg, backup, r.Schema, nil); err == nil {
 		t.Fatal("it went through")
 	}
 	for p, says := range beside {
@@ -390,7 +390,7 @@ func TestARollbackThatStopsHalfWayMovesNothing(t *testing.T) {
 	for _, p := range inTheWay {
 		os.RemoveAll(p)
 	}
-	if err := restoreDatabase(context.Background(), cfg, backup, r.Schema); err != nil {
+	if err := restoreDatabase(context.Background(), cfg, backup, r.Schema, nil); err != nil {
 		t.Fatal(err)
 	}
 	kept, _ := filepath.Glob(path + ".before-rollback-*-wal")

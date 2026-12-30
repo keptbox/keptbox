@@ -41,7 +41,7 @@
 	import VersionHistory from './VersionHistory.svelte';
 	import Menu, { type MenuItem } from './Menu.svelte';
 	import { mediaExclusions } from '#lib/mediaExclusions.svelte.ts';
-	import { askRoom, disks, loadDisks } from '#lib/disks.svelte.ts';
+	import { askRoom, disks, diskSays, loadDisks } from '#lib/disks.svelte.ts';
 
 	let { folderId }: { folderId: string } = $props();
 
@@ -76,7 +76,7 @@
 	let typeFilter = $state('');
 	// In My files, the shared folders I keep there are among my own, sorted and filtered as they are (K908).
 	const listed = $derived.by(() => {
-		const own = ownEntries();
+		const own = [...ownEntries(), ...theirDisks.filter((n) => diskIds.has(n.id)).map(asDisk)];
 		return pinnedHere().length ? [...own, ...pinnedHere().filter((f) => !own.some((e) => e.id === f.node.id)).map((f) => ({ ...f.node, shared_by: f.shared_by }))] : own;
 	});
 	const shown = $derived(
@@ -93,8 +93,9 @@
 	const ordered = $derived(typeFilter === 'shared-first' ? [...shown.filter((e) => e.shared_by), ...shown.filter((e) => !e.shared_by)] : shown);
 	const filterLabel = $derived(typeFilter === 'shared-first' ? t('Shared with me first') : typeFilter === 'folders' ? t('Folders') : typeFilter === 'other' ? t('Other files') : t(fileKinds.find((f) => f.kind === typeFilter)?.label ?? ''));
 	const files = $derived(shown.filter((e) => e.kind === 'file'));
-	// Someone else's folder is never among what is moved, trashed or shared from here: it is theirs.
-	const chosen = $derived(shown.filter((e) => selected.has(e.id) && !e.shared_by));
+	// Someone else's folder is never among what is moved, trashed or shared from here: it is theirs. Nor is a disk.
+	const ours = (n: Node) => !n.shared_by && n.disk === undefined;
+	const chosen = $derived(shown.filter((e) => selected.has(e.id) && ours(e)));
 	let menu = $state<{ x: number; y: number; above?: boolean; items: MenuItem[]; anchor?: DOMRect } | null>(null);
 	let albumFor = $state<{ ids: string[]; kind: 'photos' | 'music' } | null>(null);
 	let picking = $state<{ items: Node[]; copy: boolean } | null>(null);
@@ -120,12 +121,28 @@
 	const diskIds = $derived(new Set(disks.list.map((d) => d.node_id)));
 	const onDisk = $derived(disks.list.find((d) => path.some((n) => n.id === d.node_id)) ?? null);
 	const crumbs = $derived.by(() => {
-		const at = onDisk ? path.findIndex((n) => n.id === onDisk.node_id) : -1;
+		const at = onDisk && !inside ? path.findIndex((n) => n.id === onDisk.node_id) : -1;
 		return at > 0 ? path.slice(at) : path;
 	});
-	// The top of My files without the disks' folders: KeptBox's own disk, with others to choose.
+	// The top of My files without the disks' folders: KeptBox's own disk, with others to choose. Or with them, for
+	// whom the disks are their files (ADR 0137): then there is no other place to choose, and the path starts at My files.
+	const inside = $derived(fileView.disksInside && disks.list.length > 0);
+	const asDisk = (n: Node): Node => {
+		const d = disks.list.find((d) => d.node_id === n.id);
+		return d ? { ...n, disk: diskSays(d) } : n;
+	};
+	// Someone else's disk one was let into is no folder of one's own: asked for, to be among them.
+	let theirDisks = $state<Node[]>([]);
+	const theirIds = $derived(isRoot && inside ? disks.list.filter((d) => d.owner).map((d) => d.node_id).join(' ') : '');
+	$effect(() => {
+		const ids = theirIds.split(' ').filter(Boolean);
+		let here = true;
+		if (!ids.length) theirDisks = [];
+		else Promise.all(ids.map((id) => api.node(id).catch(() => null))).then((l) => here && (theirDisks = l.filter((n) => n !== null)));
+		return () => void (here = false);
+	});
 	function ownEntries(): Node[] {
-		const own = isRoot && disks.list.length ? entries.filter((n) => !diskIds.has(n.id)) : entries;
+		const own = !isRoot || !disks.list.length ? entries : inside ? entries.map(asDisk) : entries.filter((n) => !diskIds.has(n.id));
 		// The hidden ones only when asked for; one to be shown (a search's) is there all the same.
 		return fileView.hiddenShown ? own : own.filter((n) => !isHidden(n) || n.id === toShow);
 	}
@@ -136,6 +153,7 @@
 		const items: MenuItem[] = [{ label: t('Show hidden files'), checked: fileView.hiddenShown, action: () => fileView.setHiddenShown(!fileView.hiddenShown) }];
 		// This folder as it was on a day, and back to it (the owner, 2026-12-24); not on a disk nothing is written to.
 		if (!sharedRoot && folderId && onDisk?.write !== false) items.unshift({ label: t('Go back to a date…'), icon: History, action: () => goto(`/rewind?folder=${folderId}`) });
+		if (disks.list.length && (isRoot || diskIds.has(folderId))) items.push({ label: t('Show disks in My files'), checked: fileView.disksInside, action: () => fileView.setDisksInside(!fileView.disksInside) });
 		menu = { x: r.right, y: r.bottom + 4, items };
 	}
 	// Opened by resting the pointer on it too, where there is a mouse (the owner, 2026-12-12): one move less.
@@ -373,7 +391,7 @@
 	}
 
 	// The three done most, on the row itself on a wide screen.
-	const rowActions = (n: Node): RowAction[] => n.shared_by ? [{ label: t('Download as zip'), icon: Download, action: () => downloadZip([n]) }] : [
+	const rowActions = (n: Node): RowAction[] => !ours(n) ? [{ label: t('Download as zip'), icon: Download, action: () => downloadZip([n]) }] : [
 		{ label: n.kind === 'dir' ? t('Download as zip') : t('Download'), icon: Download, action: () => (n.kind === 'dir' ? downloadZip([n]) : download(n)) },
 		{ label: t('Rename'), icon: Pencil, action: () => rename(n) },
 		{ label: n.favorite ? t('Remove from favorites') : t('Add to favorites'), icon: Heart, action: () => toggleFavorite(n), on: n.favorite }
@@ -426,7 +444,7 @@
 	}
 
 	async function moveInto(items: Node[], folder: string) {
-		items = items.filter((n) => !n.shared_by);
+		items = items.filter(ours);
 		let moved: { node: Node; from: string }[] = [];
 		await run(async () => {
 			const r = await works.run('move', items, folder);
@@ -523,7 +541,7 @@
 	}
 
 	function showMenu(n: Node, x: number, y: number) {
-		const sel = shown.filter((e) => selected.has(e.id) && !e.shared_by);
+		const sel = shown.filter((e) => selected.has(e.id) && ours(e));
 		const many = sel.length > 1;
 		const items: MenuItem[] = [];
 		// Someone else's folder: open it, take it with you, or take it out of My files; the rest is theirs.
@@ -537,6 +555,19 @@
 					if (await run(() => api.setInMyFiles(n.id, false).then(() => true))) pinned = pinned.filter((f) => f.node.id !== n.id);
 				}
 			});
+			menu = { x, y, items };
+			return;
+		}
+		// A disk (ADR 0137): what does not change it. Whoever runs the server names it and takes it away.
+		if (n.disk !== undefined && !many) {
+			const d = disks.list.find((d) => d.node_id === n.id);
+			items.push({ label: t('Open'), icon: FolderOpen, action: () => open(n) });
+			items.push({ label: t('Download as zip'), icon: Download, action: () => downloadZip([n]) });
+			if (!d?.owner) {
+				items.push({ label: t('Share link…'), icon: Link2, action: () => (sharing = n) });
+				items.push({ label: n.favorite ? t('Remove from favorites') : t('Add to favorites'), icon: Heart, action: () => toggleFavorite(n) });
+				if (d?.write) items.push({ label: t('Go back to a date…'), icon: History, action: () => goto(`/rewind?folder=${n.id}`) });
+			}
 			menu = { x, y, items };
 			return;
 		}
@@ -791,7 +822,12 @@
 	<!-- Stays at the top of a long folder, with the path: New folder, the view and the order at hand (the owner, 2026-11-12). -->
 	<div class="sticky top-0 z-20 flex min-h-14 shrink-0 items-center gap-2 bg-bg px-4 py-2 sm:flex-wrap md:px-6">
 		<nav class="me-auto flex min-w-0 items-center gap-1 text-lg max-sm:flex-1 font-semibold tracking-tight" aria-label={t('Breadcrumb')}>
-			{#if disks.list.length}
+			{#if inside && onDisk && sharedRoot}
+				<!-- Someone else's disk is among my files here, and so is the way back. -->
+				<a href="/" class="truncate rounded px-1 text-muted hover:bg-hover hover:text-fg">{t('My files')}</a>
+				<ChevronRight size={18} class="shrink-0 text-faint rtl:rotate-180" />
+			{/if}
+			{#if disks.list.length && !inside}
 				<!-- Which disk this is, and the others a click away (ADR 0044). -->
 				<button type="button" aria-haspopup="menu" class="flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-line px-2.5 text-sm font-medium hover:bg-hover" onclick={(e) => chooseDisk(e)} onmouseenter={(e) => chooseDisk(e, true)} data-testid="disk-button">
 					<HardDrive size={15} class="text-muted" />
@@ -816,7 +852,7 @@
 							href={crumbHref(n, path.indexOf(n))}
 							data-drop-id={n.id}
 							class={['truncate rounded px-1 text-muted hover:bg-hover hover:text-fg', i > 0 && i < crumbs.length - 2 && 'max-sm:hidden']}
-							>{i === 0 && !sharedRoot && !onDisk ? t('My files') : n.name}</a
+							>{i === 0 && !sharedRoot && (!onDisk || inside) ? t('My files') : n.name}</a
 						>
 					{/if}
 				{/each}
@@ -853,7 +889,7 @@
 			<a href="/trash?folder={sharedRoot.id}" class="grid size-11 shrink-0 place-items-center rounded-md text-muted hover:bg-hover" aria-label={t('Deleted items')} title={t('Deleted items')}><Trash2 size={18} /></a>
 			<button type="button" class="grid size-11 shrink-0 place-items-center rounded-md text-muted hover:bg-hover" aria-label={t('Leave this folder')} title={t('Leave this folder')} onclick={leave}><LogOut size={18} /></button>
 		{/if}
-		<ViewToggle filter={listed.length > 0 ? typeSelect : undefined} filtered={!!typeFilter} />
+		<ViewToggle filter={listed.length > 0 ? typeSelect : undefined} filtered={!!typeFilter} disks={isRoot && inside} />
 		<!-- The rest of a folder's choices, at the end of the bar, as in the app (the owner, 2026-12-09). -->
 		<button type="button" class="grid size-11 shrink-0 place-items-center rounded-md text-muted hover:bg-hover sm:size-9" aria-label={t('More options')} title={t('More options')} aria-haspopup="menu" data-folder-more onclick={moreMenu}><EllipsisVertical size={18} /></button>
 	</div>
@@ -888,7 +924,7 @@
 		<!-- One block for both, so that the bar stays in sight down the whole list. -->
 		<div>
 			{#if selected.size > 0}
-				<SelectionBar away={moving} count={selected.size} total={shown.length} onclear={() => (selected = new Set())} onall={() => (selected = new Set(shown.map((n) => n.id)))} onmore={(x, y) => showMenu(chosen[0], x, y)}>
+				<SelectionBar away={moving} count={selected.size} total={shown.filter(ours).length} onclear={() => (selected = new Set())} onall={() => (selected = new Set(shown.filter(ours).map((n) => n.id)))} onmore={(x, y) => showMenu(chosen[0], x, y)}>
 					<button type="button" aria-label={t('Download')} class="flex h-10 items-center gap-2 rounded-md px-3 hover:bg-hover max-sm:px-2.5" onclick={() => (chosen.length === 1 && chosen[0].kind === 'file' ? download(chosen[0]) : downloadZip(chosen))}>
 						<Download size={16} class="text-muted" /> <span class="max-sm:hidden">{t('Download')}</span>
 					</button>

@@ -175,12 +175,21 @@ func (s *server) setupDatabase(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := config.SaveDatabase(s.Config, address); err != nil {
+	// No account yet, so the folder is tied afresh to the database chosen (ADR 0040). It is let go of first: stopped between the two, it is tied
+	// again to the one it had. The other way round it would be tied to that one with the new one named, and no start would go through.
+	path := filepath.Join(s.Config.StateDir(), "database-id")
+	id, err := os.ReadFile(path)
+	if err == nil {
+		err = os.Remove(path)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		s.fail(w, r, err)
 		return
 	}
-	// No account yet, so the folder is tied afresh to the database chosen (ADR 0040).
-	if err := os.Remove(filepath.Join(s.Config.StateDir(), "database-id")); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := config.SaveDatabase(s.Config, address); err != nil {
+		if id != nil {
+			err = errors.Join(err, os.WriteFile(path, id, 0o640))
+		}
 		s.fail(w, r, err)
 		return
 	}

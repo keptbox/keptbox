@@ -50,6 +50,7 @@ jobs:
         with:
           node-version: 26
       - run: cd site && pnpm install --frozen-lockfile && pnpm build
+      - run: python3 -I tools/package-repo-check_test.py
 
   e2e:
     runs-on: ubuntu-latest

@@ -196,7 +196,9 @@ func (k Keys) seal(w io.Writer, r io.Reader, name string) error {
 // to w from this object can be trusted.
 func (k Keys) open(w io.Writer, r io.Reader, name string) error {
 	head := make([]byte, len(magic)+saltSize)
-	if _, err := io.ReadFull(r, head); err != nil || !bytes.Equal(head[:len(magic)], magic) {
+	if _, err := io.ReadFull(r, head); err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return err // it could not be read: that says nothing about what it is
+	} else if err != nil || !bytes.Equal(head[:len(magic)], magic) {
 		return ErrDamaged
 	}
 	gcm, err := k.aead(head[len(magic):])

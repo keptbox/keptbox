@@ -191,7 +191,8 @@ test('the app signs in through this page, and only with a yes', async ({ page })
 	await expect(page.getByText('Only say yes if you just tapped')).toBeVisible();
 	const asked = page.waitForRequest('**/api/v1/auth/app-code');
 	await page.getByRole('button', { name: 'Sign in' }).click();
-	expect((await asked).postDataJSON()).toEqual({ challenge });
+	const me = (await (await page.request.get('/api/v1/me')).json()).user;
+	expect((await asked).postDataJSON()).toEqual({ challenge, user_id: me.id });
 });
 
 

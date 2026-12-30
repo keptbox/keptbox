@@ -25,7 +25,7 @@ func TestACodeDiesWithTheSessionThatAskedForIt(t *testing.T) {
 			c.expect(c.do("POST", "/api/v1/me/password", `{"current_password":"another good password","new_password":"a brand new long password"}`), 204)
 		},
 		"the administrator's reset": func(admin, _, _ *client, id string) {
-			admin.expect(admin.do("PATCH", "/api/v1/admin/users/"+id, `{"password":"temporary password 1"}`), 200)
+			admin.expect(admin.do("PATCH", "/api/v1/admin/users/"+id, `{"password":"temporary password 1","own_password":"correct horse battery"}`), 200)
 		},
 		"signing out": func(_, _, stolen *client, _ string) { stolen.expect(stolen.do("POST", "/api/v1/auth/logout", ""), 204) },
 	} {
@@ -117,7 +117,7 @@ func TestAResetEndsTheAppPasswords(t *testing.T) {
 	_, secret, _ := bob.appPassword("laptop")
 	a := "Basic " + base64.StdEncoding.EncodeToString([]byte("bob:"+secret))
 	admin.expect(admin.anon().do("PROPFIND", "/dav/", "", "Authorization", a, "Depth", "0"), 207)
-	admin.expect(admin.do("PATCH", "/api/v1/admin/users/"+u.ID, `{"password":"temporary password 1"}`), 200)
+	admin.expect(admin.do("PATCH", "/api/v1/admin/users/"+u.ID, `{"password":"temporary password 1","own_password":"correct horse battery"}`), 200)
 	admin.expect(admin.anon().do("PROPFIND", "/dav/", "", "Authorization", a, "Depth", "0"), 401)
 }
 

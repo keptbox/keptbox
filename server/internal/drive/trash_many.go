@@ -46,7 +46,7 @@ func (d *Drive) TrashMany(ctx context.Context, userID string, items []TrashItem)
 					undo[i]()
 				}
 			}
-			flush := map[string]bool{}
+			flush, seen := map[string]bool{}, orphans{}
 			for _, it := range part {
 				n, anc, err := d.live(ctx, tx, userID, it.ID)
 				if errors.Is(err, ErrNotFound) && d.underGone(ctx, tx, it.ID, gone, went) {
@@ -86,8 +86,12 @@ func (d *Drive) TrashMany(ctx context.Context, userID string, items []TrashItem)
 				}
 				// The disk first: what it does not allow (another user's folder, made by another program) is said of
 				// this one alone, with nothing changed. It took all of the part with it, up to 250.
-				to, there := filepath.Join(trash, n.ID), !d.goneFromDisk(from)
-				if there {
+				if from, err = d.liesAt(ctx, tx, n.ID, from, seen); err != nil {
+					rollback()
+					return nil, err
+				}
+				to, there := filepath.Join(trash, n.ID), from != ""
+				if there && from != to {
 					if err := d.renameMaybeSync(from, to, false); errors.Is(err, fs.ErrPermission) {
 						said = append(said, TrashRefusal{ID: it.ID, Err: err})
 						continue
@@ -95,7 +99,7 @@ func (d *Drive) TrashMany(ctx context.Context, userID string, items []TrashItem)
 						rollback()
 						return nil, err
 					}
-					undo = append(undo, func() { d.rename(to, from) })
+					undo = append(undo, func() { d.renameBack(to, from) })
 					flush[trash] = true
 				}
 				n.Rev++

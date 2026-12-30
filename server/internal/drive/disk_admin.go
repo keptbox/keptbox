@@ -105,8 +105,8 @@ func (d *Drive) AttachDisk(ctx context.Context, ownerID string, spec DiskSpec) (
 			return ManagedDisk{}, ErrDiskAway
 		}
 		for _, p := range people {
-			if err := os.MkdirAll(filepath.Join(real, eachFolder, p.Username), 0o750); err != nil {
-				return ManagedDisk{}, noWrite(err)
+			if err := makeEachFolder(real, p.Username); err != nil {
+				return ManagedDisk{}, err
 			}
 		}
 	}
@@ -148,11 +148,8 @@ func (d *Drive) ChangeDisk(ctx context.Context, id string, spec DiskSpec) (Manag
 			if err := d.nameFree(p.Username, name); err != nil {
 				return ManagedDisk{}, err
 			}
-			if !diskReady(path) {
-				return ManagedDisk{}, ErrDiskAway
-			}
-			if err := os.MkdirAll(filepath.Join(path, eachFolder, p.Username), 0o750); err != nil {
-				return ManagedDisk{}, noWrite(err)
+			if err := makeEachFolder(path, p.Username); err != nil {
+				return ManagedDisk{}, err
 			}
 		}
 	}

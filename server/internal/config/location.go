@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,9 @@ const signpost = "location"
 // is not connected. Starting anyway would look like an empty new server.
 var ErrDiskMissing = errors.New("data missing")
 
+// ErrMoved: this is the old copy that a move left, and not the data.
+var ErrMoved = errors.New("the data are elsewhere")
+
 // HasData says whether a folder holds a server's data. It looks for the database, or the mark a server
 // leaves in its state folder (ADR 0040: on PostgreSQL there is no database file), not for the folder
 // around them: that one can exist on the system disk, under a disk that is not mounted.
@@ -29,12 +33,54 @@ func HasData(dir string) bool {
 	return false
 }
 
+// Seen is the data folder as a server saw it when it began to start. Its disk may go at any moment from then on.
+type Seen struct {
+	SQLite bool // the database is among them
+	c      Config
+	state  fs.FileInfo // nil when there were no data
+}
+
+// See looks at the data folder.
+func (c Config) See() Seen {
+	state, err := os.Stat(c.StateDir())
+	if err != nil || !HasData(c.DataDir) {
+		state = nil
+	}
+	file, err := os.Stat(c.DBPath())
+	return Seen{state != nil && err == nil && file.Mode().IsRegular(), c, state}
+}
+
+// StillThere answers ErrDiskMissing when there were data and they are not there any more, or in another folder under the same name.
+func (s Seen) StillThere() error {
+	if s.state == nil {
+		return nil
+	}
+	if now, err := os.Stat(s.c.StateDir()); err == nil && os.SameFile(s.state, now) {
+		return nil
+	}
+	return fmt.Errorf("%w: %s had this server's data a moment ago", ErrDiskMissing, s.c.DataDir)
+}
+
+// EnsureDirs is Config.EnsureDirs, for where there may be data already.
+func (s Seen) EnsureDirs() error {
+	if s.state == nil {
+		return s.c.EnsureDirs()
+	}
+	if err := s.StillThere(); err != nil {
+		return err
+	}
+	return s.c.ensureIn()
+}
+
 // dataMark is the file a server leaves in its state folder: data lives here, whatever the database.
 const dataMark = "kept-data"
 
+// DataMark is where that file is.
+func (c Config) DataMark() string { return filepath.Join(c.StateDir(), dataMark) }
+
 // markData leaves the mark, once the folders are made.
 func (c Config) markData() {
-	path := filepath.Join(c.StateDir(), dataMark)
+	path := c.DataMark()
 	if _, err := os.Stat(path); err == nil {
 		return
 	}
@@ -45,6 +91,9 @@ func (c Config) markData() {
 func Follow(dir string) (string, error) {
 	b, err := os.ReadFile(filepath.Join(dir, signpost))
 	if errors.Is(err, os.ErrNotExist) {
+		if to, err := os.ReadFile(filepath.Join(dir, movedMark)); err == nil {
+			return "", fmt.Errorf("%w: they were moved from %s to %s, and the file here that says so (%s) is gone. This is the old copy. Say where they are with: kept move --found <folder>. Nothing was changed", ErrMoved, dir, strings.TrimSpace(string(to)), signpost)
+		}
 		return dir, nil
 	}
 	if err != nil {
@@ -60,28 +109,72 @@ func Follow(dir string) (string, error) {
 	return target, nil
 }
 
+// movedMark is in the old copy that a move leaves: with the signpost beside it gone, it would start as if nothing had been moved, as old as it
+// is, and with PostgreSQL on the very database of the server that is used.
+const movedMark = ".kept/moved-to"
+
+// LeaveMoved marks dir as the old copy of target, and Unmoved takes that back for one that is to be used again.
+func LeaveMoved(dir, target string) error {
+	return writeDown(filepath.Join(dir, movedMark), target+"\n", 0o640)
+}
+
+func Unmoved(dir string) error {
+	if err := os.Remove(filepath.Join(dir, movedMark)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // PointTo makes dir's signpost name target. It is replaced in one step: a crash leaves the old
 // location or the new one, never half a path.
 func PointTo(dir, target string) error {
-	tmp := filepath.Join(dir, signpost+".tmp")
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
+	return replaceWith(filepath.Join(dir, signpost), target+"\n", 0o640)
+}
+
+// toDisk has the disk write down a file, or the names in a folder. Tests watch it.
+var toDisk = (*os.File).Sync
+
+// replaceWith puts text in the place of the file at path, whole or not at all, and answers once the disk has it, its name as well: the signpost
+// lies on another disk than the data. Lost with the power it would have the server start with the old copy, a day's changes ago.
+func replaceWith(path, text string, mode os.FileMode) error {
+	tmp := path + ".tmp"
+	err := writeDown(tmp, text, mode)
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	syncNames(filepath.Dir(path))
+	return nil
+}
+
+// writeDown writes text into the file at path, and answers once the disk has it.
+func writeDown(path, text string, mode os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteString(target + "\n")
+	_, err = f.WriteString(text)
 	if err == nil {
-		err = f.Sync()
+		err = toDisk(f)
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp, filepath.Join(dir, signpost))
-	}
-	if err != nil {
-		os.Remove(tmp)
+		syncNames(filepath.Dir(path))
 	}
 	return err
+}
+
+// Not every disk can be asked for this, and the file itself is there.
+func syncNames(dir string) {
+	if f, err := os.Open(dir); err == nil {
+		toDisk(f)
+		f.Close()
+	}
 }
 
 // mountRoots are where disks get mounted. An unmounted disk leaves an empty folder here, on the
@@ -97,10 +190,25 @@ func (c Config) CheckNewData() error {
 	if c.NewData || HasData(c.DataDir) {
 		return nil
 	}
+	if b, err := os.ReadFile(c.DataSeen); err == nil && string(b) == c.DataDir {
+		return fmt.Errorf("%w: %s held this server's data when it was last started here, and now it is empty. Is the disk connected and mounted? To start a new server there, add --new-data, or make the container anew (docker compose down, then docker compose up -d)", ErrDiskMissing, c.DataDir)
+	}
 	if WithoutItsDisk(c.DataDir) {
 		return fmt.Errorf("%w: %s has no data, and it is on the system disk, not on a disk of its own. Is the disk connected and mounted? To start a new server there, add --new-data", ErrDiskMissing, c.DataDir)
 	}
 	return nil
+}
+
+// NoteData leaves word outside of the data folder that the data is there, where there is a place for that. Docker makes an empty folder for a
+// disk or a NAS that is not mounted when the machine starts, which is not that of a new server. The same container knows better.
+func (c Config) NoteData() error {
+	if c.DataSeen == "" {
+		return nil
+	}
+	if b, err := os.ReadFile(c.DataSeen); err == nil && string(b) == c.DataDir {
+		return nil // written once, and not cut in two by a stop at one of the later starts
+	}
+	return writeDown(c.DataSeen, c.DataDir, 0o600)
 }
 
 // WithoutItsDisk reports whether a folder is where disks get mounted, with no disk mounted there now.

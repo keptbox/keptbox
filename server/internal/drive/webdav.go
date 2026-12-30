@@ -57,7 +57,7 @@ func (d *Drive) TempFor(ctx context.Context, userID, parentID string) (*Temp, er
 // TempFile creates a file for content that will be imported with ImportFile.
 // Stray ones are removed by CleanupUploads after a day.
 func (d *Drive) TempFile() (*os.File, error) {
-	if err := os.MkdirAll(d.uploadsDir, 0o750); err != nil {
+	if err := d.ownFolder(d.uploadsDir); err != nil {
 		return nil, err
 	}
 	return os.CreateTemp(d.uploadsDir, "dav-*")
@@ -67,6 +67,11 @@ func (d *Drive) TempFile() (*os.File, error) {
 // existing file of that name gets a new version (its current content is
 // kept); a folder of that name is an error. tmp is consumed on success.
 func (d *Drive) ImportFile(ctx context.Context, userID, parentID, name, tmp string) (Node, error) {
+	return d.ImportFileIf(ctx, userID, parentID, name, tmp, Expected{})
+}
+
+// ImportFileIf is ImportFile for as long as what is expected there is there, asked in the step that puts the file in place: else it answers ErrStale.
+func (d *Drive) ImportFileIf(ctx context.Context, userID, parentID, name, tmp string, exp Expected) (Node, error) {
 	name, err := names.Clean(name)
 	if err != nil {
 		return Node{}, err
@@ -96,11 +101,85 @@ func (d *Drive) ImportFile(ctx context.Context, userID, parentID, name, tmp stri
 		return Node{}, err
 	}
 	u := Upload{ID: ids.New(), UserID: userID, ParentID: parentID, Name: name, Size: fi.Size(), OnConflict: "replace"}
+	if exp.Same != nil {
+		u.replaces, u.replacesRev = exp.Same.ID, exp.Same.Rev
+	} else if exp.Nothing {
+		u.OnConflict = "fail"
+	}
 	n, err := d.commitFile(ctx, u, tmp, sum, d.detectMime(tmp, name))
+	if exp.Nothing && errors.Is(err, ErrConflict) {
+		return Node{}, ErrStale
+	}
 	if errors.Is(err, ErrIsDir) {
 		return Node{}, ErrConflict
 	}
 	return n, err
+}
+
+// takePlace gives an item the place and the name of another, which goes to the trash: both in one step, or neither.
+func (d *Drive) takePlace(ctx context.Context, userID string, it TrashItem, parentID, name string, over TrashItem) (Node, error) {
+	var out Node
+	err := d.write(ctx, func(tx *sql.Tx) (func(), error) {
+		back, err := d.trashTx(ctx, tx, userID, over.ID, over.Rev, nil)
+		if err != nil {
+			return nil, err
+		}
+		n, undo, _, err := d.updateTx(ctx, tx, userID, it.ID, it.Rev, Change{Name: &name, ParentID: &parentID}, true)
+		out = n
+		if err != nil {
+			undo = nil
+		}
+		both := func() {
+			for _, f := range []func(){undo, back} { // the last first
+				if f != nil {
+					f()
+				}
+			}
+		}
+		if err != nil {
+			both()
+			return nil, err
+		}
+		return both, nil
+	})
+	if err != nil {
+		return Node{}, err
+	}
+	return out, nil
+}
+
+// MoveOver moves an item to where another is, which goes to the trash. What cannot be done leaves both where they were.
+func (d *Drive) MoveOver(ctx context.Context, userID string, it TrashItem, parentID, name string, over TrashItem) (Node, error) {
+	across, err := d.acrossDisks(ctx, userID, it.ID, parentID)
+	if err != nil {
+		return Node{}, err
+	}
+	if !across {
+		return d.takePlace(ctx, userID, it, parentID, name, over)
+	}
+	// To another disk it is copied, which takes its time: the place is made free first, and given back when that fails.
+	if err := d.Trash(ctx, userID, over.ID, over.Rev); err != nil {
+		return Node{}, err
+	}
+	n, err := d.moveAcross(ctx, userID, it.ID, it.Rev, parentID, &name)
+	if err != nil {
+		if _, berr := d.Restore(context.WithoutCancel(ctx), userID, over.ID); berr != nil {
+			d.log.Warn("a move to another disk did not go, and what was in its place stays in the trash", "node", over.ID, "err", berr)
+		}
+	}
+	return n, err
+}
+
+// CopyOver makes a copy with this very name in a folder: whole, or not at all. What is there (over) makes way for it only then. alone: of a
+// folder, without what is in it.
+func (d *Drive) CopyOver(ctx context.Context, userID, id, parentID, name string, over *TrashItem, alone bool) (Node, error) {
+	return d.copyTo(ctx, userID, userID, id, parentID, copyAs{name: name, over: over, alone: alone})
+}
+
+// Expected is what a client knows of the place it writes to: that this very file is there, or that nothing is.
+type Expected struct {
+	Same    *TrashItem
+	Nothing bool
 }
 
 // Discard removes a file TempFor made that is not to be put in place.

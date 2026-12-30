@@ -102,7 +102,7 @@ export type ManagedDisk = {
 	indexing?: number;
 };
 export type DiskSpec = { name: string; path: string; layout: 'shared' | 'each'; in_photos: boolean; limit: number | null; people: DiskPerson[] };
-export type AdminStorage = { disks: ManagedDisk[]; fixed_disks: AttachedDisk[]; places: BackupPlace[]; rclone: boolean; backup_hour: number };
+export type AdminStorage = { disks: ManagedDisk[]; fixed_disks: AttachedDisk[]; places: BackupPlace[]; rclone: boolean; container?: boolean; backup_hour: number };
 /** A folder of the server to choose from. Where choosing starts, `kind` says which are disks (ADR 0054). */
 export type ServerFolder = { path: string; name: string; kind?: 'main' | 'disk'; data?: boolean; free?: number; total?: number };
 /** What can be done with the folder being looked at: chosen (or why not), and a new one made in it. */
@@ -115,6 +115,7 @@ export type UserChange = Partial<{
 	quota_bytes: number | null;
 	disabled: boolean;
 	password: string;
+	own_password: string; // the administrator's own: for a new password, and to make somebody an administrator
 }>;
 
 /** The sizes the server makes pictures in, on the longest side. */
@@ -143,6 +144,7 @@ export type Node = {
 	song?: SongInfo; // what a music file says about itself, in /files?type=audio (ADR 0077)
 	album?: string; // only on this side: the album of songs it was opened in, its way to it (ADR 0094)
 	shared_by?: string; // only on this side: a folder someone shared that I keep among my files (K908)
+	disk?: string; // only on this side: a disk shown among my files (ADR 0137), and what it says now: nothing, or that it is away
 };
 
 export type Device = { id: string; user_agent: string; ip: string; created_at: number; last_seen_at: number; current: boolean };
@@ -164,7 +166,8 @@ export type BackupPlaceStatus = {
 	free_bytes: number | null;
 	total_bytes: number | null;
 	progress?: BackupProgress;
-	note?: string;
+	/** How the last restore ended, or what the last run found: for t(). */
+	said?: { text: string; with?: Record<string, string> }[];
 	backup: BackupJob | null;
 };
 /** Files brought in from another service (K1041). */
@@ -251,6 +254,16 @@ async function inParts(list: Node[], path: string, key: string | null, body: (pa
 		for (const x of (r.refused as Refused[]) ?? []) out.refused.push({ ...x, message: t(x.message) });
 	}
 	return out;
+}
+
+/** The browser keeps small pictures. Asked for past what is kept, the answer, that there is none, takes their place. */
+async function forgetPictures(list: Node[]) {
+	const waiting = list.filter((n) => n.kind === 'file').flatMap((n) => ([256, 768, 2048] as const).map((size) => api.thumbnailUrl(n, size)));
+	await Promise.all(
+		Array.from({ length: 4 }, async () => {
+			for (let url = waiting.pop(); url; url = waiting.pop()) await fetch(url, { cache: 'reload' }).catch(() => {});
+		})
+	);
 }
 
 export class ApiError extends Error {
@@ -454,10 +467,11 @@ export const api = {
 	me: () => request<Me>('GET', '/me'),
 	changePassword: (current: string, next: string, removeAppPasswords: boolean) =>
 		request<void>('POST', '/me/password', { body: { current_password: current, new_password: next, remove_app_passwords: removeAppPasswords } }),
-	vault: () => request<{ header: string | null; revision: number; app_only?: boolean }>('GET', '/me/vault'),
-	setVault: (header: string, revision: number) => request<{ revision: number }>('PUT', '/me/vault', { body: { header, revision } }),
+	vault: () => request<{ header: string | null; revision: number; began?: number; app_only?: boolean }>('GET', '/me/vault'),
+	setVault: (header: string, revision: number) => request<{ revision: number; began?: number }>('PUT', '/me/vault', { body: { header, revision } }),
 	vaultItems: async () => (await request<{ items: { id: string; rev: number; size: number; meta: string; created_at: number }[] }>('GET', '/me/vault/items')).items,
-	setVaultItem: (id: string, meta: string) => request<void>('PUT', `/me/vault/items/${id}`, { body: { meta } }),
+	// began: the vault it was sealed for. Another one, begun since, takes nothing of it.
+	setVaultItem: (id: string, meta: string, began?: number) => request<void>('PUT', `/me/vault/items/${id}`, { body: { meta, began } }),
 	backup: () => request<BackupStatus>('GET', '/me/backup'),
 	enableBackup: (target: string, passphrase: string) => request<void>('PUT', '/me/backup', { body: { target, passphrase } }),
 	disableBackup: (target: string) => request<void>('POST', '/me/backup/off', { body: { target } }),
@@ -486,7 +500,7 @@ export const api = {
 	deleteAppPassword: (id: string) => request<void>('DELETE', `/me/app-passwords/${id}`),
 	renameAppPassword: (id: string, name: string) => request<void>('PATCH', `/me/app-passwords/${id}`, { body: { name } }),
 
-	appCode: (challenge: string) => request<{ code: string }>('POST', '/auth/app-code', { body: { challenge } }),
+	appCode: (challenge: string, userId: string) => request<{ code: string }>('POST', '/auth/app-code', { body: { challenge, user_id: userId } }),
 	overview: () => request<Overview>('GET', '/admin/overview'),
 	adminStorage: () => request<AdminStorage>('GET', '/admin/storage'),
 	/** For a disk, a folder may hold KeptBox's data, which is then left out; for a backup place it may not. */
@@ -529,9 +543,9 @@ export const api = {
 	adminPhotoText: () => request<AdminPhotoText>('GET', '/admin/photo-text'),
 	setAdminPhotoText: (on: boolean) => request<void>('PUT', '/admin/photo-text', { body: { on } }),
 	users: async () => (await request<{ items: AdminUser[] }>('GET', '/admin/users')).items,
-	createUser: (u: { username: string; email: string; display_name?: string; password: string; is_admin: boolean; quota_bytes: number | null }) =>
+	createUser: (u: { username: string; email: string; display_name?: string; password: string; is_admin: boolean; quota_bytes: number | null; own_password?: string }) =>
 		request<AdminUser>('POST', '/admin/users', { body: u }),
-	deleteUser: (id: string, username: string) => request<void>('DELETE', `/admin/users/${id}`, { body: { confirm: username } }),
+	deleteUser: (id: string, username: string, ownPassword: string) => request<void>('DELETE', `/admin/users/${id}`, { body: { confirm: username, own_password: ownPassword } }),
 	updateUser: (id: string, c: UserChange) => request<AdminUser>('PATCH', `/admin/users/${id}`, { body: c }),
 
 	node: (id: string, signal?: AbortSignal) => request<Node>('GET', `/nodes/${id}`, { signal }),
@@ -702,7 +716,11 @@ export const api = {
 		const r = await request<{ items: Node[]; total: number }>('GET', `/locked/items?offset=${offset}&limit=${limit}`);
 		return { items: r.items, more: offset + r.items.length < r.total };
 	},
-	lockMany: (list: Node[]) => inParts(list, '/locked/items', 'locked', (part) => ({ ids: part.map((n) => n.id) })),
+	lockMany: async (list: Node[]) => {
+		const r = await inParts(list, '/locked/items', 'locked', (part) => ({ ids: part.map((n) => n.id) }));
+		void forgetPictures(list.filter((n) => r.done.has(n.id)));
+		return r;
+	},
 	unlockMany: (list: Node[]) => inParts(list, '/locked/restore', 'restored', (part) => ({ ids: part.map((n) => n.id) })),
 	purgeLocked: (list: Node[]) => inParts(list, '/locked/purge', 'purged', (part) => ({ ids: part.map((n) => n.id) })),
 	personPhotos: (id: string, offset: number, limit: number) => request<{ items: Node[]; more?: boolean }>('GET', `/people/${id}/photos?offset=${offset}&limit=${limit}`),

@@ -278,15 +278,24 @@ func (d *Drive) sha256OnDisk(ctx context.Context, userID, id string, size int64,
 }
 
 func hashOf(size int64, open func() (*os.File, Node, error)) string {
+	sum, _ := hashNow(size, open)
+	return sum
+}
+
+// hashNow is hashOf for who concludes something from there being none: it fails if the file could not be opened for a moment.
+func hashNow(size int64, open func() (*os.File, Node, error)) (string, error) {
 	f, _, err := open()
+	if IsBusy(err) {
+		return "", err
+	}
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	defer f.Close()
 	h := sha256.New()
 	read, err := io.Copy(h, f)
 	if err != nil || read != size {
-		return ""
+		return "", nil
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	return hex.EncodeToString(h.Sum(nil)), nil
 }

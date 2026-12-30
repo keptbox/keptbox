@@ -78,7 +78,7 @@ KeptBox 是你自己的一台小服务器，用来存放文件、照片和音乐
 - **一个程序**，内置网页应用和数据库（SQLite）。喜欢的话也可以用 [PostgreSQL](/run/database)。
 - <strong>[每人一个账户](/run/people)</strong>，并可设置存储上限。
 - <strong>[多块磁盘](/run/disks)</strong>，包括已经有文件的磁盘：里面的文件会原样显示。
-- <strong>[每晚备份](/run/backups)</strong> 到另一块磁盘，或加密后备份到约 70 种云服务之一。
+- **[每晚备份](/run/backups)** 到另一块磁盘，或加密后备份到约 70 种云服务之一。使用 Docker 也可以。每次备份都会读回部分文件，检查它们是否完整。
 - <strong>[签名更新](/run/updates)</strong>，并且可以退回上一个版本。
 - <strong>[迁入数据](/use/bring-in)</strong>：可从 Nextcloud、ownCloud、Immich、Dropbox、Google Takeout 或 NAS 迁入。从 Immich 迁入时，还会带上相册、收藏和人物姓名。
 - 支持十种语言：英语、土耳其语、阿拉伯语、中文、法语、德语、日语、葡萄牙语、俄语和西班牙语。

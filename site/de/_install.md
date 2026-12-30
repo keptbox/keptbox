@@ -309,8 +309,33 @@ und geänderte Dateien werden 30 Tage lang aufbewahrt. Eine Verschlüsselung ist
 immer verschlüsselt – mit einer Passphrase, die nur du kennst.
 
 **Andere Clouds.** Führe einmalig `rclone config` auf dem Server aus, und zwar als der Benutzer, unter dem KeptBox läuft.
-Der Dienst erscheint dann unter Verwaltung → Speicher und Sicherung → Andere Cloud. rclone spricht direkt mit dem Dienst, sodass
-nichts als Festplatte eingebunden werden muss.
+Der Dienst erscheint dann unter Verwaltung → Speicher und Sicherung → Ein Cloud-Dienst. rclone spricht direkt mit dem Dienst,
+sodass du nichts als Festplatte einbinden musst. Hat der Server keinen Browser, antworte mit `n`, wenn rclone danach fragt.
+rclone zeigt dir dann, welchen Befehl du auf einem Rechner mit Browser ausführen musst.
+
+**Mit Docker** ist rclone schon im Image enthalten. Führe im Ordner mit `compose.yml` diesen Befehl aus:
+
+```sh
+docker compose exec kept rclone config
+```
+
+Hast du KeptBox anders gestartet (CasaOS, Umbrel, `docker run`), lautet der Befehl `docker exec -it <container> rclone config`.
+Die Einstellungen samt Zugangsdaten für den Dienst liegen unter `.kept/rclone` im Datenordner. So bleiben sie auch
+bei einem neuen Image oder einem Umzug mit `kept move` erhalten.
+
+Wenn du vorhandene rclone-Einstellungen nutzen möchtest, binde den ganzen **Ordner** ein, nicht nur die Datei
+`rclone.conf`. Gib außerdem an, wo die Datei liegt:
+
+```yaml
+    volumes:
+      - /path/to/rclone:/rclone
+    environment:
+      RCLONE_CONFIG: /rclone/rclone.conf
+```
+
+Der Benutzer, unter dem KeptBox läuft (UID 1000, sofern `KEPT_UID` nichts anderes vorgibt), muss in diesem Ordner schreiben
+dürfen. Jedes Mal, wenn rclone die Anmeldung erneuert, ersetzt es die alte Datei durch eine neue. Bei einer einzeln
+eingebundenen Datei geht das nicht. Sobald die Anmeldung abläuft, würde die Sicherung ausfallen.
 
 **Dateien zurückholen.** Wähle im Fenster „Sicherung“ die Option „Wiederherstellen“ und ein Datum. Die Dateien erscheinen als
 neuer Ordner in „Meine Dateien“, an deinen aktuellen Dateien ändert sich nichts. Auf einem neuen Server oder nach einer
@@ -374,10 +399,13 @@ sudo systemctl start keptbox
 
 Hat die neue Version die Datenbank aktualisiert, hält der Befehl an und erklärt das. Ergänze `--restore-database`, um
 die Kopie von vor dem Update zurückzuspielen: Konten, Freigaben und seither geänderte Einstellungen werden dann ebenfalls
-zurückgesetzt. Seither abgemeldete Geräte sind wieder angemeldet, gelöschte App-Passwörter und Links gelten wieder.
-Wer aus einem Ordner entfernt wurde, hat wieder Zugriff. Auch das alte Passwort gilt wieder. Prüfe das alles nach
-dem Start. Seitdem hinzugefügte Dateien bleiben auf der Festplatte und werden beim nächsten Scan wieder gefunden. Die
-aktuelle Datenbank wird daneben als `.before-rollback-<time>` aufbewahrt.
+zurückgesetzt. Seither abgemeldete Geräte bleiben abgemeldet, gelöschte App-Passwörter und Links bleiben ungültig.
+Wer aus einem Ordner entfernt wurde, hat weiterhin keinen Zugriff. Die aktuellen Passwörter gelten weiter. Fotos, die du
+seither in den gesperrten Ordner verschoben hast, liegen wieder am alten Ort. Verschiebe sie erneut in den gesperrten Ordner.
+Seither hinzugefügte Dateien bleiben auf der Festplatte und werden beim nächsten Scan gefunden. Die aktuelle Datenbank bleibt daneben als `.before-rollback-<time>` erhalten.
+
+Spielst du eine Kopie der Datenbank von Hand zurück, gilt der Stand vom Tag der Kopie – auch für Geräte, Links und
+Passwörter. Prüfe sie nach dem Start.
 
 Zwei Server können nicht auf demselben Datenordner laufen: Der zweite verweigert den Start.
 
@@ -575,8 +603,8 @@ Ordner auf einer anderen Festplatte oder eine Cloud über [rclone](https://rclon
 eine schlichte Kopie normaler Dateien in `<target>/<username>/files/`, wobei gelöschte und geänderte Dateien 30 Tage lang in
 `.deleted/` aufbewahrt werden; Verschlüsselung ist optional. Eine Cloud wird immer verschlüsselt.
 
-Für eine Cloud installiere rclone auf dem Server, richte einmalig mit `rclone config` unter dem Benutzer, mit dem KeptBox
-läuft, einen Remote ein (hier `mycloud` genannt) und setze dann
+Installiere für eine Cloud rclone auf dem Server (im Docker-Image schon enthalten). Richte einmalig mit `rclone config` einen Remote ein
+(hier `mycloud` genannt), und zwar als der Benutzer, unter dem KeptBox läuft (mit Docker: `docker compose exec kept rclone config`). Setze dann
 `KEPT_BACKUP_TARGETS=cloud=rclone:mycloud:KeptBox`.
 
 Eine verschlüsselte Sicherung lässt sich selbst auf einem neuen Rechner allein mit dem Ziel und der Passphrase wiederherstellen:
@@ -585,6 +613,13 @@ Eine verschlüsselte Sicherung lässt sich selbst auf einem neuen Rechner allein
 kept restore --target /mnt/usb/backup --to /some/empty/folder
 kept restore --target rclone:mycloud:KeptBox --to /some/empty/folder
 ```
+
+Fehlen am Sicherungsort Dateien oder sind sie beschädigt, stellt KeptBox alle anderen trotzdem wieder her. Welche fehlen,
+steht in der Datei `Not brought back.txt` daneben. Damit es gar nicht erst so weit kommt, liest KeptBox bei jedem Durchlauf
+einige Dateien vom Sicherungsort und überträgt fehlende oder beschädigte Dateien erneut. Das siehst du im Fenster „Sicherung“.
+
+KeptBox überspringt Dateien, die der Sicherungsort nicht speichern kann, und nennt sie im Fenster „Sicherung“. Das gilt auf FAT32 für Dateien über 4 GB.
+Bei unverschlüsselten Kopien auf Windows-Datenträgern (exFAT, FAT32) betrifft das auch Namen mit Zeichen wie `:` oder `?`. Bei verschlüsselten Sicherungen ist jeder Name möglich.
 
 Papierkorb, ältere Versionen und Freigabelinks sind nicht Teil einer Sicherung. Siehe
 [ADR 0019](adr/0019-encrypted-backup.md).

@@ -41,6 +41,7 @@ func TestDuplicatesAreOnlyMine(t *testing.T) {
 	}
 
 	inVault := admin.tusUpload(admin.mkdir(root, "KeptBox Vault").ID, "sealed.txt", same)
+	admin.expect(admin.do("PUT", "/api/v1/me/vault", `{"header":"one","revision":0}`), 200)
 	admin.expect(admin.do("PUT", "/api/v1/me/vault/items/"+inVault, `{"meta":"m"}`), 204)
 	read(admin)
 	if list.TotalGroups != 0 {

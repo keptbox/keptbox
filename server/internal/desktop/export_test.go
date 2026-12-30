@@ -16,11 +16,48 @@ import (
 // SetBeforePlace runs f as a file brought here is about to take its place, for tests.
 func (e *Engine) SetBeforePlace(f func(rel string)) { e.beforePlace = f }
 
+// SetMeanwhile runs f just before the folder is prepared ("prepare"), listed ("list") or added to ("bring"), for tests.
+func (e *Engine) SetMeanwhile(f func(at string)) { e.meanwhile = f }
+
 // HideHere makes the system hide what is called so, for one test.
 func HideHere(t *testing.T, names ...string) {
 	was := hiddenHere
 	hiddenHere = func(d fs.DirEntry) bool { return slices.Contains(names, d.Name()) }
 	t.Cleanup(func() { hiddenHere = was })
+}
+
+// ImagineDisk has f asked to write a file down in place of the disk, for one test.
+func ImagineDisk(t *testing.T, f func(*os.File) error) {
+	was, wrote := writeOut, toDisk
+	writeOut, toDisk = f, f
+	t.Cleanup(func() { writeOut, toDisk = was, wrote })
+}
+
+// StartedAgo has this computer be one that started so long ago, or at a time that is not known for 0, for one test.
+func StartedAgo(t *testing.T, d time.Duration) {
+	was := startedFor
+	startedFor = func() time.Duration { return d }
+	t.Cleanup(func() { startedFor = was })
+}
+
+// NotChangedSince has the file at rel, as it is now, be one that nothing touched since it was noted: a test cannot set when a file last changed.
+func (e *Engine) NotChangedSince(rel string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if fi, err := os.Lstat(e.abs(rel)); err == nil {
+		b := e.base[rel]
+		b.Ctime = ctimeAt(e.abs(rel), fi)
+		e.base[rel] = b
+	}
+}
+
+// NotChangedSince is that of its engines.
+func (c *Client) NotChangedSince(rel string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, e := range c.engines {
+		e.NotChangedSince(rel)
+	}
 }
 
 // MemoryKeyring is a keyring in memory, or none at all when Broken: the tests never touch the system's.

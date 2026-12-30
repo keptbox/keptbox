@@ -36,5 +36,8 @@ session.onLeave(() => {
 	disks.room = undefined;
 });
 
+/** What a disk has to say besides its room: that it is away, or how far its first listing has come. */
+export const diskSays = (d: Disk) => (!d.online ? t('Not connected') : d.indexing != null ? listing(d.indexing) : '');
+
 /** A disk being listed, said: how many found so far (K1777). */
 export const listing = (found: number) => t('Listing its files · {n} found', { n: found.toLocaleString() });

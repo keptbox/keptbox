@@ -171,6 +171,9 @@ func TestHSTSOnlyOverHTTPS(t *testing.T) {
 				}
 				res.Body.Close()
 				got := res.Header.Get("Strict-Transport-Security")
+				if opener := res.Header.Get("Cross-Origin-Opener-Policy"); (opener == "same-origin") != (got != "") {
+					t.Errorf("%s: Cross-Origin-Opener-Policy %q beside %q", p, opener, got)
+				}
 				if (got != "") != tc.want || (got != "" && (got != "max-age=31536000" || strings.Contains(got, "includeSubDomains"))) {
 					t.Errorf("%s: Strict-Transport-Security %q", p, got)
 				}

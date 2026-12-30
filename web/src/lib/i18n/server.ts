@@ -122,4 +122,17 @@ export const serverMessages = [
 	message('an update is being installed'),
 	message('another update is being installed: nothing was changed'),
 	message('the other service sent less than the file it named'),
+	// How a restore ended and what a backup found: internal/backup/manager.go
+	message('Brought back into “{folder}”.'),
+	message('Stopped. What came back so far is in “{folder}”.'),
+	message('Damaged or missing at the backup place, and not brought back: {n}.'),
+	message('“{file}” in that folder says which.'),
+	message('Damaged or missing at this place, and sent again: {n}. KeptBox reads some files back each time to see that they are whole.'),
+	message('This place did not give out some files that KeptBox wanted to check: {n}.'),
+	message('Not backed up, because this place does not take them: {n}. The first is “{name}”.'),
+	message('It is too large for this disk.'),
+	message('This disk does not take such a name.'),
+	message('this took too long, or began elsewhere: start again'),
+	message('somebody else is signed in now; open the page again'),
+	message('this needs your own password too'),
 ];

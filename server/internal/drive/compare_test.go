@@ -12,6 +12,7 @@ import (
 // A phone deletes its own photo on this answer: "same" and "edited" are said only of what is here now.
 func TestCompare(t *testing.T) {
 	e := setup(t)
+	e.vault()
 	bob := addUser(t, e, "bob")
 	ask := func(user, id, content string, known bool) string {
 		t.Helper()
@@ -41,7 +42,7 @@ func TestCompare(t *testing.T) {
 	t.Run("the vault answers no questions of this kind", func(t *testing.T) {
 		vault := e.mkdir(e.root, drive.VaultFolder)
 		n := e.upload(vault, "0a1b.kbv", "KBV1 sealed", "")
-		if err := e.d.SetVaultItem(e.ctx, e.user.ID, n.ID, "meta"); err != nil {
+		if err := e.d.SetVaultItem(e.ctx, e.user.ID, n.ID, "meta", 0); err != nil {
 			t.Fatal(err)
 		}
 		want("sealed", ask(e.user.ID, n.ID, "KBV1 sealed", false), "gone")

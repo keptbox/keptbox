@@ -120,12 +120,28 @@ func (s *server) adminUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
+// adminProof is the administrator's own password, which some changes to an account ask for.
+type adminProof struct {
+	OwnPassword string `json:"own_password"`
+}
+
+func (s *server) adminAgain(w http.ResponseWriter, r *http.Request, p adminProof) bool {
+	if p.OwnPassword == "" { // no try is counted
+		writeError(w, http.StatusForbidden, "password_needed", "this needs your own password too")
+		return false
+	}
+	return s.passwordAgain(w, r, p.OwnPassword)
+}
+
 func (s *server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
-	var in auth.NewUser
-	if !readJSON(w, r, &in) {
+	var in struct {
+		auth.NewUser
+		adminProof
+	}
+	if !readJSON(w, r, &in) || in.IsAdmin && !s.adminAgain(w, r, in.adminProof) {
 		return
 	}
-	u, err := s.Auth.CreateUser(r.Context(), in, in.IsAdmin, func(tx *sql.Tx, u auth.User) error {
+	u, err := s.Auth.CreateUser(r.Context(), in.NewUser, in.IsAdmin, func(tx *sql.Tx, u auth.User) error {
 		_, err := s.Drive.CreateRoot(r.Context(), tx, u.ID, u.Username)
 		return err
 	})
@@ -138,12 +154,23 @@ func (s *server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
-	var in auth.UserChange
+	var in struct {
+		auth.UserChange
+		adminProof
+	}
 	if !readJSON(w, r, &in) {
 		return
 	}
 	actor := userFrom(r.Context())
-	u, err := s.Auth.UpdateUser(r.Context(), actor.ID, r.PathValue("id"), in)
+	before, err := s.Auth.User(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if (in.Password != nil || in.IsAdmin != nil && *in.IsAdmin && !before.IsAdmin) && !s.adminAgain(w, r, in.adminProof) {
+		return
+	}
+	u, err := s.Auth.UpdateUser(r.Context(), actor.ID, before.ID, in.UserChange)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -152,6 +179,7 @@ func (s *server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
 		s.dupClean.stop(u.ID)
 		s.works.shut(u.ID)
 		s.imports.Stop(u.ID)
+		s.Backup.StopAll(u.ID)
 	} else {
 		s.works.open(u.ID)
 	}

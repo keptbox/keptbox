@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -154,8 +155,8 @@ func (s *server) moveThese(r *http.Request, items []drive.TrashItem, parentID st
 	revs := map[string]int64{}
 	for _, it := range items {
 		revs[it.ID] = it.Rev
-		if vault, err := s.Drive.IsVaultFolder(ctx, user.ID, it.ID); err == nil && vault {
-			refused = append(refused, drive.TrashRefusal{ID: it.ID, Err: drive.ErrVaultFolder})
+		if vault, err := s.Drive.IsVaultFolder(ctx, user.ID, it.ID); err != nil || vault {
+			refused = append(refused, drive.TrashRefusal{ID: it.ID, Err: cmp.Or(err, drive.ErrVaultFolder)})
 			continue
 		}
 		mine = append(mine, it)

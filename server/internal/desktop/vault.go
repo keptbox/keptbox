@@ -350,6 +350,9 @@ func (e *Engine) sealOne(ctx context.Context, p string, l *local, folder string)
 			}
 		}
 	}
+	if emptied(b, l) {
+		return errEmptied
+	}
 	f, err := os.Open(e.abs(p))
 	if err != nil {
 		return err
@@ -372,6 +375,9 @@ func (e *Engine) sealOne(ctx context.Context, p string, l *local, folder string)
 	}
 	if !asListed() {
 		return errors.New("it changed while it was looked at; the next pass sends it")
+	}
+	if err := e.transfer(p, func() error { return writeOut(f) }); err != nil {
+		return err
 	}
 	now.Hash = s.Plain
 	if b.NodeID != "" && b.Hash == s.Plain { // only its date is new

@@ -1,4 +1,4 @@
-import type { Firsts, SortKey } from '#lib/sort.ts';
+import { usualFirsts, type Firsts, type SortKey } from '#lib/sort.ts';
 
 export type ViewMode = 'list' | 'large' | 'grid' | 'compact'; // large: a list with pictures you can make out; compact: Google Drive's, folders as chips over the files' tiles (K1134)
 // One gradient, the gentle one (K910); 'shaded' stored before is read as it.
@@ -41,9 +41,9 @@ class FileView {
 	// What comes first, ticked together (K1742): folders, by default.
 	firsts = $state<Firsts>(((): Firsts => {
 		try {
-			return { folders: true, favorites: false, shared: false, ...JSON.parse(read('kept-sort-firsts') ?? '{}') };
+			return { ...usualFirsts, ...JSON.parse(read('kept-sort-firsts') ?? '{}') };
 		} catch {
-			return { folders: true, favorites: false, shared: false };
+			return usualFirsts;
 		}
 	})());
 	// On the Photos and Videos pages: names are under the pictures only when asked for, and the
@@ -68,6 +68,21 @@ class FileView {
 	// Names beginning with a dot, hidden in a folder as a computer's file manager hides them, until
 	// chosen from the folder's ⋮ (the owner, 2026-12-09).
 	hiddenShown = $state(read('kept-hidden-shown') === 'on');
+
+	// The disks as folders of My files, and under it in the side menu, once chosen from My files' ⋮ (ADR 0137): places
+	// of their own until then. The side menu's list of them there folds away.
+	disksInside = $state(read('kept-disks-inside') === 'on');
+	disksFolded = $state(read('kept-disks-folded') === 'on');
+
+	setDisksInside(on: boolean) {
+		this.disksInside = on;
+		write('kept-disks-inside', on ? 'on' : 'off');
+	}
+
+	setDisksFolded(on: boolean) {
+		this.disksFolded = on;
+		write('kept-disks-folded', on ? 'on' : 'off');
+	}
 
 	setHiddenShown(on: boolean) {
 		this.hiddenShown = on;

@@ -116,7 +116,7 @@ Docker kullanmıyor musunuz veya evinizin dışından erişmek mi istiyorsunuz? 
 
 ## Uygulamalar
 
-En yeni sürüm **0.10.8** ([yenilikler](../releases/0.10.8.md)).
+En yeni sürüm **0.10.9** ([yenilikler](../releases/0.10.9.md)).
 
 | | |
 |---|---|

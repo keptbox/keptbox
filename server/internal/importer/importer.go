@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/keptbox/keptbox/server/internal/drive"
+	"github.com/keptbox/keptbox/server/internal/xmlcap"
 )
 
 var (
@@ -494,199 +495,6 @@ type entry struct {
 	mtime int64
 }
 
-var errXMLLimit = errors.New("xml token limit exceeded")
-
-type xmlReadState int
-
-const (
-	xmlStateText xmlReadState = iota
-	xmlStateTagStart
-	xmlStateBang
-	xmlStateBangDash
-	xmlStateComment
-	xmlStateCommentDash1
-	xmlStateCommentDash2
-	xmlStateCDATA
-	xmlStateCDATABracket1
-	xmlStateCDATABracket2
-	xmlStatePI
-	xmlStatePIQuestion
-	xmlStateTag
-	xmlStateDirective
-)
-
-// xmlTagLimiter stops an oversized XML tag, attribute flood, comment, directive
-// or text run before encoding/xml buffers it inside dec.Token().
-type xmlTagLimiter struct {
-	r         io.Reader
-	maxTag    int
-	maxText   int
-	state     xmlReadState
-	quote     byte
-	dirDepth  int
-	cdataIdx  int
-	tagBytes  int
-	textBytes int
-	err       error
-}
-
-func (l *xmlTagLimiter) Read(p []byte) (int, error) {
-	if l.err != nil {
-		return 0, l.err
-	}
-	n, err := l.r.Read(p)
-	for i := range n {
-		if !l.step(p[i]) {
-			l.err = errXMLLimit
-			return 0, errXMLLimit
-		}
-	}
-	return n, err
-}
-
-func (l *xmlTagLimiter) step(b byte) bool {
-	if l.state == xmlStateText {
-		if b == '<' {
-			l.state = xmlStateTagStart
-			l.tagBytes = 1
-			l.textBytes = 0
-			return true
-		}
-		l.textBytes++
-		return l.maxText <= 0 || l.textBytes <= l.maxText
-	}
-	if l.state == xmlStateCDATA || l.state == xmlStateCDATABracket1 || l.state == xmlStateCDATABracket2 {
-		l.textBytes++
-		if l.maxText > 0 && l.textBytes > l.maxText {
-			return false
-		}
-	} else {
-		l.tagBytes++
-		if l.tagBytes > l.maxTag {
-			return false
-		}
-	}
-	switch l.state {
-	case xmlStateTagStart:
-		switch b {
-		case '?':
-			l.state = xmlStatePI
-		case '!':
-			l.state = xmlStateBang
-			l.cdataIdx = 0
-		case '>':
-			l.state = xmlStateText
-		case '"', '\'':
-			l.state = xmlStateTag
-			l.quote = b
-		default:
-			l.state = xmlStateTag
-			l.quote = 0
-		}
-	case xmlStateBang:
-		const cdata = "[CDATA["
-		if l.cdataIdx == 0 && b == '-' {
-			l.state = xmlStateBangDash
-		} else if b == cdata[l.cdataIdx] {
-			l.cdataIdx++
-			if l.cdataIdx == len(cdata) {
-				l.state = xmlStateCDATA
-				l.textBytes = 0
-			}
-		} else {
-			l.state = xmlStateDirective
-			l.dirDepth = 1
-			l.quote = 0
-			l.stepDirective(b)
-		}
-	case xmlStateBangDash:
-		if b == '-' {
-			l.state = xmlStateComment
-		} else {
-			l.state = xmlStateDirective
-			l.dirDepth = 1
-			l.quote = 0
-			l.stepDirective(b)
-		}
-	case xmlStateComment:
-		if b == '-' {
-			l.state = xmlStateCommentDash1
-		}
-	case xmlStateCommentDash1:
-		if b == '-' {
-			l.state = xmlStateCommentDash2
-		} else {
-			l.state = xmlStateComment
-		}
-	case xmlStateCommentDash2:
-		if b == '>' {
-			l.state = xmlStateText
-		} else if b != '-' {
-			l.state = xmlStateComment
-		}
-	case xmlStateCDATA:
-		if b == ']' {
-			l.state = xmlStateCDATABracket1
-		}
-	case xmlStateCDATABracket1:
-		if b == ']' {
-			l.state = xmlStateCDATABracket2
-		} else {
-			l.state = xmlStateCDATA
-		}
-	case xmlStateCDATABracket2:
-		if b == '>' {
-			l.state = xmlStateText
-			l.textBytes = 0
-		} else if b != ']' {
-			l.state = xmlStateCDATA
-		}
-	case xmlStatePI:
-		if b == '?' {
-			l.state = xmlStatePIQuestion
-		}
-	case xmlStatePIQuestion:
-		if b == '>' {
-			l.state = xmlStateText
-		} else if b != '?' {
-			l.state = xmlStatePI
-		}
-	case xmlStateTag:
-		if l.quote != 0 {
-			if b == l.quote {
-				l.quote = 0
-			}
-		} else if b == '"' || b == '\'' {
-			l.quote = b
-		} else if b == '>' {
-			l.state = xmlStateText
-		}
-	case xmlStateDirective:
-		l.stepDirective(b)
-	}
-	return true
-}
-
-func (l *xmlTagLimiter) stepDirective(b byte) {
-	if l.quote != 0 {
-		if b == l.quote {
-			l.quote = 0
-		}
-		return
-	}
-	switch b {
-	case '"', '\'':
-		l.quote = b
-	case '<':
-		l.dirDepth++
-	case '>':
-		l.dirDepth--
-		if l.dirDepth == 0 {
-			l.state = xmlStateText
-		}
-	}
-}
-
 const propfind = `<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>`
 
 // answerWithin is how long an answer that is not a file may take in all: one that comes a byte at a time would
@@ -737,8 +545,7 @@ func (c *dav) list(asked context.Context, at *url.URL) ([]entry, error) {
 		fieldModified
 	)
 	var out []entry
-	xr := &xmlTagLimiter{r: io.LimitReader(res.Body, 64<<20), maxTag: maxXMLTagBytes, maxText: maxXMLTextBytes}
-	dec, whole := xml.NewDecoder(xr), false
+	dec, whole := xmlcap.NewDecoder(io.LimitReader(res.Body, 64<<20), maxXMLTagBytes, maxXMLTextBytes), false
 	depth, tokens, attrBytes, keptBytes := 0, 0, 0, 0
 	var (
 		inMultistatus  bool
@@ -854,6 +661,7 @@ func (c *dav) list(asked context.Context, at *url.URL) ([]entry, error) {
 					ref, err := url.Parse(href)
 					if err == nil {
 						full := at.ResolveReference(ref)
+						full.User = nil         // the name and password are the person's
 						full.Scheme = at.Scheme // a server behind a proxy may say http of itself: asked as before all the same
 						p := full.Path
 						if full.Host == at.Host && strings.HasPrefix(p, at.Path) && strings.TrimSuffix(p, "/") != strings.TrimSuffix(at.Path, "/") {

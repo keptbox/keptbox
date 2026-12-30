@@ -266,7 +266,7 @@ func TestAdminsCannotLockThemselvesOut(t *testing.T) {
 	admin.expect(admin.do("PATCH", "/api/v1/admin/users/"+me, `{"disabled":true}`), 400)
 
 	// Another admin can be demoted while one remains.
-	u, _, _ := admin.addUser("carol", `,"is_admin":true`)
+	u, _, _ := admin.addUser("carol", `,"is_admin":true,"own_password":"correct horse battery"`)
 	if !u.IsAdmin {
 		t.Fatal("carol should be an admin")
 	}
@@ -280,7 +280,7 @@ func TestPasswordResetAndChange(t *testing.T) {
 	u, bob, _ := admin.addUser("bob", "")
 
 	// An admin reset signs the account out everywhere.
-	admin.expect(admin.do("PATCH", "/api/v1/admin/users/"+u.ID, `{"password":"temporary password 1"}`), 200)
+	admin.expect(admin.do("PATCH", "/api/v1/admin/users/"+u.ID, `{"password":"temporary password 1","own_password":"correct horse battery"}`), 200)
 	bob.expect(bob.do("GET", "/api/v1/me", ""), 401)
 	bob.expect(bob.do("POST", "/api/v1/auth/login", `{"login":"bob","password":"temporary password 1"}`), 200)
 
@@ -346,10 +346,10 @@ func TestDeletingAnAccount(t *testing.T) {
 			admin.expect(admin.do("DELETE", "/api/v1/admin/users/"+x.ID, `{"confirm":"alice"}`), 400) // not yourself
 		}
 	}
-	admin.expect(admin.do("DELETE", path, `{"confirm":"bob"}`), 204)
+	admin.expect(admin.do("DELETE", path, `{"confirm":"bob","own_password":"correct horse battery"}`), 204)
 	bob.expect(bob.do("GET", "/api/v1/me", ""), 401) // signed out
 	stranger.expect(stranger.do("GET", pub(l.Token, ""), ""), 404)
-	admin.expect(admin.do("DELETE", path, `{"confirm":"bob"}`), 404)
+	admin.expect(admin.do("DELETE", path, `{"confirm":"bob","own_password":"correct horse battery"}`), 404)
 }
 
 func TestZipAndExportOverHTTP(t *testing.T) {
@@ -538,7 +538,8 @@ func TestVaultStorage(t *testing.T) {
 		t.Fatalf("no vault yet: %+v", h)
 	}
 	c.expect(c.do("PUT", "/api/v1/me/vault", `{"header":"one","revision":0}`), 200)
-	if h := read(c); *h.Header != "one" || h.Revision != 1 {
+	made := read(c).Revision // its revisions begin with the time it was made
+	if h := read(c); *h.Header != "one" || made < 1_700_000_000_000 {
 		t.Fatalf("created: %+v", h)
 	}
 	if h := read(other); h.Header != nil {
@@ -551,12 +552,12 @@ func TestVaultStorage(t *testing.T) {
 	if h := read(c); *h.Header != "one" {
 		t.Fatalf("overwritten: %+v", h)
 	}
-	c.expect(c.do("PUT", "/api/v1/me/vault", `{"header":"two","revision":1}`), 200)
-	if h := read(c); *h.Header != "two" || h.Revision != 2 {
+	c.expect(c.do("PUT", "/api/v1/me/vault", fmt.Sprintf(`{"header":"two","revision":%d}`, made)), 200)
+	if h := read(c); *h.Header != "two" || h.Revision != made+1 {
 		t.Fatalf("replaced: %+v", h)
 	}
-	c.expect(c.do("PUT", "/api/v1/me/vault", `{"header":"","revision":2}`), 400)
-	c.expect(c.do("PUT", "/api/v1/me/vault", fmt.Sprintf(`{"header":%q,"revision":2}`, strings.Repeat("a", 9000))), 400)
+	c.expect(c.do("PUT", "/api/v1/me/vault", fmt.Sprintf(`{"header":"","revision":%d}`, made+1)), 400)
+	c.expect(c.do("PUT", "/api/v1/me/vault", fmt.Sprintf(`{"header":%q,"revision":%d}`, strings.Repeat("a", 9000), made+1)), 400)
 
 	// Items: only for one's own files; gone from the list with the file.
 	other.expect(other.do("PUT", "/api/v1/me/vault/items/"+id, `{"meta":"sealed"}`), 404)
@@ -804,6 +805,55 @@ func TestAPlainCopyComesBackToo(t *testing.T) {
 	waitForNote(t, c, "first")
 	if found, _ := filepath.Glob(filepath.Join(files, "alice", "Restored *", "a.txt")); len(found) != 1 {
 		t.Fatalf("%v", found)
+	}
+}
+
+// One file the backup place spoilt: the others come back, and the person reads which one did not.
+func TestARestoreSaysWhatIsMissing(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	for _, passphrase := range []string{"", "a long passphrase"} {
+		c, root, places, files := backupServer(t)
+		for i := range 5 {
+			c.tusUpload(root, fmt.Sprintf("f%d.txt", i), fmt.Sprintf("this is file number %d%s", i, strings.Repeat("!", i)))
+		}
+		c.expect(c.do("PUT", "/api/v1/me/backup", `{"target":"first","passphrase":"`+passphrase+`"}`), 204)
+		c.expect(c.do("POST", "/api/v1/me/backup/run", `{"target":"first"}`), 202)
+		waitForBackup(t, c, "first")
+		spoilt := ""
+		filepath.WalkDir(places, func(p string, d os.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() {
+				return nil
+			}
+			if fi, _ := d.Info(); filepath.Base(p) == "f1.txt" || strings.Contains(p, "/blobs/") && fi.Size() == backup.SealedSize(22) {
+				spoilt = p
+			}
+			return nil
+		})
+		if spoilt == "" {
+			t.Fatal("nothing to spoil")
+		}
+		if err := os.Chmod(spoilt, 0); err != nil {
+			t.Fatal(err)
+		}
+		items := snapshotsOf(t, c, `{"target":"first"}`)
+		c.expect(c.do("POST", "/api/v1/me/backup/restore", `{"target":"first","snapshot":"`+items[0].Name+`"}`), 202)
+		note := waitForNote(t, c, "first")
+		if !strings.Contains(note, "Brought back") || !strings.Contains(note, "not brought back: 1.") || !strings.Contains(note, "Not brought back.txt") {
+			t.Errorf("%q", note)
+		}
+		found, _ := filepath.Glob(filepath.Join(files, "alice", "Restored *", "f*.txt"))
+		if len(found) != 4 {
+			t.Errorf("came back: %v", found)
+		}
+		lists, _ := filepath.Glob(filepath.Join(files, "alice", "Restored *", "Not brought back.txt"))
+		if len(lists) != 1 {
+			t.Fatalf("lists: %v", lists)
+		}
+		if b, _ := os.ReadFile(lists[0]); !strings.Contains(string(b), "\nf1.txt\n") {
+			t.Errorf("the list says %q", b)
+		}
 	}
 }
 

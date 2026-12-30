@@ -50,8 +50,10 @@ func TestNoLinkLeadsOutOfTheBackupsFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	f = &Folder{Dir: link}
-	if err := f.Put(ctx, "repo/a", strings.NewReader("x")); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"repo/config", "repo/a"} {
+		if err := f.Put(ctx, name, strings.NewReader("x")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	r, err := f.Get(ctx, "repo/a")
 	if err != nil {

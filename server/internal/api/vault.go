@@ -111,12 +111,12 @@ func (s *server) putVault(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid vault header")
 		return
 	}
-	revision, err := s.Drive.SetVaultHeader(r.Context(), userFrom(r.Context()).ID, in.Header, in.Revision)
+	v, err := s.Drive.SetVaultHeader(r.Context(), userFrom(r.Context()).ID, in.Header, in.Revision)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]int64{"revision": revision})
+	writeJSON(w, http.StatusOK, map[string]int64{"revision": v.Revision, "began": v.Began})
 }
 
 func (s *server) vaultItems(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +130,8 @@ func (s *server) vaultItems(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) putVaultItem(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Meta string `json:"meta"`
+		Meta  string `json:"meta"`
+		Began int64  `json:"began"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -142,7 +143,7 @@ func (s *server) putVaultItem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid vault item")
 		return
 	}
-	if err := s.Drive.SetVaultItem(r.Context(), userFrom(r.Context()).ID, r.PathValue("id"), in.Meta); err != nil {
+	if err := s.Drive.SetVaultItem(r.Context(), userFrom(r.Context()).ID, r.PathValue("id"), in.Meta, in.Began); err != nil {
 		s.fail(w, r, err)
 		return
 	}

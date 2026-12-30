@@ -130,3 +130,20 @@ func TestACopyAsksAsItGoes(t *testing.T) {
 		}
 	}
 }
+
+// A file copied over another that changed meanwhile: the copy is not made, and nothing of it stays in the trash either.
+func TestACopyOverThatDoesNotGoLeavesNothing(t *testing.T) {
+	e := setup(t)
+	is, was := e.upload(e.root, "a.txt", "a", ""), e.upload(e.root, "b.txt", "b", "")
+	if _, err := e.d.CopyOver(e.ctx, e.user.ID, is.ID, e.root.ID, "b.txt", &drive.TrashItem{ID: was.ID, Rev: was.Rev + 1}, false); !errors.Is(err, drive.ErrStale) {
+		t.Fatalf("%v", err)
+	}
+	e.settle()
+	e.expect("in the files", e.inFiles(e.root.ID, ""), "a.txt=a", "b.txt=b")
+	if left, err := e.d.ListTrash(e.ctx, e.user.ID); err != nil || len(left) != 0 {
+		t.Errorf("in the trash: %+v %v", left, err)
+	}
+	if left, err := os.ReadDir(filepath.Join(e.cfg.StateDir(), "trash")); err != nil || len(left) != 0 {
+		t.Errorf("on the disk: %v %v", left, err)
+	}
+}

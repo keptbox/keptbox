@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/http/cookiejar"
 	"strings"
@@ -252,8 +253,10 @@ func TestADownloadEndsWithWhatAllowedIt(t *testing.T) {
 	const size = 48 << 20 // more than waits on its way between the two
 	e := newShared(t)
 	c := e.owner
-	big := c.tusUpload(e.sub.ID, "big.bin", strings.Repeat("0123456789abcdef", size/16))
-	locked := c.tusUpload(e.privateFolder.ID, "locked.bin", strings.Repeat("0123456789abcdef", size/16))
+	bytes := make([]byte, size)
+	rand.NewChaCha8([32]byte{1}).Read(bytes) // that a zip cannot make small: else all of it is on its way before anything ends
+	big := c.tusUpload(e.sub.ID, "big.bin", string(bytes))
+	locked := c.tusUpload(e.privateFolder.ID, "locked.bin", string(bytes))
 	c.lockItems(locked)
 	c.expect(c.do("POST", "/api/v1/locked/open", goodPassword), 200)
 	l := c.link(e.folder.ID, `{"allow_download":true}`)

@@ -210,13 +210,23 @@
 		editing = null;
 	}
 
+	// Some changes to an account ask for the administrator's own password.
+	const ownPassword = (confirm: string) => prompt({ title: t('Your password'), label: t('Password'), secret: 'account', confirm });
+
 	async function save(e: SubmitEvent) {
 		e.preventDefault();
+		if (!editing) return;
+		let own: string | undefined;
+		if (isAdmin && (editing === 'new' || !editing.is_admin) || editing !== 'new' && password) {
+			const typed = await ownPassword(t('Save'));
+			if (typed === null) return;
+			own = typed;
+		}
 		busy = true;
 		formError = '';
 		try {
 			if (editing === 'new') {
-				await api.createUser({ username, email, display_name: displayName, password, is_admin: isAdmin, quota_bytes: quota });
+				await api.createUser({ username, email, display_name: displayName, password, is_admin: isAdmin, quota_bytes: quota, own_password: own });
 				toasts.success(t('Account “{username}” created. Give them the password; they can change it after signing in.', { username }));
 			} else if (editing) {
 				const c: UserChange = {};
@@ -226,6 +236,7 @@
 				if (quota !== editing.quota_bytes) c.quota_bytes = quota;
 				if (disabled !== editing.disabled) c.disabled = disabled;
 				if (password) c.password = password;
+				if (own) c.own_password = own;
 				await api.updateUser(editing.id, c);
 				toasts.success(password ? t('Saved. The new password signs them out everywhere.') : t('Saved'));
 			}
@@ -252,9 +263,11 @@
 		if (!sure) return;
 		const typed = await prompt({ title: t('Confirm deletion'), label: t('Type {username} to delete this account', { username: u.username }), confirm: t('Delete forever'), exactly: u.username });
 		if (typed === null) return;
+		const own = await ownPassword(t('Delete forever'));
+		if (own === null) return;
 		const working = toasts.show(t('Deleting {username}…', { username: u.username }), 'info', 0); // a while, with many files
 		try {
-			await api.deleteUser(u.id, typed);
+			await api.deleteUser(u.id, typed, own);
 			toasts.success(t('{username} was deleted.', { username: u.username }));
 			await load();
 		} catch (e) {

@@ -316,8 +316,33 @@ supprimés ou modifiés sont gardés pendant 30 jours. Le chiffrement est au cho
 sauvegarde est toujours chiffrée, avec une phrase secrète connue de vous seul.
 
 **Autres clouds.** Lancez `rclone config` une fois sur le serveur, sous l'utilisateur avec lequel KeptBox
-tourne. Le service apparaît alors dans Administration → Stockage et sauvegarde → Autre cloud. rclone
-dialogue directement avec le service : rien n'a besoin d'être monté comme disque.
+tourne. Le service apparaît alors dans Administration → Stockage et sauvegarde → Un service cloud. rclone
+dialogue directement avec le service, sans avoir à le monter comme disque. Si le serveur n'a pas de navigateur web, répondez `n`
+quand rclone vous demande d'en utiliser un. Il vous indique alors la commande à lancer sur un ordinateur qui en a un.
+
+**Avec Docker**, l'image contient déjà rclone. Dans le dossier qui contient `compose.yml`, lancez la commande suivante :
+
+```sh
+docker compose exec kept rclone config
+```
+
+Si vous avez démarré KeptBox autrement (CasaOS, Umbrel, `docker run`), lancez `docker exec -it <container> rclone config`.
+Les réglages et les informations de connexion au service sont conservés dans `.kept/rclone` dans le dossier de données.
+Vous les gardez même si vous changez d'image ou utilisez `kept move`.
+
+Pour réutiliser vos réglages rclone, montez le **dossier** qui contient `rclone.conf` plutôt que le fichier seul,
+puis indiquez où se trouve le fichier :
+
+```yaml
+    volumes:
+      - /path/to/rclone:/rclone
+    environment:
+      RCLONE_CONFIG: /rclone/rclone.conf
+```
+
+L'utilisateur sous lequel KeptBox tourne (uid 1000 sauf si `KEPT_UID` indique autre chose) doit pouvoir écrire dans ce dossier.
+Chaque fois que rclone renouvelle l'autorisation d'accès, il remplace l'ancien fichier par un nouveau. Comme il ne peut pas
+remplacer un fichier monté seul, les sauvegardes s'arrêteraient à l'expiration de l'autorisation.
 
 **Récupérer des fichiers.** Dans la fenêtre Sauvegarde, choisissez Récupérer, puis une date. Les fichiers
 reviennent dans un nouveau dossier dans Mes fichiers, sans toucher à ce qui s'y trouve déjà. Sur un nouveau
@@ -384,11 +409,13 @@ sudo systemctl start keptbox
 
 Si la nouvelle version a mis à niveau la base de données, la commande s'arrête et explique la situation.
 Ajoutez `--restore-database` pour remettre la copie faite avant la mise à niveau : les comptes, partages et
-réglages modifiés depuis reviennent aussi à cet état. Les appareils déconnectés depuis sont de nouveau
-connectés et les personnes retirées d'un dossier y ont de nouveau accès. Les mots de passe d'application
-et les liens supprimés depuis fonctionnent à nouveau, tout comme l'ancien mot de passe. Vérifiez ces accès après le redémarrage. Les fichiers ajoutés entre-temps restent sur le disque
-et la prochaine analyse les retrouve. La base de données actuelle est gardée à côté sous le nom
-`.before-rollback-<time>`.
+réglages modifiés depuis reviennent aussi à cet état. Les appareils déconnectés restent déconnectés, les mots de passe d'application et les liens
+supprimés restent inutilisables et les personnes retirées d'un dossier n'y ont toujours pas accès. Les mots de passe actuels restent valables.
+Les photos placées depuis dans le dossier verrouillé retrouvent leur emplacement d'origine. Remettez-les dans le dossier verrouillé.
+Les fichiers ajoutés depuis restent sur le disque et la prochaine analyse les retrouve. La base de données actuelle est gardée à côté sous le nom `.before-rollback-<time>`.
+
+Si vous remettez en place une copie de la base de données à la main, vous retrouvez les appareils, les liens et les mots de passe
+du jour de la copie. Vérifiez-les après le redémarrage.
 
 Deux serveurs ne peuvent pas tourner sur le même dossier de données : le second refuse de démarrer.
 
@@ -590,8 +617,8 @@ pas être ouverts jusqu'à son retour. Voir [ADR 0014](adr/0014-attached-disks.m
 `<target>/<username>/files/`, les fichiers supprimés ou modifiés étant gardés 30 jours dans `.deleted/` ; le
 chiffrement est au choix. Dans le cloud, la sauvegarde est toujours chiffrée.
 
-Pour le cloud, installez rclone sur le serveur, lancez `rclone config` une fois pour ajouter un stockage
-distant (appelé ici `mycloud`) sous l'utilisateur avec lequel KeptBox tourne, puis définissez
+Pour le cloud, installez rclone sur le serveur (l'image Docker l'inclut déjà). Lancez une fois `rclone config` pour ajouter un stockage distant
+(appelé ici `mycloud`) sous l'utilisateur avec lequel KeptBox tourne (avec Docker, `docker compose exec kept rclone config`), puis définissez
 `KEPT_BACKUP_TARGETS=cloud=rclone:mycloud:KeptBox`.
 
 Pour restaurer une sauvegarde chiffrée, même sur une nouvelle machine, avec seulement la destination et la
@@ -601,6 +628,14 @@ phrase secrète :
 kept restore --target /mnt/usb/backup --to /some/empty/folder
 kept restore --target rclone:mycloud:KeptBox --to /some/empty/folder
 ```
+
+Si des fichiers sont endommagés ou manquants à l'emplacement de sauvegarde, la restauration se poursuit. Vous récupérez tous les autres fichiers.
+À côté, `Not brought back.txt` liste les fichiers non récupérés. Pour éviter ces pertes, KeptBox relit quelques fichiers à chaque sauvegarde
+et renvoie ceux qui manquent ou sont endommagés. La fenêtre Sauvegarde vous le signale.
+
+Si l'emplacement refuse un fichier, KeptBox l'ignore et affiche son nom dans la fenêtre Sauvegarde. C'est le cas des fichiers de plus de 4 Go
+sur un disque FAT32 ou, pour une copie ordinaire, des noms contenant un caractère comme `:` ou `?` sur un disque formaté
+pour Windows (exFAT, FAT32). Une sauvegarde chiffrée accepte tous les noms.
 
 La corbeille, les anciennes versions et les liens de partage ne font pas partie d'une sauvegarde. Voir
 [ADR 0019](adr/0019-encrypted-backup.md).

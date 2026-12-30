@@ -17,6 +17,7 @@ looks in `~/.local/opt` and `~/Android/Sdk`, and is the place to name others.
 | `desktop-packages.sh VERSION FOLDER` | The desktop program for Linux as an AppImage, .deb, .rpm and Arch's package, built in containers (ADR 0083). Only podman is needed |
 | `desktop-packages_test.sh FOLDER [name…]` | Installs them on eight systems in containers, starts them there, and removes them. Not in the gate: `publish.sh` runs it |
 | `package-repo.sh key\|make\|sign …` | The repository those packages are updated from with apt, dnf and zypper (ADR 0102). The key is the owner's |
+| `package-repo-check.py REPOSITORY VERSION` | Whether it is the one KeptBox signed: `sign` asks it, and so does the workflow that publishes the site (ADR 0128). `package-repo-check_test.py` tries it |
 | `package-repo_test.sh REPOSITORY.tar.gz OLD_FOLDER [name…]` | Updates an older KeptBox from it on six systems in containers, and tries forged ones |
 | `release.sh` | The server and the release APKs of the commit checked out |
 | `app-key.sh` | Makes the Android app's own signing key, once; `publish.sh` refuses to release the app without it |

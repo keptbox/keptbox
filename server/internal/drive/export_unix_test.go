@@ -24,3 +24,6 @@ func MoveAcross(srcDir, from, dstDir, to string) error {
 		return atDir(dstDir, func(d int) error { return moveAcross(s, from, d, to) })
 	})
 }
+
+// WhileMovingAcross has f called when the copy is in its place, and the file still in its own; nil for no more.
+func WhileMovingAcross(f func()) { whileMovingAcross = f }

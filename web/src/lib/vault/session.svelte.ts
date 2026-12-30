@@ -87,7 +87,11 @@ type Pending = {
 	check?: { first: number; last: number; sealed: string }; // the chunks being sent, kept by builds before review F3
 	hashes?: string; // the SHA-256 of every chunk encrypted so far, sealed (review F3)
 	node?: string; // the file is complete; only its meta is not stored yet
+	began?: number; // the vault it was sealed for
 };
+
+/** So many headers gone by are remembered (note). */
+const MOST_SEEN = 5000;
 
 class Permanent extends Error {}
 /** The file is not what was encrypted before under this upload's key: start over with a new one. */
@@ -166,6 +170,7 @@ class Vault {
 	private cancels = new Map<number, AbortController>();
 	private header = $state.raw<Header | null>(null);
 	private revision = 0;
+	private began: number | undefined; // which vault this is, from a server that says so: one begun after it was deleted has another number
 	/** The server's header is older than one this browser saw, or another at the same revision (review F10). */
 	older = $state.raw<{ seen: number; now: number } | null>(null);
 	private offered: { text: string; revision: number } | null = null; // the header as the server gave it last: the text that is hashed
@@ -206,7 +211,7 @@ class Vault {
 		this.older = null;
 		if (!before || revision > before.revision) {
 			try {
-				localStorage.setItem(this.seenKey(), JSON.stringify({ revision, hash, past: before && before.hash !== hash ? [...past, before.hash].slice(-100) : past }));
+				localStorage.setItem(this.seenKey(), JSON.stringify({ revision, hash, past: before && before.hash !== hash ? [...past, before.hash].slice(-MOST_SEEN) : past }));
 			} catch {}
 		}
 	}
@@ -241,6 +246,7 @@ class Vault {
 		if (header && !headerIsSafe(header)) throw new Error(t('This vault looks changed on the server and is not safe to open.'));
 		if (header) await this.note(v.header!, v.revision);
 		this.taken = v.header ?? null;
+		this.began = v.began;
 		this.doubt = null;
 		this.header = header;
 		this.revision = v.revision;
@@ -250,6 +256,7 @@ class Vault {
 	private async enter(vaultKey: Uint8Array<ArrayBuffer>) {
 		this.vaultKey = vaultKey;
 		this.keys = await vaultKeys(vaultKey);
+		this.anew = false;
 		this.listed = false;
 		this.status = 'open';
 		this.touch();
@@ -296,6 +303,7 @@ class Vault {
 		this.files = [];
 		this.landed.clear();
 		this.looking = null; // opened again, it is read anew
+		this.progress = null;
 		this.listed = false;
 		this.unlisted = '';
 		this.late = '';
@@ -326,6 +334,7 @@ class Vault {
 		this.unfinished = 0;
 		this.moving = null;
 		this.progress = null;
+		this.anew = false;
 		this.unreadable = 0;
 		this.thumbs.clear();
 		this.status = 'loading';
@@ -538,7 +547,9 @@ class Vault {
 	 * was changed otherwise, and a recovery key would open the vault that nobody was ever shown. */
 	private async put(text: string, revision: number): Promise<number> {
 		try {
-			return (await api.setVault(text, revision)).revision;
+			const now = await api.setVault(text, revision);
+			if (revision === 0) this.began = now.began;
+			return now.revision;
 		} catch (e) {
 			const there = e instanceof ApiError && (e.status === 0 || e.status >= 500 || e.code === 'stale') ? await this.arrived(text, revision) : null;
 			if (there === null) throw e;
@@ -552,7 +563,11 @@ class Vault {
 		for (const wait of [0, 1000, 3000]) {
 			if (wait) await sleep(wait);
 			const now = await api.vault().catch(() => null);
-			if (now) return now.header === text && now.revision > after ? now.revision : null;
+			if (!now) continue;
+			if (this.isAnother(now)) throw this.startedOver();
+			if (now.header !== text || now.revision <= after) return null;
+			if (after === 0) this.began = now.began;
+			return now.revision;
 		}
 		this.doubt = text;
 		return null;
@@ -562,11 +577,51 @@ class Vault {
 	private async settle() {
 		if (this.doubt === null) return;
 		const now = await api.vault();
+		if (this.isAnother(now)) throw this.startedOver();
 		if (now.header === this.doubt) {
 			this.take(now.header, now.revision);
 			await this.note(now.header, now.revision);
 		}
 		this.doubt = null;
+	}
+
+	/** Whether what the server has is another vault than the open one: this one was deleted on another device, and maybe a new one begun. */
+	private isAnother(now: { header: string | null; began?: number; app_only?: boolean }) {
+		return !!this.keys && this.began !== undefined && !now.app_only && now.began !== this.began;
+	}
+
+	/** Then these keys open nothing any more. Closed at once, and the page asks for the password of the one that is there. */
+	private startedOver() {
+		this.lock();
+		this.forgetSeen();
+		this.load().catch(() => {});
+		this.anew = true;
+		return new Permanent(t('The vault was started over on another device. Open it again.'));
+	}
+	/** Closed for that: the page says so until it is opened. */
+	anew = $state(false);
+
+	/** Gives a file its sealed name, in the vault it was sealed for. */
+	private async name(id: string, meta: string, began = this.began) {
+		try {
+			await api.setVaultItem(id, meta, began);
+		} catch (e) {
+			throw e instanceof ApiError && e.code === 'other_vault' && this.keys && began === this.began ? this.startedOver() : e;
+		}
+	}
+
+	/** The same for what was just sent. Sealed for a vault that is gone it is nothing to anybody, and would only take room. */
+	private async nameSent(p: Pending, node: string) {
+		try {
+			await this.name(node, p.meta, p.began);
+		} catch (e) {
+			if (e instanceof Permanent || (e instanceof ApiError && e.code === 'other_vault')) {
+				this.dropPending(p);
+				const n = await api.node(node).catch(() => null);
+				if (n) await api.trash(n).then(() => api.purge(node)).catch(() => {});
+			}
+			throw e;
+		}
 	}
 
 	async refresh(): Promise<void> {
@@ -597,6 +652,11 @@ class Vault {
 			} catch {
 				unreadable++;
 			}
+		}
+		if (unreadable && !anyDropped) {
+			const now = await api.vault().catch(() => null);
+			if (now && this.isAnother(now)) throw this.startedOver();
+			if (!this.keys) return;
 		}
 		const { all, spare } = withFolders(files.filter((f) => !before.has(f.id) && !this.leaving.has(f.id)));
 		this.files = all;
@@ -644,6 +704,7 @@ class Vault {
 		let good = true;
 		if (fresh) {
 			const v = await api.vault().catch(() => null);
+			if (v && this.isAnother(v)) throw this.startedOver();
 			const header: Header | null = v?.header ? JSON.parse(v.header) : null;
 			if (v && header) {
 				good = headerIsSafe(header);
@@ -700,7 +761,7 @@ class Vault {
 					if (this.changed.has(id)) continue;
 					const named = (async () => {
 						try {
-							await api.setVaultItem(id, await sealMeta(keys, meta));
+							await this.name(id, await sealMeta(keys, meta));
 							adopted.add(id);
 						} catch {
 							// It stays as it is, and is shown; the next look tries again.
@@ -785,7 +846,7 @@ class Vault {
 				continue;
 			}
 			try {
-				await api.setVaultItem(p.node, p.meta);
+				await this.nameSent(p, p.node);
 				this.dropPending(p);
 			} catch (e) {
 				if (e instanceof ApiError && (e.status === 404 || e.status === 400)) this.dropPending(p);
@@ -951,6 +1012,7 @@ class Vault {
 	}
 
 	private async start(keys: Keys, file: File, inFolder = ''): Promise<Job> {
+		const began = this.began;
 		const sealer = await sealFile(keys);
 		const meta = await sealMeta(keys, { file_id: sealer.fileId, name: file.name, type: file.type, size: file.size, mtime: file.lastModified, ...(inFolder ? { folder: inFolder } : {}) });
 		// Said before anything goes: the server refuses it after, and the file would be there without a name.
@@ -970,7 +1032,7 @@ class Vault {
 			const message = ((await res.json().catch(() => null))?.error?.message as string) ?? t('Upload failed');
 			throw res.status >= 500 ? new Error(t(message)) : new Permanent(t(message));
 		}
-		const p: Pending = { url, folder: folder.id, name, header: toBase64(sealer.header), meta, hashes: await sealHashes(keys, new Map()) };
+		const p: Pending = { url, folder: folder.id, name, header: toBase64(sealer.header), meta, began, hashes: await sealHashes(keys, new Map()) };
 		this.keepPending(p);
 		return { p, sealer, hashes: new Map() };
 	}
@@ -1001,9 +1063,10 @@ class Vault {
 		this.keepPending(p);
 		for (let tries = 1; ; tries++) {
 			try {
-				await api.setVaultItem(node, p.meta);
+				await this.nameSent(p, node);
 				break;
 			} catch (e) {
+				if (e instanceof Permanent) throw e;
 				if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 429) {
 					throw new Permanent(e.message);
 				}
@@ -1208,6 +1271,12 @@ class Vault {
 	async open(f: VaultFile, { signal, limit = Infinity, quiet = false, each }: { signal?: AbortSignal; limit?: number; quiet?: boolean; each?: (part: Uint8Array<ArrayBuffer>, at: number) => Promise<void> } = {}): Promise<Blob> {
 		const keys = this.keys;
 		if (!keys) throw new Error('the vault is locked');
+		// Locked meanwhile, nothing more of it is opened, and what was is given to nobody.
+		const opened = this.opened;
+		const still = () => {
+			signal?.throwIfAborted();
+			if (opened !== this.opened) throw new DOMException('gone', 'AbortError');
+		};
 		const total = f.sealed_size;
 		const opener = await openFile(keys, await this.range(f, 0, HEADER_BYTES), f.file_key);
 		// The name and the contents must belong together: the server could swap them.
@@ -1217,14 +1286,15 @@ class Vault {
 		let read = 0;
 		try {
 			for (let i = 0; i < chunks.length && read < limit; i += BATCH_CHUNKS) {
-				signal?.throwIfAborted();
+				still();
 				const group = chunks.slice(i, i + BATCH_CHUNKS);
 				const start = group[0].start;
 				const data = await this.range(f, start, group.at(-1)!.end);
 				for (const c of group) {
-					const opened = await opener.chunk(data.slice(c.start - start, c.end - start), c.index, c.last);
+					const plain = await opener.chunk(data.slice(c.start - start, c.end - start), c.index, c.last);
+					still();
 					// The padding goes: only the file's own bytes come out.
-					const part = read + opened.length > f.size ? opened.slice(0, Math.max(0, f.size - read)) : opened;
+					const part = read + plain.length > f.size ? plain.slice(0, Math.max(0, f.size - read)) : plain;
 					if (each) await each(part, read); // for a file too big to hold whole
 					else parts.push(part);
 					read += part.length;
@@ -1234,8 +1304,9 @@ class Vault {
 				this.touch();
 			}
 		} finally {
-			if (!quiet) this.progress = null;
+			if (!quiet && opened === this.opened) this.progress = null;
 		}
+		still();
 		return new Blob(parts, { type: 'application/octet-stream' });
 	}
 
@@ -1367,7 +1438,7 @@ class Vault {
 		if (this.hasSibling(f.folder ?? '', name, f.id)) throw new Error(t('an item with this name already exists'));
 		await this.mine([f]);
 		const { id: _id, rev: _rev, sealed_size: _size, ...meta } = f;
-		if (!isImplied(f)) await api.setVaultItem(f.id, await sealMeta(this.keys!, { ...meta, name }));
+		if (!isImplied(f)) await this.name(f.id, await sealMeta(this.keys!, { ...meta, name }));
 		await this.refresh();
 	}
 
@@ -1380,7 +1451,7 @@ class Vault {
 	private async setFolder(f: VaultFile, folder: string) {
 		if (isImplied(f)) return; // it is where its files say
 		const { id: _id, rev: _rev, sealed_size: _size, ...meta } = f;
-		await api.setVaultItem(f.id, await sealMeta(this.keys!, { ...$state.snapshot(meta), folder }));
+		await this.name(f.id, await sealMeta(this.keys!, { ...$state.snapshot(meta), folder }));
 	}
 
 	/** What is in a folder, at any depth. */
@@ -1487,6 +1558,7 @@ class Vault {
 	 */
 	private async moveIn(n: Node, folder: string) {
 		const still = this.samePerson();
+		const keys = this.keys;
 		const plain = new File([await fetched(n.id, n.size)], n.name, { type: n.mime ?? '', lastModified: n.mtime });
 		still();
 		const id = await this.addOne(plain, folder);
@@ -1506,6 +1578,7 @@ class Vault {
 			this.sealedHeaders.delete(id);
 		}
 		still();
+		if (this.keys !== keys) throw new Error(different()); // closed meanwhile, or another one opened: the original stays
 		await api.trash(n);
 		await api.purge(n.id);
 	}

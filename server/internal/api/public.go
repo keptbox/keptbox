@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/keptbox/keptbox/server/internal/auth"
+	"github.com/keptbox/keptbox/server/internal/db"
 	"github.com/keptbox/keptbox/server/internal/drive"
 	"github.com/keptbox/keptbox/server/internal/share"
 )
@@ -80,8 +82,14 @@ func (s *server) mayUse(r *http.Request, l share.Link) bool {
 	if l.RecipientID == nil {
 		return true
 	}
-	u, err := s.Auth.Authenticate(r.Context(), s.cookieToken(r))
-	return err == nil && (u.ID == *l.RecipientID || u.ID == l.OwnerID)
+	u, signedIn := r.Context().Value(ctxKey{}).(auth.User) // by authed
+	if !signedIn {
+		var err error
+		if u, err = s.Auth.Authenticate(r.Context(), s.cookieToken(r)); err != nil {
+			return false
+		}
+	}
+	return u.ID == *l.RecipientID || u.ID == l.OwnerID
 }
 
 // publicNode is what a link shows of a node.
@@ -303,7 +311,7 @@ func (s *server) countDownload(w http.ResponseWriter, r *http.Request) error {
 	if s.hasReceipt(r, l) {
 		return nil
 	}
-	if err := s.Share.TakeDownload(r.Context(), l); err != nil {
+	if err := s.takeDownload(r.Context(), l); err != nil {
 		return err
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -311,6 +319,21 @@ func (s *server) countDownload(w http.ResponseWriter, r *http.Request) error {
 		MaxAge: int(share.ReceiptTTL.Seconds()), HttpOnly: true, Secure: s.isHTTPS(r), SameSite: http.SameSiteLaxMode,
 	})
 	return nil
+}
+
+// takeDownload counts one, and where that is limited it is on the disk before anything of the file goes: a GET does not wait for the disk by
+// itself.
+func (s *server) takeDownload(ctx context.Context, l share.Link) error {
+	if err := s.Share.TakeDownload(ctx, l); err != nil || l.MaxDownloads == nil {
+		return err
+	}
+	err := db.Settle(s.DB)
+	if err != nil { // nothing goes, so it does not count: the one download of a link would be gone, and nobody had the file
+		if back := s.Share.GiveBackDownload(context.WithoutCancel(ctx), l); back != nil {
+			s.Log.Error("a download was counted and not given", "link", l.ID, "err", back)
+		}
+	}
+	return err
 }
 
 func (s *server) hasReceipt(r *http.Request, l share.Link) bool {
@@ -354,7 +377,7 @@ func (s *server) countEach(w http.ResponseWriter, r *http.Request) error {
 	if r.Method == http.MethodHead {
 		return nil
 	}
-	return s.Share.TakeDownload(r.Context(), linkFrom(r.Context()))
+	return s.takeDownload(r.Context(), linkFrom(r.Context()))
 }
 
 // maxChosen is how many items one request may name through a link, as for one's own zips.
@@ -463,7 +486,7 @@ func (s *server) publicSave(w http.ResponseWriter, r *http.Request) {
 		err = s.fits(r, l.OwnerID, me, ids)
 	}
 	if err == nil {
-		err = s.Share.TakeDownload(r.Context(), l)
+		err = s.takeDownload(r.Context(), l)
 	}
 	if err != nil {
 		s.fail(w, r, err)
@@ -617,6 +640,8 @@ func (s *server) publicCreateUpload(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, err)
 			return
 		}
+	} else {
+		onItsWay(w)
 	}
 	w.WriteHeader(http.StatusCreated)
 }
@@ -668,13 +693,16 @@ func (s *server) publicWriteUpload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "Upload-Offset is required")
 		return
 	}
-	res, _, err := s.Drive.WriteUpload(r.Context(), l.OwnerID, u.ID, offset, uploadBody{r.Body, w})
+	res, n, err := s.Drive.WriteUpload(r.Context(), l.OwnerID, u.ID, offset, uploadBody{r.Body, w})
 	if res.ID != "" {
 		w.Header().Set("Upload-Offset", strconv.FormatInt(res.Received, 10))
 	}
 	if err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	if n == nil {
+		onItsWay(w)
 	}
 	// The new file's ID is not returned: an uploader has no access to it.
 	w.WriteHeader(http.StatusNoContent)

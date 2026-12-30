@@ -309,8 +309,33 @@ changed. The Backup window shows how much room each place has, and how a run is 
 30 days. Encrypting it is a choice. **On a cloud** it is always encrypted, with a passphrase only you know.
 
 **Other clouds.** Run `rclone config` once on the server, as the user KeptBox runs as. The service then
-appears under Administration → Storage and backup → Another cloud. rclone talks to the service directly, so
-nothing has to be mounted as a disk.
+appears under Administration → Storage and backup → A cloud service. rclone talks to the service directly, so
+nothing has to be mounted as a disk. If the server has no web browser, answer `n` when rclone asks for one: it
+then says what to run on a computer that has one.
+
+**With Docker**, rclone is in the image. In the folder with `compose.yml`:
+
+```sh
+docker compose exec kept rclone config
+```
+
+Started another way (CasaOS, Umbrel, `docker run`), it is `docker exec -it <container> rclone config`. The
+settings, with the sign-in to the service, are kept in `.kept/rclone` in the data folder, so a new image or
+`kept move` does not lose them.
+
+To use rclone settings you have already, mount their **folder**, not `rclone.conf` by itself, and say where the
+file is:
+
+```yaml
+    volumes:
+      - /path/to/rclone:/rclone
+    environment:
+      RCLONE_CONFIG: /rclone/rclone.conf
+```
+
+The user KeptBox runs as (uid 1000 unless `KEPT_UID` says otherwise) must be able to write in that folder. rclone
+puts a new file in the place of the old one each time it renews a sign-in, and a file mounted by itself cannot be
+replaced: the backup would stop once the sign-in runs out.
 
 **Getting files back.** In the Backup window choose Bring back, and a date. Files come back as a new folder
 in My files, and nothing that is there now changes. On a new server or after a reinstall: add the same
@@ -374,10 +399,13 @@ sudo systemctl start keptbox
 
 If the new version upgraded the database, this stops and explains. Add `--restore-database` to
 put back the copy made before the upgrade: accounts, shares and settings changed since then go
-back too. What was ended since then is valid again as well: devices that were signed out, app passwords
-and links that were deleted, people taken out of a folder, and an older password. Look through them after
-the start. Files added since stay on disk and the next scan finds them. The database of now is
-kept next to it as `.before-rollback-<time>`.
+back too. What was ended since then stays ended: devices that were signed out, app passwords and links
+that were deleted, people taken out of a folder. Passwords are those of now. Photos put into the locked
+folder since then are back where they were before, so put them in again. Files added since stay on disk
+and the next scan finds them. The database of now is kept next to it as `.before-rollback-<time>`.
+
+A copy of the database that you put in place by hand is as it was that day, with the devices, links and
+passwords of then. Look through them after the start.
 
 Two servers cannot run on one data folder: the second one refuses to start.
 
@@ -582,8 +610,8 @@ another disk, or a cloud through [rclone](https://rclone.org). On a disk the bac
 copy of ordinary files in `<target>/<username>/files/`, with deleted and changed files
 kept for 30 days in `.deleted/`; encrypting it is a choice. A cloud is always encrypted.
 
-For a cloud, install rclone on the server, run `rclone config` once to add a remote
-(here called `mycloud`) as the user KeptBox runs as, then set
+For a cloud, install rclone on the server (the Docker image has it), run `rclone config` once to add a remote
+(here called `mycloud`) as the user KeptBox runs as (with Docker: `docker compose exec kept rclone config`), then set
 `KEPT_BACKUP_TARGETS=cloud=rclone:mycloud:KeptBox`.
 
 To restore an encrypted backup, even on a new machine, with only the target and the passphrase:
@@ -592,6 +620,13 @@ To restore an encrypted backup, even on a new machine, with only the target and 
 kept restore --target /mnt/usb/backup --to /some/empty/folder
 kept restore --target rclone:mycloud:KeptBox --to /some/empty/folder
 ```
+
+Files that are damaged or missing at the backup place do not stop a restore: all others come back, and `Not brought back.txt`
+beside them names the rest. So that it does not come to that, each run reads some files back from the place, and sends again
+what it lost. The Backup window says so when it happened.
+
+A file the place cannot take is left out, and the Backup window names it: one over 4 GB on a FAT32 disk, or, in a plain
+copy, a name with a sign like `:` or `?` on a disk formatted for Windows (exFAT, FAT32). An encrypted backup takes any name.
 
 Trash, old versions and share links are not in a backup. See
 [ADR 0019](adr/0019-encrypted-backup.md).

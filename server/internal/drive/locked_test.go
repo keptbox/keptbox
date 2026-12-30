@@ -234,6 +234,7 @@ func TestTheLockedFolderReachesOnlyWhatIsInIt(t *testing.T) {
 
 func TestWhatCannotBeLocked(t *testing.T) {
 	e := setup(t)
+	e.vault()
 	dir := e.mkdir(e.root, "Photos")
 	e.lockRefused(dir.ID, drive.ErrIsDir)
 	e.lockRefused(e.root.ID, drive.ErrIsDir)
@@ -246,7 +247,7 @@ func TestWhatCannotBeLocked(t *testing.T) {
 
 	vault := e.mkdir(e.root, drive.VaultFolder)
 	sealed := e.upload(vault, "x.bin", "sealed", "")
-	if err := e.d.SetVaultItem(e.ctx, e.user.ID, sealed.ID, "meta"); err != nil {
+	if err := e.d.SetVaultItem(e.ctx, e.user.ID, sealed.ID, "meta", 0); err != nil {
 		t.Fatal(err)
 	}
 	e.lockRefused(sealed.ID, drive.ErrLockVault)

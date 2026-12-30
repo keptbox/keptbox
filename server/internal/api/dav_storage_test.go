@@ -48,7 +48,8 @@ func TestWebDAVSaysWhenTheDiskTakesNothing(t *testing.T) {
 			if res, b := d.do(w[0], w[1], w[2], w[3:]...); res.StatusCode != now.status {
 				t.Errorf("%s with %q: %d %s", w[0], now.says, res.StatusCode, b)
 			}
-			if _, err := os.Stat(reserve); (err != nil) != (now.status == 507) {
+			// What is sent does not get the room that is given up for people: it would fill it (ADR 0135).
+			if _, err := os.Stat(reserve); (err != nil) != (now.status == 507 && w[0] != "PUT") {
 				t.Errorf("%s with %q: the reserve: %v", w[0], now.says, err)
 			}
 		}

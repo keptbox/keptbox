@@ -176,10 +176,11 @@ func TestARunInTheFutureDoesNotStopTheNightlyOnes(t *testing.T) {
 			t.Fatal(err)
 		}
 		m.StartDue(ctx)
-		for range 100 {
-			if ranAt() == now.UnixMilli() {
-				break
-			}
+		wait := 500 * time.Millisecond
+		if due {
+			wait = 20 * time.Second // a run waits for the disk, which may be busy
+		}
+		for end := time.Now().Add(wait); ranAt() != now.UnixMilli() && time.Now().Before(end); {
 			time.Sleep(5 * time.Millisecond)
 		}
 		if ran := ranAt() == now.UnixMilli(); ran != due {

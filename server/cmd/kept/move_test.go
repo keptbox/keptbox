@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -282,6 +284,46 @@ func TestADiskWithANewPathIsFound(t *testing.T) {
 	}
 	if cfg, err := located(data); err != nil || cfg.DataDir != second {
 		t.Fatalf("%+v %v", cfg, err)
+	}
+}
+
+// The file that says where the data went is lost. The old copy beside it is no server: it is as it was on the day of the move, and with PostgreSQL
+// it would share the database with the one that is used.
+func TestTheOldCopyOfAMoveDoesNotStart(t *testing.T) {
+	data, target := server(t), filepath.Join(t.TempDir(), "keptbox")
+	if out, err := move("--data-dir", data, target); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if err := os.Remove(filepath.Join(data, "location")); err != nil {
+		t.Fatal(err)
+	}
+	err := serveUntil(t.Context(), []string{"--data-dir", data, "--listen", "127.0.0.1:0", "--update-url", "off"}, io.Discard)
+	if !errors.Is(err, config.ErrMoved) || !strings.Contains(err.Error(), target) {
+		t.Errorf("it says %v", err)
+	}
+	if out, err := move("--data-dir", data, "--found", target); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if cfg, err := located(data); err != nil || cfg.DataDir != target {
+		t.Errorf("found again: %+v %v", cfg, err)
+	}
+	// The new one can be moved on, and is none of an old copy's.
+	if err := config.LeaveMoved(target, data); err != nil { // as when somebody pointed to it by hand
+		t.Fatal(err)
+	}
+	third := filepath.Join(t.TempDir(), "keptbox")
+	if out, err := move("--data-dir", data, third); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if cfg, err := located(third); err != nil || cfg.DataDir != third {
+		t.Errorf("by itself: %+v %v", cfg, err)
+	}
+	// Whoever wants the old one back says so.
+	if out, err := move("--data-dir", data, "--found", target); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if cfg, err := located(target); err != nil || cfg.DataDir != target {
+		t.Errorf("the old copy, asked for: %+v %v", cfg, err)
 	}
 }
 

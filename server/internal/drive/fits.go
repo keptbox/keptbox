@@ -111,6 +111,9 @@ func (d *Drive) room(ctx context.Context, userID, person, linkID, dirPath string
 func (d *Drive) uploadFits(ctx context.Context, u Upload) func() error {
 	asked := time.UnixMilli(u.ExpiresAt).Add(-UploadTTL)
 	return func() error {
+		if d.isTight() {
+			return ErrDiskFull
+		}
 		now := d.now()
 		if now.Sub(asked) < fitsEvery {
 			return nil

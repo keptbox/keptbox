@@ -10,11 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/keptbox/keptbox/server/internal/auth"
 	"github.com/keptbox/keptbox/server/internal/config"
+	"github.com/keptbox/keptbox/server/internal/dav"
 	"github.com/keptbox/keptbox/server/internal/db/dbtest"
 	"github.com/keptbox/keptbox/server/internal/drive"
 )
@@ -98,5 +100,75 @@ func TestAFullDiskAmongManyLetsTheReserveGo(t *testing.T) {
 		if _, err := os.Stat(reserve); errors.Is(err, os.ErrNotExist) != goes || code == "internal" {
 			t.Errorf("%s: %s, reserve: %v", text, code, err)
 		}
+	}
+}
+
+// What somebody sends does not get the room that is given up so that people can sign in and make some: it would fill that too.
+func TestWhatIsSentDoesNotGetTheRoomSetAside(t *testing.T) {
+	cfg := config.Config{DataDir: t.TempDir()}
+	if err := cfg.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	reserve := filepath.Join(cfg.StateDir(), "reserve")
+	log := slog.New(slog.DiscardHandler)
+	s := &server{Deps: Deps{Drive: drive.New(dbtest.Open(t, cfg.DBPath()), cfg, log), Log: log}}
+	for _, ask := range []struct {
+		method, path string
+		goes         bool
+	}{
+		{"POST", "/api/v1/uploads", false}, {"PATCH", "/api/v1/uploads/x", false}, {"PATCH", "/api/v1/public/x/uploads/y", false}, {"PUT", "/dav/a.txt", false},
+		{"POST", "/api/v1/auth/login", true}, {"DELETE", "/api/v1/nodes/x", true}, {"MOVE", "/dav/a.txt", true},
+	} {
+		if err := os.WriteFile(reserve, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s.fail(httptest.NewRecorder(), httptest.NewRequest(ask.method, ask.path, nil), errors.New("database or disk is full (13)"))
+		if _, err := os.Stat(reserve); errors.Is(err, os.ErrNotExist) != ask.goes {
+			t.Errorf("%s %s: %v", ask.method, ask.path, err)
+		}
+	}
+}
+
+// What fails while the data folder goes, does so because of that: "not found" is no answer then, for one or for one of many.
+func TestWhatFailsWhileTheDataFolderIsAway(t *testing.T) {
+	cfg := config.Config{DataDir: filepath.Join(t.TempDir(), "data")}
+	if err := cfg.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.DiscardHandler)
+	s := &server{Deps: Deps{Drive: drive.New(dbtest.Open(t, filepath.Join(t.TempDir(), "db.sqlite")), cfg, log), Log: log}}
+	says := func(err error) string {
+		w, r := httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil)
+		s.fail(w, r, err)
+		code, _ := s.errorCode(r, err)
+		if !strings.Contains(w.Body.String(), `"`+code+`"`) {
+			t.Errorf("%v: %s for one and %s among many", err, w.Body, code)
+		}
+		return code
+	}
+	for _, away := range []bool{false, true} {
+		if away {
+			if err := errors.Join(os.Rename(cfg.DataDir, cfg.DataDir+".away"), os.Mkdir(cfg.DataDir, 0o750)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for err, there := range map[error]string{drive.ErrNotFound: "not_found", drive.ErrVersionNotFound: "not_found", errors.New("anything else"): "internal", drive.ErrConflict: "conflict"} {
+			want := there
+			if away && there != "conflict" {
+				want = "storage_offline"
+			}
+			if got := says(err); got != want {
+				t.Errorf("away %v, %v: %s, not %s", away, err, got, want)
+			}
+		}
+	}
+}
+
+// Over WebDAV what the server could not open for a moment is not "not found": a program that keeps two folders the same would take it for deleted.
+func TestWebDAVSaysThatItIsBusy(t *testing.T) {
+	w := httptest.NewRecorder()
+	(&davResponse{ResponseWriter: w, fs: &dav.FS{Full: fmt.Errorf("%w: %w", drive.ErrBusy, syscall.EMFILE)}, full: func() { t.Error("the disk is not full") }}).WriteHeader(404)
+	if w.Code != 503 {
+		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }

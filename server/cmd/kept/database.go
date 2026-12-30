@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/keptbox/keptbox/server/internal/config"
 	"github.com/keptbox/keptbox/server/internal/db"
@@ -201,36 +203,52 @@ func fill(ctx context.Context, cfg config.Config, dst *sql.DB, version int, sour
 // ErrOtherDatabase: the data folder and the database are not each other's.
 var ErrOtherDatabase = errors.New("the data folder and the database do not belong together")
 
+// belongTogether answers ErrOtherDatabase when the data folder and the database are not each other's, or the ids written in them. It changes
+// nothing: it is asked before the database is brought up to this version too, which the server it belongs to may not know.
+func belongTogether(ctx context.Context, cfg config.Config, d *sql.DB) (folder, stored string, err error) {
+	raw, err := os.ReadFile(filepath.Join(cfg.StateDir(), "database-id"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", "", err
+	}
+	folder = strings.TrimSpace(string(raw))
+	if err := d.QueryRowContext(ctx, `SELECT value FROM server_settings WHERE key = 'database_id'`).Scan(&stored); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", "", err
+	}
+	switch {
+	case folder != "" && stored != "" && folder != stored && !cfg.NewData:
+		return "", "", fmt.Errorf("%w: this data folder (%s) was used with another database. Start with the database it was used with, or with --new-data to tie it to this one", ErrOtherDatabase, cfg.DataDir)
+	case folder == "" && stored != "" && !cfg.NewData && hasAccounts(ctx, d):
+		// A folder that never had a database, given one that belongs to another folder: two servers would
+		// share it.
+		return "", "", fmt.Errorf("%w: this database is another data folder's. Give this one its own database, or start with --new-data to tie the database to this folder instead", ErrOtherDatabase)
+	case folder != "" && stored == "" && !cfg.NewData:
+		var users int
+		d.QueryRowContext(ctx, `SELECT count(*) FROM users`).Scan(&users)
+		if users == 0 {
+			return "", "", fmt.Errorf("%w: this data folder (%s) was used with a database, and this one is empty. Is the database setting right? Start with --new-data to set up a new server over this folder", ErrOtherDatabase, cfg.DataDir)
+		}
+	}
+	return folder, stored, nil
+}
+
 // bindFolder ties the data folder and its database together with an id written in both (ADR 0040): on
 // PostgreSQL they live apart, and a server given another folder's database, or an empty one by a typing
 // slip, would show the wrong files or ask for a setup over them. A first start writes the id in both; a
 // copy made by kept database copy carries it. --new-data starts afresh where they differ.
 func bindFolder(ctx context.Context, cfg config.Config, d *sql.DB) error {
-	path := filepath.Join(cfg.StateDir(), "database-id")
-	raw, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	folder, stored, err := belongTogether(ctx, cfg, d)
+	if err != nil {
 		return err
-	}
-	folder := strings.TrimSpace(string(raw))
-	var stored string
-	if err := d.QueryRowContext(ctx, `SELECT value FROM server_settings WHERE key = 'database_id'`).Scan(&stored); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	switch {
-	case folder != "" && stored != "" && folder != stored && !cfg.NewData:
-		return fmt.Errorf("%w: this data folder (%s) was used with another database. Start with the database it was used with, or with --new-data to tie it to this one", ErrOtherDatabase, cfg.DataDir)
-	case folder == "" && stored != "" && !cfg.NewData && hasAccounts(ctx, d):
-		// A folder that never had a database, given one that belongs to another folder: two servers would
-		// share it.
-		return fmt.Errorf("%w: this database is another data folder's. Give this one its own database, or start with --new-data to tie the database to this folder instead", ErrOtherDatabase)
-	case folder != "" && stored == "" && !cfg.NewData:
-		var users int
-		d.QueryRowContext(ctx, `SELECT count(*) FROM users`).Scan(&users)
-		if users == 0 {
-			return fmt.Errorf("%w: this data folder (%s) was used with a database, and this one is empty. Is the database setting right? Start with --new-data to set up a new server over this folder", ErrOtherDatabase, cfg.DataDir)
-		}
 	}
 	id := stored
+	if folder == "" && stored != "" && !cfg.NewData {
+		// Nobody has an account yet, so this may be the right folder at the second try. The one that was here first is no longer the database's: were both
+		// servers to go on, each would take the other's files for deleted. It says so when it is started again.
+		id = ids.New()
+		if _, err := d.ExecContext(ctx, `UPDATE server_settings SET value = ? WHERE key = 'database_id'`, id); err != nil {
+			return err
+		}
+	}
 	if id == "" || cfg.NewData && folder != stored {
 		id = folder
 		if id == "" || cfg.NewData && stored != "" {
@@ -242,9 +260,42 @@ func bindFolder(ctx context.Context, cfg config.Config, d *sql.DB) error {
 		}
 	}
 	if folder != id {
-		return os.WriteFile(path, []byte(id+"\n"), 0o640)
+		// On the disk before anybody can make an account: were it lost with the power, the database would be taken for another folder's, and
+		// the server would not start.
+		f, err := os.OpenFile(filepath.Join(cfg.StateDir(), "database-id"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
+		if err != nil {
+			return err
+		}
+		_, err = f.WriteString(id + "\n")
+		return cmp.Or(err, f.Sync(), f.Close())
 	}
 	return nil
+}
+
+// untilSomebodyIsHere watches, while a database has no account, that no other data folder takes it (bindFolder), and answers ErrOtherDatabase when one did. From
+// the first account on none can any more, so it ends there.
+func untilSomebodyIsHere(ctx context.Context, cfg config.Config, d *sql.DB, every time.Duration) error {
+	raw, err := os.ReadFile(filepath.Join(cfg.StateDir(), "database-id"))
+	if err != nil {
+		return err
+	}
+	folder := strings.TrimSpace(string(raw))
+	for {
+		var stored string
+		var users int
+		err := d.QueryRowContext(ctx, `SELECT value, (SELECT count(*) FROM users) FROM server_settings WHERE key = 'database_id'`).Scan(&stored, &users)
+		if err == nil && stored != folder {
+			return fmt.Errorf("%w: another server was started with this database, and with a data folder of its own. This one stops: give each its own database", ErrOtherDatabase)
+		}
+		if err == nil && users > 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(every):
+		}
+	}
 }
 
 func hasAccounts(ctx context.Context, d *sql.DB) bool {

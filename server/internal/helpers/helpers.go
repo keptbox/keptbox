@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/keptbox/keptbox/server/internal/config"
+	"github.com/keptbox/keptbox/server/internal/disks"
 )
 
 //go:embed pdfpage.py
@@ -132,8 +133,10 @@ func (k *Kit) Ensure(ctx context.Context) error {
 	if k.Ready() {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Join(k.dir, "fetched"), 0o750); err != nil {
-		return err
+	for _, dir := range []string{k.dir, filepath.Join(k.dir, "fetched")} { // not the data folder itself, which goes with its disk
+		if err := disks.MakeFolder(dir); err != nil {
+			return err
+		}
 	}
 	sweepParts(filepath.Join(k.dir, "fetched"))
 	for _, f := range k.files {
@@ -145,7 +148,7 @@ func (k *Kit) Ensure(ctx context.Context) error {
 	if err := os.RemoveAll(next); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(next, 0o750); err != nil {
+	if err := disks.MakeFolder(next); err != nil {
 		return err
 	}
 	for _, f := range k.files {
@@ -154,7 +157,7 @@ func (k *Kit) Ensure(ctx context.Context) error {
 		if strings.HasSuffix(f.Name, ".tar.gz") {
 			err = untar(path, next)
 		} else {
-			err = unzip(path, filepath.Join(next, filepath.FromSlash(sitePackages)))
+			err = unzip(path, next, filepath.Join(next, filepath.FromSlash(sitePackages)))
 		}
 		if err != nil {
 			return fmt.Errorf("unpack %s: %w", f.Name, err)
@@ -288,11 +291,11 @@ func untar(path, dir string) error {
 		}
 		switch h.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(target, 0o750); err != nil {
+			if err := disks.MakeFolders(dir, target); err != nil {
 				return err
 			}
 		case tar.TypeReg:
-			if err := write(target, r, h.Size, os.FileMode(h.Mode)); err != nil {
+			if err := write(dir, target, r, h.Size, os.FileMode(h.Mode)); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:
@@ -303,7 +306,7 @@ func untar(path, dir string) error {
 			if _, err := inside(dir, filepath.Join(filepath.Dir(filepath.Clean(filepath.FromSlash(h.Name))), h.Linkname)); err != nil {
 				return fmt.Errorf("%w: %q links to %q", ErrOutside, h.Name, h.Linkname)
 			}
-			if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+			if err := disks.MakeFolders(dir, filepath.Dir(target)); err != nil {
 				return err
 			}
 			if err := os.Symlink(h.Linkname, target); err != nil {
@@ -316,7 +319,7 @@ func untar(path, dir string) error {
 	}
 }
 
-func unzip(path, dir string) error {
+func unzip(path, base, dir string) error {
 	r, err := zip.OpenReader(path)
 	if err != nil {
 		return err
@@ -328,7 +331,7 @@ func unzip(path, dir string) error {
 			return err
 		}
 		if strings.HasSuffix(f.Name, "/") {
-			if err := os.MkdirAll(target, 0o750); err != nil {
+			if err := disks.MakeFolders(base, target); err != nil {
 				return err
 			}
 			continue
@@ -344,7 +347,7 @@ func unzip(path, dir string) error {
 		if err != nil {
 			return err
 		}
-		err = write(target, rc, int64(f.UncompressedSize64), mode)
+		err = write(base, target, rc, int64(f.UncompressedSize64), mode)
 		rc.Close()
 		if err != nil {
 			return err
@@ -353,11 +356,11 @@ func unzip(path, dir string) error {
 	return nil
 }
 
-func write(target string, r io.Reader, size int64, mode os.FileMode) error {
+func write(base, target string, r io.Reader, size int64, mode os.FileMode) error {
 	if size < 0 || size > maxEntry {
 		return fmt.Errorf("%s: too large", filepath.Base(target))
 	}
-	if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+	if err := disks.MakeFolders(base, filepath.Dir(target)); err != nil {
 		return err
 	}
 	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode.Perm()&0o750|0o600)

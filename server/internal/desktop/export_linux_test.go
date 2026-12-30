@@ -27,7 +27,7 @@ func (e *Engine) View() fuse.RawFileSystem {
 	return e.ViewWithLink(os.Link)
 }
 func (e *Engine) ViewWithLink(link func(string, string) error) fuse.RawFileSystem {
-	return fs.NewNodeFS(&diskNode{e: e, link: link, changed: func() {}}, &fs.Options{})
+	return fs.NewNodeFS(&diskNode{e: e, link: link, changed: func() {}, dev: device(e.F.Local)}, &fs.Options{})
 }
 
 func (c *Client) WithoutMount(fail error) {

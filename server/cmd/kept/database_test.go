@@ -5,10 +5,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
+	"time"
 
 	"github.com/keptbox/keptbox/server/internal/config"
 	"github.com/keptbox/keptbox/server/internal/db"
@@ -167,10 +171,10 @@ func TestRollbackPutsAPostgresDatabaseBack(t *testing.T) {
 	pg.Exec(`UPDATE server_settings SET value = 'after' WHERE key = 'when'`)
 	pg.Exec(`INSERT INTO server_settings (key, value) VALUES ('later', 'x')`)
 
-	if err := restoreDatabase(ctx, cfg, backup, res.To+1); err == nil {
+	if err := restoreDatabase(ctx, cfg, backup, res.To+1, nil); err == nil {
 		t.Fatal("a copy of another schema was taken")
 	}
-	if err := restoreDatabase(ctx, cfg, backup, res.To); err != nil {
+	if err := restoreDatabase(ctx, cfg, backup, res.To, nil); err != nil {
 		t.Fatal(err)
 	}
 	var when string
@@ -259,6 +263,62 @@ func TestTheFolderAndItsDatabaseBelongTogether(t *testing.T) {
 	}
 }
 
+// Two servers started on one empty database, each with a folder of its own: only one of them goes on, or each would take the other's files for deleted.
+func TestAnEmptyDatabaseIsNotSharedByTwoFolders(t *testing.T) {
+	ctx := context.Background()
+	d, err := db.Open(ctx, filepath.Join(t.TempDir(), "shared.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	folder := func() config.Config {
+		cfg := config.Config{DataDir: t.TempDir()}
+		if err := cfg.EnsureDirs(); err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	first, second := folder(), folder()
+	if _, err := migrate.Run(ctx, d, migrate.Embedded(), first.BackupDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := bindFolder(ctx, first, d); err != nil {
+		t.Fatal(err)
+	}
+	ends := make(chan error, 1)
+	go func() { ends <- untilSomebodyIsHere(ctx, first, d, 5*time.Millisecond) }()
+	select {
+	case err := <-ends:
+		t.Fatalf("alone, and it ended: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	// The first try was with the wrong folder: the right one gets the database.
+	if err := bindFolder(ctx, second, d); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-ends:
+		if !errors.Is(err, ErrOtherDatabase) {
+			t.Fatalf("the first server: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first server goes on")
+	}
+	if err := bindFolder(ctx, first, d); !errors.Is(err, ErrOtherDatabase) {
+		t.Fatalf("the first server started again: %v", err)
+	}
+	if err := bindFolder(ctx, second, d); err != nil {
+		t.Fatalf("the second started again: %v", err)
+	}
+	// With an account it is settled.
+	if _, err := d.Exec(`INSERT INTO users (id, username, email, display_name, created_at, updated_at) VALUES ('u1', 'ayse', 'a@example.com', '', 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := untilSomebodyIsHere(ctx, second, d, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A copy that is cut off leaves no database behind that looks like one, and would be in the way of the next try.
 func TestACopyThatIsCutOffLeavesNoDatabase(t *testing.T) {
 	cfg := sqliteServer(t)
@@ -290,5 +350,55 @@ func TestACopyThatIsCutOffLeavesNoDatabase(t *testing.T) {
 		} else if err == nil || len(left) > 0 {
 			t.Errorf("the one cut off: %v, left %v", err, left)
 		}
+	}
+}
+
+// A database of an older version that is another server's is not brought up to this one before it is refused: that server, still the older version,
+// would not start any more.
+func TestAnotherServersDatabaseIsNotMigrated(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	cfg := config.Config{DataDir: dir}
+	if err := cfg.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(t.Context(), cfg.DBPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, older := migrate.Embedded(), fstest.MapFS{}
+	files, err := fs.Glob(all, "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files[:len(files)-1] { // in the order of their numbers
+		sql, err := fs.ReadFile(all, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		older[name] = &fstest.MapFile{Data: sql}
+	}
+	if _, err := migrate.Run(t.Context(), d, older, cfg.BackupDir()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO server_settings (key, value) VALUES ('database_id', 'theirs')`); err != nil {
+		t.Fatal(err)
+	}
+	before, err := migrate.CurrentVersion(t.Context(), d)
+	d.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg.StateDir(), "database-id"), []byte("ours\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := serveUntil(t.Context(), []string{"--data-dir", dir, "--listen", "127.0.0.1:0", "--update-url", "off"}, io.Discard); !errors.Is(err, ErrOtherDatabase) {
+		t.Errorf("it says %v", err)
+	}
+	if d, err = db.Open(t.Context(), cfg.DBPath()); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if now, err := migrate.CurrentVersion(t.Context(), d); err != nil || now != before {
+		t.Errorf("brought from %d to %d, %v", before, now, err)
 	}
 }

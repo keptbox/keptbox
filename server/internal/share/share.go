@@ -523,6 +523,12 @@ func (s *Service) TakeDownload(ctx context.Context, l Link) error {
 	return ErrExhausted
 }
 
+// GiveBackDownload takes back what TakeDownload counted, for a download that could not be given.
+func (s *Service) GiveBackDownload(ctx context.Context, l Link) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE share_links SET download_count = download_count - 1 WHERE id = ? AND download_count > 0`, l.ID)
+	return err
+}
+
 // CheckPassword verifies a password for a protected link.
 func (s *Service) CheckPassword(l Link, password string) bool {
 	if !l.HasPassword {

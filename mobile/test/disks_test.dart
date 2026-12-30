@@ -16,6 +16,7 @@ import 'package:keptbox/connection.dart';
 import 'package:keptbox/disks.dart';
 import 'package:keptbox/home_layout.dart';
 import 'package:keptbox/screens/actions.dart' show pickFolder, pickFolderAt;
+import 'package:keptbox/screens/files.dart' show FileTile, SortFirsts, SortOrder;
 import 'package:keptbox/screens/home.dart';
 import 'package:keptbox/screens/my_files.dart';
 import 'package:keptbox/screens/sections.dart' show ExcludedFoldersScreen;
@@ -103,7 +104,9 @@ void main() {
     bigSlow = null;
     rootMore = [];
     refuses = false;
-    Disks.instance.reset();
+    Disks.instance
+      ..inside = false
+      ..reset();
     SharedPreferences.setMockInitialValues({});
     await HomeLayout.instance.load();
     BackupMonitor.instance
@@ -187,6 +190,128 @@ void main() {
     // The panel went, not the page under it.
     expect(find.byKey(const ValueKey('disk-tab-keptbox')), findsOneWidget);
     expect(find.text('Mine'), findsOneWidget);
+  });
+
+  group('disks among the folders of My files (ADR 0137)', () {
+    Future<void> more(WidgetTester tester) async {
+      await tester.tap(find.byKey(const ValueKey('folder-more')));
+      await tester.pumpAndSettle();
+    }
+
+    Finder mark(String name) => find.descendant(of: find.ancestor(of: find.text(name), matching: find.byType(FileTile)), matching: find.byKey(const ValueKey('disk-mark')));
+
+    testWidgets('chosen from the ⋮ of My files, kept, and taken back there', (tester) async {
+      SharedPreferences.setMockInitialValues({'files-grid': false});
+      await myFiles(tester);
+      expect(find.byKey(const ValueKey('disk-tab-big')), findsOneWidget, reason: 'tabs until something else is chosen');
+      await more(tester);
+      await tester.tap(find.text('Show disks in My files'));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('disk-tab-big')), findsNothing);
+      expect(find.text('Big'), findsOneWidget);
+      expect(find.text('Archive'), findsOneWidget, reason: 'another\'s disk too, though it is no folder of mine');
+      expect(find.text('Mine'), findsOneWidget);
+      expect(mark('Big'), findsOneWidget);
+      expect(mark('Archive'), findsOneWidget);
+      expect(mark('Mine'), findsNothing);
+      expect(find.text('${formatSize(2 << 40)} free'), findsOneWidget);
+      expect(find.text('Not connected'), findsOneWidget);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('disks-inside'), isTrue);
+      Disks.instance.inside = false;
+      Disks.instance.loadLook(prefs); // the next start
+      expect(Disks.instance.inside, isTrue);
+      await more(tester);
+      await tester.tap(find.text('Show disks in My files'));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('disk-tab-big')), findsOneWidget);
+      expect(find.byKey(const ValueKey('disk-mark')), findsNothing);
+    });
+
+    testWidgets('above the other folders, until chosen otherwise where the order is', (tester) async {
+      Disks.instance.inside = true;
+      SortFirsts.instance = SortFirsts();
+      SortOrder.instance = SortOrder();
+      addTearDown(() {
+        SortFirsts.instance = SortFirsts();
+        SortOrder.instance = SortOrder();
+      });
+      SharedPreferences.setMockInitialValues({'files-grid': false, 'files-first': ['folders'], 'files-sort': 'name', 'files-sort-down': false}); // chosen before there was this
+      rootMore = [dir('aa', 'Aa', 'root')];
+      await myFiles(tester);
+      double at(String name) => tester.getTopLeft(find.text(name)).dy;
+      List<String> order() => ['Aa', 'Archive', 'Big', 'Mine']..sort((a, b) => at(a).compareTo(at(b)));
+      expect(order(), ['Archive', 'Big', 'Aa', 'Mine']);
+      Future<void> turn() async {
+        await tester.tap(find.byTooltip('Sort by'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Disks'));
+        await tester.pumpAndSettle();
+        await tester.tapAt(const Offset(200, 20));
+        await tester.pumpAndSettle();
+      }
+
+      await turn();
+      expect(order(), ['Aa', 'Archive', 'Big', 'Mine']);
+      final again = SortFirsts();
+      await again.load(); // the next start
+      expect((again.disks, again.folders), (false, true));
+      await turn();
+      expect(order(), ['Archive', 'Big', 'Aa', 'Mine']);
+      Disks.instance.setInside(false);
+      await settle(tester);
+      await tester.tap(find.byTooltip('Sort by'));
+      await tester.pumpAndSettle();
+      expect(find.text('Show first'), findsOneWidget);
+      expect(find.text('Disks'), findsNothing, reason: 'none there to be first');
+    });
+
+    testWidgets('opened as a folder, with the way back above it', (tester) async {
+      Disks.instance.inside = true;
+      await myFiles(tester);
+      await tester.tap(find.text('Big').first);
+      await settle(tester);
+      expect(find.text('film.mkv'), findsOneWidget);
+      expect(find.byKey(const ValueKey('folder-disk')), findsNothing, reason: 'the path says it');
+      expect(find.text('My files'), findsOneWidget);
+      await tester.tap(find.text('My files'));
+      await settle(tester);
+      expect(find.text('Mine'), findsOneWidget);
+    });
+
+    testWidgets('never chosen, renamed, moved or deleted: held, it opens its menu, and Select all passes it over', (tester) async {
+      Disks.instance.inside = true;
+      SharedPreferences.setMockInitialValues({'files-grid': false});
+      rootMore = [dir('second', 'Second', 'root')];
+      await myFiles(tester);
+      await tester.longPress(find.text('Big'));
+      await tester.pumpAndSettle();
+      expect(find.text('Offline'), findsOneWidget, reason: 'the menu is open');
+      for (final no in ['Rename', 'Move to…', 'Move to trash', 'Compress', 'Copy to…']) {
+        expect(find.text(no), findsNothing, reason: no);
+      }
+      await tester.tapAt(const Offset(200, 20));
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('Mine'));
+      await settle(tester);
+      expect(find.text('1 selected'), findsOneWidget);
+      await tester.tap(find.text('Big'));
+      await settle(tester);
+      expect(find.text('1 selected'), findsOneWidget);
+      await tester.tap(find.byTooltip('Select all'));
+      await settle(tester);
+      expect(find.text('2 selected'), findsOneWidget);
+      expect(find.byTooltip('Deselect all'), findsOneWidget, reason: 'all there is to choose');
+      await tester.tap(find.byTooltip('Deselect all'));
+      await settle(tester);
+      // From one held to another held: those between, and the disks among them not.
+      await tester.longPress(find.text('Mine'));
+      await settle(tester);
+      await tester.longPress(find.text('Second'));
+      await settle(tester);
+      expect(find.text('2 selected'), findsOneWidget);
+      expect(sent, isEmpty);
+    });
   });
 
   testWidgets('a folder of a disk says which disk it is on', (tester) async {

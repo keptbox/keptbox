@@ -715,7 +715,7 @@ paths:
       tags: [account]
       responses:
         "200":
-          description: "`header` is null and `revision` 0 if there is no vault yet"
+          description: "`header` is null, `revision` and `began` 0 if there is no vault yet"
           content:
             application/json:
               schema:
@@ -724,11 +724,14 @@ paths:
                 properties:
                   header: { type: [string, "null"], description: Null to a browser while app_only is set }
                   revision: { type: integer, format: int64 }
+                  began: { type: integer, format: int64, description: "Which vault this is: one begun after this was deleted has a higher number" }
                   app_only: { type: boolean, description: The vault opens only in the app }
     put:
       operationId: putVault
       summary: Create the vault header, or replace the revision read
-      description: Revision 0 creates. Anything but the current revision is refused with 412, so a header is never lost by accident.
+      description: >-
+        Revision 0 creates. Anything but the current revision is refused with 412, so a header is never lost by accident. The
+        revisions of a new vault go on from the time it was made, never from those of a vault before it.
       tags: [account]
       requestBody:
         required: true
@@ -747,8 +750,8 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [revision]
-                properties: { revision: { type: integer, format: int64 } }
+                required: [revision, began]
+                properties: { revision: { type: integer, format: int64 }, began: { type: integer, format: int64 } }
         "400": { $ref: "#/components/responses/Error" }
         "412": { $ref: "#/components/responses/Error" }
 
@@ -812,11 +815,14 @@ paths:
             schema:
               type: object
               required: [meta]
-              properties: { meta: { type: string, maxLength: 8192 } }
+              properties:
+                meta: { type: string, maxLength: 8192 }
+                began: { type: integer, format: int64, description: "The vault it was sealed for (`began` of its header); 409 `other_vault` when there is another one by now, or none" }
       responses:
         "204": { description: Stored }
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
     delete:
       operationId: trashVaultItem
       summary: Move a sealed file to the trash while its sealed name is still yours
@@ -1026,6 +1032,7 @@ paths:
     post:
       operationId: totpConfirm
       summary: Turn it on with a first code; returns recovery codes, shown once
+      description: In the session that began it, within a quarter of an hour, and before the password changes; otherwise it is begun again.
       tags: [account]
       requestBody:
         required: true
@@ -1046,6 +1053,7 @@ paths:
                 properties:
                   recovery_codes: { type: array, items: { type: string } }
         "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 
   /me/totp/disable:
     post:
@@ -1350,8 +1358,10 @@ paths:
                   properties:
                     is_admin: { type: boolean }
                     quota_bytes: { type: [integer, "null"], format: int64 }
+                    own_password: { type: string, description: "The administrator's own; needed with `is_admin: true`" }
       responses:
         "201": { description: Created }
+        "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
   /admin/users/{id}:
@@ -1367,9 +1377,10 @@ paths:
           application/json:
             schema:
               type: object
-              required: [confirm]
+              required: [confirm, own_password]
               properties:
                 confirm: { type: string }
+                own_password: { type: string, description: "The administrator's own" }
       responses:
         "204": { description: Deleted }
         "400": { $ref: "#/components/responses/Error" }
@@ -1397,9 +1408,11 @@ paths:
                 quota_bytes: { type: [integer, "null"], format: int64 }
                 disabled: { type: boolean }
                 password: { type: string, minLength: 10 }
+                own_password: { type: string, description: "The administrator's own; needed with `password`, and with `is_admin: true` for somebody who is none yet" }
       responses:
         "200": { description: Changed }
         "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
   /nodes/{id}:
@@ -2018,6 +2031,7 @@ paths:
         "200": { description: Content }
         "206": { description: Partial content }
         "404": { $ref: "#/components/responses/Error" }
+        "409": { description: "`disk_away`: it is on a disk that is not connected now. It is not gone.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
   /nodes/{id}/edit:
     post:
@@ -3261,11 +3275,12 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [challenge], properties: { challenge: { type: string, description: "base64url SHA-256 of the app's secret" } } }
+            schema: { type: object, required: [challenge], properties: { challenge: { type: string, description: "base64url SHA-256 of the app's secret" }, user_id: { type: string, description: "Whom the page named. The answer is 409 when somebody else is signed in by now" } } }
       responses:
         "200": { description: The code }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /auth/app-token:
     post:
       operationId: appToken
@@ -3321,7 +3336,7 @@ paths:
   /admin/storage:
     get:
       operationId: adminStorage
-      summary: The disks (those attached here, and those of the server's settings) and backup places, and whether rclone is installed
+      summary: The disks (those attached here, and those of the server's settings) and backup places, whether rclone is installed, and whether the server runs in a container
       tags: [admin]
       responses:
         "200": { description: The disks and places }
@@ -4875,6 +4890,7 @@ paths:
       responses:
         "200": { description: Upload-Offset and Upload-Length headers }
         "404": { description: Unknown or expired; start a new upload }
+        "409": { description: The disk what has come waits on is not connected now. It is there still; ask again later }
     patch:
       operationId: writeUpload
       summary: Append bytes at Upload-Offset (Content-Type application/offset+octet-stream)
@@ -4882,7 +4898,7 @@ paths:
       responses:
         "204": { description: Accepted; Upload-Offset is the new offset; Kept-Node-Id is set when the file is complete }
         "412": { description: The file changed. The stale upload was discarded. }
-        "409": { description: Offset mismatch; HEAD to get the current offset }
+        "409": { description: "Offset mismatch: HEAD to get the current offset. Or `disk_away`: HEAD answers 409 as well then, and the upload goes on once the disk is back" }
         "423": { description: "`upload_busy`: another request is writing to this upload. Wait a moment, HEAD, and go on. One that has brought nothing for 10 seconds is ended for the newer request" }
         "403": { description: "K1783. A member of a shared folder whose right to add (or, for a replace, to change) was taken away since the upload began: `not_allowed`; it can still be cancelled" }
     delete:
@@ -5194,7 +5210,16 @@ components:
         free_bytes: { type: [integer, "null"], format: int64 }
         total_bytes: { type: [integer, "null"], format: int64 }
         progress: { $ref: "#/components/schemas/BackupProgress" }
-        note: { type: string, description: How the last restore ended }
+        said:
+          type: array
+          description: How the last restore ended, or what the last backup found. Sentences to translate, with what goes into their {places}
+          items:
+            type: object
+            required: [text]
+            properties:
+              text: { type: string }
+              with: { type: object, additionalProperties: { type: string } }
+        note: { type: string, description: "The same in English, as one text" }
         backup:
           type: [object, "null"]
           required: [plain, folders, last_run_at, last_ok_at, last_error, files, sent, skipped]

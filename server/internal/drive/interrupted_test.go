@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -90,6 +91,60 @@ func TestAReplaceThatNeverEndedLosesNothing(t *testing.T) {
 	}
 	if got := e.versionsOf(f.ID); len(got) != 2 || got[0] != "two" || got[1] != "one" {
 		t.Errorf("versions: %q", got)
+	}
+}
+
+// A replace was left with its new content in place, and the next one comes before a scan does. It puts right what is recorded first; where that fails
+// too, what the file held is kept all the same.
+func TestAReplaceAfterOneThatNeverEndedLosesNothing(t *testing.T) {
+	for _, stored := range []bool{false, true} { // whether a version with the same content was there already
+		e := setup(t)
+		f := e.upload(e.root, "a.txt", "one", "")
+		if stored {
+			e.upload(e.root, "b.txt", "one", "")
+			e.upload(e.root, "b.txt", "other", "replace")
+		}
+		e.dies(e.replaceWith(e.root, "a.txt", "two"))
+		n := 0
+		e.d.SetBeforeCommit(func() error {
+			if n++; n == 1 {
+				return errors.New("not now")
+			}
+			return nil
+		})
+		if err := e.replaceWith(e.root, "a.txt", "three")(); err != nil || n < 2 {
+			t.Fatalf("%v after %d commits", err, n)
+		}
+		e.d.SetBeforeCommit(nil)
+		e.housekeeping()
+		if got := e.read(f.ID); got != "three" {
+			t.Errorf("now %q", got)
+		}
+		if got := e.versionsOf(f.ID); len(got) != 2 || got[0] != "two" || got[1] != "one" {
+			t.Errorf("versions: %q", got)
+		}
+	}
+
+	e, disk, top := writableDisk(t)
+	e.upload(top, "a.txt", "one", "")
+	e.dies(e.replaceWith(top, "a.txt", "two"))
+	n := 0
+	e.d.SetBeforeCommit(func() error {
+		if n++; n == 1 {
+			return errors.New("not now")
+		}
+		return nil
+	})
+	if err := e.replaceWith(top, "a.txt", "three")(); err != nil || n < 2 {
+		t.Fatalf("on a disk: %v after %d commits", err, n)
+	}
+	e.d.SetBeforeCommit(nil)
+	e.housekeeping()
+	if got, err := os.ReadFile(filepath.Join(disk, "a.txt")); err != nil || string(got) != "three" {
+		t.Errorf("on a disk: %q, %v", got, err)
+	}
+	if n := e.rows(`SELECT count(*) FROM nodes WHERE name = 'a.txt' AND trashed_at IS NOT NULL AND kind = 'file'`); n != 2 {
+		t.Errorf("%d of two in the disk's trash are known", n)
 	}
 }
 
@@ -294,7 +349,10 @@ func TestWhatWasBeingBroughtBackIsBroughtBack(t *testing.T) {
 	file, locked, folder := e.upload(in, "a.txt", "a", ""), e.upload(in, "b.jpg", "b", ""), e.mkdir(e.root, "folder")
 	inside := e.upload(folder, "c.txt", "c", "")
 	e.housekeeping()
-	for _, n := range []drive.Node{file, folder} {
+	if os.Getenv("KEPT_TEST_FILES") != "" { // filesApart: a folder is not moved to another file system yet
+		folder = file
+	}
+	for _, n := range slices.Compact([]drive.Node{file, folder}) {
 		if n, err := e.d.Get(e.ctx, e.user.ID, n.ID); err != nil {
 			t.Fatal(err)
 		} else if err := e.d.Trash(e.ctx, e.user.ID, n.ID, n.Rev); err != nil {
@@ -305,7 +363,9 @@ func TestWhatWasBeingBroughtBackIsBroughtBack(t *testing.T) {
 		t.Fatal(refused, err)
 	}
 	e.dies(func() error { _, err := e.d.Restore(e.ctx, e.user.ID, file.ID); return err })
-	e.dies(func() error { _, err := e.d.Restore(e.ctx, e.user.ID, folder.ID); return err })
+	if folder.ID != file.ID {
+		e.dies(func() error { _, err := e.d.Restore(e.ctx, e.user.ID, folder.ID); return err })
+	}
 	e.dies(func() error { _, _, err := e.d.UnlockMany(e.ctx, e.user.ID, []string{locked.ID}); return err })
 	if res := e.housekeeping(); res.Added != 0 || res.Removed != 0 {
 		t.Errorf("%+v", res)
@@ -333,8 +393,13 @@ func TestACopyOfWhatIsInTheTrashIsNew(t *testing.T) {
 	if err := e.d.Trash(e.ctx, e.user.ID, n.ID, n.Rev); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Link(filepath.Join(e.cfg.StateDir(), "trash", n.ID), e.disk("b.txt")); err != nil { // the same file, the same date
+	from := filepath.Join(e.cfg.StateDir(), "trash", n.ID)
+	if fi, err := os.Stat(from); err != nil {
 		t.Fatal(err)
+	} else if os.Link(from, e.disk("b.txt")) != nil { // the same file, the same date
+		if err := errors.Join(os.WriteFile(e.disk("b.txt"), []byte("a"), 0o640), os.Chtimes(e.disk("b.txt"), fi.ModTime(), fi.ModTime())); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if res := e.housekeeping(); res.Added != 1 {
 		t.Errorf("%+v", res)

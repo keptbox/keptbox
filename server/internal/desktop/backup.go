@@ -338,6 +338,9 @@ func (e *Engine) up(ctx context.Context, p string, loc map[string]*local, m *mir
 		}
 		return nil
 	}
+	if known && emptied(b, l) {
+		return errEmptied
+	}
 	hash, err := e.hashOf(p, l)
 	if err != nil {
 		return err

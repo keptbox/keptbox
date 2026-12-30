@@ -125,6 +125,7 @@ func TestASealedFileGoesOnlyUnderTheNameItWasGiven(t *testing.T) {
 	root = second.setup()
 	folder = second.mkdir(root, "KeptBox Vault").ID
 	sealed = second.tusUpload(folder, "a.kbv", "ciphertext one")
+	second.expect(second.do("PUT", "/api/v1/me/vault", `{"header":"one","revision":0}`), 200)
 	second.expect(second.do("PUT", at(sealed), `{"meta":"d1.first"}`), 204)
 	second.expect(second.do("DELETE", at(sealed), "", "If-Match", sum("d1.first")), 204)
 	second.expect(second.do("DELETE", at(sealed), "", "If-Match", sum("d1.first")), 404)

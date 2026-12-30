@@ -78,7 +78,7 @@ gratis, y todo está en la versión que descargas hoy.
 - **Un programa**, con la aplicación web y la base de datos (SQLite) dentro. [PostgreSQL](/run/database) si lo prefieres.
 - **[Una cuenta para cada persona](/run/people)**, con un límite de almacenamiento.
 - **[Varios discos](/run/disks)**, también los que ya tienen archivos: se muestran tal como están.
-- **[Una copia de seguridad cada noche](/run/backups)** a otro disco, o cifrada a uno de unos 70 servicios en la nube.
+- **[Una copia de seguridad cada noche](/run/backups)** en otro disco o una copia cifrada en uno de los cerca de 70 servicios en la nube. También funciona con Docker. En cada copia, KeptBox vuelve a leer algunos archivos para comprobar que estén completos.
 - **[Actualizaciones firmadas](/run/updates)**, con vuelta atrás a la versión anterior.
 - **[Mudarse](/use/bring-in)** desde Nextcloud, ownCloud, Immich, Dropbox, Google Takeout o un NAS. Desde Immich vienen también los álbumes, los favoritos y los nombres de las personas.
 - Diez idiomas: inglés, turco, árabe, chino, francés, alemán, japonés, portugués, ruso y español.

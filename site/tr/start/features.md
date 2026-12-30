@@ -78,7 +78,7 @@ Hepsi ücretsiz ve hepsi bugün indirebileceğiniz sürümde var.
 - Web uygulamasını ve veritabanını (SQLite) içeren **tek bir program**. İsterseniz [PostgreSQL](/run/database) kullanabilirsiniz.
 - **[Herkese ayrı hesap](/run/people)** ve her hesap için depolama sınırı.
 - **[Birden fazla disk](/run/disks)** bağlayabilirsiniz. Disklerdeki dosyalar olduğu gibi görünür.
-- Başka bir diske ya da şifreli olarak yaklaşık 70 bulut hizmetinden birine **[her gece yedekleme](/run/backups)**.
+- Başka bir diske ya da şifreli olarak yaklaşık 70 bulut hizmetinden birine **[her gece yedekleme](/run/backups)**. Docker ile de çalışır. KeptBox her yedeklemede bazı dosyaları tekrar okuyup sağlam olup olmadıklarını kontrol eder.
 - **[İmzalı güncellemeler](/run/updates)** ve önceki sürüme dönme imkânı.
 - Nextcloud, ownCloud, Immich, Dropbox, Google Takeout veya bir NAS'tan **[taşınma](/use/bring-in)**. Immich'ten albümler, favoriler ve kişilerin adları da gelir.
 - On dil seçeneği var. İngilizce, Türkçe, Arapça, Çince, Fransızca, Almanca, Japonca, Portekizce, Rusça ve İspanyolca.

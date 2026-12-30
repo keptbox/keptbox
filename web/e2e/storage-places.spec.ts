@@ -250,3 +250,32 @@ test('the disk KeptBox’s data is on can be attached whole, its own folder left
 	expect(asked.at(-1)).not.toContain('for=disk');
 	await page.unroute('**/api/v1/admin/folders**');
 });
+
+test('a cloud service says where rclone is set up: in the container, when the server runs in one', async ({ page }) => {
+	await page.request.post('/api/v1/setup', { data: account });
+	await signedIn(page.request, account);
+	let container = true;
+	let items: string[] = [];
+	await page.route('**/api/v1/admin/storage', async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({ response, json: { ...(await response.json()), rclone: true, container } });
+	});
+	await page.route('**/api/v1/admin/rclone-remotes', (route) => route.fulfill({ json: { items, types: {} } }));
+	const command = 'docker compose exec kept rclone config';
+	const cloud = page.getByRole('dialog', { name: 'A cloud service' });
+	const open = async () => {
+		await page.goto('/admin#storage');
+		await page.reload();
+		await page.getByRole('button', { name: /^A cloud service/ }).click();
+	};
+	await open();
+	await expect(cloud.getByText(command)).toBeVisible();
+	items = ['mycloud:'];
+	await open();
+	await expect(cloud.getByLabel('Service')).toHaveValue('mycloud:');
+	await expect(cloud.getByText(command)).toBeVisible();
+	container = false;
+	await open();
+	await expect(cloud.getByText(/as the user KeptBox runs as: rclone config/)).toBeVisible();
+	await expect(cloud.getByText(command)).toHaveCount(0);
+});

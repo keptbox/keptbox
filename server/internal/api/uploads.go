@@ -69,6 +69,10 @@ func parseMetadata(h string) (map[string]string, error) {
 		if err != nil {
 			return nil, errors.New("Upload-Metadata values must be base64")
 		}
+		// A name that cannot be read is told as such where names are looked at.
+		if key != "filename" && oddText(string(dec)) {
+			return nil, errors.New("Upload-Metadata has text that cannot be read")
+		}
 		out[key] = string(dec)
 	}
 	return out, nil
@@ -183,6 +187,8 @@ func (s *server) createUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Kept-Node-Id", n.ID)
+	} else {
+		onItsWay(w)
 	}
 	w.WriteHeader(http.StatusCreated)
 }
@@ -272,8 +278,26 @@ func (s *server) writeUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	if n != nil {
 		w.Header().Set("Kept-Node-Id", n.ID)
+	} else {
+		onItsWay(w)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// onItsWay says that the answer promises nothing yet, and need not wait for the disk (ADR 0134): a file that has not all come. Should the
+// power go, whoever sends it is told that it is not known, and begins again.
+func onItsWay(w http.ResponseWriter) {
+	for {
+		if rec, ok := w.(*statusRecorder); ok {
+			rec.settle = nil
+			return
+		}
+		inner, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return
+		}
+		w = inner.Unwrap()
+	}
 }
 
 func (s *server) cancelUpload(w http.ResponseWriter, r *http.Request) {

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // Two-factor sign-in with time-based codes (RFC 6238), ADR 0020. Optional, per
@@ -24,6 +25,7 @@ var (
 	ErrBadCode      = errors.New("this code is not right")
 	ErrTOTPOn       = errors.New("two-factor sign-in is already on")
 	ErrTOTPOff      = errors.New("two-factor sign-in is not on")
+	ErrTOTPBegin    = errors.New("this took too long, or began elsewhere: start again")
 )
 
 const (
@@ -92,7 +94,16 @@ func (s *Service) TOTPEnabled(ctx context.Context, userID string) (bool, error) 
 	return at.Valid, err
 }
 
-// TOTPStart makes a new secret. It counts only after TOTPConfirm.
+// totpBegun is how long there is for the first code after the password was typed.
+const totpBegun = 15 * time.Minute
+
+// totpDrop forgets one that was begun and not ended.
+func totpDrop(ctx context.Context, tx *sql.Tx, userID string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM totp WHERE user_id = ? AND enabled_at IS NULL`, userID)
+	return err
+}
+
+// TOTPStart makes a new secret. It counts only after TOTPConfirm, in the same session.
 func (s *Service) TOTPStart(ctx context.Context, u User, session, password string) (secret, uri string, err error) {
 	if err := s.checkOwnPassword(ctx, u.ID, password); err != nil {
 		return "", "", err
@@ -107,8 +118,9 @@ func (s *Service) TOTPStart(ctx context.Context, u User, session, password strin
 	secret = totpB32.EncodeToString(raw)
 	// Not over one turned on since the look above: that would turn it off.
 	if err := s.whileIn(ctx, u.ID, session, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `INSERT INTO totp (user_id, secret) VALUES (?, ?)
-			ON CONFLICT (user_id) DO UPDATE SET secret = excluded.secret, last_step = 0 WHERE totp.enabled_at IS NULL`, u.ID, secret)
+		res, err := tx.ExecContext(ctx, `INSERT INTO totp (user_id, secret, started_by, started_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT (user_id) DO UPDATE SET secret = excluded.secret, last_step = 0, started_by = excluded.started_by, started_at = excluded.started_at
+			WHERE totp.enabled_at IS NULL`, u.ID, secret, hashToken(session), s.now().UnixMilli())
 		if err != nil {
 			return err
 		}
@@ -137,8 +149,9 @@ func normalRecovery(code string) string {
 // TOTPConfirm turns it on with a first code, and returns recovery codes to show once.
 func (s *Service) TOTPConfirm(ctx context.Context, userID, session, code string) ([]string, error) {
 	var encoded string
-	var at sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT secret, enabled_at FROM totp WHERE user_id = ?`, userID).Scan(&encoded, &at)
+	var by sql.NullString
+	var at, begun sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT secret, enabled_at, started_by, started_at FROM totp WHERE user_id = ?`, userID).Scan(&encoded, &at, &by, &begun)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTOTPOff
 	}
@@ -147,6 +160,9 @@ func (s *Service) TOTPConfirm(ctx context.Context, userID, session, code string)
 	}
 	if at.Valid {
 		return nil, ErrTOTPOn
+	}
+	if since := s.now().Sub(time.UnixMilli(begun.Int64)); by.String != hashToken(session) || since > totpBegun || since < -totpBegun {
+		return nil, ErrTOTPBegin
 	}
 	secret, err := totpB32.DecodeString(encoded)
 	if err != nil {

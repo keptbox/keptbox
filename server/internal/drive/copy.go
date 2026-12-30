@@ -31,6 +31,18 @@ func (d *Drive) Copy(ctx context.Context, userID, id, parentID string) (Node, er
 // counts towards their storage. The caller has checked that the person may see the one and add to the
 // other.
 func (d *Drive) CopyAcross(ctx context.Context, fromUser, toUser, id, parentID string) (Node, error) {
+	return d.copyTo(ctx, fromUser, toUser, id, parentID, copyAs{})
+}
+
+// copyAs is what a copy asked for by its path (WebDAV) has besides: the one name it is to have, what has that name now and makes way for it,
+// and whether it is the folder alone, without what is in it.
+type copyAs struct {
+	name  string
+	over  *TrashItem
+	alone bool
+}
+
+func (d *Drive) copyTo(ctx context.Context, fromUser, toUser, id, parentID string, as copyAs) (Node, error) {
 	userID := toUser
 	src, _, err := d.live(ctx, d.db, fromUser, id)
 	if err != nil {
@@ -50,13 +62,40 @@ func (d *Drive) CopyAcross(ctx context.Context, fromUser, toUser, id, parentID s
 	if err != nil {
 		return Node{}, err
 	}
-	h, err := d.roomFor(ctx, fromUser, userID, id, dirPath)
-	if err != nil {
-		return Node{}, err
+	alone := as.alone && src.IsDir()
+	if !alone {
+		h, err := d.roomFor(ctx, fromUser, userID, id, dirPath)
+		if err != nil {
+			return Node{}, err
+		}
+		defer h.Release()
+		ctx = context.WithValue(WithHold(ctx, h), copyTopKey{}, id)
 	}
-	defer h.Release()
 	made := map[string]madeOf{}
-	n, err := d.copyNode(context.WithValue(WithHold(ctx, h), copyTopKey{}, id), fromUser, userID, src, parentID, made)
+	if as.name != "" {
+		if src.Name, err = names.Clean(as.name); err != nil {
+			return Node{}, err
+		}
+	}
+	var n Node
+	if alone {
+		if n, err = d.freeFolder(ctx, userID, parentID, src.Name); err == nil {
+			made[n.ID] = madeOf{src.ID, src.Rev, n.Rev}
+		}
+	} else {
+		n, err = d.copyNode(ctx, fromUser, userID, src, parentID, made)
+	}
+	if err == nil && as.name != "" {
+		copied := n
+		if as.over != nil { // whole, beside what is there: now it takes its place
+			n, err = d.takePlace(ctx, userID, TrashItem{ID: n.ID, Rev: n.Rev}, parentID, src.Name, *as.over)
+		} else if n.Name != src.Name {
+			err = ErrConflict // somebody put something there meanwhile
+		}
+		if err != nil {
+			n = copied
+		}
+	}
 	if err != nil {
 		if n.ID != "" { // a folder by half looks like the whole one
 			d.takeBack(ctx, userID, n.ID, made)
@@ -154,6 +193,9 @@ func (d *Drive) holdsOnly(ctx context.Context, tx *sql.Tx, userID, id string, ma
 	if err := rows.Err(); err != nil {
 		return false, err
 	}
+	if top, err := d.node(ctx, tx, userID, id); err != nil || !top.IsDir() {
+		return err == nil, err // in a file is nothing else
+	}
 	anc, err := d.ancestors(ctx, tx, id)
 	if err != nil {
 		return false, err
@@ -229,7 +271,8 @@ func (d *Drive) copyNode(ctx context.Context, fromUser, userID string, src Node,
 				err = ErrStale
 				break
 			}
-			src = now // it was saved anew since it was listed: what it holds now, then
+			now.Name = src.Name // the one the copy is to have, which can be another
+			src = now           // it was saved anew since it was listed: what it holds now, then
 			n, err = d.copyFile(ctx, fromUser, userID, src, parentID)
 		}
 		if err == nil {
@@ -316,9 +359,8 @@ func (d *Drive) copyFile(ctx context.Context, fromUser, userID string, src Node,
 	if sum != hex.EncodeToString(read.Sum(nil)) || (src.ContentHash != nil && *src.ContentHash != sum) {
 		return Node{}, ErrCopyDiffers
 	}
-	if err := d.mayCopy(ctx, fromUser, src.ID); err != nil {
-		return Node{}, err
-	}
+	// Asked as its turn comes to be put in its place: reading it, and waiting, can have taken long.
+	ctx = WhileAllowed(ctx, func(ctx context.Context) error { return d.mayCopy(ctx, fromUser, src.ID) })
 	u := Upload{ID: ids.New(), UserID: userID, ParentID: parentID, Name: src.Name, Size: size, OnConflict: "rename", Mtime: src.Mtime}
 	n, err := d.commitFile(ctx, u, tmp.Name(), sum, nodeMime(src))
 	if err == nil {

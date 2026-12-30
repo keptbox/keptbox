@@ -77,6 +77,15 @@ Keep the base revision for conflict detection.
 A local file keeps its inode through upload. An online name keeps its virtual
 inode when downloaded.
 
+Another disk inside the folder, mounted there or a btrfs subvolume, numbers its
+files from the start again. The FUSE library takes two files of one number for one
+file, so what was written to a file on the first disk went into a file on the
+second. A file on another disk than the folder's own therefore gets a number made
+of its disk and its inode (`diskNode.number`, 2026-12-30).
+
+A listing has `.` and `..` like any other. KDE reads from `.` whether a folder may
+be written to, and refused to paste into an empty one without it.
+
 Download to a temporary file, check length and the server's hash when known,
 then put it in place without replacing a new arrival. Keep ordinary permission
 bits locally for the same node and verified bytes only. Never give a changed

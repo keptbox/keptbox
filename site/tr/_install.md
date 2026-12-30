@@ -308,8 +308,33 @@ değişen dosyaları gönderir. Yedekleme penceresi her yerde ne kadar boş alan
 30 gün saklanır. Şifrelemek isteğe bağlıdır. **Bulutta** ise her zaman yalnızca sizin bildiğiniz bir parolayla şifrelenir.
 
 **Diğer bulutlar.** Sunucuda, KeptBox'ın çalıştığı kullanıcıyla bir kez `rclone config` çalıştırın. Hizmet
-ardından Yönetim → Depolama ve yedekleme → Başka bir bulut altında görünür. rclone hizmetle doğrudan konuştuğundan
-hiçbir şeyin disk olarak bağlanması gerekmez.
+ardından Yönetim → Depolama ve yedekleme → Bir bulut hizmeti altında görünür. rclone hizmete doğrudan bağlandığı için
+hiçbir şeyi disk olarak bağlamanız gerekmez. Sunucuda tarayıcı yoksa rclone tarayıcı kullanmak isteyip istemediğinizi sorduğunda `n` yanıtını verin.
+Ardından rclone, tarayıcısı olan bir bilgisayarda hangi komutu çalıştıracağınızı gösterir.
+
+**Docker ile** kurulumda rclone imajın içindedir. `compose.yml` dosyasının bulunduğu klasörde şu komutu çalıştırın:
+
+```sh
+docker compose exec kept rclone config
+```
+
+KeptBox'ı başka bir yolla (CasaOS, Umbrel, `docker run`) başlattıysanız `docker exec -it <container> rclone config` çalıştırın.
+Ayarlar ve hizmete giriş bilgileri veri klasöründeki `.kept/rclone` içinde saklanır. Böylece yeni bir imaja geçtiğinizde ya da
+`kept move` çalıştırdığınızda kaybolmazlar.
+
+Mevcut rclone ayarlarınızı kullanmak için `rclone.conf` dosyasını tek başına bağlamayın. Dosyanın bulunduğu **klasörü**
+bağlayın ve dosyanın yerini belirtin:
+
+```yaml
+    volumes:
+      - /path/to/rclone:/rclone
+    environment:
+      RCLONE_CONFIG: /rclone/rclone.conf
+```
+
+KeptBox'ın çalıştığı kullanıcının (`KEPT_UID` ile değiştirilmediyse uid 1000) bu klasöre yazma izni olmalı.
+rclone her oturum yenilemesinde eski dosyanın yerine yenisini koyar. Tek başına bağlanan bir dosyanın yerine
+yenisi konamaz. Bu durumda oturum süresi dolunca yedekleme durur.
 
 **Dosyaları geri getirme.** Yedekleme penceresinde Geri getir'i ve bir tarihi seçin. Dosyalar Dosyalarım içinde
 yeni bir klasör olarak geri gelir ve orada hâlihazırda bulunan hiçbir şey değişmez. Yeni bir sunucuda ya da
@@ -373,10 +398,13 @@ sudo systemctl start keptbox
 
 Yeni sürüm veritabanını yükselttiyse bu komut durur ve durumu açıklar. Yükseltmeden önce alınan kopyayı
 geri koymak için `--restore-database` ekleyin: o zamandan beri değişen hesaplar, paylaşımlar ve ayarlar da
-geri döner. O zamandan beri kapatılan cihaz oturumları, silinen uygulama parolaları ve bağlantılar ile eski parolanız
-yeniden geçerli olur. Klasörden çıkarılan kişiler de o klasöre yeniden erişebilir. Sunucu başladıktan sonra bunları
-gözden geçirin. O zamandan beri eklenen dosyalar diskte kalır ve bir sonraki tarama onları bulur. Şu anki
-veritabanı da yanında `.before-rollback-<time>` adıyla saklanır.
+eski hâline döner. O zamandan beri kapatılan cihaz oturumları kapalı kalır, silinen uygulama parolaları ve bağlantılar
+geri gelmez. Klasörden çıkarılan kişiler de yeniden erişim kazanmaz. Güncel parolalar geçerli kalır. O zamandan beri
+kilitli klasöre taşıdığınız fotoğraflar eski yerlerine döner. Bunları yeniden kilitli klasöre taşıyın. Sonradan eklenen dosyalar
+diskte kalır ve bir sonraki taramada bulunur. Şu anki veritabanı da yanında `.before-rollback-<time>` adıyla saklanır.
+
+Veritabanı kopyasını elle geri koyarsanız cihazlar, bağlantılar ve parolalar da kopyanın alındığı günkü hâline döner.
+Sunucu başladıktan sonra bunları gözden geçirin.
 
 Tek bir veri klasörü üzerinde iki sunucu çalışamaz: ikincisi başlamayı reddeder.
 
@@ -572,9 +600,9 @@ diskte bir klasör ya da [rclone](https://rclone.org) üzerinden bir bulut. Disk
 `<target>/<username>/files/` içinde sıradan dosyaların düz kopyasıdır; silinen ve değişen dosyalar 30 gün
 `.deleted/` içinde tutulur; şifrelemek isteğe bağlıdır. Bulut her zaman şifrelidir.
 
-Bulut için sunucuya rclone kurun, KeptBox'ın çalıştığı kullanıcıyla uzak bir konum (burada `mycloud` adıyla)
-eklemek için bir kez `rclone config` çalıştırın, sonra `KEPT_BACKUP_TARGETS=cloud=rclone:mycloud:KeptBox`
-ayarını yapın.
+Bulut için sunucuya rclone kurun (Docker imajında zaten var). Uzak bir konum (burada `mycloud`) eklemek için
+KeptBox'ın çalıştığı kullanıcıyla bir kez `rclone config` çalıştırın (Docker ile `docker compose exec kept rclone config`). Ardından
+`KEPT_BACKUP_TARGETS=cloud=rclone:mycloud:KeptBox` ayarını yapın.
 
 Şifreli bir yedeği, yeni bir makinede bile yalnızca hedef ve parolayla geri yüklemek için:
 
@@ -582,6 +610,13 @@ ayarını yapın.
 kept restore --target /mnt/usb/backup --to /some/empty/folder
 kept restore --target rclone:mycloud:KeptBox --to /some/empty/folder
 ```
+
+Yedekleme yerinde bazı dosyalar bozuk ya da eksik olsa bile diğerleri geri gelir. Geri gelmeyenlerin adları
+aynı klasördeki `Not brought back.txt` dosyasında yer alır. Bunu önlemek için KeptBox her yedeklemede bazı dosyaları
+oradan tekrar okur ve eksik ya da bozuk olanları yeniden gönderir. Böyle bir durumda Yedekleme penceresinde bilgi verir.
+
+Yedekleme yerinin kabul etmediği dosyalar atlanır ve adları Yedekleme penceresinde görünür. Örneğin FAT32 diske 4 GB'tan büyük dosyalar yazılamaz.
+Windows için biçimlendirilmiş bir diske (exFAT, FAT32) düz kopya alırken adında `:` ya da `?` gibi işaretler olan dosyalar atlanır. Şifreli yedekte dosya adı sınırlaması yoktur.
 
 Çöp kutusu, eski sürümler ve paylaşım bağlantıları yedekte yer almaz. Bkz.
 [ADR 0019](adr/0019-encrypted-backup.md).

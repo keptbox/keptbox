@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -80,7 +81,8 @@ func code(t *testing.T, s *Service, secret string) string {
 // Confirmed twice at once, only one set of recovery codes is shown: those of the other would not work.
 func TestTwoFactorIsTurnedOnOnce(t *testing.T) {
 	s, u := service(t)
-	secret, _, err := s.TOTPStart(t.Context(), u, session(t, s, u), "the first password")
+	here := session(t, s, u)
+	secret, _, err := s.TOTPStart(t.Context(), u, here, "the first password")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,12 +90,24 @@ func TestTwoFactorIsTurnedOnOnce(t *testing.T) {
 	var all sync.WaitGroup
 	var shown [][]string
 	first, start := code(t, s, secret), make(chan struct{})
-	for range 12 {
+	// Each waits until all have seen that it is not on yet: the clock is looked at right after that.
+	const at = 12
+	now, seen := s.now, sync.WaitGroup{}
+	var looks atomic.Int64
+	seen.Add(at)
+	s.now = func() time.Time {
+		if looks.Add(1) <= at {
+			seen.Done()
+			seen.Wait()
+		}
+		return now()
+	}
+	for range at {
 		all.Add(1)
 		go func() {
 			defer all.Done()
 			<-start
-			codes, err := s.TOTPConfirm(t.Context(), u.ID, session(t, s, u), first)
+			codes, err := s.TOTPConfirm(t.Context(), u.ID, here, first)
 			if err == nil {
 				mu.Lock()
 				shown = append(shown, codes)

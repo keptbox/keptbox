@@ -59,5 +59,8 @@ for i in 1 2 3 4; do
   cat "$work/image.log" >&2; [ $i -lt 4 ] || { echo "the disk image could not be made" >&2; exit 1; }
   sleep $((i * 10))
 done
-echo "$V $(shasum -a 256 < "$OUT/KeptBox.dmg" | cut -d' ' -f1)" > "$OUT/KeptBox.dmg.txt" # for tools/publish.sh
+# For tools/publish.sh, which signs it on another computer and cannot look into it: what it was made from, by the names git has for the two folders.
+from=$(git -C "$ROOT" rev-parse HEAD:server HEAD:desktop 2>/dev/null | tr '\n' ' ') || from=
+[ -n "$from" ] && [ -z "$(git -C "$ROOT" status --porcelain -- server desktop)" ] || from="files not committed"
+echo "$V $(shasum -a 256 < "$OUT/KeptBox.dmg" | cut -d' ' -f1) ${from% }" > "$OUT/KeptBox.dmg.txt"
 ls -la "$OUT"

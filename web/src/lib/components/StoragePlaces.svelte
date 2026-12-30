@@ -265,7 +265,9 @@
 		}
 	}
 
-	// Any service rclone knows: set up once with `rclone config` on the server.
+	// Any service rclone knows: set up once with `rclone config` on the server. The Docker image brings rclone,
+	// and there it is typed into the container (ADR 0124).
+	const inContainer = 'docker compose exec kept rclone config';
 	let cloud = $state(false);
 	let cloudDialog = $state<HTMLDialogElement>();
 	let remotes = $state<string[]>([]);
@@ -489,11 +491,15 @@
 				<Field label={t('Folder there')} bind:value={remotePath} required hint={t('Made if it is not there. Nothing else in that service is touched.')} />
 				<Field label={t('Name')} bind:value={name} error={at('name')} required hint={t('What people see when they choose where their backup goes.')} />
 				<Field label={t('Account password')} type="password" bind:value={password} error={at('password')} required autocomplete="current-password" />
-				<p class="text-sm text-muted">{t('Not in the list? On the server, as the user KeptBox runs as: rclone config, then n for a new one, and answer its questions. Then open this again.')}</p>
+				<p class="text-sm text-muted">{storage.container
+						? t('Not in the list? On the server, in the folder with compose.yml: {command}, then n for a new one, and answer its questions. Then open this again.', { command: inContainer })
+						: t('Not in the list? On the server, as the user KeptBox runs as: rclone config, then n for a new one, and answer its questions. Then open this again.')}</p>
 				{#if at('form') || at('folder')}<p class="text-danger first-letter:uppercase" role="alert">{at('form') || at('folder')}</p>{/if}
 				<div class="flex justify-end"><button type="submit" disabled={busy} class="h-10 rounded-md bg-accent px-4 font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60">{t('Add')}</button></div>
 			{:else}
-				<p class="leading-relaxed text-muted">{t('rclone is not connected to any service yet. On the server, as the user KeptBox runs as: rclone config, then n for a new one, choose the service and answer its questions. Then open this again.')}</p>
+				<p class="leading-relaxed text-muted">{storage.container
+						? t('rclone is not connected to any service yet. On the server, in the folder with compose.yml: {command}, then n for a new one, choose the service and answer its questions. Then open this again.', { command: inContainer })
+						: t('rclone is not connected to any service yet. On the server, as the user KeptBox runs as: rclone config, then n for a new one, choose the service and answer its questions. Then open this again.')}</p>
 			{/if}
 		</form>
 	</dialog>

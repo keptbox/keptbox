@@ -44,6 +44,7 @@ func setupWith(t *testing.T, disks []config.Disk) *env {
 	t.Helper()
 	ctx := context.Background()
 	cfg := config.Config{DataDir: t.TempDir(), Disks: disks}
+	filesApart(t, cfg)
 	if err := cfg.EnsureDirs(); err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +63,24 @@ func setupWith(t *testing.T, disks []config.Disk) *env {
 		t.Fatal(err)
 	}
 	return &env{t: t, cfg: cfg, db: database, d: d, user: u, root: root, ctx: ctx}
+}
+
+// filesApart puts the accounts' folders on another file system, in a folder of the one KEPT_TEST_FILES names, as with files/ on a NAS and the rest
+// beside the server: what goes from one to the other is then copied, and no rename.
+func filesApart(t *testing.T, cfg config.Config) {
+	t.Helper()
+	other := os.Getenv("KEPT_TEST_FILES")
+	if other == "" {
+		return
+	}
+	dir, err := os.MkdirTemp(other, "kept-files-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if err := os.Symlink(dir, cfg.FilesDir()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // purge deletes an item in the trash for good and answers once its rows and files are gone.

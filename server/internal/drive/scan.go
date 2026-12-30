@@ -22,13 +22,15 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"mime"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/keptbox/keptbox/server/internal/config"
+	"github.com/keptbox/keptbox/server/internal/filetypes"
 	"github.com/keptbox/keptbox/server/internal/ids"
 	"github.com/keptbox/keptbox/server/internal/names"
 )
@@ -71,10 +73,31 @@ func clutter(name string) bool {
 // ownTemp is a name KeptBox gives a file for a moment (rename_unix.go, asideOf): only the whole of it counts,
 // not a file of somebody's that has it somewhere in its name.
 func ownTemp(name string) bool {
-	if strings.HasSuffix(name, ".kept-partial") {
+	if strings.HasSuffix(name, partialEnd) {
 		return true
 	}
 	return asideName(name)
+}
+
+// partialEnd ends the name of a file on its way to another file system, after an id of its own.
+const partialEnd = ".kept-partial"
+
+func partialName(name string) bool {
+	stem, ok := strings.CutSuffix(name, partialEnd)
+	return ok && ids.Valid(stem[strings.LastIndex(stem, ".")+1:])
+}
+
+// dropPartials clears away what is left of moves that were cut off. One that goes on is written to all the time.
+func (d *Drive) dropPartials(partials []string) {
+	for _, p := range partials {
+		fi, err := d.lstat(p)
+		if err != nil || !fi.Mode().IsRegular() || d.now().Sub(fi.ModTime()) < 24*time.Hour {
+			continue
+		}
+		if err := d.remove(p); err != nil {
+			d.log.Warn("scan: what was left of a move that was cut off", "path", p, "err", err)
+		}
+	}
 }
 
 func asideName(name string) bool {
@@ -109,12 +132,14 @@ func (t tracked) matches(e diskEntry) bool {
 }
 
 type plan struct {
-	missing []planItem // tracked, gone from disk
-	added   []planItem // on disk, not tracked
-	changed []planItem // tracked, different on disk (or not recorded yet)
-	blocked []planItem // new, but a tracked item still holds the name; retried after removals
-	asides  []string   // what waits under another name while its file is replaced (interrupted.go)
-	skipped []string
+	missing  []planItem // tracked, gone from disk
+	added    []planItem // on disk, not tracked
+	changed  []planItem // tracked, different on disk (or not recorded yet)
+	blocked  []planItem // new, but a tracked item still holds the name; retried after removals
+	madeWay  []planItem // tracked, gone to the trash or the locked folder, and something else is in its place (interrupted.go)
+	partials []string   // what is left of moves to another file system that were cut off
+	asides   []string   // what waits under another name while its file is replaced (interrupted.go)
+	skipped  []string
 
 	// leave names attached disks that are not looked at: nothing changed there, so what is known of them stays as it is.
 	leave map[string]bool
@@ -193,11 +218,52 @@ func (d *Drive) scanUser(ctx context.Context, userID string, leave, unsure map[s
 			break
 		}
 	}
+	if res.Withheld == 0 {
+		d.noteRoot(ctx, root.ID, rootPath)
+	}
 	// The others of a disk in this person's files reach it once its folder is listed (ADR 0044).
 	if err := d.syncDiskMembers(ctx, userID); err != nil {
 		d.log.Warn("disk members", "err", err)
 	}
 	return res, nil
+}
+
+// noteRoot remembers which folder an account's is, once there is something in it: its disk may be one of its own, and then the empty folder that
+// disk is mounted on is another (rootAway).
+func (d *Drive) noteRoot(ctx context.Context, id, path string) {
+	fi, err := d.lstat(path)
+	if err != nil || inode(fi) == 0 {
+		return
+	}
+	if in, err := os.ReadDir(path); err != nil || len(in) == 0 {
+		return
+	}
+	if _, err := d.db.ExecContext(ctx, `UPDATE nodes SET disk_ino = ? WHERE id = ? AND (disk_ino IS NULL OR disk_ino <> ?)`, int64(inode(fi)), id, int64(inode(fi))); err != nil {
+		d.log.Warn("scan: the account's folder could not be noted", "err", err)
+	}
+}
+
+// rootAway says that in the place of an account's folder there is an empty one that is not it, and that there should be something in it. One emptied by hand is the same folder still.
+func (d *Drive) rootAway(ctx context.Context, userID, path string) (bool, error) {
+	var id string
+	var was sql.NullInt64
+	if err := d.db.QueryRowContext(ctx, `SELECT id, disk_ino FROM nodes WHERE owner_id = ? AND parent_id IS NULL`, userID).Scan(&id, &was); errors.Is(err, sql.ErrNoRows) || err == nil && was.Int64 == 0 {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	fi, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if in, err := os.ReadDir(path); err != nil || len(in) > 0 || int64(inode(fi)) == was.Int64 {
+		return false, err
+	}
+	live, err := queryStrings(ctx, d.db, `SELECT name FROM nodes WHERE parent_id = ? AND trashed_at IS NULL`, id)
+	return slices.ContainsFunc(live, func(name string) bool { return !d.onAttachedDisk(filepath.Join(path, name)) }), err
 }
 
 func (d *Drive) trackedChildren(ctx context.Context, parentID string) ([]tracked, error) {
@@ -269,6 +335,8 @@ func (d *Drive) listDisk(dirPath string, preferred map[string]string, p *plan) (
 		if ignored(name) || name == own || name == stateFolder && real != "" && config.HasData(real) { // another server's, as in holdsData
 			if asideName(name) {
 				p.asides = append(p.asides, path)
+			} else if partialName(name) {
+				p.partials = append(p.partials, path)
 			}
 			continue
 		}
@@ -346,6 +414,10 @@ func (d *Drive) collect(ctx context.Context, dir Node, dirPath string, p *plan) 
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
 		return nil // vanished or unreadable mid-scan; the next scan sees the parent change
 	}
+	if errors.Is(err, ErrDiskAway) {
+		p.skip(dirPath, "the attached disk went away in the middle; nothing is changed")
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -368,6 +440,11 @@ func (d *Drive) collect(ctx context.Context, dir Node, dirPath string, p *plan) 
 			continue
 		}
 		delete(onDisk, k)
+		if d.madeWay(c, path, e) {
+			p.madeWay = append(p.madeWay, planItem{node: c, path: path})
+			p.added = append(p.added, planItem{parentID: dir.ID, parentPath: dirPath, path: filepath.Join(dirPath, e.name), e: e})
+			continue
+		}
 		if e.name != c.Name || e.isDir != c.IsDir() {
 			// Renamed (e.g. only the case changed) or replaced by another kind.
 			p.missing = append(p.missing, planItem{node: c, path: path})
@@ -412,9 +489,15 @@ func (d *Drive) apply(ctx context.Context, userID string, p *plan, res *ScanResu
 		}
 	}
 	p.missing = gone
+	for _, m := range p.madeWay {
+		if err := d.finishAway(ctx, m); err != nil {
+			return 0, err
+		}
+	}
 	if err := d.dropAsides(ctx, p.asides); err != nil {
 		return 0, err
 	}
+	d.dropPartials(p.partials)
 	finished, err := d.finishBack(ctx, userID, p)
 	if err != nil {
 		return 0, err
@@ -524,7 +607,10 @@ func (d *Drive) addEntries(ctx context.Context, userID, parentID, parentPath str
 	for _, e := range entries {
 		if m, ok := lost[e.ino]; ok && e.ino != 0 && !used[m.node.ID] && m.node.IsDir() == e.isDir {
 			a := planItem{parentID: parentID, parentPath: parentPath, path: filepath.Join(parentPath, e.name), e: e}
-			ok, err := d.applyMove(ctx, m, a)
+			ok, err := d.isMoved(ctx, m.node, a.path, e)
+			if ok && err == nil {
+				ok, err = d.applyMove(ctx, m, a)
+			}
 			if err != nil {
 				return moved, added, err
 			}
@@ -569,6 +655,50 @@ func (d *Drive) addEntries(ctx context.Context, userID, parentID, parentPath str
 	return moved, added, nil
 }
 
+// isMoved says whether what is new at path is a tracked item that is gone from its place, and not only something with its number on the disk: a file
+// system gives the number of what was deleted to what is made next. A file is the same with its size and its time, a folder when something in it is the same. What was changed after it was moved is the same if it is
+// no younger than what the server knows.
+func (d *Drive) isMoved(ctx context.Context, t tracked, path string, e diskEntry) (bool, error) {
+	if t.matches(e) && !e.isDir {
+		return true, nil
+	}
+	if e.isDir {
+		known, err := d.trackedChildren(ctx, t.ID)
+		if err != nil {
+			return false, err
+		}
+		in, err := d.listDisk(path, nil, &plan{})
+		if err != nil {
+			return false, nil // away again: the next scan looks
+		}
+		if len(known) == 0 && len(in) == 0 {
+			return true, nil
+		}
+		byIno := map[uint64]tracked{}
+		for _, c := range known {
+			if c.ino.Valid && c.ino.Int64 != 0 {
+				byIno[uint64(c.ino.Int64)] = c
+			}
+		}
+		for _, ce := range in {
+			c, ok := byIno[ce.ino]
+			if !ok || c.IsDir() != ce.isDir || ce.isDir && names.Key(c.Name) != names.Key(ce.name) {
+				continue
+			}
+			if same, err := d.isMoved(ctx, c, filepath.Join(path, ce.name), ce); same || err != nil {
+				return same, err
+			}
+		}
+	}
+	at, ok := born(path)
+	if !ok {
+		return false, nil
+	}
+	var since int64
+	err := d.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(created_at), 0) FROM node_versions WHERE node_id = ?`, t.ID).Scan(&since)
+	return at.UnixMilli() <= max(since, t.CreatedAt)+2000, err
+}
+
 func (d *Drive) applyMove(ctx context.Context, m, a planItem) (bool, error) {
 	applied := false
 	err := d.write(ctx, func(tx *sql.Tx) (func(), error) {
@@ -598,9 +728,13 @@ func (d *Drive) applyMove(ctx context.Context, m, a planItem) (bool, error) {
 			return nil, nil
 		}
 		n.ParentID, n.Name, n.Rev = &a.parentID, a.e.name, n.Rev+1 // and its date stays, as in updateTx
+		seen := fi.ModTime().UnixNano()
+		if !n.IsDir() && !m.node.matches(a.e) {
+			seen = m.node.mtime.Int64 // changed as well: the next pass sees that
+		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE nodes SET moved_at = CASE WHEN parent_id = ? THEN moved_at ELSE ? END, parent_id = ?, name = ?, name_key = ?, rev = ?, disk_ino = ?, disk_mtime = ? WHERE id = ?`,
-			a.parentID, d.now().UnixMilli(), a.parentID, n.Name, names.Key(n.Name), n.Rev, int64(inode(fi)), fi.ModTime().UnixNano(), n.ID); err != nil {
+			a.parentID, d.now().UnixMilli(), a.parentID, n.Name, names.Key(n.Name), n.Rev, int64(inode(fi)), seen, n.ID); err != nil {
 			return nil, err
 		}
 		applied = true
@@ -613,7 +747,7 @@ func (d *Drive) applyMove(ctx context.Context, m, a planItem) (bool, error) {
 // and clear the hash (it is recomputed in the background); a node whose disk
 // state simply was not recorded yet is adopted silently.
 func (d *Drive) applyChanged(ctx context.Context, items []planItem) (int, error) {
-	updated := 0
+	updated, seen := 0, orphans{}
 	err := d.write(ctx, func(tx *sql.Tx) (func(), error) {
 		for _, it := range items {
 			n, anc, err := d.live(ctx, tx, it.node.OwnerID, it.node.ID)
@@ -637,7 +771,7 @@ func (d *Drive) applyChanged(ctx context.Context, items []planItem) (int, error)
 				}
 				continue
 			}
-			if err := d.keepReplaced(ctx, tx, it.node, it.path); err != nil {
+			if err := d.keepReplaced(ctx, tx, it.node, it.path, seen); err != nil {
 				return nil, err
 			}
 			n.Size, n.Rev, n.Mtime, n.ContentHash, n.EditedFrom = e.size, n.Rev+1, e.mtime/1e6, nil, nil
@@ -782,7 +916,7 @@ func (d *Drive) insertItems(ctx context.Context, userID string, items []planItem
 			var mimeType *string
 			if e.isDir {
 				kind = "dir"
-			} else if t := mime.TypeByExtension(strings.ToLower(filepath.Ext(e.name))); t != "" {
+			} else if t := filetypes.TypeOf(e.name); t != "" {
 				mimeType = &t
 			}
 			n := Node{ID: ids.New(), OwnerID: userID, ParentID: &parentID, Name: e.name, Kind: kind, Size: e.size,

@@ -689,9 +689,14 @@ class MainActivity : AudioServiceFragmentActivity() {
                     descriptor.close()
                     val folder = File(cacheDir, "shared-in").apply { mkdirs() }
                     val copy = File.createTempFile("shared", null, folder) // the prefix needs three letters, or this throws
-                    val input = contentResolver.openInputStream(uri) ?: throw IllegalStateException("no stream")
-                    input.use { from -> copy.outputStream().use { to -> from.copyTo(to) } }
-                    Opened(null, FileInputStream(copy), copy.length(), copy)
+                    try {
+                        val input = contentResolver.openInputStream(uri) ?: throw IllegalStateException("no stream")
+                        input.use { from -> copy.outputStream().use { to -> from.copyTo(to) } }
+                        Opened(null, FileInputStream(copy), copy.length(), copy)
+                    } catch (e: Exception) {
+                        copy.delete() // it may be what filled the phone
+                        throw e
+                    }
                 }
                 val key = synchronized(opened) { (nextOpened++).also { opened[it] = entry } }
                 runOnUiThread { result.success(mapOf("key" to key, "size" to entry.size)) }

@@ -94,3 +94,31 @@ func TestEmptyingWhileAnAccountGoesLeavesItsFolderAside(t *testing.T) {
 		t.Fatal("the deleted account's folder is back in its place")
 	}
 }
+
+// Somebody deleted the files by hand first, or the folder with them. That account can go.
+func TestAnAccountWhoseFilesWereDeletedByHandCanGo(t *testing.T) {
+	for name, folder := range map[string]bool{"the files": false, "the folder too": true} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			anotherAdmin(t, e)
+			e.upload(e.root, "a.txt", "one", "")
+			if _, err := e.d.ScanUser(e.ctx, e.user.ID); err != nil {
+				t.Fatal(err)
+			}
+			p := e.disk("a.txt")
+			if folder {
+				p = filepath.Dir(p)
+			}
+			inside, _ := filepath.Glob(e.disk("*"))
+			if !folder && len(inside) != 1 {
+				t.Fatalf("%v", inside)
+			}
+			if err := os.RemoveAll(p); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.d.DeleteAccount(e.ctx, e.user.ID, "alice"); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}

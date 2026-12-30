@@ -34,7 +34,11 @@ jobs:
           set -euo pipefail
           tag=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq 'map(select((.draft or .prerelease | not) and any(.assets[]; .name == "keptbox-repository.tar.gz"))) | .[0].tag_name // empty')
           [ -n "$tag" ] || { echo "::error::no release has a keptbox-repository.tar.gz"; exit 1; }
-          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p keptbox-repository.tar.gz -O - | tar -xz -C site/.vitepress/dist apt rpm
+          mkdir "$RUNNER_TEMP/repository"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p keptbox-repository.tar.gz -O - | tar -xz -C "$RUNNER_TEMP/repository" apt rpm
+          # A system that adds it takes the key it finds there: only the one of this source, and only what is signed with it.
+          python3 -I tools/package-repo-check.py "$RUNNER_TEMP/repository" "${tag#v}"
+          mv "$RUNNER_TEMP"/repository/{apt,rpm} site/.vitepress/dist/
           echo "from $tag:"; ls site/.vitepress/dist/apt/pool site/.vitepress/dist/rpm
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:

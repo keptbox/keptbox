@@ -134,3 +134,131 @@ func TestTheImageNeverRunsTheServerAsRoot(t *testing.T) {
 		}
 	}
 }
+
+// `rclone` in the image runs as whoever the server runs as, with settings both of them find and may write
+// (ADR 0124), and leaves settings somebody has already where they are.
+func TestTheImagesRcloneSharesItsSettingsWithTheServer(t *testing.T) {
+	raw, err := os.ReadFile("../../../deploy/rclone.sh")
+	if err != nil {
+		t.Skip("no image here:", err)
+	}
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip(err)
+	}
+	const ours = "/.kept/rclone/rclone.conf"
+	for _, c := range []struct {
+		name  string
+		id    string // who runs it
+		owner string // whose the data folder is
+		make  string // what is there before
+		vars  []string
+		want  string // what ran, and with which settings
+		says  string
+	}{
+		{"root becomes the owner of the data", "0", "1001", "data/.kept/", nil, "su-exec 1001:1001 HERE/rclone.sh config show my cloud:", ""},
+		{"never as root", "0", "0", "data/.kept/", nil, "", "belongs to root"},
+		{"beside the data", "1000", "1000", "data/.kept/", nil, "rclone config show my cloud: HERE/data" + ours, ""},
+		{"the data was moved", "1000", "1000", "data/location disk/.kept/", nil, "rclone config show my cloud: HERE/disk" + ours, ""},
+		{"its disk is away", "1000", "1000", "data/location data/.kept/", nil, "", "HERE/disk"},
+		{"another data folder", "1000", "1000", "disk/.kept/", []string{"KEPT_DATA_DIR=HERE/disk"}, "rclone config show my cloud: HERE/disk" + ours, ""},
+		{"nothing set up yet", "1000", "1000", "", nil, "", "set it up first"},
+		{"settings named by hand", "1000", "1000", "data/.kept/", []string{"RCLONE_CONFIG=/my/own.conf"}, "rclone config show my cloud: /my/own.conf", ""},
+		{"a folder mounted where rclone looks", "1000", "1000", "data/.kept/ home/.config/rclone/rclone.conf", nil, "rclone config show my cloud: its own", ""},
+		{"the same, by XDG", "1000", "1000", "data/.kept/ xdg/rclone/rclone.conf", []string{"XDG_CONFIG_HOME=HERE/xdg"}, "rclone config show my cloud: its own", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			here := func(s string) string { return strings.ReplaceAll(s, "HERE", dir) }
+			for _, d := range []string{"data", "bin", "home"} {
+				os.Mkdir(filepath.Join(dir, d), 0o755)
+			}
+			for _, p := range strings.Fields(c.make) {
+				full := filepath.Join(dir, p)
+				if strings.HasSuffix(p, "/") {
+					os.MkdirAll(full, 0o755)
+					continue
+				}
+				os.MkdirAll(filepath.Dir(full), 0o755)
+				os.WriteFile(full, []byte(here("HERE/disk\n")), 0o600)
+			}
+			for name, does := range map[string]string{
+				"id": "echo " + c.id, "stat": "echo " + c.owner, "su-exec": `echo su-exec "$@"`,
+				"real": `echo rclone "$@" "${RCLONE_CONFIG:-its own}"`,
+			} {
+				if err := os.WriteFile(filepath.Join(dir, "bin", name), []byte("#!/bin/sh\n"+does+"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			script := filepath.Join(dir, "rclone.sh")
+			text := strings.NewReplacer("/usr/bin/rclone", filepath.Join(dir, "bin", "real"), "/data", filepath.Join(dir, "data")).Replace(string(raw))
+			os.WriteFile(script, []byte(text), 0o755)
+			cmd := exec.Command("sh", script, "config", "show", "my cloud:")
+			cmd.Env = []string{"PATH=" + filepath.Join(dir, "bin") + ":" + os.Getenv("PATH"), "HOME=" + filepath.Join(dir, "home")}
+			for _, v := range c.vars {
+				cmd.Env = append(cmd.Env, here(v))
+			}
+			var errs strings.Builder
+			cmd.Stderr = &errs
+			out, err := cmd.Output()
+			if got := strings.TrimSpace(string(out)); got != here(c.want) || (err == nil) != (c.want != "") || !strings.Contains(errs.String(), here(c.says)) || c.says == "" && errs.Len() > 0 {
+				t.Errorf("ran %q (%v), said %q; want %q", got, err, errs.String(), here(c.want))
+			}
+			made := strings.Contains(c.want, ours)
+			for _, d := range []string{"data", "disk"} {
+				st, err := os.Stat(filepath.Join(dir, d, ".kept", "rclone"))
+				if wanted := made && strings.Contains(c.want, "HERE/"+d+ours); (err == nil) != wanted {
+					t.Errorf("a settings folder in %s: %v, want %v", d, err == nil, wanted)
+				} else if wanted && st.Mode().Perm() != 0o700 {
+					t.Errorf("the settings folder is open to others: %v", st.Mode())
+				}
+			}
+		})
+	}
+}
+
+// What a full disk made the server give up is set aside again within a minute of somebody being there, not at the next round: the disk can be
+// full again by then.
+func TestTheRoomIsSetAsideAgainSoon(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg := config.Config{DataDir: t.TempDir()}
+	if err := cfg.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	database := dbtest.Open(t, cfg.DBPath())
+	if _, err := migrate.Run(t.Context(), database, migrate.Embedded(), filepath.Join(t.TempDir(), "b")); err != nil {
+		t.Fatal(err)
+	}
+	a, d := auth.New(database), drive.New(database, cfg, log)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		maintenance(ctx, log, cfg, database, a, d, preview.New(filepath.Join(cfg.StateDir(), "thumbs"), 1, log), &clock{db: database, drive: d, log: log}, sinceBoot(), &rounds{every: time.Hour, quiet: time.Hour, apart: time.Hour, rest: time.Hour}, 50*time.Millisecond)
+	}()
+	defer func() { cancel(); <-done }()
+	there := func(within time.Duration) bool {
+		for end := time.Now().Add(within); ; time.Sleep(10 * time.Millisecond) {
+			_, one := os.Stat(filepath.Join(cfg.StateDir(), "reserve"))
+			_, last := os.Stat(filepath.Join(cfg.StateDir(), "reserve-last"))
+			if one == nil && last == nil {
+				return true
+			}
+			if time.Now().After(end) {
+				return false
+			}
+		}
+	}
+	if !there(20 * time.Second) {
+		t.Skip("there is not so much room on this disk")
+	}
+	d.ReleaseBallast(false)
+	if there(3 * time.Second) {
+		t.Fatal("written with nobody here: the disk could not rest")
+	}
+	d.Used()
+	stop := time.AfterFunc(100*time.Millisecond, d.Used)
+	defer stop.Stop()
+	if !there(20 * time.Second) {
+		t.Fatal("it is not set aside again")
+	}
+}

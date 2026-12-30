@@ -120,6 +120,7 @@ func (s *server) compress(w http.ResponseWriter, r *http.Request) {
 func (s *server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Confirm string `json:"confirm"`
+		adminProof
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -138,7 +139,11 @@ func (s *server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "confirm_mismatch", "type the username exactly to confirm")
 		return
 	}
+	if !s.adminAgain(w, r, in.adminProof) {
+		return
+	}
 	s.imports.Stop(u.ID) // nothing new comes in while it goes
+	s.Backup.StopAll(u.ID)
 	s.works.shut(u.ID)
 	s.dupClean.stopAndWait(u.ID) // no background cleanup races with deleting the account
 	// With many files it takes a while, and the admin may leave the page meanwhile.

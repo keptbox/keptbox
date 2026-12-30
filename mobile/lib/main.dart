@@ -28,6 +28,7 @@ import 'connection.dart';
 import 'proven_line.dart';
 import 'locked.dart' show LockedBackup, LockedMoves;
 import 'locked_phone.dart';
+import 'disks.dart';
 import 'i18n.dart';
 import 'package:keptbox_folders/keptbox_folders.dart';
 import 'notify.dart' show Notify, onNotificationTap;
@@ -92,6 +93,7 @@ void loadLook(SharedPreferences prefs) {
   if (folderLook.value == FolderLook.shaded) folderLook.value = FolderLook.gradient; // one gradient now (K910)
   fileLook.value = FileLook.values.elementAtOrNull(prefs.getInt('file-look') ?? 0) ?? FileLook.letters;
   folderColour.value = Accent.values[(prefs.getInt('folder-colour') ?? Accent.iYellow.index).clamp(0, Accent.values.length - 1)];
+  Disks.instance.loadLook(prefs);
 }
 
 Future<void> _forgetVaultLeftovers() async {

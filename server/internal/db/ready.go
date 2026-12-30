@@ -15,7 +15,8 @@ import (
 // moving 3,000 files to the trash spent most of its time reading the same six statements 3,000 times. Each
 // connection keeps those it used last (ADR 0103). PostgreSQL's driver does the same by itself.
 
-const readyDriver = "kept-sqlite"
+// sqlite is the driver, with its functions and settings.
+var sqlite driver.Driver
 
 // most is how many statements a connection keeps: about what the server's busiest requests use together.
 const most = 64
@@ -28,10 +29,13 @@ func init() {
 	if err != nil {
 		panic(err)
 	}
-	sql.Register(readyDriver, ready{d.Driver()})
+	sqlite = d.Driver()
 }
 
-type ready struct{ driver.Driver }
+type ready struct {
+	driver.Driver
+	*settler
+}
 
 func (r ready) Open(name string) (driver.Conn, error) {
 	c, err := r.Driver.Open(name)

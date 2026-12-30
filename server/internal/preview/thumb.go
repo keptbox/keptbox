@@ -34,6 +34,7 @@ import (
 	_ "image/gif"
 	_ "image/png"
 
+	"github.com/keptbox/keptbox/server/internal/disks"
 	"github.com/keptbox/keptbox/server/internal/machine"
 )
 
@@ -288,7 +289,7 @@ func (s *Service) HasThumbnail(key string) bool {
 
 // save writes a finished thumbnail in one step.
 func (s *Service) save(path string, data []byte) error {
-	if err := os.MkdirAll(s.dir, 0o750); err != nil {
+	if err := disks.MakeFolder(s.dir); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(s.dir, ".tmp-*")

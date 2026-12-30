@@ -6,8 +6,8 @@
 	import type { SortKey } from '#lib/sort.ts';
 	import { fileView } from '#lib/view.svelte.ts';
 
-	// filter is an extra control of the page; filtered says it is in use.
-	let { filter, filtered = false }: { filter?: Snippet; filtered?: boolean } = $props();
+	// filter is an extra control of the page; filtered says it is in use. disks: there are some among the folders here (ADR 0137).
+	let { filter, filtered = false, disks = false }: { filter?: Snippet; filtered?: boolean; disks?: boolean } = $props();
 
 	function step(by: number) {
 		const shown = fileView.columns || (document.querySelector<HTMLElement>('[role="grid"][data-tiles]') ? getComputedStyle(document.querySelector<HTMLElement>('[role="grid"][data-tiles]')!).gridTemplateColumns.split(' ').length : 4);
@@ -44,7 +44,7 @@
 			</button>
 		{/each}
 		<p class="mt-2 border-t border-line px-2.5 pt-2 pb-1 text-xs font-medium text-muted">{t('Show first')}</p>
-		{#each [['folders', t('Folders')], ['favorites', t('Favorites')], ['shared', t('Shared with me')]] as const as [which, label] (which)}
+		{#each [...(disks ? [['disks', t('Disks')] as const] : []), ['folders', t('Folders')] as const, ['favorites', t('Favorites')] as const, ['shared', t('Shared with me')] as const] as [which, label] (which)}
 			<button type="button" role="menuitemcheckbox" aria-checked={fileView.firsts[which]} class="flex h-9 w-full items-center gap-3 rounded-md px-2.5 text-start hover:bg-hover [@media(pointer:coarse)]:h-11" onclick={() => fileView.setFirst(which, !fileView.firsts[which])}>
 				{#if fileView.firsts[which]}<SquareCheck size={16} class="text-accent" />{:else}<Square size={16} class="text-muted" />{/if}
 				{label}

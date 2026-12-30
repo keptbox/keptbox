@@ -222,8 +222,8 @@ func (d *Drive) IndexPhotos(ctx context.Context) (int, error) {
 				continue
 			}
 			f, _, err := d.Open(ctx, n.OwnerID, n.ID)
-			if errors.Is(err, ErrNotFound) {
-				continue // inside a trashed folder: read when it comes back
+			if errors.Is(err, ErrNotFound) || errors.Is(err, ErrBusy) {
+				continue // inside a trashed folder: read when it comes back. Or not now
 			}
 			var facts photoFacts
 			if err == nil {

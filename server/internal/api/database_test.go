@@ -70,7 +70,26 @@ func TestTheDatabaseIsChosenAtSetup(t *testing.T) {
 	}
 
 	pgURL := dbtest.PostgresURL(t)
-	os.WriteFile(filepath.Join(cfg.StateDir(), "database-id"), []byte("old\n"), 0o640)
+	// Stopped between the two steps, or one of them fails: the folder is not left tied to the old database with the new one named, for which no
+	// start would go through.
+	id := filepath.Join(cfg.StateDir(), "database-id")
+	os.MkdirAll(filepath.Join(id, "in the way"), 0o750)
+	if r := c.do("POST", "/api/v1/setup/database", `{"address":"`+pgURL+`"}`); r.StatusCode < 500 {
+		t.Errorf("status %d", r.StatusCode)
+	}
+	if _, err := os.Stat(cfg.DatabaseFile()); !os.IsNotExist(err) {
+		t.Error("named the database, and the folder is tied to the other")
+	}
+	os.RemoveAll(id)
+	os.WriteFile(id, []byte("old\n"), 0o640)
+	os.MkdirAll(filepath.Join(cfg.DatabaseFile(), "in the way"), 0o750)
+	if r := c.do("POST", "/api/v1/setup/database", `{"address":"`+pgURL+`"}`); r.StatusCode < 500 {
+		t.Errorf("status %d", r.StatusCode)
+	}
+	if b, err := os.ReadFile(id); err != nil || string(b) != "old\n" {
+		t.Errorf("the database could not be named, and the folder is not tied to the one in use: %q %v", b, err)
+	}
+	os.RemoveAll(cfg.DatabaseFile())
 	c.expect(c.do("POST", "/api/v1/setup/database", `{"address":"`+pgURL+`"}`), http.StatusAccepted)
 	if restarts.Load() != 1 {
 		t.Fatal("did not start again")

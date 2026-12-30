@@ -289,6 +289,7 @@ func TestAlbumRefusesTheVaultAndFolders(t *testing.T) {
 	o := e.owner
 	vault := o.mkdir(e.ownerRoot, "KeptBox Vault")
 	sealed := o.tusUpload(vault.ID, "sealed.jpg", "sealed bytes")
+	o.expect(o.do("PUT", "/api/v1/me/vault", `{"header":"one","revision":0}`), 200)
 	o.expect(o.do("PUT", "/api/v1/me/vault/items/"+sealed, `{"meta":"sealed"}`), 204)
 	folder := o.mkdir(e.ownerRoot, "Folder.jpg")
 	var res struct{ Added, Skipped int }

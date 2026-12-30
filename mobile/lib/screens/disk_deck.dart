@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../api.dart' show Disk;
 import '../disks.dart';
 import '../i18n.dart';
 import '../ui/theme.dart';
@@ -45,6 +46,9 @@ class _Card {
 
 /// A disk being listed, said: how many found so far (K1777).
 String listing(int found) => t('Listing its files · {n} found', {'n': formatCount(found)});
+
+/// What a disk says of itself in one line: that it is away, how far its first listing is, or its room.
+String diskSays(Disk d) => !d.online ? t('Not connected') : d.indexing != null ? listing(d.indexing!) : t('{size} free', {'size': formatSize(d.free)});
 
 class _DiskDeckState extends State<DiskDeck> {
   bool open = false;

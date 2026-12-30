@@ -182,7 +182,7 @@ func RunTo(ctx context.Context, db *sql.DB, fsys fs.FS, backupDir string, upTo i
 			return res, fmt.Errorf("back up database before migrating (nothing was changed): %w", err)
 		}
 		res.Backup = path
-		pruneBackups(backupDir, KeepBackups)
+		pruneBackups(backupDir, KeepBackups, path)
 	}
 
 	for _, m := range migs {
@@ -245,8 +245,9 @@ func backup(ctx context.Context, db *sql.DB, dir string, version int) (string, e
 var ownBackup = regexp.MustCompile(`^db-v\d{4,}-\d{8}T\d{6}\.\d{3}Z(\.sqlite|\.keptdump\.gz)$`)
 
 // pruneBackups deletes the oldest pre-migration backups beyond keep.
-// Names sort chronologically because they embed a UTC timestamp.
-func pruneBackups(dir string, keep int) {
+// Names sort chronologically because they embed a UTC timestamp. The one just made stays whatever its name says: a small
+// computer without a clock of its own can start years back, and what is made then looks like the oldest.
+func pruneBackups(dir string, keep int, made string) {
 	matches, err := filepath.Glob(filepath.Join(dir, "db-v*-*"))
 	matches = slices.DeleteFunc(matches, func(p string) bool { return !ownBackup.MatchString(filepath.Base(p)) })
 	if err != nil || len(matches) <= keep {
@@ -256,6 +257,8 @@ func pruneBackups(dir string, keep int) {
 		return filepath.Base(matches[i])[len("db-v0000-"):] < filepath.Base(matches[j])[len("db-v0000-"):]
 	})
 	for _, p := range matches[:len(matches)-keep] {
-		os.Remove(p)
+		if p != made {
+			os.Remove(p)
+		}
 	}
 }

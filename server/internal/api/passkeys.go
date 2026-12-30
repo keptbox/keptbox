@@ -27,7 +27,8 @@ var errPasskeyHost = errors.New("passkeys need the server to be opened by its do
 
 type ceremony struct {
 	data    webauthn.SessionData
-	userID  string // registration only
+	userID  string // registration only, as is session
+	session string
 	expires time.Time
 }
 
@@ -167,14 +168,14 @@ func (s *server) beginPasskeyRegistration(w http.ResponseWriter, r *http.Request
 		s.fail(w, r, err)
 		return
 	}
-	s.setCeremony(w, r, ceremony{data: *data, userID: pu.User.ID, expires: time.Now().Add(5 * time.Minute)})
+	s.setCeremony(w, r, ceremony{data: *data, userID: pu.User.ID, session: tokenFrom(r), expires: time.Now().Add(5 * time.Minute)})
 	writeJSON(w, http.StatusOK, options)
 }
 
 func (s *server) finishPasskeyRegistration(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r.Context())
 	cer, ok := s.takeCeremony(w, r)
-	if !ok || cer.userID != u.ID {
+	if !ok || cer.userID != u.ID || cer.session != tokenFrom(r) {
 		s.passkeyError(w, errors.New("no registration in progress"))
 		return
 	}

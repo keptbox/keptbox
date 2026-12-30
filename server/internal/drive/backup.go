@@ -2,6 +2,7 @@ package drive
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -118,22 +119,26 @@ func (s *backupSource) Extra(ctx context.Context) (json.RawMessage, error) {
 // RestoreFolder makes a new folder for what comes back from a backup. Nothing that exists is
 // touched: bringing files back must never replace what is there now.
 func (d *Drive) RestoreFolder(ctx context.Context, userID, name string) (path, shown string, err error) {
-	var username string
-	if err := d.db.QueryRowContext(ctx, `SELECT username FROM users WHERE id = ?`, userID).Scan(&username); err != nil {
-		return "", "", err
-	}
 	clean, err := names.Clean(name)
 	if err != nil {
 		return "", "", err
 	}
-	shown = clean
-	for i := 2; ; i++ {
-		path = filepath.Join(d.filesDir, username, shown)
-		if !d.exists(path) {
-			return path, shown, d.mkdir(path)
+	// In a write's turn, as the folder goes by the person's name.
+	err = d.write(ctx, func(tx *sql.Tx) (func(), error) {
+		var username string
+		if err := tx.QueryRowContext(ctx, `SELECT username FROM users WHERE id = ? AND disabled_at IS NULL`, userID).Scan(&username); err != nil {
+			return nil, err
 		}
-		shown = fmt.Sprintf("%s (%d)", clean, i)
-	}
+		shown = clean
+		for i := 2; ; i++ {
+			path = filepath.Join(d.filesDir, username, shown)
+			if !d.exists(path) {
+				return nil, d.mkdir(path)
+			}
+			shown = fmt.Sprintf("%s (%d)", clean, i)
+		}
+	})
+	return path, shown, err
 }
 
 // Rescan brings what appeared in the folders into the list.

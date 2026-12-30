@@ -10,12 +10,12 @@ function extension(name: string): string {
 }
 
 /** What comes first whatever the order, ticked together as in the app (K1742). */
-export type Firsts = { folders: boolean; favorites: boolean; shared: boolean };
-const usual: Firsts = { folders: true, favorites: false, shared: false };
+export type Firsts = { folders: boolean; favorites: boolean; shared: boolean; disks: boolean };
+export const usualFirsts: Firsts = { folders: true, favorites: false, shared: false, disks: true };
 
 /** Sorted copy, what is chosen to come first (folders, by default) first whatever the order. dateOf
  *  replaces the file's own date. */
-export function sortNodes(list: Node[], key: SortKey, descending: boolean, dateOf: (n: Node) => number = (n) => n.mtime, firsts: Firsts = usual, sizes: Record<string, number> = {}): Node[] {
+export function sortNodes(list: Node[], key: SortKey, descending: boolean, dateOf: (n: Node) => number = (n) => n.mtime, firsts: Firsts = usualFirsts, sizes: Record<string, number> = {}): Node[] {
 	const compare: Record<SortKey, (a: Node, b: Node) => number> = {
 		name: () => 0,
 		size: (a, b) => (sizes[a.id] ?? a.size) - (sizes[b.id] ?? b.size),
@@ -23,7 +23,8 @@ export function sortNodes(list: Node[], key: SortKey, descending: boolean, dateO
 		type: (a, b) => collator.compare(extension(a.name), extension(b.name))
 	};
 	const sign = descending ? -1 : 1;
-	const first = (n: Node) => (firsts.favorites && n.favorite ? 0 : 4) + (firsts.shared && n.shared_by ? 0 : 2) + (firsts.folders && n.kind === 'dir' ? 0 : 1);
+	// The disks shown among the folders of My files (ADR 0137) above all of them.
+	const first = (n: Node) => (firsts.disks && n.disk !== undefined ? 0 : 8) + (firsts.favorites && n.favorite ? 0 : 4) + (firsts.shared && n.shared_by ? 0 : 2) + (firsts.folders && n.kind === 'dir' ? 0 : 1);
 	return [...list].sort((a, b) => {
 		if (first(a) !== first(b)) return first(a) - first(b);
 		return sign * (compare[key](a, b) || collator.compare(a.name, b.name));

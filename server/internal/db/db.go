@@ -23,13 +23,20 @@ import (
 // suited to a server: WAL for concurrent readers where the disk can do it, a busy
 // timeout instead of immediate "database is locked" errors, and enforced foreign keys.
 func Open(ctx context.Context, path string) (*sql.DB, error) {
-	q := url.Values{}
+	return open(ctx, path, "rwc")
+}
+
+// OpenThere is Open for a database that is there: it makes no new one.
+func OpenThere(ctx context.Context, path string) (*sql.DB, error) { return open(ctx, path, "rw") }
+
+func open(ctx context.Context, path, mode string) (*sql.DB, error) {
+	q := url.Values{"mode": {mode}}
 	for _, p := range []string{
 		"journal_mode(" + journalFor(filepath.Dir(path)) + ")",
 		"busy_timeout(10000)",
 		"foreign_keys(1)",
-		"synchronous(NORMAL)",
-		"secure_delete(1)", // what is deleted is overwritten, not just marked as free space
+		"synchronous(NORMAL)", // who is told that something is done waits for the disk (Settle), the background does not
+		"secure_delete(1)",    // what is deleted is overwritten, not just marked as free space
 		// 16 MB of it in memory for each connection, 2 MB otherwise: on a slow disk each page read again is a wait.
 		"cache_size(-16384)",
 	} {
@@ -37,11 +44,8 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	}
 	q.Set("_txlock", "immediate") // take the write lock at BEGIN, avoiding upgrade deadlocks
 
-	ownOnly(path)
-	d, err := sql.Open(readyDriver, "file:"+path+"?"+q.Encode())
-	if err != nil {
-		return nil, fmt.Errorf("open database: %w", err)
-	}
+	ownOnly(path, mode == "rwc")
+	d := sql.OpenDB(connector{ready{sqlite, &settler{path: path}}, "file:" + path + "?" + q.Encode()})
 	d.SetConnMaxIdleTime(5 * time.Minute)
 	// A screen of pictures is dozens of requests at once. Two connections were kept, and each of the others
 	// opened the database anew and read its schema, for one question (ADR 0052).
@@ -58,10 +62,12 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 
 // ownOnly has the database there with nothing for others on the machine: it holds the keys of two-factor sign-in, of links and of
 // backups, and SQLite makes its files readable to everybody. The -wal and -shm get the rights of the file itself.
-func ownOnly(path string) {
-	if f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640); err == nil {
-		f.Close()
-		return
+func ownOnly(path string, create bool) {
+	if create {
+		if f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640); err == nil {
+			f.Close()
+			return
+		}
 	}
 	if real, err := filepath.EvalSymlinks(path); err == nil { // a link to where it is, and SQLite puts the other two beside it there
 		path = real
@@ -286,7 +292,9 @@ func DailyCopy(ctx context.Context, d *sql.DB, dir string, now time.Time, keep i
 	}
 	sort.Strings(old)
 	for i := 0; i < len(old)-keep; i++ {
-		os.Remove(old[i])
+		if old[i] != target { // after days when the clock was ahead, today's looks like the oldest
+			os.Remove(old[i])
+		}
 	}
 	return nil
 }

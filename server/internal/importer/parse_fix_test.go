@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -196,10 +197,7 @@ func TestWebDAVBoundsListingAndQueueMemory(t *testing.T) {
 // WebDAV PROPFIND XML must bound depth, tokens, propstat count, per-element attributes,
 // and attribute bytes even through non-response elements, inside <response>, and inside token #1.
 func TestWebDAVBoundsXMLSkipDecodeAndAttributes(t *testing.T) {
-	cases := []struct {
-		name string
-		body string
-	}{
+	webDAVBounds(t, []boundCase{
 		{
 			name: "deep_nest_in_skipped_element",
 			body: `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><x>` + strings.Repeat("<a>", 500_000) + `</x></d:multistatus>`,
@@ -228,14 +226,18 @@ func TestWebDAVBoundsXMLSkipDecodeAndAttributes(t *testing.T) {
 			name: "total_attr_bytes_over_limit",
 			body: `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">` + strings.Repeat(`<x a="`+strings.Repeat("v", 4096)+`"/>`, 400) + `</d:multistatus>`,
 		},
-	}
+	})
+}
 
+type boundCase struct{ name, body string }
+
+func webDAVBounds(t *testing.T, cases []boundCase) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == "PROPFIND" {
 					w.WriteHeader(http.StatusMultiStatus)
-					w.Write([]byte(tc.body))
+					io.WriteString(w, tc.body) // no copy of it here, which would count
 				}
 			}))
 			defer srv.Close()

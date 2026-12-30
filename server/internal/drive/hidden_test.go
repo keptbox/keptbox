@@ -19,7 +19,8 @@ func TestAPhotoHiddenMeanwhileStaysOutOfTheAlbum(t *testing.T) {
 			if _, err := e.d.Update(e.ctx, e.user.ID, n.ID, n.Rev, drive.Change{ParentID: &vault.ID}); err != nil {
 				e.t.Fatal(err)
 			}
-			if err := e.d.SetVaultItem(e.ctx, e.user.ID, n.ID, "sealed"); err != nil {
+			e.vault()
+			if err := e.d.SetVaultItem(e.ctx, e.user.ID, n.ID, "sealed", 0); err != nil {
 				e.t.Fatal(err)
 			}
 		},

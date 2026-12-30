@@ -97,9 +97,10 @@ func TestVaultFolderNameReservedAtRoot(t *testing.T) {
 // is not deleted with it.
 func TestAFileThatComesWhileTheVaultGoesStays(t *testing.T) {
 	e := setup(t)
+	e.vault()
 	vault := e.mkdir(e.root, drive.VaultFolder)
 	sealed := e.upload(vault, "a.kbv", "ciphertext", "")
-	if err := e.d.SetVaultItem(e.ctx, e.user.ID, sealed.ID, "m"); err != nil {
+	if err := e.d.SetVaultItem(e.ctx, e.user.ID, sealed.ID, "m", 0); err != nil {
 		t.Fatal(err)
 	}
 	var own drive.Node
@@ -163,5 +164,13 @@ func TestAFileFromOutsideStaysAsTheVaultGoes(t *testing.T) {
 				t.Error("its folder:", err)
 			}
 		})
+	}
+}
+
+// vault gives the account a vault: without one no file has a sealed name.
+func (e *env) vault() {
+	e.t.Helper()
+	if _, err := e.d.SetVaultHeader(e.ctx, e.user.ID, "header", 0); err != nil {
+		e.t.Fatal(err)
 	}
 }

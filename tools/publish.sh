@@ -28,8 +28,11 @@ done
 [[ $V =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "$V is not a release number like 1.2.3" >&2; exit 2; }
 [ -f "$KEY" ] || { echo "no key at $KEY" >&2; exit 2; }
 [ -z "$REPO" ] || { [ -d "$REPO" ] && [ $DESKTOP = 1 ]; } || { echo "--repository wants a key folder, and the packages for Linux" >&2; exit 2; }
-# The disk image cannot be looked into here: what made it wrote its version and checksum beside it.
-[ -z "$MAC" ] || [ "$(cat "$MAC.txt" 2>/dev/null)" = "$V $(sha256sum < "$MAC" | cut -d' ' -f1)" ] || { echo "$MAC is not of $V as $MAC.txt says it: both come from tools/desktop-macos.sh $V" >&2; exit 2; }
+# All of it is made from the files as they are committed: those the tag will be put on.
+changed=$(git -C "$ROOT" status --porcelain) && [ -z "$changed" ] || { echo "not committed:"$'\n'"$changed" >&2; exit 2; }
+# The disk image cannot be looked into here: what made it wrote beside it its version, its checksum and the source it is of.
+[ -z "$MAC" ] || [ "$(cat "$MAC.txt" 2>/dev/null)" = "$V $(sha256sum < "$MAC" | cut -d' ' -f1) $(git -C "$ROOT" rev-parse HEAD:server) $(git -C "$ROOT" rev-parse HEAD:desktop)" ] ||
+  { echo "$MAC is not of $V and of this source, as $MAC.txt says it: both come from tools/desktop-macos.sh $V" >&2; exit 2; }
 [ $APP = 0 ] || [ -f "$ROOT/mobile/android/key.properties" ] || { echo "the app has no signing key of its own yet: run tools/app-key.sh once (or --no-app)" >&2; exit 2; }
 [ "$(grep -cF -e "keptbox/keptbox:$V" -e "version: \"$V\"" "$ROOT/deploy/casaos/docker-compose.yml")" = 2 ] || { echo "deploy/casaos/docker-compose.yml names another release than $V: change both numbers and commit" >&2; exit 2; }
 IFS=. read -r MA MI PA <<<"$V"
@@ -53,7 +56,6 @@ done
 if [ $APP = 1 ]; then
   # Built in a folder of its own: Dart writes the path it was built at into the app, and that of a home folder
   # names its owner. Only what git knows goes there, and a link to key.properties.
-  [ -z "$(git -C "$ROOT" status --porcelain -- mobile)" ] || { echo "mobile/ has changes not committed" >&2; exit 2; }
   B=/var/tmp/keptbox
   host sh -c "rm -rf $B && mkdir -m 700 $B"
   git -C "$ROOT" archive HEAD mobile | host tar -x -C $B
@@ -67,6 +69,9 @@ if [ $APP = 1 ]; then
   host rm -rf $B
   CERT=$(host sh -c "$MOBILE_ENV; \$(ls -d \$ANDROID_HOME/build-tools/* | tail -1)/apksigner verify --print-certs '$APK'") || { echo "the app is not signed" >&2; exit 1; }
   ! grep -q "CN=Android Debug" <<<"$CERT" || { echo "the app came out signed with the debug key: not released" >&2; exit 1; }
+  # A phone takes an update only from the key of the app it has. With another one nobody could update: whoever makes an app of their own puts their key's sum there.
+  grep -qF "certificate SHA-256 digest: $(cat "$ROOT/mobile/android/signing-certificate.sha256")" <<<"$CERT" ||
+    { echo "the app is signed with another key than mobile/android/signing-certificate.sha256 names: not released" >&2; exit 1; }
   mv "$APK" "$OUT/KeptBox.apk" # without the number: releases/latest/download/KeptBox.apk is then always the newest
   bin/kept update sign --key "$KEY" --binary "$OUT/KeptBox.apk" --version "$V" --platform android \
     --url "$BASE/KeptBox.apk" --manifest "$OUT/keptbox.json"

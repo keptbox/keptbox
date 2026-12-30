@@ -5,19 +5,23 @@ package backup
 
 import (
 	"bufio"
-	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/keptbox/keptbox/server/internal/disks"
 	"github.com/keptbox/keptbox/server/internal/ids"
 )
 
@@ -84,19 +88,64 @@ func (f *Folder) List(ctx context.Context, prefix string) (map[string]int64, err
 	return out, err
 }
 
+// beginIn opens a folder for the first thing of a backup in it, and makes it where it is not there: on its disk, and not where that was. Whoever
+// asked before says nothing about now, so the folder that is open is asked itself.
+func beginIn(dir string) (*os.Root, error) {
+	if emptyOrMissing(dir) && withoutItsDisk(dir) {
+		return nil, ErrTargetGone
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	in, err := fs.ReadDir(root.FS(), ".")
+	bare := err == nil && len(in) == 0 && withoutItsDisk(dir)
+	open, oerr := root.Stat(".")
+	there, terr := os.Stat(dir)
+	if err := errors.Join(err, oerr, terr); err != nil || bare || !os.SameFile(open, there) {
+		root.Close()
+		return nil, cmp.Or(err, ErrTargetGone)
+	}
+	return root, nil
+}
+
 func (f *Folder) Put(ctx context.Context, name string, r io.Reader) error {
 	if err := checkName(name); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(f.Dir, 0o750); err != nil {
-		return err
+	repo, what, _ := strings.Cut(name, "/")
+	begins := what == "config" // a repository is made by it, and only then is there anything to make a folder for
+	open := os.OpenRoot
+	if begins {
+		open = beginIn
 	}
-	root, err := os.OpenRoot(f.Dir)
+	root, err := open(f.Dir)
+	if !begins && errors.Is(err, fs.ErrNotExist) {
+		return ErrTargetGone
+	}
 	if err != nil {
 		return err
 	}
 	defer root.Close()
+	// A disk that goes leaves the empty folder it was mounted on. What is written there fills the system's own disk, and is not on the
+	// backup once the disk is back: so the folder that is written to is asked, for each file, whether it is the one with the repository.
+	if !begins {
+		if _, err := root.Stat(repo + "/config"); errors.Is(err, fs.ErrNotExist) {
+			return ErrTargetGone
+		} else if err != nil {
+			return err
+		}
+	}
 	p := filepath.FromSlash(name)
+	own := strings.HasPrefix(what, "snapshots/") // each is a backup of its own, and nothing takes its place
+	if own {
+		if _, err := root.Lstat(p); !errors.Is(err, fs.ErrNotExist) {
+			return cmp.Or(err, fmt.Errorf("%w: %s", fs.ErrExist, name))
+		}
+	}
 	if err := root.MkdirAll(filepath.Dir(p), 0o750); err != nil {
 		return err
 	}
@@ -116,7 +165,23 @@ func (f *Folder) Put(ctx context.Context, name string, r io.Reader) error {
 	if err != nil {
 		return err
 	}
-	return root.Rename(part, p)
+	if !own {
+		return root.Rename(part, p)
+	}
+	// A snapshot says that all it names is there, and with it the run is done: so what it names is on the disk before it, and itself before
+	// anybody is told.
+	if err := writeOut(root); err != nil {
+		return err
+	}
+	// Nor does it take the place of what another server put there since: a second name is refused where there is one, a rename is not.
+	if err := root.Link(part, p); errors.Is(err, fs.ErrExist) {
+		return err
+	} else if err != nil { // the disk knows no second names
+		if err := root.Rename(part, p); err != nil {
+			return err
+		}
+	}
+	return writeOut(root)
 }
 
 func (f *Folder) Get(ctx context.Context, name string) (io.ReadCloser, error) {
@@ -128,7 +193,13 @@ func (f *Folder) Get(ctx context.Context, name string) (io.ReadCloser, error) {
 		return nil, err
 	}
 	defer root.Close()
-	return root.Open(filepath.FromSlash(name))
+	p := filepath.FromSlash(name)
+	if fi, err := root.Stat(p); err != nil {
+		return nil, err
+	} else if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a file", name)
+	}
+	return root.Open(p)
 }
 
 func (f *Folder) Delete(ctx context.Context, name string) error {
@@ -162,13 +233,44 @@ func (c *Rclone) command(ctx context.Context, args ...string) *exec.Cmd {
 	if bin == "" {
 		bin = "rclone"
 	}
-	return exec.CommandContext(ctx, bin, args...)
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.WaitDelay = 10 * time.Second // after it was stopped, for what it started itself
+	return cmd
 }
+
+// notThere reports whether rclone said that there is no such object.
+func notThere(err error) bool {
+	return err != nil && (strings.Contains(err.Error(), "object not found") || strings.Contains(err.Error(), "directory not found"))
+}
+
+// lastWords keeps the end of what a program says about its errors.
+type lastWords struct{ b []byte }
+
+func (l *lastWords) Write(p []byte) (int, error) {
+	l.b = append(l.b, p...)
+	if over := len(l.b) - 64<<10; over > 0 {
+		l.b = append(l.b[:0], l.b[over:]...)
+	}
+	return len(p), nil
+}
+
+func (l *lastWords) String() string { return string(l.b) }
+
+var errListing = errors.New("the backup place lists more than a backup can hold")
 
 func (c *Rclone) path(name string) string { return c.Remote + "/" + name }
 
+// What a listing may be at most.
+const (
+	mostListed  = 10_000_000
+	longestList = 2 * time.Hour
+	fetchSpare  = 64 << 20 // on top of what a batch should be, for what is sent twice
+)
+
 func (c *Rclone) List(ctx context.Context, prefix string) (map[string]int64, error) {
-	var stderr bytes.Buffer
+	ctx, cancel := context.WithTimeout(ctx, longestList)
+	defer cancel()
+	var stderr lastWords
 	cmd := c.command(ctx, "lsf", "--recursive", "--files-only", "--format", "sp", "--separator", "\t", c.path(prefix))
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
@@ -181,7 +283,7 @@ func (c *Rclone) List(ctx context.Context, prefix string) (map[string]int64, err
 	out := map[string]int64{}
 	lines := bufio.NewScanner(stdout)
 	lines.Buffer(make([]byte, 64<<10), 1<<20)
-	for lines.Scan() {
+	for len(out) <= mostListed && lines.Scan() {
 		size, name, ok := strings.Cut(lines.Text(), "\t")
 		if !ok {
 			continue
@@ -192,13 +294,22 @@ func (c *Rclone) List(ctx context.Context, prefix string) (map[string]int64, err
 		}
 		out[strings.TrimRight(prefix, "/")+"/"+name] = n
 	}
+	err = lines.Err()
+	if len(out) > mostListed {
+		err = errListing
+	}
+	if err != nil {
+		cancel() // nobody reads on, and it would wait for that
+		cmd.Wait()
+		return nil, fmt.Errorf("rclone lsf: %w", err)
+	}
 	if err := cmd.Wait(); err != nil {
-		if strings.Contains(stderr.String(), "directory not found") {
-			return map[string]int64{}, nil // nothing stored yet
+		if len(out) == 0 && strings.Contains(stderr.String(), "directory not found") {
+			return out, nil // nothing stored yet
 		}
 		return nil, fmt.Errorf("rclone lsf: %w: %s", err, tail(stderr.String()))
 	}
-	return out, lines.Err()
+	return out, nil
 }
 
 // Put sends r to rclone. If r fails, rclone is killed rather than told the
@@ -209,7 +320,7 @@ func (c *Rclone) Put(ctx context.Context, name string, r io.Reader) error {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var stderr bytes.Buffer
+	var stderr lastWords
 	cmd := c.command(ctx, append([]string{"rcat", c.path(name)}, polite...)...)
 	cmd.Stderr = &stderr
 	stdin, err := cmd.StdinPipe()
@@ -221,8 +332,7 @@ func (c *Rclone) Put(ctx context.Context, name string, r io.Reader) error {
 	}
 	if _, err := io.Copy(stdin, r); err != nil {
 		cancel()
-		cmd.Wait()
-		c.Delete(context.WithoutCancel(ctx), name) // in case a part of it was stored
+		cmd.Wait() // a part may be stored now: Engine.put looks
 		return err
 	}
 	if err := stdin.Close(); err != nil {
@@ -235,15 +345,32 @@ func (c *Rclone) Put(ctx context.Context, name string, r io.Reader) error {
 	return nil
 }
 
-type waitCloser struct {
-	io.Reader
+// fromRclone is an object as rclone gives it out. That it ends does not say that it is whole: rclone says at its own
+// end whether it could read everything.
+type fromRclone struct {
+	stdout io.Reader
 	cmd    *exec.Cmd
+	stderr *lastWords
 	cancel context.CancelFunc
+	wait   func() error // once
 }
 
-func (w waitCloser) Close() error {
-	w.cancel()
-	w.cmd.Wait()
+func (r *fromRclone) Read(p []byte) (int, error) {
+	n, err := r.stdout.Read(p)
+	if errors.Is(err, io.EOF) {
+		if werr := r.wait(); werr != nil {
+			err = fmt.Errorf("rclone cat: %w: %s", werr, tail(r.stderr.String()))
+			if notThere(errors.New(r.stderr.String())) {
+				err = fmt.Errorf("%w: %w", os.ErrNotExist, err)
+			}
+		}
+	}
+	return n, err
+}
+
+func (r *fromRclone) Close() error {
+	r.cancel()
+	r.wait()
 	return nil
 }
 
@@ -258,6 +385,8 @@ func (c *Rclone) Get(ctx context.Context, name string) (io.ReadCloser, error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	cmd := c.command(ctx, "cat", c.path(name))
+	stderr := &lastWords{}
+	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		cancel()
@@ -267,15 +396,18 @@ func (c *Rclone) Get(ctx context.Context, name string) (io.ReadCloser, error) {
 		cancel()
 		return nil, err
 	}
-	return waitCloser{stdout, cmd, cancel}, nil
+	return &fromRclone{stdout, cmd, stderr, cancel, sync.OnceValue(cmd.Wait)}, nil
 }
 
 func (c *Rclone) Delete(ctx context.Context, name string) error {
 	if err := checkName(name); err != nil {
 		return err
 	}
-	if out, err := c.command(ctx, "deletefile", c.path(name)).CombinedOutput(); err != nil {
-		return fmt.Errorf("rclone deletefile: %w: %s", err, tail(string(out)))
+	cmd := c.command(ctx, "deletefile", c.path(name))
+	var said lastWords
+	cmd.Stderr = &said
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("rclone deletefile: %w: %s", err, tail(said.String()))
 	}
 	return nil
 }
@@ -299,7 +431,8 @@ func (c *Rclone) Stage(ctx context.Context, name string, r io.Reader) error {
 		return err
 	}
 	p := filepath.Join(c.Staging, filepath.FromSlash(name))
-	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+	// In the data folder, whose disk may have gone: it is not begun anew for this.
+	if err := errors.Join(disks.MakeFolder(c.Staging), disks.MakeFolders(c.Staging, filepath.Dir(p))); err != nil {
 		return err
 	}
 	tmp := p + ".part"
@@ -353,6 +486,7 @@ func (c *Rclone) Flush(ctx context.Context, sent func(int64)) error {
 			last = line.Msg
 		}
 	}
+	io.Copy(io.Discard, stderr) // after a line too long to read, it would wait for ever for somebody to read on
 	if err := cmd.Wait(); err != nil {
 		return fmt.Errorf("rclone copy: %w: %s", err, tail(last))
 	}
@@ -367,12 +501,23 @@ func (c *Rclone) Drop() {
 // A Fetcher brings objects down together, so that Get then finds them here.
 type Fetcher interface {
 	CanStage() bool
-	Fetch(ctx context.Context, names []string) error
+	// Fetch asks for objects that are size bytes together.
+	Fetch(ctx context.Context, names []string, size int64) error
+	// Forget throws away one that was brought down, so that Get asks the place for it.
+	Forget(name string)
 	Drop()
 }
 
-func (c *Rclone) Fetch(ctx context.Context, names []string) error {
-	if err := os.MkdirAll(c.Staging, 0o750); err != nil {
+func (c *Rclone) Forget(name string) {
+	if checkName(name) == nil && c.Staging != "" {
+		os.Remove(filepath.Join(c.Staging, filepath.FromSlash(name)))
+	}
+}
+
+// Fetch does not try as long as Flush: what it does not bring down is asked for one by one. Nor does it take much more
+// than was asked for.
+func (c *Rclone) Fetch(ctx context.Context, names []string, size int64) error {
+	if err := disks.MakeFolder(c.Staging); err != nil {
 		return err
 	}
 	list := filepath.Join(c.Staging, ".wanted")
@@ -381,8 +526,12 @@ func (c *Rclone) Fetch(ctx context.Context, names []string) error {
 	}
 	defer os.Remove(list)
 	args := append([]string{"copy", c.Remote, c.Staging, "--files-from", list, "--transfers", "4", "--no-traverse"}, polite...)
-	if out, err := c.command(ctx, args...).CombinedOutput(); err != nil {
-		return fmt.Errorf("rclone copy: %w: %s", err, tail(string(out)))
+	args = append(args, "--retries", "2", "--retries-sleep", "5s", "--max-transfer", strconv.FormatInt(2*size+fetchSpare, 10)+"B")
+	cmd := c.command(ctx, args...)
+	var said lastWords
+	cmd.Stderr = &said
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("rclone copy: %w: %s", err, tail(said.String()))
 	}
 	return nil
 }

@@ -121,7 +121,7 @@ func (d *Drive) restoreFrom(ctx context.Context, tx *sql.Tx, userID string, anc 
 		if err := d.mkdir(p); err != nil {
 			return fail(err)
 		}
-		undo = append(undo, func() { d.remove(p) })
+		undo = append(undo, func() { d.removeBack(p) })
 		if err := d.recordStat(ctx, tx, made.ID, p); err != nil {
 			return fail(err)
 		}
@@ -152,7 +152,7 @@ func (d *Drive) restoreFrom(ctx context.Context, tx *sql.Tx, userID string, anc 
 	if err := d.rename(from, to); err != nil {
 		return fail(err)
 	}
-	undo = append(undo, func() { d.rename(to, from) })
+	undo = append(undo, func() { d.renameBack(to, from) })
 	if err := d.recordStat(ctx, tx, n.ID, to); err != nil {
 		return fail(err)
 	}

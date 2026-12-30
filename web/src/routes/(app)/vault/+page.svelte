@@ -288,7 +288,8 @@
 		for (const f of list) {
 			try {
 				await vault.save(f);
-			} catch {
+			} catch (e) {
+				if (e instanceof DOMException && e.name === 'AbortError') return; // locked meanwhile
 				vault.progress = null;
 				toasts.error(new Error(t('This file could not be decrypted. It may have been changed or damaged.')));
 			}
@@ -538,6 +539,9 @@
 			<button type="submit" disabled={busy} class="h-10 rounded-md bg-accent px-4 font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60">{busy ? t('Creating…') : t('Create the vault')}</button>
 		</form>
 	{:else if vault.status === 'locked'}
+		{#if vault.anew}
+			<p class="mb-5 flex max-w-md gap-2 rounded-lg border border-line p-3 leading-relaxed" role="alert"><ShieldAlert size={18} class="mt-0.5 shrink-0 text-danger" /> <span>{t('The vault was started over on another device. Open it again.')}</span></p>
+		{/if}
 		{#if vault.older}
 			<!-- The server offered an older vault than this browser saw (review F10). -->
 			<section class="mb-5 max-w-md space-y-2 rounded-lg border border-line p-3" role="alert" data-older-header>

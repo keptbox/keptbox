@@ -107,12 +107,8 @@ func (s *Service) credentials(ctx context.Context, userID string) ([]webauthn.Cr
 
 // AddPasskey stores a newly registered credential, while the session that asks is there.
 func (s *Service) AddPasskey(ctx context.Context, userID, session, name string, c *webauthn.Credential) (Passkey, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
+	if name = shortText(strings.TrimSpace(name), 100); name == "" {
 		name = "Passkey"
-	}
-	if len(name) > 100 {
-		name = name[:100]
 	}
 	raw, err := json.Marshal(c)
 	if err != nil {

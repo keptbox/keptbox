@@ -119,10 +119,14 @@ func (d *Drive) OpenVersion(ctx context.Context, userID, nodeID, versionID strin
 	if err != nil {
 		return nil, Node{}, Version{}, err
 	}
-	f, err := os.Open(d.versionBlob(v.ContentHash))
+	blob := d.versionBlob(v.ContentHash)
+	if err := mayOpen(blob); err != nil {
+		return nil, Node{}, Version{}, err
+	}
+	f, err := os.Open(blob)
 	if errors.Is(err, fs.ErrNotExist) {
 		d.log.Error("version content missing on disk", "node", nodeID, "version", versionID)
-		return nil, Node{}, Version{}, ErrVersionNotFound
+		return nil, Node{}, Version{}, d.OrAway(ErrVersionNotFound)
 	}
 	return f, n, v, err
 }
@@ -167,7 +171,7 @@ func (d *Drive) RestoreVersion(ctx context.Context, userID, nodeID, versionID st
 	// Copy, never move, the blob: other versions may share it.
 	src, err := os.Open(d.versionBlob(v.ContentHash))
 	if err != nil {
-		return Node{}, ErrVersionNotFound
+		return Node{}, d.OrAway(ErrVersionNotFound)
 	}
 	defer src.Close()
 	tmp, err := d.tempFor(ctx, userID, *n.ParentID)

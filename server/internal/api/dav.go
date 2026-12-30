@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"mime"
@@ -184,20 +185,26 @@ func (s *server) dav(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	login, secret, ok := r.BasicAuth()
-	if !ok {
+	if !ok || oddText(login) {
 		s.davUnauthorized(w)
 		return
 	}
 	ip, key := s.clientIP(r), s.limitKey(r)
-	if !s.davFails.Available(key) {
+	// A device whose password was taken away goes on asking with it, and there may be others behind the same router or proxy.
+	sum := sha256.Sum256([]byte(login + "\x00" + secret))
+	same := key + "\x00" + string(sum[:])
+	if !s.davFails.Available(key) || !s.davFails.Available(same) {
 		w.Header().Set("Retry-After", "60")
 		http.Error(w, "too many failed sign-ins; wait a minute", http.StatusTooManyRequests)
 		return
 	}
 	u, err := s.Auth.AuthenticateApp(r.Context(), login, secret)
 	if errors.Is(err, auth.ErrBadCredentials) {
-		s.davFails.Allow(key)                         // count the failure
-		s.Log.Warn("failed WebDAV sign-in", "ip", ip) // not what was sent as the name (review D2)
+		s.davFails.Allow(same) // count the failure
+		if s.davOnce.Allow(same) {
+			s.davFails.Allow(key)
+			s.Log.Warn("failed WebDAV sign-in", "ip", ip)
+		}
 		s.davUnauthorized(w)
 		return
 	}
@@ -209,7 +216,7 @@ func (s *server) dav(w http.ResponseWriter, r *http.Request) {
 
 	known(r)
 	s.Drive.Used()
-	r = r.WithContext(drive.WhileAllowed(drive.Through(r.Context(), "webdav"), func(ctx context.Context) error { // a program, not a hand (ADR 0070)
+	r = r.WithContext(drive.WhileSignedIn(drive.Through(r.Context(), "webdav"), func(ctx context.Context) error { // a program, not a hand (ADR 0070)
 		_, err := s.Auth.AuthenticateApp(ctx, login, secret)
 		return err
 	}))
@@ -249,7 +256,23 @@ func (s *server) dav(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fsys := &dav.FS{D: s.Drive, UserID: u.ID, Method: r.Method, From: from}
+	fsys := &dav.FS{D: s.Drive, UserID: u.ID, Method: r.Method, From: from, Alone: r.Header.Get("Depth") == "0", Wants: davWants(r)}
+	switch r.Method {
+	case http.MethodPut:
+		if r.Header.Get("Content-Range") != "" { // a piece of a file, which would become all of it (RFC 9110, 14.4)
+			http.Error(w, "a file is written whole here, not in pieces", http.StatusBadRequest)
+			return
+		}
+	case http.MethodDelete, "MOVE", "COPY", "PROPPATCH", "LOCK": // PUT is asked where the file is put in place, GET and HEAD by the package
+		var there os.FileInfo
+		if fi, err := fsys.Stat(r.Context(), from); err == nil {
+			there = fi
+		}
+		if !fsys.Wants.Met(there) {
+			http.Error(w, "it has changed", http.StatusPreconditionFailed)
+			return
+		}
+	}
 	switch r.Method {
 	case http.MethodPost: // the package answers it like GET, without what is set for GET below
 		w.Header().Set("Allow", "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, LOCK, UNLOCK")
@@ -275,12 +298,13 @@ func (s *server) dav(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPut:
 		body := &davBody{r: r.Body}
 		r.Body, fsys.Body, fsys.Size = body, body, r.ContentLength
-		w = &davResponse{ResponseWriter: w, fs: fsys, full: s.Drive.ReleaseBallast}
+		w = &davResponse{ResponseWriter: w, fs: fsys, full: func() { s.giveRoom(r) }}
 	case "LOCK": // who holds it is kept with it
 		shorterLock(r)
 		r.Body = http.MaxBytesReader(w, r.Body, mostXML)
+		w = &davResponse{ResponseWriter: w, fs: fsys, full: func() { s.giveRoom(r) }}
 	case "COPY", "MOVE", "MKCOL", http.MethodDelete:
-		w = &davResponse{ResponseWriter: w, fs: fsys, full: s.Drive.ReleaseBallast}
+		w = &davResponse{ResponseWriter: w, fs: fsys, full: func() { s.giveRoom(r) }}
 		fallthrough
 	default:
 		r.Body = http.MaxBytesReader(w, r.Body, mostXML) // or nothing
@@ -299,6 +323,7 @@ func (s *server) dav(w http.ResponseWriter, r *http.Request) {
 	// so a file someone uploaded through a link would run as a page on our
 	// origin, with the owner's session cookie. Always download, never run.
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		w = &davResponse{ResponseWriter: w, fs: fsys, full: func() { s.giveRoom(r) }} // a disk that is away is no "not found"
 		w.Header().Set("Content-Disposition", attachment(path.Base(r.URL.Path)))
 		w.Header().Set("Content-Security-Policy", sandboxCSP)
 		if strings.Contains(mime.TypeByExtension(path.Ext(from)), "script") { // a page of ours could be made to load it
@@ -323,6 +348,18 @@ func (s *server) dav(w http.ResponseWriter, r *http.Request) {
 		defer watched(w, r)()
 	}
 	h.ServeHTTP(w, r)
+}
+
+// davWants reads If-Match and If-None-Match: *. The package looks at neither when it writes: a program that saves what it read
+// an hour ago would put it over what somebody else saved since, and be told that all is well.
+func davWants(r *http.Request) (w dav.Wants) {
+	for _, v := range r.Header.Values("If-Match") {
+		for tag := range strings.SplitSeq(v, ",") {
+			w.Tags = append(w.Tags, strings.TrimSpace(tag))
+		}
+	}
+	w.Nothing = strings.TrimSpace(r.Header.Get("If-None-Match")) == "*"
+	return w
 }
 
 // davBody is a PUT body that remembers whether it arrived whole.
@@ -357,6 +394,12 @@ type davResponse struct {
 }
 
 func (w *davResponse) WriteHeader(code int) {
+	if code >= 400 && w.fs.Stale && !w.replaced {
+		w.replaced = true
+		w.Header().Set("Connection", "close")
+		http.Error(w.ResponseWriter, "it has changed", http.StatusPreconditionFailed)
+		return
+	}
 	if full := w.fs.Full; code >= 400 && full != nil && !w.replaced {
 		status := http.StatusInsufficientStorage
 		switch {
@@ -364,7 +407,7 @@ func (w *davResponse) WriteHeader(code int) {
 			status = http.StatusRequestEntityTooLarge
 		case errors.Is(full, drive.ErrDiskFull):
 			w.full()
-		case errors.Is(full, drive.ErrStorageReadOnly), errors.Is(full, drive.ErrStorageOffline):
+		case errors.Is(full, drive.ErrStorageReadOnly), errors.Is(full, drive.ErrBusy), drive.IsAway(full):
 			status = http.StatusServiceUnavailable // it may work again in a moment
 		}
 		w.replaced = true
@@ -380,6 +423,14 @@ func (w *davResponse) Write(p []byte) (int, error) {
 		return len(p), nil
 	}
 	return w.ResponseWriter.Write(p)
+}
+
+// ReadFrom keeps the fast way a file takes to the network.
+func (w *davResponse) ReadFrom(r io.Reader) (int64, error) {
+	if w.replaced {
+		return io.Copy(io.Discard, r)
+	}
+	return io.Copy(w.ResponseWriter, r)
 }
 
 func (w *davResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }

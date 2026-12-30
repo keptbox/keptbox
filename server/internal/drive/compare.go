@@ -88,6 +88,9 @@ func (d *Drive) compare(ctx context.Context, userID string, c Content, known boo
 	}
 	// Whatever it is now, it must be there: an earlier version of a file that is lost is no copy to rely on.
 	f, _, err := d.Open(ctx, userID, n.ID)
+	if errors.Is(err, ErrBusy) {
+		return "", err
+	}
 	if err != nil {
 		return CompareGone, nil
 	}
@@ -102,10 +105,14 @@ func (d *Drive) compare(ctx context.Context, userID string, c Content, known boo
 			continue
 		}
 		read++
-		if hashOf(v.Size, func() (*os.File, Node, error) {
+		has, err := hashNow(v.Size, func() (*os.File, Node, error) {
 			f, n, _, err := d.OpenVersion(ctx, userID, n.ID, v.ID)
 			return f, n, err
-		}) == c.SHA256 {
+		})
+		if err != nil {
+			return "", err
+		}
+		if has == c.SHA256 {
 			return CompareEdited, nil
 		}
 	}

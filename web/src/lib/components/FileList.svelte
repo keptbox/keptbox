@@ -55,7 +55,7 @@
 </script>
 
 <script lang="ts">
-	import { Check, Heart, MoreVertical, Play, Users } from '@lucide/svelte';
+	import { Check, HardDrive, Heart, MoreVertical, Play, Users } from '@lucide/svelte';
 	import { ownerSource, type FileSource } from '#lib/api.ts';
 	import Thumbnail from './Thumbnail.svelte';
 	import FileIcon, { kindOf } from './FileIcon.svelte';
@@ -107,10 +107,16 @@
 		onend?: () => void; // all of it drawn and its end near: the next part may come (a kind's list, in parts)
 	} & ListEvents = $props();
 
+	// Someone else's folder kept among mine, and a disk: opened here, and never among what is moved, renamed or
+	// deleted. So they are not chosen either: chosen alone, one had a bar whose buttons did nothing.
+	const isFixed = (n: Node) => !!n.shared_by || n.disk !== undefined;
+	const fixed = $derived(new Set(entries.filter(isFixed).map((n) => n.id)));
+	const ours = (ids: Iterable<string>) => new Set([...ids].filter((id) => !fixed.has(id)));
+
 	// The box at the head of the list: all of them, or none.
-	const allChosen = $derived(entries.length > 0 && entries.every((n) => selected.has(n.id)));
+	const allChosen = $derived(entries.length > fixed.size && entries.every((n) => selected.has(n.id) || fixed.has(n.id)));
 	function chooseAll() {
-		selected = allChosen ? new Set() : new Set(entries.map((n) => n.id));
+		selected = allChosen ? new Set() : ours(entries.map((n) => n.id));
 	}
 
 	const selecting = $derived(selected.size > 0);
@@ -195,7 +201,7 @@
 			anchor = index;
 		}
 		focusIndex = index;
-		selected = next;
+		selected = ours(next);
 	}
 
 	const toggle = (i: number) => select(new MouseEvent('click', { ctrlKey: true }), i);
@@ -267,7 +273,7 @@
 				const b = el.getBoundingClientRect();
 				if (b.left < r.left + r.width && b.right > r.left && b.top < r.top + r.height && b.bottom > r.top) next.add(entries[Number(el.dataset.index)].id);
 			}
-			selected = next;
+			selected = ours(next);
 		}
 
 		// Near the top or bottom of the list it scrolls, so that a box can be longer than the screen.
@@ -300,6 +306,7 @@
 
 	function dragItems(start: PointerEvent, index: number) {
 		const entry = entries[index];
+		if (isFixed(entry)) return;
 		let dragged: Node[] = [];
 		let over: HTMLElement | null = null;
 		let at = { x: start.clientX, y: start.clientY };
@@ -375,7 +382,7 @@
 		const next = new Set(selected);
 		for (let k = Math.min(from, i); k <= Math.max(from, i); k++) next.add(entries[k].id);
 		anchor = focusIndex = i;
-		selected = next;
+		selected = ours(next);
 	}
 
 	// One watcher for all rows: says on each name whether it is cut short.
@@ -469,12 +476,12 @@
 			onopen?.(entries[i]);
 		} else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
 			e.preventDefault();
-			selected = new Set(entries.map((n) => n.id));
+			selected = ours(entries.map((n) => n.id));
 		} else if (e.key === 'Escape') {
 			selected = new Set();
 		} else {
 			const sel = entries.filter((n) => selected.has(n.id));
-			onkey?.(e, sel.length ? sel : [entries[i]]);
+			if (sel.length || !isFixed(entries[i])) onkey?.(e, sel.length ? sel : [entries[i]]);
 		}
 	}
 
@@ -551,17 +558,19 @@
 {/snippet}
 
 <!-- Someone else's folder kept among mine (K908): people in the folder's middle, a little below it, where
-     the folder's body is. -->
-{#snippet sharedMark(size: number, icon: number | string)}
+     the folder's body is. A disk shown among them (ADR 0137) has a disk there. -->
+{#snippet folderMark(entry: Node, size: number, icon: number | string)}
+	{#if isFixed(entry)}
 	<!-- On the folder's own middle, whatever the box around it (K1011): a shift in the icon's pixels, not a
 	     part of the box, which in the grid is far wider than the folder. -->
-	<span class="pointer-events-none absolute inset-0 grid place-items-center" style:transform={typeof icon === 'number' ? `translateY(${Math.round(icon * 0.09)}px)` : `translateY(calc(${icon} * 0.09))`} data-shared-mark>
-		<span class="grid place-items-center rounded-full bg-[var(--kc-mark-disc)] p-0.5" style:color={fileView.folderLook === 'outline' ? 'var(--kc-accent)' : 'var(--kc-mark-cut)'}><Users {size} /></span>
+	<span class="pointer-events-none absolute inset-0 grid place-items-center" style:transform={typeof icon === 'number' ? `translateY(${Math.round(icon * 0.09)}px)` : `translateY(calc(${icon} * 0.09))`} data-shared-mark={entry.disk === undefined || undefined} data-disk-mark={entry.disk !== undefined || undefined}>
+		<span class="grid place-items-center rounded-full bg-[var(--kc-mark-disc)] p-0.5" style:color={fileView.folderLook === 'outline' ? 'var(--kc-accent)' : 'var(--kc-mark-cut)'}>{#if entry.disk !== undefined}<HardDrive {size} />{:else}<Users {size} />{/if}</span>
 	</span>
+	{/if}
 {/snippet}
 
 {#snippet checkbox(entry: Node, i: number, isSelected: boolean, column = false)}
-	{#if selectable}
+	{#if selectable && !fixed.has(entry.id)}
 		<button
 			type="button"
 			tabindex="-1"
@@ -676,13 +685,13 @@
 						     the larger views show its first page (seen in the promo, 2026-12-06). The picture is still
 						     there, unseen, so that one is made where the server cannot make it. -->
 						<Thumbnail {entry} {source} class="absolute inset-0 size-full rounded-file-picture bg-subtle object-cover {view !== 'large' && pages.has(kindOf(entry.name)) ? 'opacity-0' : ''}" mark={kindOf(entry.name) === 'video' ? filmMark : undefined} />
-						{#if entry.shared_by}{@render sharedMark(view === 'large' ? 13 : 10, view === 'large' ? 44 : 34)}{/if}
+						{@render folderMark(entry, view === 'large' ? 13 : 10, view === 'large' ? 44 : 34)}
 						<span class="absolute inset-0 grid place-items-center sm:hidden">{@render checkbox(entry, i, isSelected)}</span>
 					</span>
 					<span class="min-w-0 flex-1">
 						{#if editing === entry.id}{@render nameField(entry)}{:else}<span class={["flex min-w-0 font-semibold", view === 'large' ? "text-[16px]" : "text-[15px]"]} data-name-text>{@render nameOf(entry.name)}{#if entry.favorite}<Heart size={12} data-testid="favorite" class="{actions ? 'lg:hidden ' : ''}ms-1.5 shrink-0 self-center fill-red-500 text-red-500" />{/if}</span>{/if}
 						<!-- A phone has no columns for these. -->
-						<span class={["block truncate tabular-nums sm:hidden", view === 'large' ? "text-xs text-muted" : "text-[13px] text-muted"]}>{entry.kind === 'dir' ? `${formatSize(entry.size)} · ${dateText(entry)}` : `${formatSize(entry.size)} · ${formatDate(dateOf(entry))}`}</span>
+						<span class={["block truncate tabular-nums sm:hidden", view === 'large' ? "text-xs text-muted" : "text-[13px] text-muted"]}>{entry.disk || (entry.kind === 'dir' ? `${formatSize(entry.size)} · ${dateText(entry)}` : `${formatSize(entry.size)} · ${formatDate(dateOf(entry))}`)}</span>
 					</span>
 					{#if actions}
 						<!-- What is done most, without opening the menu: there on a wide screen as the mouse comes,
@@ -706,7 +715,7 @@
 						</span>
 					{/if}
 				</span>
-				<span role="gridcell" class={["max-sm:hidden", view === 'large' ? "text-muted" : "text-[13px] text-muted"]}>{dateText(entry)}</span>
+				<span role="gridcell" class={["max-sm:hidden", view === 'large' ? "text-muted" : "text-[13px] text-muted", entry.disk && 'truncate']} title={entry.disk || undefined}>{entry.disk || dateText(entry)}</span>
 				<span role="gridcell" class={["text-end tabular-nums max-sm:hidden", view === 'large' ? "text-muted" : "text-[13px] text-muted"]}>
 					{sizeText(entry)}
 				</span>
@@ -756,9 +765,9 @@
 				>
 					<span class="relative grid shrink-0 place-items-center">
 						<FileIcon kind="folder" size={22} />
-						{#if entry.shared_by}{@render sharedMark(9, 22)}{/if}
+						{@render folderMark(entry, 9, 22)}
 					</span>
-					<span class="min-w-0 flex-1 truncate font-medium" title={entry.name}>{#if editing === entry.id}{@render nameField(entry)}{:else}{entry.name}{/if}</span>
+					<span class="min-w-0 flex-1 truncate font-medium" title={entry.name}>{#if editing === entry.id}{@render nameField(entry)}{:else}{entry.name}{/if}{#if entry.disk}<span class="block truncate text-xs font-normal text-muted">{entry.disk}</span>{/if}</span>
 					<span class="shrink-0">{@render menuButtonFor(entry, i, isSelected)}</span>
 				</div>
 			{:else}
@@ -788,7 +797,7 @@
 						<FileIcon kind={kindOf(entry.name, entry.kind === 'dir')} size={40} />
 					</span>
 					<Thumbnail {entry} {source} sizes="(max-width: 640px) 50vw, 240px" class="absolute inset-0 size-full bg-subtle object-cover" />
-					{#if entry.shared_by}{@render sharedMark(18, gridIcon)}{/if}
+					{@render folderMark(entry, 18, gridIcon)}
 					{#if kindOf(entry.name) === 'video'}
 						<!-- Top right: the checkbox has the other corner. A narrow tile leaves the time out. -->
 						<span class="pointer-events-none absolute end-1.5 top-1.5 flex h-5 items-center gap-1 rounded-full bg-black/55 px-1.5 text-[11px] text-white tabular-nums" data-video-mark>
@@ -801,7 +810,7 @@
 					<div class="flex min-h-10 items-center gap-1 ps-3 pe-1 @max-[8rem]:px-2">
 						<span class="min-w-0 flex-1 py-1.5">
 							{#if editing === entry.id}{@render nameField(entry)}{:else}<span class="flex min-w-0" title={entry.name}>{@render nameOf(entry.name)}{#if entry.favorite}<Heart size={12} data-testid="favorite" class="ms-1.5 shrink-0 self-center fill-red-500 text-red-500" />{/if}</span>{/if}
-							{#if note(entry)}<span class="block truncate text-xs text-muted tabular-nums" data-note>{note(entry)}</span>{/if}
+							{#if entry.disk || note(entry)}<span class="block truncate text-xs text-muted tabular-nums" data-note>{entry.disk || note(entry)}</span>{/if}
 						</span>
 						<span class="shrink-0 @max-[8rem]:hidden">{@render menuButtonFor(entry, i, isSelected)}</span>
 					</div>

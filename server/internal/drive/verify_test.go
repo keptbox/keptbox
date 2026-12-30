@@ -198,10 +198,11 @@ func TestGone(t *testing.T) {
 // The phone knows of what it sent into the vault only the id: the server says whether that is still there, and nothing else of it.
 func TestGoneOfTheVault(t *testing.T) {
 	e := setup(t)
+	e.vault()
 	vault := e.mkdir(e.root, drive.VaultFolder)
 	kept, deleted := e.upload(vault, "0a.kbv", "KBV1 one", ""), e.upload(vault, "0b.kbv", "KBV1 two", "")
 	for _, id := range []string{kept.ID, deleted.ID} {
-		if err := e.d.SetVaultItem(e.ctx, e.user.ID, id, "sealed"); err != nil {
+		if err := e.d.SetVaultItem(e.ctx, e.user.ID, id, "sealed", 0); err != nil {
 			t.Fatal(err)
 		}
 	}

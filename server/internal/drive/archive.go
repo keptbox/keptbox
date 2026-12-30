@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -443,6 +444,12 @@ func (d *Drive) DeleteAccount(ctx context.Context, userID, username string) erro
 	if username == "" || filepath.Dir(dir) != d.filesDir {
 		return fmt.Errorf("delete account: unsafe user folder %q", username)
 	}
+	// It may be on a disk of its own that is away: then this waits for it.
+	if away, err := d.rootAway(ctx, userID, dir); err != nil {
+		return err
+	} else if away {
+		return fmt.Errorf("%w (%s)", ErrStorageUnavailable, dir)
+	}
 	now := d.now().UnixMilli()
 	err := d.write(ctx, func(tx *sql.Tx) (func(), error) {
 		if err := auth.MayGo(ctx, d.db, tx, userID); err != nil {
@@ -516,7 +523,7 @@ func (d *Drive) DeleteAccount(ctx context.Context, userID, username string) erro
 	// FinishDeleting waits meanwhile: it would put the folder back while the account is still there (2026-12-20).
 	d.deleteMu.Lock()
 	defer d.deleteMu.Unlock()
-	if err := os.MkdirAll(d.trashDir, 0o750); err != nil {
+	if err := d.ownFolder(d.trashDir); err != nil {
 		d.log.Error("delete account: trash folder", "err", err)
 	}
 	leaving := filepath.Join(d.trashDir, leavingPrefix+userID)
@@ -524,7 +531,11 @@ func (d *Drive) DeleteAccount(ctx context.Context, userID, username string) erro
 	if err := os.Rename(dir, leaving); err == nil {
 		moved = true
 	} else if !errors.Is(err, os.ErrNotExist) {
-		d.log.Error("delete account: could not move the folder aside", "path", dir, "err", err)
+		// On a disk of its own, for one. Then it is emptied where it is, before the account goes.
+		d.log.Warn("delete account: the folder cannot be moved aside; emptying it", "path", dir, "err", err)
+		if err := emptyFolder(dir); err != nil {
+			return fmt.Errorf("delete account: its files could not be removed; the account stays, disabled: %w", err)
+		}
 	}
 	var uploads []string
 	err = d.write(ctx, func(tx *sql.Tx) (func(), error) {
@@ -557,7 +568,7 @@ func (d *Drive) DeleteAccount(ctx context.Context, userID, username string) erro
 		if moved {
 			// Still under the waiting name: the next start finds the account gone and finishes this.
 		} else if err := os.RemoveAll(dir); err != nil {
-			d.log.Error("delete account: removing files failed; remove them by hand", "path", dir, "err", err)
+			d.log.Error("delete account: the empty folder stays; remove it by hand", "path", dir, "err", err)
 		}
 	}
 	for _, id := range uploads {
@@ -567,6 +578,22 @@ func (d *Drive) DeleteAccount(ctx context.Context, userID, username string) erro
 	// The disks in memory are by username: a new account of this name must not get the old one's.
 	if err := d.LoadDisks(ctx); err != nil {
 		d.log.Error("delete account: reading the disks again", "err", err)
+	}
+	return nil
+}
+
+func emptyFolder(dir string) error {
+	in, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // somebody deleted it by hand
+	}
+	if err != nil {
+		return err
+	}
+	for _, de := range in {
+		if err := os.RemoveAll(filepath.Join(dir, de.Name())); err != nil {
+			return err
+		}
 	}
 	return nil
 }

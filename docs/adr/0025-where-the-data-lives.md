@@ -54,6 +54,7 @@ reason: an empty mount point must not look like a server whose files were delete
   between two looks.
 - **Room to sign in.** A 64 MB file, `.kept/reserve`, is given up when under 32 MB is free, and set
   aside again with 1 GB free. Its bytes are random: zeros take no room on a compressing file system.
+  A second, smaller piece is kept for longer (ADR 0135).
 - **System errors get names:** full is 507, read-only and I/O errors are 503, too big for the file
   system is 413. A read-only disk at start explains the two usual causes.
 - **The disk is tested, not looked up.** A report says the kernel's ntfs3 refuses shared memory, and

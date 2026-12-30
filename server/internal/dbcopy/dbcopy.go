@@ -22,6 +22,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -58,6 +59,13 @@ func skipped(table string) bool {
 	return strings.HasPrefix(table, "content_fts") || table == "content_index" || table == "sqlite_sequence" ||
 		table == "schema_migrations" || strings.HasPrefix(table, "sqlite_")
 }
+
+// own are the tables KeptBox ever had, at whichever schema. Nothing else in a database is KeptBox's: a schema of PostgreSQL may be shared with another
+// program, whose tables are neither copied nor dropped.
+var own = strings.Fields(`album_items album_members albums app_passwords attached_disks backup_jobs backup_places backup_settings change_log content_sums
+	deletions devices disk_access disks face_hints face_scans faces favorites jobs locked_items node_versions nodes passkeys people phones photo_albums
+	photo_facts server_settings sessions share_link_items share_links shared_folders shares songs totp totp_recovery type_exclusions type_inclusions
+	upload_sessions users vault vault_items`)
 
 // ref is a column pointing at another table's (or its own) column.
 type ref struct{ table, column, target, targetColumn string }
@@ -121,7 +129,7 @@ func schema(ctx context.Context, d *sql.DB) (names []string, refs []ref, err err
 			rows.Close()
 			return nil, nil, err
 		}
-		if !skipped(n) {
+		if slices.Contains(own, n) {
 			names = append(names, n)
 		}
 	}
@@ -351,25 +359,116 @@ func Info(r io.Reader) (schemaVersion int, from string, err error) {
 	return h.Schema, h.From, nil
 }
 
-// Load reads a dump into dst, which must be empty and at the dump's schema version (migrated by the
-// caller), in one transaction: all of it or nothing. It answers the rows per table, checked against what
-// the dump says it holds.
-func Load(ctx context.Context, dst *sql.DB, schemaVersion int, r io.Reader) (map[string]int64, error) {
+// reading is what is done with a dump as it is read.
+type reading struct {
+	head  func(header) error
+	table func(name string, columns []string) error
+	row   func(values []any) error
+}
+
+// read goes through a whole dump, and holds what it says at its end against what was in it.
+func read(r io.Reader, on reading) (rows, last map[string]int64, err error) {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	dec := json.NewDecoder(bufio.NewReaderSize(gz, 1<<16))
 	var h header
 	if err := dec.Decode(&h); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if h.Format != format {
-		return nil, fmt.Errorf("not a KeptBox copy this version reads (format %d)", h.Format)
+		return nil, nil, fmt.Errorf("not a KeptBox copy this version reads (format %d)", h.Format)
 	}
-	if h.Schema != schemaVersion {
-		return nil, fmt.Errorf("the copy is of schema %d, the database is at %d", h.Schema, schemaVersion)
+	if err := on.head(h); err != nil {
+		return nil, nil, err
 	}
+	rows = map[string]int64{}
+	table, columns := "", 0
+	for {
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			if err == io.EOF {
+				return nil, nil, errors.New("the copy ends before its end: cut off")
+			}
+			return nil, nil, err
+		}
+		if len(raw) > 0 && raw[0] == '[' {
+			if table == "" {
+				return nil, nil, errors.New("a row before its table")
+			}
+			var vals []json.RawMessage
+			if err := json.Unmarshal(raw, &vals); err != nil {
+				return nil, nil, err
+			}
+			if len(vals) != columns {
+				return nil, nil, fmt.Errorf("%s: a row of %d values, %d columns", table, len(vals), columns)
+			}
+			args := make([]any, len(vals))
+			for i, v := range vals {
+				if args[i], err = decode(v); err != nil {
+					return nil, nil, fmt.Errorf("%s: %w", table, err)
+				}
+			}
+			if err := on.row(args); err != nil {
+				return nil, nil, fmt.Errorf("%s: %w", table, err)
+			}
+			rows[table]++
+			continue
+		}
+		var probe struct {
+			Table   *string          `json:"table"`
+			Columns []string         `json:"columns"`
+			End     bool             `json:"end"`
+			Rows    map[string]int64 `json:"rows"`
+			Last    map[string]int64 `json:"last"`
+		}
+		if err := json.Unmarshal(raw, &probe); err != nil {
+			return nil, nil, err
+		}
+		if probe.End {
+			for _, all := range []map[string]int64{probe.Rows, rows} {
+				for t := range all {
+					if rows[t] != probe.Rows[t] {
+						return nil, nil, fmt.Errorf("%s: %d rows read of %d", t, rows[t], probe.Rows[t])
+					}
+				}
+			}
+			// The sum over all of it stands after the last line, and is only looked at by whoever reads on.
+			if err := dec.Decode(&raw); err != io.EOF {
+				return nil, nil, fmt.Errorf("the copy is damaged at its end: %w", cmp.Or(err, errors.New("more lines after the last")))
+			}
+			return rows, probe.Last, nil
+		}
+		if probe.Table == nil || *probe.Table == "" {
+			return nil, nil, errors.New("a line of no known kind")
+		}
+		table, columns = *probe.Table, len(probe.Columns)
+		if err := on.table(table, probe.Columns); err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", table, err)
+		}
+	}
+}
+
+func ofSchema(version int) func(header) error {
+	return func(h header) error {
+		if h.Schema != version {
+			return fmt.Errorf("the copy is of schema %d, not %d", h.Schema, version)
+		}
+		return nil
+	}
+}
+
+// Check reads a dump to its end and changes nothing: whether it is whole, before what it is to replace goes.
+func Check(schemaVersion int, r io.Reader) error {
+	_, _, err := read(r, reading{ofSchema(schemaVersion), func(string, []string) error { return nil }, func([]any) error { return nil }})
+	return err
+}
+
+// Load reads a dump into dst, which must be empty and at the dump's schema version (migrated by the
+// caller), in one transaction: all of it or nothing. It answers the rows per table, checked against what
+// the dump says it holds.
+func Load(ctx context.Context, dst *sql.DB, schemaVersion int, r io.Reader) (map[string]int64, error) {
 	var users int
 	if err := dst.QueryRowContext(ctx, `SELECT count(*) FROM users`).Scan(&users); err != nil {
 		return nil, err
@@ -386,100 +485,49 @@ func Load(ctx context.Context, dst *sql.DB, schemaVersion int, r io.Reader) (map
 		return nil, err
 	}
 	defer tx.Rollback()
-	counts, seen := map[string]int64{}, map[string]bool{}
+	seen := map[string]bool{}
 	var stmt *sql.Stmt
-	var table string
-	var cols int
 	defer func() {
 		if stmt != nil {
 			stmt.Close()
 		}
 	}()
-	for {
-		var raw json.RawMessage
-		if err := dec.Decode(&raw); err != nil {
-			if err == io.EOF {
-				return nil, errors.New("the copy ends before its end: cut off")
+	rows, last, err := read(r, reading{
+		head: ofSchema(schemaVersion),
+		table: func(table string, columns []string) error {
+			if !slices.Contains(known, table) {
+				return errors.New("a table this database does not have")
 			}
-			return nil, err
-		}
-		if len(raw) > 0 && raw[0] == '[' {
-			if stmt == nil {
-				return nil, errors.New("a row before its table")
+			seen[table] = true
+			if stmt != nil {
+				stmt.Close()
 			}
-			var vals []json.RawMessage
-			if err := json.Unmarshal(raw, &vals); err != nil {
-				return nil, err
+			names := make([]string, len(columns))
+			marks := make([]string, len(columns))
+			for i, c := range columns {
+				names[i], marks[i] = quote(c), "?"
 			}
-			if len(vals) != cols {
-				return nil, fmt.Errorf("%s: a row of %d values, %d columns", table, len(vals), cols)
-			}
-			args := make([]any, len(vals))
-			for i, v := range vals {
-				if args[i], err = decode(v); err != nil {
-					return nil, fmt.Errorf("%s: %w", table, err)
-				}
-			}
-			if _, err := stmt.ExecContext(ctx, args...); err != nil {
-				return nil, fmt.Errorf("%s: %w", table, err)
-			}
-			counts[table]++
-			continue
-		}
-		var probe struct {
-			Table   *string          `json:"table"`
-			Columns []string         `json:"columns"`
-			End     bool             `json:"end"`
-			Rows    map[string]int64 `json:"rows"`
-			Last    map[string]int64 `json:"last"`
-		}
-		if err := json.Unmarshal(raw, &probe); err != nil {
-			return nil, err
-		}
-		if probe.End {
-			for _, all := range []map[string]int64{probe.Rows, counts} {
-				for t := range all {
-					if counts[t] != probe.Rows[t] {
-						return nil, fmt.Errorf("%s: %d rows read of %d", t, counts[t], probe.Rows[t])
-					}
-				}
-			}
-			for _, t := range known { // each is named, one without rows too
-				if !seen[t] {
-					return nil, fmt.Errorf("%s: this table is not in the copy", t)
-				}
-			}
-			// The sum over all of it stands after the last line, and is only looked at by whoever reads on.
-			if err := dec.Decode(&raw); err != io.EOF {
-				return nil, fmt.Errorf("the copy is damaged at its end: %w", cmp.Or(err, errors.New("more lines after the last")))
-			}
-			if err := sequences(ctx, tx, dst, probe.Last); err != nil {
-				return nil, err
-			}
-			return counts, tx.Commit()
-		}
-		if probe.Table == nil {
-			return nil, errors.New("a line of no known kind")
-		}
-		table = *probe.Table
-		if !slices.Contains(known, table) {
-			return nil, fmt.Errorf("a table this database does not have: %q", table)
-		}
-		seen[table] = true
-		if stmt != nil {
-			stmt.Close()
-		}
-		names := make([]string, len(probe.Columns))
-		marks := make([]string, len(probe.Columns))
-		for i, c := range probe.Columns {
-			names[i], marks[i] = quote(c), "?"
-		}
-		cols = len(names)
-		stmt, err = tx.PrepareContext(ctx, `INSERT INTO `+quote(table)+` (`+strings.Join(names, ", ")+`) VALUES (`+strings.Join(marks, ", ")+`)`)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", table, err)
+			var err error
+			stmt, err = tx.PrepareContext(ctx, `INSERT INTO `+quote(table)+` (`+strings.Join(names, ", ")+`) VALUES (`+strings.Join(marks, ", ")+`)`)
+			return err
+		},
+		row: func(values []any) error {
+			_, err := stmt.ExecContext(ctx, values...)
+			return err
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range known { // each is named, one without rows too
+		if !seen[t] {
+			return nil, fmt.Errorf("%s: this table is not in the copy", t)
 		}
 	}
+	if err := sequences(ctx, tx, dst, last); err != nil {
+		return nil, err
+	}
+	return rows, tx.Commit()
 }
 
 // sequences sets the counters past the rows copied in, and past those that were deleted before (last), so that the next row gets a
@@ -524,7 +572,9 @@ func numbered(ctx context.Context, tx *sql.Tx) (map[string]string, error) {
 		if err := rows.Scan(&t, &c); err != nil {
 			return nil, err
 		}
-		ids[t] = c
+		if slices.Contains(own, t) {
+			ids[t] = c
+		}
 	}
 	return ids, rows.Err()
 }
@@ -575,27 +625,38 @@ func Ext(d *sql.DB) string {
 	return ".sqlite"
 }
 
+var beforeName = func() {} // for tests
+
+// halfCopy is a name that only a copy has that was cut off: the daily one, the one before an upgrade, the one before a way back.
+var halfCopy = regexp.MustCompile(`^(daily-\d{8}|db-v\d{4,}-\d{8}T\d{6}\.\d{3}Z|db-before-rollback-\d{8}T\d{6})(\.sqlite|\.keptdump\.gz)(\.part|\.tmp|\.part\.tmp)$`)
+
 // Save writes a consistent copy of d to path, which must not exist: SQLite's own copy of its file, or for
 // PostgreSQL a dump. Nothing is left at path when it fails.
 func Save(ctx context.Context, d *sql.DB, path string) error {
 	if _, err := os.Stat(path); err == nil {
 		return fmt.Errorf("%s already exists", path)
 	}
-	if db.DialectOf(d) != db.Postgres {
-		return db.BackupTo(ctx, d, path)
-	}
 	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
-	if err != nil {
+	var f *os.File
+	var err error
+	if db.DialectOf(d) != db.Postgres {
+		if err := db.BackupTo(ctx, d, tmp); err != nil {
+			return err
+		}
+		f, err = os.OpenFile(tmp, os.O_RDWR, 0) // for it to reach the disk before it has its name
+	} else if f, err = os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640); err == nil {
+		err = Dump(ctx, d, f)
+	}
+	if f == nil {
 		return err
 	}
-	err = Dump(ctx, d, f)
 	if err == nil {
 		err = f.Sync()
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
+	beforeName()
 	if err == nil {
 		err = os.Rename(tmp, path)
 	}
@@ -614,7 +675,15 @@ func DailyCopy(ctx context.Context, d *sql.DB, dir string, now time.Time, keep i
 		return nil
 	}
 	tmp := target + ".part"
-	os.Remove(tmp) // left by a run that was cut off
+	in, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range in {
+		if halfCopy.MatchString(e.Name()) {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 	if err := Save(ctx, d, tmp); err != nil {
 		os.Remove(tmp)
 		return err
@@ -629,7 +698,9 @@ func DailyCopy(ctx context.Context, d *sql.DB, dir string, now time.Time, keep i
 	}
 	sort.Strings(old)
 	for i := 0; i < len(old)-keep; i++ {
-		os.Remove(old[i])
+		if old[i] != target { // of days when the clock was ahead there can be many, and all of them look newer than today's
+			os.Remove(old[i])
+		}
 	}
 	return nil
 }

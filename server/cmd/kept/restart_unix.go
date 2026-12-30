@@ -14,5 +14,6 @@ func startAgain() error {
 	if err != nil {
 		return err
 	}
+	os.Setenv(startedAgain, "1")
 	return syscall.Exec(exe, os.Args, os.Environ())
 }

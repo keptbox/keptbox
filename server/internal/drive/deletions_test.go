@@ -513,3 +513,36 @@ func TestAFoldersSizeIsNotTheOneFromBefore(t *testing.T) {
 		t.Errorf("A: %d, not 600", got)
 	}
 }
+
+// What was deleted for good is gone from the disk before it is forgotten that it was to go.
+func TestDeletedForGoodIsOnTheDiskBeforeItIsForgotten(t *testing.T) {
+	e := setup(t)
+	box := e.mkdir(e.root, "Box")
+	e.upload(box, "a.txt", "a", "")
+	one := e.upload(e.root, "b.txt", "b", "")
+	e.trash(box)
+	e.trash(one)
+	if _, err := e.d.EmptyTrash(e.ctx, e.user.ID); err != nil {
+		t.Fatal(err)
+	}
+	trash, asked := filepath.Join(e.cfg.StateDir(), "trash"), 0
+	e.d.SetSyncDir(func(dir string) {
+		if dir != trash {
+			return
+		}
+		asked++
+		if left, err := os.ReadDir(trash); err != nil || len(left) != 0 {
+			t.Errorf("written out with %d still in it (%v)", len(left), err)
+		}
+		if n := e.rows(`SELECT count(*) FROM deletions`); n != 2 {
+			t.Errorf("%d noted as to go, not 2", n)
+		}
+	})
+	e.settle()
+	if asked != 1 { // once for all, not once for each
+		t.Fatalf("written out %d times", asked)
+	}
+	if n := e.rows(`SELECT count(*) FROM deletions`); n != 0 {
+		t.Fatalf("%d still to go", n)
+	}
+}

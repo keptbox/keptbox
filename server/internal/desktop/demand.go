@@ -36,10 +36,11 @@ func under(p, root string) bool {
 }
 
 func (e *Engine) prepare() error {
+	e.disturb("prepare")
 	if err := e.plain(Kept + "/tmp"); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(e.abs(Kept+"/tmp"), 0700); err != nil {
+	if err := e.makeHere(Kept+"/tmp", 0o700); err != nil {
 		return err
 	}
 	hideOwn(e.F.Local)
@@ -123,7 +124,7 @@ func (e *Engine) archive(p string, want *local) error {
 		return errors.New("the file changed here. Sync first")
 	}
 	pending := b
-	pending.Online, pending.Ino = true, 0
+	pending.Online, pending.Ino, pending.Born = true, 0, 0
 	if err := e.setEntries(map[string]*Entry{p: &pending}, p); err != nil {
 		return err
 	}
@@ -271,7 +272,7 @@ func (e *Engine) availability(ctx context.Context, root string, keep bool) error
 		}
 		mode := fi.Mode().Perm()
 		b.LocalMode = &mode
-		b.Online, b.Ino = true, 0
+		b.Online, b.Ino, b.Born = true, 0, 0
 		e.pending[p] = b
 	}
 	if err := e.save(); err != nil {

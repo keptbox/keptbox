@@ -283,6 +283,8 @@ void main() {
     var failMeta = 0;
     Future<void> Function(String id)? naming; // before a name is stored
     var saysGone = true; // a server from before that question does not
+    int? isNow; // which vault the server says it has, if it knows of that
+    final sealedFor = <int?>[];
     var seq = 0;
 
     Api api() => Api('https://k', token: 't', client: MockClient((r) async {
@@ -292,7 +294,7 @@ void main() {
             vaultHeader = jsonDecode(r.body)['header'];
             headerWrites.add(vaultHeader!);
           }
-          if (path.endsWith('/me/vault')) return http.Response(jsonEncode({'header': offered?.$1 ?? vaultHeader, 'revision': offered?.$2 ?? 1}), 200);
+          if (path.endsWith('/me/vault')) return http.Response(jsonEncode({'header': offered?.$1 ?? vaultHeader, 'revision': offered?.$2 ?? 1, 'began': ?isNow}), 200);
           if (path.endsWith('/me/vault/items')) {
             return http.Response(jsonEncode({'items': [for (final e in metas.entries) {'id': e.key, 'rev': 1, 'size': stored[e.key]?.length ?? 0, 'meta': e.value}]}), 200);
           }
@@ -303,6 +305,9 @@ void main() {
           if (path.contains('/me/vault/items/')) {
             await naming?.call(path.split('/').last);
             if (failMeta-- > 0) return http.Response('', 503);
+            final began = jsonDecode(r.body)['began'];
+            sealedFor.add(began);
+            if (began != null && isNow != null && began != isNow) return http.Response(jsonEncode({'error': {'code': 'other_vault', 'message': 'started over'}}), 409);
             metas[path.split('/').last] = jsonDecode(r.body)['meta'];
             return http.Response('{}', 200);
           }
@@ -398,6 +403,99 @@ void main() {
       await again.recover(fresh);
       expect(again.isOpen, true);
       vaultHeader = before;
+    });
+
+    group('a vault that was deleted on another device while it is open here', () {
+      Future<(Vault, int Function())> stale() async {
+        isNow = 1700000000000;
+        addTearDown(() {
+          isNow = null;
+          sealedFor.clear();
+        });
+        final v = await opened();
+        var said = 0;
+        v.onAnew = () => said++;
+        calls.clear();
+        return (v, () => said);
+      }
+
+      final original = Node('orig', 'deed.txt', false, 5, 'text/plain', 1, 0);
+
+      test('takes no file from My files: the original stays, and the copy nobody can open goes', () async {
+        final (v, said) = await stale();
+        stored['orig'] = Uint8List.fromList(utf8.encode('deed!'));
+        isNow = isNow! + 5000;
+        await expectLater(v.bringIn(original), throwsA(isA<VaultError>().having((e) => e.message, 'why', Vault.anewText)));
+        expect(stored['orig'], isNotNull, reason: 'the only copy');
+        expect(calls.where((c) => c.contains('orig') && c.startsWith('DELETE')), isEmpty);
+        expect(sealedFor, [1700000000000]);
+        expect(stored.keys.where((k) => k == 'n$seq'), isEmpty);
+        expect(v.isOpen, false);
+        expect(said(), 1);
+      });
+
+      test('the same vault takes it', () async {
+        final (v, said) = await stale();
+        stored['orig'] = Uint8List.fromList(utf8.encode('deed!'));
+        await v.bringIn(original);
+        expect(stored['orig'], isNull);
+        expect(sealedFor, everyElement(1700000000000));
+        expect(v.isOpen, true);
+        expect(said(), 0);
+      });
+
+      test('locked while the last check of a move runs, the original stays', () async {
+        final (v, _) = await stale();
+        stored['orig'] = Uint8List.fromList(utf8.encode('deed!'));
+        await expectLater(
+          v.bringIn(original, picture: (_) async {
+            await v.lock();
+            return null;
+          }),
+          throwsA(isA<VaultError>()),
+        );
+        expect(stored['orig'], isNotNull);
+      });
+
+      test('writes nothing over the header of the new one, and closes', () async {
+        final (v, said) = await stale();
+        headerWrites = [];
+        isNow = isNow! + 5000;
+        await expectLater(v.addPhone('Mine'), throwsA(isA<VaultError>()));
+        expect(headerWrites, isEmpty);
+        expect(v.isOpen, false);
+        expect(said(), 1);
+      });
+
+      test('an old header is known again after hundreds of others', () async {
+        SharedPreferences.setMockInitialValues({});
+        addTearDown(() => offered = null);
+        final v = Vault(api(), 'root', Directory('${dir.path}/temp'));
+        String nth(int i) => jsonEncode({...jsonDecode(vaultHeader!) as Map<String, dynamic>, 'n': i});
+        for (var i = 1; i <= 400; i++) {
+          offered = (nth(i), i);
+          await v.load();
+          expect(v.older, isNull);
+        }
+        offered = (nth(1), 401);
+        await v.load();
+        expect(v.older, (seen: 400, now: 401));
+      });
+
+      test('says so when the list has only what it cannot read', () async {
+        final (v, said) = await stale();
+        final before = {...metas};
+        addTearDown(() => metas
+          ..clear()
+          ..addAll(before));
+        isNow = isNow! + 5000;
+        metas
+          ..clear()
+          ..['theirs'] = base64.encode(List.filled(60, 7));
+        await expectLater(v.list(), throwsA(isA<VaultError>()));
+        expect(v.isOpen, false);
+        expect(said(), 1);
+      });
     });
 
     group('a film while it arrives (K918)', () {

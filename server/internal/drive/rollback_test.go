@@ -253,16 +253,17 @@ func TestTheAccountGoingBackLeavesItsDisksAlone(t *testing.T) {
 // Rewind does not show the vault, so going back must not touch it: one made after the date would go to the trash whole.
 func TestGoingBackLeavesTheVaultAlone(t *testing.T) {
 	e := setup(t)
+	e.vault()
 	e.upload(e.root, "a.txt", "a", "")
 	at := mark()
 	vault := e.mkdir(e.root, drive.VaultFolder)
 	sealed := e.upload(vault, "sealed", "secret", "")
-	if err := e.d.SetVaultItem(e.ctx, e.user.ID, sealed.ID, "meta"); err != nil {
+	if err := e.d.SetVaultItem(e.ctx, e.user.ID, sealed.ID, "meta", 0); err != nil {
 		t.Fatal(err)
 	}
 	later := mark()
 	thrown := e.upload(vault, "thrown", "secret 2", "")
-	if err := e.d.SetVaultItem(e.ctx, e.user.ID, thrown.ID, "meta"); err != nil {
+	if err := e.d.SetVaultItem(e.ctx, e.user.ID, thrown.ID, "meta", 0); err != nil {
 		t.Fatal(err)
 	}
 	between := mark()

@@ -54,6 +54,16 @@ func TestAFileGoneMeanwhileLeavesNoTextBehind(t *testing.T) {
 	if got := count(); got != before {
 		t.Fatalf("%d texts in the index for no file", got-before)
 	}
+	// Deleted for good a moment ago: its row waits for the files to go, and takes no text either.
+	if _, err := e.db.Exec(`UPDATE nodes SET trashed_at = 0 WHERE id = ?`, f.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.d.StoreText(e.ctx, f, "the words of a file deleted for good"); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(); got != before {
+		t.Fatalf("%d texts in the index for a file that is going", got-before)
+	}
 }
 
 // K1790 (audit A15): a zip whose list of contents is too long is refused before it is read into memory,

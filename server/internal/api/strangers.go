@@ -15,7 +15,19 @@ var ( // variables for tests
 	strangerTakes = 5 * time.Minute // a page over the slowest mobile network
 )
 
+// How much of a request is held in memory at once.
+const (
+	MaxHead     = 64 << 10 // of each request: a thousand things chosen for one zip are 40 KB
+	strangerMax = 64 << 10 // a sign-in, a password of a link
+	knownMax    = 1 << 20
+)
+
 type strangerKey struct{}
+
+type stranger struct {
+	rc    *http.ResponseController
+	known bool
+}
 
 // strangerBody is what a stranger says. Once all is said, the time for it no longer counts: it would end the answer.
 type strangerBody struct {
@@ -36,7 +48,7 @@ func strangers(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rc := http.NewResponseController(w)
 		rc.SetWriteDeadline(time.Now().Add(strangerTakes)) // for each request anew: the one before on this connection had its own
-		r = r.WithContext(context.WithValue(r.Context(), strangerKey{}, rc))
+		r = r.WithContext(context.WithValue(r.Context(), strangerKey{}, &stranger{rc: rc}))
 		if r.Body != nil && r.Body != http.NoBody {
 			rc.SetReadDeadline(time.Now().Add(strangerSays))
 			r.Body = strangerBody{r.Body, rc}
@@ -47,8 +59,17 @@ func strangers(next http.Handler) http.Handler {
 
 // known is called by each way in (authed, publicWith, WebDAV) once it knows who asks: nothing is cut off for its time from then on.
 func known(r *http.Request) {
-	if rc, ok := r.Context().Value(strangerKey{}).(*http.ResponseController); ok {
-		rc.SetReadDeadline(time.Time{})
-		rc.SetWriteDeadline(time.Time{})
+	if one, ok := r.Context().Value(strangerKey{}).(*stranger); ok {
+		one.known = true
+		one.rc.SetReadDeadline(time.Time{})
+		one.rc.SetWriteDeadline(time.Time{})
 	}
+}
+
+// mostJSON is how much of a request's words is taken into memory.
+func mostJSON(r *http.Request) int64 {
+	if one, ok := r.Context().Value(strangerKey{}).(*stranger); ok && !one.known {
+		return strangerMax
+	}
+	return knownMax
 }

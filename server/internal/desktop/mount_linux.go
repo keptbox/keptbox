@@ -43,7 +43,7 @@ func (c *Client) mountFolder(e *Engine) error {
 	if err != nil {
 		return err
 	}
-	n := &diskNode{e: e, link: os.Link, changed: func() {
+	n := &diskNode{e: e, link: os.Link, dev: device(e.F.Local), changed: func() {
 		c.marksChanged(root)
 		select {
 		case c.heard <- struct{}{}:
@@ -73,6 +73,28 @@ type diskNode struct {
 	e       *Engine
 	link    func(string, string) error
 	changed func()
+	dev     uint64 // the disk the folder itself is on
+}
+
+// device is the disk that path is on, or 0.
+func device(path string) uint64 {
+	var st syscall.Stat_t
+	if syscall.Stat(path, &st) != nil {
+		return 0
+	}
+	return uint64(st.Dev)
+}
+
+// number tells the files here apart. Another disk inside the folder, mounted there or a subvolume, numbers its own from the
+// start again: two files of one number were one file to those who used them, and what was written to the first
+// went into the second.
+func (n *diskNode) number(st *syscall.Stat_t) uint64 {
+	if uint64(st.Dev) == n.dev {
+		return st.Ino
+	}
+	h := fnv.New64a()
+	fmt.Fprintf(h, "%d/%d", uint64(st.Dev), st.Ino)
+	return h.Sum64() | (1 << 63)
 }
 
 func (n *diskNode) rel() string { return n.Path(n.Root()) }
@@ -92,6 +114,7 @@ func (n *diskNode) attr(p string, out *fuse.Attr) syscall.Errno {
 	if err := syscall.Lstat(n.e.abs(p), &st); err == nil {
 		out.FromStat(&st)
 		if !known || b.Dir || out.Mode&syscall.S_IFMT != syscall.S_IFREG || !b.Online && (!b.Virtual || b.Ino != out.Ino) {
+			out.Ino = n.number(&st)
 			return 0
 		}
 	} else {
@@ -132,7 +155,7 @@ func (n *diskNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) 
 	if errno := n.attr(path.Join(n.rel(), name), &out.Attr); errno != 0 {
 		return nil, errno
 	}
-	child := &diskNode{e: n.e, link: n.link, changed: n.changed}
+	child := &diskNode{e: n.e, link: n.link, changed: n.changed, dev: n.dev}
 	return n.NewInode(ctx, child, fs.StableAttr{Mode: out.Mode, Ino: out.Ino}), 0
 }
 
@@ -176,7 +199,15 @@ func (n *diskNode) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 		}
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
-	return fs.NewListDirStream(list), 0
+	// Itself and the one above, as every folder on a disk lists them, and nobody adds them here. File managers go by
+	// ".": Dolphin found nothing in a new folder, took it for one that may not be written to and refused to paste.
+	itself := n.StableAttr().Ino
+	above := itself // of the folder at the top, the one above is outside
+	if _, up := n.Parent(); up != nil {
+		above = up.StableAttr().Ino
+	}
+	dots := []fuse.DirEntry{{Name: ".", Mode: syscall.S_IFDIR, Ino: itself}, {Name: "..", Mode: syscall.S_IFDIR, Ino: above}}
+	return fs.NewListDirStream(append(dots, list...)), 0
 }
 
 type diskFile struct {
@@ -292,7 +323,7 @@ func (e *Engine) materialize(ctx context.Context, p string, truncate bool) error
 	b.Online = false
 	b.Virtual = true
 	b.LocalMode = nil
-	b.Ino = fileID(e.abs(p))
+	b.Ino, b.Born = fileID(e.abs(p)), bornAt(e.abs(p))
 	e.base[p] = b
 	e.publish(false)
 	e.edited(p)

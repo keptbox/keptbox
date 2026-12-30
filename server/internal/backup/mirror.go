@@ -9,11 +9,17 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"math"
+	"math/rand/v2"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
+	"unicode"
+
+	"github.com/keptbox/keptbox/server/internal/disks"
 )
 
 // A plain copy (ADR 0019): the user's files as ordinary files on a disk of
@@ -29,7 +35,9 @@ const (
 	mirrorDeleted  = ".deleted"
 	mirrorMark     = ".keptbox-copy"
 	mirrorPart     = ".keptbox-part" // the file being written
+	mirrorTry      = ".keptbox-try"  // where a name is tried
 	mirrorStamp    = "20060102-150405"
+	mirrorUnsure   = "-date-unknown" // after the stamp of a run whose clock could not be believed
 )
 
 // ErrTargetGone means the disk with the copy is not there. An unmounted disk
@@ -112,15 +120,21 @@ func claimMirror(dir, username, account, has string, since time.Time) (string, e
 
 // markMirror says in a folder whose copy it is; first, only if nobody has said it yet.
 func markMirror(dir, name, account string, first bool) error {
-	p := filepath.Join(dir, name)
-	if err := os.MkdirAll(filepath.Join(p, mirrorFiles), 0o750); err != nil {
+	open, how := os.OpenRoot, os.O_WRONLY|os.O_TRUNC // one that is there is written to, and none made where its disk was
+	if first {
+		open, how = beginIn, os.O_WRONLY|os.O_CREATE|os.O_EXCL
+	}
+	root, err := open(dir)
+	if err != nil {
 		return err
 	}
-	how := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	defer root.Close()
 	if first {
-		how |= os.O_EXCL
+		if err := root.MkdirAll(filepath.Join(name, mirrorFiles), 0o750); err != nil {
+			return err
+		}
 	}
-	f, err := os.OpenFile(filepath.Join(p, mirrorMark), how, 0o640)
+	f, err := root.OpenFile(filepath.Join(name, mirrorMark), how, 0o640)
 	if err != nil {
 		return err
 	}
@@ -166,6 +180,9 @@ func mirrorTo(ctx context.Context, dir, name string, src Source, newHash func() 
 	}
 	holds := readSums(root)
 	defer holds.close(nil)
+	if err := lookAtCopy(ctx, root, entries, holds, newHash, &res); err != nil {
+		return res, err
+	}
 	// Before touching anything: a copy that stops halfway helps nobody.
 	var need int64
 	for _, e := range entries {
@@ -180,8 +197,9 @@ func mirrorTo(ctx context.Context, dir, name string, src Source, newHash func() 
 	if free, ok := freeSpace(base); ok && need > free {
 		return res, tooBig(need, free)
 	}
-	stamp := freeStamp(root, now)
+	stamp := freeStamp(root, now, byAge)
 	begun := time.Now()
+	most := mostOn(base)
 	wanted := map[string]bool{}
 	for _, e := range entries {
 		if err := ctx.Err(); err != nil {
@@ -192,6 +210,9 @@ func mirrorTo(ctx context.Context, dir, name string, src Source, newHash func() 
 			return res, fmt.Errorf("unsafe path %q", e.Path)
 		}
 		wanted[e.Path] = true
+		for up := path.Dir(e.Path); up != "." && !wanted[up]; up = path.Dir(up) {
+			wanted[up] = true // a folder with something in it that belongs here is not put aside
+		}
 		target := filepath.Join(mirrorFiles, rel)
 		if e.Dir {
 			if fi, err := root.Lstat(target); err == nil && !fi.IsDir() {
@@ -199,9 +220,15 @@ func mirrorTo(ctx context.Context, dir, name string, src Source, newHash func() 
 					return res, err
 				}
 			}
-			if err := root.MkdirAll(target, 0o750); err != nil {
+			if err := mirrorMkdir(root, target); oddName(err) {
+				res.untaken(e.Path, err) // and with it what is in it
+			} else if err != nil {
 				return res, err
 			}
+			continue
+		}
+		if e.Size > most {
+			res.untaken(e.Path, syscall.EFBIG)
 			continue
 		}
 		fi, err := root.Lstat(target)
@@ -229,6 +256,10 @@ func mirrorTo(ctx context.Context, dir, name string, src Source, newHash func() 
 			continue
 		}
 		if err := copyIn(ctx, root, target, e, src, newHash, stamp, holds); err != nil {
+			if oddName(err) || errors.Is(err, syscall.EFBIG) {
+				res.untaken(e.Path, err)
+				continue
+			}
 			if isDiskError(err) || errors.Is(fullError(err), ErrTargetFull) {
 				return res, fullError(err)
 			}
@@ -271,10 +302,82 @@ func mirrorTo(ctx context.Context, dir, name string, src Source, newHash func() 
 	if err := holds.close(wanted); err != nil {
 		return res, fullError(err)
 	}
+	if err := writeOut(root); err != nil { // before anybody is told that it is done
+		return res, fullError(diskError{err})
+	}
 	if !byAge {
 		return res, nil
 	}
 	return res, pruneDeleted(root, now)
+}
+
+// How a folder is made and a file put in place; tests put a disk there that does not take every name.
+var (
+	mirrorMkdir  = func(root *os.Root, name string) error { return root.MkdirAll(name, 0o750) }
+	mirrorRename = (*os.Root).Rename
+)
+
+// lookAtCopy reads some files of the copy, by chance, and holds them against what the list says (ADR 0125, as lookInto does
+// for an encrypted backup). What is not so any more is taken from the list: the run then reads it, and copies it again.
+func lookAtCopy(ctx context.Context, root *os.Root, entries []Entry, holds *sums, newHash func() hash.Hash, res *Result) error {
+	var there []Entry
+	for _, e := range entries {
+		if held := holds.of[e.Path]; !e.Dir && e.Hash != "" && held == e.Hash && e.Size <= lookLargest {
+			there = append(there, e)
+		}
+	}
+	rand.Shuffle(len(there), func(i, j int) { there[i], there[j] = there[j], there[i] })
+	there = there[:min(len(there), lookAllFiles)]
+	var read int64
+	for round := lookFiles; len(there) > 0; round *= 2 {
+		found := 0
+		for _, e := range there[:min(round, len(there))] {
+			if read >= lookAllBytes {
+				return nil
+			}
+			target := filepath.Join(mirrorFiles, filepath.FromSlash(e.Path))
+			if fi, err := root.Lstat(target); err != nil || !looksLike(fi, e) {
+				continue // it is copied anyway
+			}
+			read += e.Size
+			sum, err := sumOf(ctx, root, target, newHash())
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err == nil && sum == e.Hash {
+				continue
+			}
+			if _, err := root.Stat(mirrorMark); err != nil { // the disk, and not the file
+				return ErrTargetGone
+			}
+			delete(holds.of, e.Path)
+			res.Damaged++
+			found++
+		}
+		there = there[min(round, len(there)):]
+		if found == 0 {
+			break
+		}
+	}
+	return nil
+}
+
+// nameTaken tries a name that some disks do not take (exFAT and FAT32 want none of these signs), on an empty folder.
+func nameTaken(root *os.Root, name string) error {
+	if !strings.ContainsAny(name, `:?*"<>|\`) && !strings.ContainsFunc(name, unicode.IsControl) && !strings.HasSuffix(name, " ") && !strings.HasSuffix(name, ".") {
+		return nil
+	}
+	defer root.RemoveAll(mirrorTry)
+	return mirrorMkdir(root, filepath.Join(mirrorTry, name))
+}
+
+// mostOn is how large a file can be on the disk a folder is on.
+var mostOn = func(dir string) int64 {
+	switch disks.Check(dir).Type {
+	case "vfat", "msdos", "fuse.fusefat":
+		return 4<<30 - 1
+	}
+	return math.MaxInt64
 }
 
 // looksLike says whether a file of the copy has the size and the date of the person's.
@@ -300,7 +403,10 @@ func copyIn(ctx context.Context, root *os.Root, target string, e Entry, src Sour
 		return err
 	}
 	defer in.Close()
-	if err := root.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+	if err := mirrorMkdir(root, filepath.Dir(target)); err != nil {
+		return diskError{err}
+	}
+	if err := nameTaken(root, filepath.Base(target)); err != nil { // before the whole of it is written
 		return diskError{err}
 	}
 	tmp := mirrorPart // not beside the file: whatever name it had there, one of the person's own could have it too
@@ -335,17 +441,20 @@ func copyIn(ctx context.Context, root *os.Root, target string, e Entry, src Sour
 	if err := holds.put(e.Path, e.Hash); err != nil { // first: said of a file that is not in place yet, it is only copied again
 		return diskError{err}
 	}
-	if err := root.Rename(tmp, target); err != nil {
+	if err := mirrorRename(root, tmp, target); err != nil {
 		return diskError{err}
 	}
 	return nil
 }
 
 // freeStamp is the time of a run as a folder of .deleted that is not there yet: what an earlier one put aside in the same second is not
-// written over.
-func freeStamp(root *os.Root, now time.Time) string {
+// written over. When the clock cannot be believed the name says so, and the 30 days begin once it can (pruneDeleted).
+func freeStamp(root *os.Root, now time.Time, sure bool) string {
 	for {
 		stamp := now.UTC().Format(mirrorStamp)
+		if !sure {
+			stamp += mirrorUnsure
+		}
 		if _, err := root.Lstat(filepath.Join(mirrorDeleted, stamp)); err != nil {
 			return stamp
 		}
@@ -371,6 +480,12 @@ func pruneDeleted(root *os.Root, now time.Time) error {
 	}
 	limit := now.AddDate(0, 0, -MirrorKeepDays)
 	for _, de := range list {
+		if strings.HasSuffix(de.Name(), mirrorUnsure) {
+			if err := root.Rename(filepath.Join(mirrorDeleted, de.Name()), filepath.Join(mirrorDeleted, freeStamp(root, now, true))); err != nil {
+				return err
+			}
+			continue
+		}
 		t, err := time.Parse(mirrorStamp, de.Name())
 		if err != nil || !t.Before(limit) {
 			continue // not one of ours, or still kept
@@ -382,7 +497,23 @@ func pruneDeleted(root *os.Root, now time.Time) error {
 	return nil
 }
 
-// copyPlain brings a plain copy back: its files, not what was set aside in .deleted.
+// readError is what went wrong with a file of the copy, as opposed to with where it goes.
+type readError struct{ error }
+
+func (r readError) Unwrap() error { return r.error }
+
+type sayingWho struct{ r io.Reader }
+
+func (s sayingWho) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		err = readError{err}
+	}
+	return n, err
+}
+
+// copyPlain brings a plain copy back: its files, not what was set aside in .deleted. What cannot be read, on a disk
+// that wears out, is told with a *Missed, and the others come back.
 func copyPlain(ctx context.Context, from, to string, room func(need int64) error, report func(Progress)) error {
 	var p Progress
 	p.Phase = "restoring"
@@ -397,19 +528,21 @@ func copyPlain(ctx context.Context, from, to string, room func(need int64) error
 	}
 	defer dst.Close()
 	// How much it is, first: it must fit, and the person sees how far it is.
-	err = fs.WalkDir(src.FS(), ".", func(_ string, d fs.DirEntry, err error) error {
-		if err == nil {
-			err = ctx.Err()
+	err = fs.WalkDir(src.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		if err != nil || !d.Type().IsRegular() {
+		if err != nil && rel == "." {
 			return err
 		}
-		info, err := d.Info()
-		if err == nil {
+		if err != nil || !d.Type().IsRegular() {
+			return nil // what cannot be read is told below
+		}
+		if info, err := d.Info(); err == nil {
 			p.FilesTotal++
 			p.BytesTotal += info.Size()
 		}
-		return err
+		return nil
 	})
 	if err != nil {
 		return err
@@ -419,49 +552,79 @@ func copyPlain(ctx context.Context, from, to string, room func(need int64) error
 	}
 	report(p)
 	left := p.BytesTotal
-	return fs.WalkDir(src.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
+	var missed Missed
+	last := false // whether the last one could not be read
+	err = fs.WalkDir(src.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		if rel == "." {
-			return nil
-		}
-		if d.IsDir() {
-			return dst.MkdirAll(rel, 0o750)
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
 			return err
 		}
-		in, err := src.Open(rel)
-		if err != nil {
+		if err == nil {
+			if !d.IsDir() && !d.Type().IsRegular() {
+				return nil
+			}
+			if d.IsDir() {
+				err = dst.MkdirAll(rel, 0o750)
+			} else {
+				var n int64
+				n, err = copyOne(src, dst, rel, &left)
+				if err == nil {
+					p.Files++
+					p.Bytes += n
+					report(p)
+				}
+			}
+		} else {
+			err = readError{err} // a folder that cannot be listed
+		}
+		var unread readError
+		last = errors.As(err, &unread)
+		if !last && !oddName(err) {
 			return err
 		}
-		defer in.Close()
-		out, err := dst.Create(rel)
-		if err != nil {
-			return err
+		missed.add(rel, err)
+		if d != nil && d.IsDir() {
+			return fs.SkipDir
 		}
-		n, err := io.Copy(out, io.LimitReader(in, left+1))
-		if left -= n; err == nil && left < 0 { // there was asked for room for what it held at the beginning
-			err = fmt.Errorf("%s: %w", rel, errChanged)
-		}
-		if cerr := out.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
-			dst.Remove(rel)
-			return err
-		}
-		p.Files++
-		p.Bytes += n
-		report(p)
-		return dst.Chtimes(rel, info.ModTime(), info.ModTime())
+		return nil
 	})
+	if err != nil || len(missed.Files) == 0 {
+		return err
+	}
+	if last { // the file, or the disk?
+		if _, err := os.ReadDir(from); err != nil {
+			return ErrTargetGone
+		}
+	}
+	return &missed
+}
+
+func copyOne(src, dst *os.Root, rel string, left *int64) (int64, error) {
+	in, err := src.Open(rel)
+	if err != nil {
+		return 0, readError{err}
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return 0, readError{err}
+	}
+	out, err := dst.Create(rel)
+	if err != nil {
+		return 0, err
+	}
+	n, err := io.Copy(out, io.LimitReader(sayingWho{in}, *left+1))
+	if *left -= n; err == nil && *left < 0 { // there was asked for room for what it held at the beginning
+		err = fmt.Errorf("%s: %w", rel, errChanged)
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		dst.Remove(rel)
+		return n, err
+	}
+	return n, dst.Chtimes(rel, info.ModTime(), info.ModTime())
 }

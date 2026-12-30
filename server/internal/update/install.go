@@ -74,8 +74,10 @@ var (
 	ErrNoKey     = errors.New("this build has no update key: replace the binary by hand")
 	ErrSignature = errors.New("the update's signature is not valid: nothing was changed")
 	ErrUpToDate  = errors.New("already up to date")
-	ErrBusy      = errors.New("another update is being installed: nothing was changed")
-	ErrNoVersion = errors.New("this build has no version number, so it cannot tell what is newer")
+	// ErrAnotherVersion: another update came first, or somebody put another build there by hand.
+	ErrAnotherVersion = errors.New("another version has been put in place meanwhile: start the program again, then look for updates")
+	ErrBusy           = errors.New("another update is being installed: nothing was changed")
+	ErrNoVersion      = errors.New("this build has no version number, so it cannot tell what is newer")
 )
 
 // Platform names this build's entry in a manifest.
@@ -296,6 +298,10 @@ func (in Installer) Install(ctx context.Context, m Manifest) error {
 		return err
 	}
 	defer unlock()
+	// Whoever asked did so for the build they run, and what is newer was judged by that one. It is what is replaced, and kept to go back to: is it there still?
+	if err := runs(ctx, in.Exe, in.Current); err != nil {
+		return fmt.Errorf("%w (%w)", ErrAnotherVersion, err)
+	}
 	// Next to the binary: the final rename must not cross file systems.
 	tmp, err := os.CreateTemp(dir, ".kept-update-*")
 	if err != nil {
@@ -445,9 +451,24 @@ func Restore(ctx context.Context, exe string, r Record) error {
 	return os.Remove(exe + recordExt)
 }
 
+var toDisk = (*os.File).Sync // tests imagine a disk here
+
+// writeAtomic has the disk write it down before it has its name: empty after a power cut, it said that there was nothing to go back to.
 func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, mode); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = toDisk(f)
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		os.Remove(tmp)
 		return err
 	}
 	return os.Rename(tmp, path)
@@ -463,12 +484,17 @@ func copyFile(from, to string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(dst, src); err != nil {
-		dst.Close()
-		os.Remove(to)
-		return err
+	_, err = io.Copy(dst, src)
+	if err == nil {
+		err = toDisk(dst)
 	}
-	return dst.Close()
+	if closeErr := dst.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		os.Remove(to)
+	}
+	return err
 }
 
 func syncDir(dir string) {

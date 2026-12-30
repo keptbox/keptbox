@@ -24,14 +24,15 @@ func (e *env) names(parent drive.Node) []string {
 // What the vault keeps must not turn up among the owner's files.
 func TestTheVaultIsNotAmongMyFiles(t *testing.T) {
 	e := setup(t)
+	e.vault()
 	vault := e.mkdir(e.root, drive.VaultFolder)
 	sealed := e.upload(vault, "0a1b.kbv", "KBV1 sealed", "")
-	if err := e.d.SetVaultItem(e.ctx, e.user.ID, sealed.ID, "meta"); err != nil {
+	if err := e.d.SetVaultItem(e.ctx, e.user.ID, sealed.ID, "meta", 0); err != nil {
 		t.Fatal(err)
 	}
 	mine := e.upload(e.root, "mine.txt", "hello", "")
 	// Only a file in the vault's folder can be marked: otherwise any file could be hidden (review F7).
-	if err := e.d.SetVaultItem(e.ctx, e.user.ID, mine.ID, "meta"); !errors.Is(err, drive.ErrNotInVaultFolder) {
+	if err := e.d.SetVaultItem(e.ctx, e.user.ID, mine.ID, "meta", 0); !errors.Is(err, drive.ErrNotInVaultFolder) {
 		t.Fatalf("a file outside the vault's folder: %v", err)
 	}
 

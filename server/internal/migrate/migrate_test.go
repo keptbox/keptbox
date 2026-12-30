@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -190,6 +191,34 @@ func TestBackupsArePruned(t *testing.T) {
 	}
 }
 
+// The copy an upgrade was just made from is the one to go back to: it stays, though those before it are dated later.
+func TestTheBackupJustMadeIsNotPruned(t *testing.T) {
+	d, dir := openDB(t)
+	ctx := context.Background()
+	backups := filepath.Join(dir, "backups")
+	if _, err := migrate.Run(ctx, d, fakeMigrations(2), backups); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(backups, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for i := range migrate.KeepBackups + 1 {
+		if err := os.WriteFile(filepath.Join(backups, fmt.Sprintf("db-v0002-209901%02dT000000.000Z.sqlite", i+1)), []byte("x"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := migrate.Run(ctx, d, fakeMigrations(5), backups)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(res.Backup); err != nil {
+		t.Fatalf("the backup just made: %v", err)
+	}
+	if left, _ := os.ReadDir(backups); len(left) != migrate.KeepBackups+1 {
+		t.Fatalf("%d files", len(left))
+	}
+}
+
 // 0027 gives videos already read the day On this day goes by, and leaves photos and the rest alone.
 func TestVideosGetTheirDay(t *testing.T) {
 	d, dir := openDB(t)
@@ -351,6 +380,57 @@ func TestSongsWithoutANumberAreReadAgain(t *testing.T) {
 	if err := d.QueryRowContext(ctx, `SELECT group_concat(id) FROM (SELECT id FROM nodes WHERE kind = 'file' AND facts_rev <> rev ORDER BY id)`).Scan(&waiting); err != nil || waiting != "disc,none" {
 		t.Fatalf("waiting: %q, %v", waiting, err)
 	}
+}
+
+// typesByName has files of a server whose system knew no types take the step to 0069, and says what they are then.
+func typesByName(t *testing.T, d *sql.DB, all fs.FS, backups string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := migrate.RunTo(ctx, d, all, backups, 68); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO users (id, username, email, display_name, created_at, updated_at) VALUES ('u1', 'a', 'a@example.com', 'A', 0, 0)`,
+		`INSERT INTO nodes (id, owner_id, parent_id, name, kind, mtime, created_at) VALUES ('root', 'u1', NULL, '', 'dir', 0, 0), ('dir', 'u1', 'root', 'my.heic', 'dir', 0, 0)`,
+	} {
+		if _, err := d.ExecContext(ctx, q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	none, bytes := any(nil), any("application/octet-stream")
+	for _, c := range []struct {
+		name string
+		mime any
+	}{{"a.heic", bytes}, {"My. Photo.HEIC", none}, {"b.cr3", none}, {"c.mov", bytes}, {"d.jpg", "image/jpeg"}, {"e.bin", bytes}, {"heic", bytes}, {"f.heic", "text/plain"}, {"g.", none}, {".cr3", bytes}, {"h.heic.txt", none}} {
+		if _, err := d.ExecContext(ctx, `INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, mime, mtime, created_at) VALUES (?, 'u1', 'root', ?, ?, 'file', ?, 0, 0)`, c.name, c.name, c.name, c.mime); err != nil {
+			t.Fatal(c.name, err)
+		}
+	}
+	if _, err := migrate.Run(ctx, d, all, backups); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := d.QueryContext(ctx, `SELECT name, COALESCE(mime, '-'), COALESCE(category, '-') FROM nodes WHERE parent_id = 'root'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]string{}
+	for rows.Next() {
+		var name, mime, category string
+		if err := rows.Scan(&name, &mime, &category); err != nil {
+			t.Fatal(err)
+		}
+		got[name] = mime + " " + category
+	}
+	if want := map[string]string{"a.heic": "image/heif images", "My. Photo.HEIC": "image/heif images", "b.cr3": "image/x-canon-cr3 images", "c.mov": "video/quicktime videos", "d.jpg": "image/jpeg images",
+		"e.bin": "application/octet-stream other", "heic": "application/octet-stream other", "f.heic": "text/plain images", "g.": "- other", ".cr3": "image/x-canon-cr3 images", "h.heic.txt": "- documents", "my.heic": "- -"}; !maps.Equal(got, want) {
+		t.Fatalf("%v\nnot %v", got, want)
+	}
+}
+
+func TestFilesWithoutATypeGetTheirOwn(t *testing.T) {
+	d, dir := openDB(t)
+	typesByName(t, d, migrate.Embedded(), filepath.Join(dir, "backups"))
 }
 
 // Files in the folder of the copies that KeptBox did not name are somebody's: they stay, whatever they are called.

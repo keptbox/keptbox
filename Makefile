@@ -44,7 +44,8 @@ image:
 
 # Known flaws in dependencies. Run before every release.
 audit:
-	cd server && go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+	cd server && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 	cd web && pnpm audit --prod
 	cd site && pnpm audit
+	tools/rclone-version.sh
 

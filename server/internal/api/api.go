@@ -28,6 +28,7 @@ import (
 	"github.com/keptbox/keptbox/server/internal/auth"
 	"github.com/keptbox/keptbox/server/internal/backup"
 	"github.com/keptbox/keptbox/server/internal/config"
+	"github.com/keptbox/keptbox/server/internal/db"
 	"github.com/keptbox/keptbox/server/internal/disks"
 	"github.com/keptbox/keptbox/server/internal/drive"
 	"github.com/keptbox/keptbox/server/internal/faces"
@@ -81,7 +82,8 @@ type server struct {
 	logins       *auth.Limiter // per IP + account name
 	loginIPs     *auth.Limiter // per IP, against guessing across many accounts
 	unlocks      *auth.Limiter // share-link passwords, per IP + link
-	davFails     *auth.Limiter // failed WebDAV sign-ins, per IP
+	davFails     *auth.Limiter // failed WebDAV sign-ins, per IP, and per IP and what was tried
+	davOnce      *auth.Limiter // the same tried again from there, which counts against the IP once in a while
 	totpTries    *auth.Limiter // two-factor codes, per account
 	totpWrong    *auth.Limiter // wrong two-factor codes in a day, per account
 	againFails   *auth.Limiter // wrong passwords of somebody signed in, per account, from anywhere
@@ -136,7 +138,7 @@ func New(d Deps) http.Handler {
 	if d.Backup == nil {
 		d.Backup = NewBackup(d)
 	}
-	s := &server{Deps: d, started: time.Now(), userSearches: auth.NewLimiter(60, 30), totpTries: auth.NewLimiter(codesAMinute, codesAMinute), logins: auth.NewLimiter(10, 10), loginIPs: auth.NewLimiter(60, 30), unlocks: auth.NewLimiter(10, 5), davFails: auth.NewLimiter(10, 10),
+	s := &server{Deps: d, started: time.Now(), userSearches: auth.NewLimiter(60, 30), totpTries: auth.NewLimiter(codesAMinute, codesAMinute), logins: auth.NewLimiter(10, 10), loginIPs: auth.NewLimiter(60, 30), unlocks: auth.NewLimiter(10, 5), davFails: auth.NewLimiter(10, 10), davOnce: auth.NewSlowLimiter(10*time.Minute, 1),
 		// 30 wrong passwords from anywhere, then one a minute: slow for whoever guesses from many
 		// addresses, a minute's wait at worst for the owner, never a lock-out.
 		accountFails: auth.NewLimiter(1, 30), againFails: auth.NewLimiter(1, 30),
@@ -424,10 +426,13 @@ func New(d Deps) http.Handler {
 	return strangers(s.recoverer(s.present(s.logRequests(s.hsts(securityHeaders(appCSP(web.InlineScriptHashes()), textGuard(s.storageGuard(mux))))))))
 }
 
+// oddText is what no text can hold, a zero byte or broken UTF-8. PostgreSQL takes neither.
+func oddText(s string) bool { return strings.ContainsRune(s, 0) || !utf8.ValidString(s) }
+
 // textGuard refuses an address with what no text can hold, a zero byte or broken UTF-8: the database cannot take
 // it, and that would look like a failure of the server.
 func textGuard(next http.Handler) http.Handler {
-	odd := func(s string) bool { return strings.ContainsRune(s, 0) || !utf8.ValidString(s) }
+	odd := oddText
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			bad := odd(r.URL.Path)
@@ -557,7 +562,16 @@ var zippers = sync.Pool{New: func() any {
 
 // readJSON decodes a small JSON body, rejecting unknown fields.
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mostJSON(r)))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("invalid JSON body: %v", err))
+		return false
+	}
+	if holdsZero(body) {
+		writeError(w, http.StatusBadRequest, "bad_request", "the request has text that cannot be read")
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("invalid JSON body: %v", err))
@@ -568,6 +582,21 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 		return false
 	}
 	return allowedStill(w, r)
+}
+
+// holdsZero says whether a text in a JSON body has a zero byte, which JSON writes as \u0000. No text a person means has one, and
+// PostgreSQL takes none: it would look like a failure of the server (textGuard does the same for addresses).
+func holdsZero(body []byte) bool {
+	for {
+		i := bytes.IndexByte(body, '\\')
+		if i < 0 || i+1 >= len(body) {
+			return false
+		}
+		if bytes.HasPrefix(body[i+1:], []byte("u0000")) {
+			return true
+		}
+		body = body[i+2:] // a backslash and what it stands for, which may be another backslash
+	}
 }
 
 // clientIP is the address of the client, honouring X-Forwarded-For only
@@ -666,6 +695,10 @@ func securityHeaders(csp string, next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("X-Frame-Options", "SAMEORIGIN")
+		if (strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/dav")) && !strings.HasPrefix(r.URL.Path, "/api/v1/public/") {
+			// Pictures of links may be shown anywhere, and so may the icon, on a dashboard.
+			h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		}
 		if strings.HasPrefix(r.URL.Path, "/s/") || strings.HasPrefix(r.URL.Path, "/api/v1/public/") {
 			// Link tokens are in these URLs: never send them on, never index them.
 			h.Set("Referrer-Policy", "no-referrer")
@@ -690,6 +723,8 @@ func (s *server) hsts(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.isHTTPS(r) {
 			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+			// Over plain HTTP browsers do not know this, and complain.
+			w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -715,22 +750,67 @@ func logPath(r *http.Request) string {
 
 type statusRecorder struct {
 	http.ResponseWriter
-	status int
-	zips   bool // the client reads gzip
+	status  int
+	zips    bool            // the client reads gzip
+	settle  func() error    // what was changed for this answer goes to the disk before it; nil once it did, or when nothing is changed
+	unsure  func(err error) // answers instead, when it could not
+	refused bool            // it did: what the handler still says is not sent
 }
 
 func (r *statusRecorder) WriteHeader(code int) {
+	if r.refused {
+		return
+	}
+	if settle := r.settle; settle != nil && code >= 200 {
+		r.settle = nil
+		if code < 400 {
+			if err := settle(); err != nil {
+				for _, name := range []string{"Content-Length", "Content-Encoding", "Set-Cookie", "Location", "ETag", "Kept-Node-Id", "Upload-Offset", pageHeader} {
+					r.Header().Del(name)
+				}
+				r.unsure(err)
+				r.refused = true
+				return
+			}
+		}
+	}
 	r.status = code
 	r.ResponseWriter.WriteHeader(code)
 }
 
+func (r *statusRecorder) Write(b []byte) (int, error) {
+	if r.settle != nil { // nothing was said yet, which is a 200
+		r.WriteHeader(http.StatusOK)
+	}
+	if r.refused {
+		return len(b), nil
+	}
+	return r.ResponseWriter.Write(b)
+}
+
 func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+// changes says whether a request asks for something to be done, and not only for something to be told.
+func changes(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions, "PROPFIND":
+		return false
+	}
+	return true
+}
 
 func (s *server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK, zips: web.TakesGzip(r)}
+		if changes(r.Method) {
+			rec.settle = func() error { return db.Settle(s.DB) }
+			rec.unsure = func(err error) { s.fail(rec, r, fmt.Errorf("writing the change to the disk: %w", err)) }
+		}
 		next.ServeHTTP(rec, r)
+		if rec.settle != nil { // it said nothing, which is a 200
+			rec.WriteHeader(http.StatusOK)
+		}
 		// A list that takes this long is a fault to find, so it is in the log without asking for more of it.
 		if took := time.Since(start); took > slowAnswer && r.Method == http.MethodGet && strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
 			s.Log.Warn("slow answer", "path", logPath(r), "type", r.URL.Query().Get("type"), "sort", r.URL.Query().Get("sort"), "took", took.Round(time.Millisecond))

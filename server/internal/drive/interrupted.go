@@ -8,7 +8,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/keptbox/keptbox/server/internal/ids"
 	"github.com/keptbox/keptbox/server/internal/names"
@@ -75,7 +77,7 @@ func (d *Drive) putBack(ctx context.Context, m planItem, seen orphans) (bool, er
 			d.log.Warn("scan: an item KeptBox had moved could not be put back", "path", m.path, "from", from, "err", err)
 			return nil, nil
 		}
-		undo := func() { d.rename(m.path, src) }
+		undo := func() { d.renameBack(m.path, src) }
 		// A file keeps its inode and its time as it is moved. Should they not be the ones recorded, then it was
 		// changed before that, and the next scan has to see it.
 		if src != from || n.IsDir() {
@@ -93,6 +95,67 @@ func (d *Drive) putBack(ctx context.Context, m planItem, seen orphans) (bool, er
 	return true, err
 }
 
+// awayAt is where a live item lies under its own ID although it has a place among the files: in the trash or, a file alone, in the locked folder. Only KeptBox puts
+// it there, just before its row says so.
+func (d *Drive) awayAt(t tracked, path string) (at string, locked bool) {
+	trash, onDisk := d.trashDir, false
+	if kept, ok := d.keptDirFor(path); ok {
+		trash, onDisk = filepath.Join(kept, "trash"), true
+	}
+	if p := filepath.Join(trash, t.ID); d.is(p, t.IsDir()) {
+		return p, false
+	}
+	if p := d.lockedPath(t.ID); !onDisk && !t.IsDir() && d.is(p, false) {
+		return p, true
+	}
+	return "", false
+}
+
+// madeWay says whether what is in a tracked item's place (e) is something else that came after KeptBox had moved the item away, and the server stopped before
+// either was committed: something copied or moved over it, or sent under its name.
+func (d *Drive) madeWay(t tracked, path string, e diskEntry) bool {
+	if e.name == t.Name && e.isDir == t.IsDir() && t.ino.Valid && uint64(t.ino.Int64) == e.ino && (e.isDir || t.matches(e)) {
+		return false // it is that very one
+	}
+	at, _ := d.awayAt(t, path)
+	return at != ""
+}
+
+// finishAway finishes that: the item is in the trash, or locked, as it was to be. What is in its place is something of its own then.
+func (d *Drive) finishAway(ctx context.Context, m planItem) error {
+	done := false
+	err := d.write(ctx, func(tx *sql.Tx) (func(), error) {
+		done = false
+		n, anc, err := d.live(ctx, tx, m.node.OwnerID, m.node.ID)
+		if err != nil || n.Rev != m.node.Rev || !d.stillAt(ctx, tx, anc, m.path) {
+			return nil, nil // changed meanwhile; the next scan decides
+		}
+		at, locked := d.awayAt(m.node, m.path)
+		if at == "" {
+			return nil, nil
+		}
+		if locked {
+			if err := d.lockRows(ctx, tx, n, anc); err != nil {
+				return nil, err
+			}
+		} else {
+			n.Rev++
+			if _, err := tx.ExecContext(ctx, `UPDATE nodes SET trashed_at = ?, rev = ? WHERE id = ?`, d.now().UnixMilli(), n.Rev, n.ID); err != nil {
+				return nil, err
+			}
+			if err := d.logChange(ctx, tx, n, "trash"); err != nil {
+				return nil, err
+			}
+		}
+		done = true
+		return nil, d.recordStat(ctx, tx, n.ID, at)
+	})
+	if err == nil && done {
+		d.log.Warn("scan: the server stopped after this had made way for something else; finished", "path", m.path)
+	}
+	return err
+}
+
 // finishBack finishes what was being brought back from the trash or the locked folder when the server stopped: it is in its new place, and
 // its row still says that it is in the old one. Taken for something new, it would lose its albums and its versions, and leave an entry
 // behind that opens to nothing. It returns how many there were, and takes them out of what is new.
@@ -105,7 +168,7 @@ func (d *Drive) finishBack(ctx context.Context, userID string, p *plan) (int, er
 		return 0, err
 	}
 	defer rows.Close()
-	away := map[uint64]tracked{}
+	away, across := map[uint64]tracked{}, map[[2]int64][]tracked{} // by their number on the disk, and by size and time (cameAcross)
 	for rows.Next() {
 		var t tracked
 		n := &t.Node
@@ -114,6 +177,10 @@ func (d *Drive) finishBack(ctx context.Context, userID string, p *plan) (int, er
 			return 0, err
 		}
 		away[uint64(t.ino.Int64)] = t
+		if !t.IsDir() {
+			k := [2]int64{t.Size, acrossTime(t.mtime.Int64)}
+			across[k] = append(across[k], t)
+		}
 	}
 	if err := cmpErr(rows.Err(), rows.Close()); err != nil {
 		return 0, err
@@ -122,7 +189,10 @@ func (d *Drive) finishBack(ctx context.Context, userID string, p *plan) (int, er
 	var fresh []planItem
 	for _, a := range p.added {
 		t, ok := away[a.e.ino]
-		if ok = ok && a.e.ino != 0 && t.IsDir() == a.e.isDir && t.mtime.Int64 == a.e.mtime && (a.e.isDir || t.Size == a.e.size); ok {
+		if ok = ok && a.e.ino != 0 && t.IsDir() == a.e.isDir && t.mtime.Int64 == a.e.mtime && (a.e.isDir || t.Size == a.e.size); !ok && !a.e.isDir {
+			t, ok = d.isAcross(across[[2]int64{a.e.size, acrossTime(a.e.mtime)}], a.path)
+		}
+		if ok {
 			if ok, err = d.isBack(ctx, t, a); err != nil {
 				return done, err
 			}
@@ -135,6 +205,30 @@ func (d *Drive) finishBack(ctx context.Context, userID string, p *plan) (int, er
 	}
 	p.added = fresh
 	return done, nil
+}
+
+// isAcross says which of these lies at path, brought back there from the trash or the locked folder on another file system.
+func (d *Drive) isAcross(some []tracked, path string) (tracked, bool) {
+	sum := ""
+	for _, t := range some {
+		from := d.trashDir
+		if t.TrashedAt != nil && *t.TrashedAt == lockedMark {
+			from = d.lockedDir
+		}
+		if t.ContentHash == nil || sameDevice(filepath.Dir(path), from) || d.exists(filepath.Join(from, t.ID)) {
+			continue
+		}
+		if sum == "" {
+			var err error
+			if sum, err = d.hashFile(path); err != nil {
+				return tracked{}, false
+			}
+		}
+		if sum == *t.ContentHash {
+			return t, true
+		}
+	}
+	return tracked{}, false
 }
 
 // isBack makes t, which is in the trash or the locked folder as far as its row says, what lies at a, unless it is where the row says.
@@ -188,6 +282,9 @@ func (d *Drive) isBack(ctx context.Context, t tracked, a planItem) (bool, error)
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE nodes SET trashed_at = NULL, moved_at = CASE WHEN parent_id = ? THEN moved_at ELSE ? END, parent_id = ?, name = ?, name_key = ?, rev = ? WHERE id = ?`,
 			a.parentID, d.now().UnixMilli(), a.parentID, n.Name, names.Key(n.Name), n.Rev, n.ID); err != nil {
+			return nil, err
+		}
+		if err := d.recordStat(ctx, tx, n.ID, a.path); err != nil {
 			return nil, err
 		}
 		done = true
@@ -251,7 +348,7 @@ func (d *Drive) movedTo(ctx context.Context, q querier, m planItem, seen orphans
 		if p := asideOf(m.path, m.node.ID); d.isStill(p, m.node) {
 			return p, false, nil
 		}
-		p, refs, err := d.ownBlob(ctx, q, m.node)
+		p, refs, err := d.ownBlob(ctx, q, m.node, m.path)
 		return p, refs > 0, err
 	}
 	// On a disk the replaced file went to its trash, as an item whose row was not committed.
@@ -269,6 +366,23 @@ func (d *Drive) movedTo(ctx context.Context, q querier, m planItem, seen orphans
 		}
 	}
 	return "", false, nil
+}
+
+// liesAt is where the content of a live item is, on its way to the trash: at path as the list says; where KeptBox itself had moved it when a change did not go
+// through, which no scan has put back yet; or "" when it is gone from the disk.
+func (d *Drive) liesAt(ctx context.Context, tx *sql.Tx, id, path string, seen orphans) (string, error) {
+	if !d.goneFromDisk(path) {
+		return path, nil
+	}
+	t, err := trackedNode(ctx, tx, id)
+	if err != nil {
+		return "", err
+	}
+	from, shared, err := d.movedTo(ctx, tx, planItem{node: t, path: path}, seen)
+	if err != nil || from == "" || !shared {
+		return from, err
+	}
+	return d.copyOut(from, d.uploadDirFor(filepath.Dir(path)), t.Size) // it is a version's too
 }
 
 // isStill says whether the file at p is the content recorded for t, and not one it had before: what waits aside
@@ -305,15 +419,41 @@ func (d *Drive) is(p string, dir bool) bool {
 	return err == nil && fi.IsDir() == dir && (dir || fi.Mode().IsRegular())
 }
 
+// takenAway says whether somebody took a tracked file off the disk: nothing is in its place, the folder it was in is there, and it is none of what KeptBox
+// moved itself and puts back.
+func (d *Drive) takenAway(ctx context.Context, q querier, t tracked, path string) bool {
+	if _, err := d.lstat(path); !errors.Is(err, fs.ErrNotExist) || !d.is(filepath.Dir(path), true) {
+		return false
+	}
+	from, _, err := d.movedTo(ctx, q, planItem{node: t, path: path}, orphans{})
+	return err == nil && from == ""
+}
+
+// cameAcross says whether what is at p, with fi, is t from path, on another file system. A move is a copy there, with a number of its own on the
+// disk, and is known by its size and its time. Whoever asks knows that the content is t's; but another file of the same content is not t.
+func (d *Drive) cameAcross(t tracked, path, p string, fi fs.FileInfo) bool {
+	return t.mtime.Valid && t.Size == fi.Size() && keptTime(t.mtime.Int64, fi.ModTime().UnixNano()) && !sameDevice(filepath.Dir(path), filepath.Dir(p))
+}
+
+// keptTime says whether a disk that was given the time was for a file says now: the same, or as much of it as it can hold.
+func keptTime(was, now int64) bool {
+	return was == now || slices.ContainsFunc([]time.Duration{100, time.Microsecond, time.Millisecond, 10 * time.Millisecond, time.Second, 2 * time.Second}, func(d time.Duration) bool {
+		return now == was-was%int64(d)
+	})
+}
+
+// acrossTime is a file's time as coarse as the coarsest disk has it.
+func acrossTime(ns int64) int64 { return ns / int64(2*time.Second) }
+
 // ownBlob is the stored content that is a file's very own, moved there and not another of the same bytes, and
 // how many versions refer to it; "" when there is none.
-func (d *Drive) ownBlob(ctx context.Context, q querier, t tracked) (string, int, error) {
+func (d *Drive) ownBlob(ctx context.Context, q querier, t tracked, path string) (string, int, error) {
 	if t.ContentHash == nil || len(*t.ContentHash) < 2 {
 		return "", 0, nil
 	}
 	p := d.versionBlob(*t.ContentHash)
 	fi, err := os.Lstat(p)
-	if err != nil || !fi.Mode().IsRegular() || !t.matches(entryOf(t.Name, fi)) {
+	if err != nil || !fi.Mode().IsRegular() || !t.matches(entryOf(t.Name, fi)) && !d.cameAcross(t, path, p, fi) {
 		return "", 0, nil
 	}
 	var refs int
@@ -323,8 +463,11 @@ func (d *Drive) ownBlob(ctx context.Context, q querier, t tracked) (string, int,
 
 // keepReplaced keeps as a version what a file held before a replace whose commit was lost: the new content is
 // in its place, and looks like a change made outside KeptBox.
-func (d *Drive) keepReplaced(ctx context.Context, tx *sql.Tx, t tracked, path string) error {
-	if t.ContentHash == nil || len(*t.ContentHash) < 2 || d.onAttachedDisk(path) {
+func (d *Drive) keepReplaced(ctx context.Context, tx *sql.Tx, t tracked, path string, seen orphans) error {
+	if kept, ok := d.keptDirFor(path); ok {
+		return d.keepInDisksTrash(ctx, tx, t, path, filepath.Join(kept, "trash"), seen)
+	}
+	if t.ContentHash == nil || len(*t.ContentHash) < 2 {
 		return nil
 	}
 	if aside := asideOf(path, t.ID); d.isStill(aside, t) {
@@ -333,14 +476,14 @@ func (d *Drive) keepReplaced(ctx context.Context, tx *sql.Tx, t tracked, path st
 		} else {
 			// The content stored for a version is gone since; this is the same. Not put back should the
 			// commit fail: there it is found again, by ownBlob.
-			if err := os.MkdirAll(filepath.Dir(blob), 0o750); err != nil {
+			if err := d.ownFolder(filepath.Dir(blob)); err != nil {
 				return err
 			}
 			if err := d.rename(aside, blob); err != nil {
 				return err
 			}
 		}
-	} else if p, _, err := d.ownBlob(ctx, tx, t); err != nil || p == "" {
+	} else if p, _, err := d.ownBlob(ctx, tx, t, path); err != nil || p == "" {
 		return err
 	}
 	var kept int
@@ -351,6 +494,31 @@ func (d *Drive) keepReplaced(ctx context.Context, tx *sql.Tx, t tracked, path st
 	_, err := tx.ExecContext(ctx, `INSERT INTO node_versions (id, node_id, rev, size, content_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
 		ids.New(), t.ID, t.Rev, t.Size, *t.ContentHash, d.now().UnixMilli())
 	return err
+}
+
+// keepInDisksTrash does it on a disk, where the file replaced lies in the disk's trash, as an item of its own whose row was not committed (replaceContent).
+func (d *Drive) keepInDisksTrash(ctx context.Context, tx *sql.Tx, t tracked, path, trash string, seen orphans) error {
+	left, ok := seen[trash]
+	if !ok {
+		var err error
+		if left, err = d.orphansIn(ctx, trash); err != nil {
+			return err
+		}
+		seen[trash] = left
+	}
+	for _, e := range left {
+		at := filepath.Join(trash, e.name)
+		if !ids.Valid(e.name) || !t.matches(e) || !d.isStill(at, t) {
+			continue
+		}
+		now := d.now().UnixMilli()
+		if err := d.replacedToTrash(ctx, tx, t.Node, e.name, at, now); err != nil {
+			return err
+		}
+		d.log.Warn("scan: the server stopped while this was being replaced; its content before is in the trash", "path", path)
+		return nil
+	}
+	return nil
 }
 
 // trackedNode is a live node with what was last seen of it on the disk.
@@ -439,5 +607,28 @@ func (d *Drive) ownedByAFile(ctx context.Context, sum string, fi fs.FileInfo) (b
 	var n int
 	err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM nodes WHERE content_hash = ? AND size = ? AND disk_ino = ? AND disk_mtime = ?`,
 		sum, fi.Size(), int64(inode(fi)), fi.ModTime().UnixNano()).Scan(&n)
-	return n > 0, err
+	if err != nil || n > 0 {
+		return n > 0, err
+	}
+	same, err := queryStrings(ctx, d.db, `SELECT id FROM nodes WHERE content_hash = ? AND size = ? AND trashed_at IS NULL`, sum, fi.Size())
+	if err != nil {
+		return false, err
+	}
+	for _, id := range same {
+		t, err := trackedNode(ctx, d.db, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		path, still, err := d.asRecorded(ctx, d.db, t)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return false, err
+		}
+		if err == nil && !still && d.cameAcross(t, path, d.versionBlob(sum), fi) {
+			return true, nil
+		}
+	}
+	return false, nil
 }

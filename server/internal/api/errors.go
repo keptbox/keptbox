@@ -19,6 +19,7 @@ var errorMap = []struct {
 	status int
 	code   string
 }{
+	{drive.ErrDiskAway, http.StatusConflict, "disk_away"}, // before "not found": a file on such a disk is both, and is not gone
 	{drive.ErrNotFound, http.StatusNotFound, "not_found"},
 	{drive.ErrAlbumName, http.StatusBadRequest, "invalid_name"},
 	{drive.ErrAlbumKind, http.StatusBadRequest, "bad_request"},
@@ -40,7 +41,6 @@ var errorMap = []struct {
 	{backup.ErrNotYours, http.StatusConflict, "backup_not_yours"},
 	{backup.ErrTargetFull, http.StatusInsufficientStorage, "target_full"},
 	{drive.ErrReadOnlyDisk, http.StatusForbidden, "read_only_disk"},
-	{drive.ErrDiskAway, http.StatusConflict, "disk_away"},
 	{drive.ErrDiskItself, http.StatusForbidden, "disk_itself"},
 	{drive.ErrDiskLimit, http.StatusInsufficientStorage, "disk_limit"},
 	{drive.ErrBadLayout, http.StatusBadRequest, "bad_request"},
@@ -98,6 +98,7 @@ var errorMap = []struct {
 	{drive.ErrZipDishonest, http.StatusUnprocessableEntity, "zip_dishonest"},
 	{drive.ErrDiskConflict, http.StatusConflict, "disk_conflict"},
 	{drive.ErrStale, http.StatusPreconditionFailed, "stale"},
+	{drive.ErrOtherVault, http.StatusConflict, "other_vault"},
 	{drive.ErrNotDir, http.StatusBadRequest, "not_a_folder"},
 	{drive.ErrIsDir, http.StatusBadRequest, "is_a_folder"},
 	{drive.ErrCycle, http.StatusBadRequest, "cycle"},
@@ -146,6 +147,7 @@ var errorMap = []struct {
 	{auth.ErrBadCode, http.StatusUnauthorized, "bad_code"},
 	{auth.ErrTOTPOn, http.StatusConflict, "totp_on"},
 	{auth.ErrTOTPOff, http.StatusConflict, "totp_off"},
+	{auth.ErrTOTPBegin, http.StatusConflict, "totp_begin"},
 	{auth.ErrSetupDone, http.StatusConflict, "setup_done"},
 	{auth.ErrUsernameTaken, http.StatusConflict, "username_taken"},
 	{auth.ErrEmailTaken, http.StatusConflict, "email_taken"},
@@ -169,19 +171,32 @@ var errorMap = []struct {
 // errorCode is the stable code and the message for people of err, as fail would answer it; for one of many
 // answered together (K1770). Anything unknown is logged and hidden.
 func (s *server) errorCode(r *http.Request, err error) (code, message string) {
+	err = s.Drive.OrAway(err)
 	for _, m := range errorMap {
 		if errors.Is(err, m.err) {
 			return m.code, err.Error()
 		}
 	}
+	if away := s.Drive.StorageProblem(); away != nil { // whatever failed, it did because of that
+		return s.errorCode(r, away)
+	}
 	s.Log.Error("request failed", "method", r.Method, "path", logPath(r), "err", err)
-	if known := drive.StorageError(err); known != nil {
+	if known := s.Drive.StorageError(err); known != nil {
 		if errors.Is(known, drive.ErrDiskFull) {
-			s.Drive.ReleaseBallast() // as fail does
+			s.giveRoom(r)
 		}
 		return s.errorCode(r, known)
 	}
 	return "internal", "something went wrong on the server"
+}
+
+// giveRoom gives up some of the room set aside after r could not be done for want of it. Not for what somebody sends: it would fill that as well,
+// and nobody could sign in and delete something (ADR 0135).
+func (s *server) giveRoom(r *http.Request) {
+	if r.Method == http.MethodPut || strings.Contains(r.URL.Path, "/uploads") {
+		return
+	}
+	s.Drive.ReleaseBallast(changes(r.Method))
 }
 
 // fail writes the error response for err. Known errors carry a stable code
@@ -193,16 +208,21 @@ func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		s.Log.Debug("request abandoned", "method", r.Method, "path", logPath(r), "err", err)
 		return
 	}
+	err = s.Drive.OrAway(err)
 	for _, m := range errorMap {
 		if errors.Is(err, m.err) {
 			writeError(w, m.status, m.code, err.Error())
 			return
 		}
 	}
+	if away := s.Drive.StorageProblem(); away != nil {
+		s.fail(w, r, away)
+		return
+	}
 	s.Log.Error("request failed", "method", r.Method, "path", logPath(r), "err", err)
-	if known := drive.StorageError(err); known != nil {
+	if known := s.Drive.StorageError(err); known != nil {
 		if errors.Is(known, drive.ErrDiskFull) {
-			s.Drive.ReleaseBallast()
+			s.giveRoom(r)
 		}
 		// The disk is there and the database still fails: it went and came back between two
 		// looks, and the handle on the old one is dead. Only starting again opens it afresh.

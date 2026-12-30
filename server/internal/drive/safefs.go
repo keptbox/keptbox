@@ -46,7 +46,7 @@ func (d *Drive) inUserRoot(p string) (root *os.Root, rel string, ok bool, err er
 // rootFor is inUserRoot; with dir, p is a folder to be opened, and on a disk the root is that folder itself.
 func (d *Drive) rootFor(p string, dir bool) (root *os.Root, rel string, ok bool, err error) {
 	if disk, tail, ok := d.inKeptOnDisk(p); ok {
-		root, rel, err = openOnDisk(disk, tail, dir)
+		root, rel, err = disk.open(tail, dir)
 		return root, rel, true, err
 	}
 	r, err := filepath.Rel(d.filesDir, p)
@@ -55,14 +55,16 @@ func (d *Drive) rootFor(p string, dir bool) (root *os.Root, rel string, ok bool,
 	}
 	user, rest, _ := strings.Cut(r, string(filepath.Separator))
 	first, tail, _ := strings.Cut(rest, string(filepath.Separator))
-	if disk, ok := d.attached(user, first); ok {
-		root, rel, err = openOnDisk(disk, tail, dir)
+	if disk, ok := d.mountOf(user, first); ok {
+		root, rel, err = disk.open(tail, dir)
 		return root, rel, true, err
 	}
 	base := filepath.Join(d.filesDir, user)
 	// The user's folder itself is the trusted starting point (it is created by
 	// KeptBox and is what an SMB share exposes); it must be a real folder.
-	if fi, err := os.Lstat(base); err != nil {
+	if fi, err := os.Lstat(base); errors.Is(err, fs.ErrNotExist) {
+		return nil, "", true, fmt.Errorf("%w: %w", ErrStorageUnavailable, err)
+	} else if err != nil {
 		return nil, "", true, err
 	} else if !fi.IsDir() {
 		return nil, "", true, fmt.Errorf("%s: %w", base, errOutsideRoot)
@@ -95,9 +97,9 @@ func (d *Drive) inOwn(p string, dir bool) (root *os.Root, rel string, ok bool, e
 }
 
 // inKeptOnDisk says whether p is in KeptBox's own folder on an attached disk: the disk, and p on it.
-func (d *Drive) inKeptOnDisk(p string) (disk, rel string, ok bool) {
+func (d *Drive) inKeptOnDisk(p string) (disk mountPoint, rel string, ok bool) {
 	if d.noDisks() || !strings.Contains(p, string(filepath.Separator)+keptOnDisk) {
-		return "", "", false
+		return mountPoint{}, "", false
 	}
 	d.disksMu.RLock()
 	defer d.disksMu.RUnlock()
@@ -105,11 +107,26 @@ func (d *Drive) inKeptOnDisk(p string) (disk, rel string, ok bool) {
 		for _, m := range disks {
 			if inside(p, filepath.Join(m.Path, keptOnDisk)) {
 				rel, err := filepath.Rel(m.Path, p)
-				return m.Path, rel, err == nil
+				return m, rel, err == nil
 			}
 		}
 	}
-	return "", "", false
+	return mountPoint{}, "", false
+}
+
+// open is openOnDisk for an attached disk. Whether it is the disk or the empty mount point it left is asked of the folder that was opened,
+// and all that follows is done in that one: asked before, by its path, the disk could go in between, and what is written would lie on the
+// system's disk, out of sight once the disk is back (ADR 0132).
+func (m mountPoint) open(tail string, dir bool) (*os.Root, string, error) {
+	root, err := os.OpenRoot(m.Path)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w (%s): %v", ErrStorageUnavailable, m.Path, err)
+	}
+	if !m.isPart() && !isDisk(root.FS()) {
+		root.Close()
+		return nil, "", ErrDiskAway
+	}
+	return goDown(root, m.Path, tail, dir)
 }
 
 // openOnDisk goes from a disk's folder to the one tail is in (with dir, to tail itself), one name at a time
@@ -120,6 +137,11 @@ func openOnDisk(disk, tail string, dir bool) (*os.Root, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("%w (%s): %v", ErrStorageUnavailable, disk, err)
 	}
+	return goDown(root, disk, tail, dir)
+}
+
+// goDown is the way from there on.
+func goDown(root *os.Root, disk, tail string, dir bool) (*os.Root, string, error) {
 	var parts []string
 	if tail != "" && tail != "." {
 		parts = strings.Split(tail, string(filepath.Separator))
@@ -177,6 +199,9 @@ func (d *Drive) exists(p string) bool {
 // refused, even one that stays inside the user's folder: KeptBox never
 // tracks links (ADR 0004).
 func (d *Drive) openRead(p string) (*os.File, error) {
+	if err := mayOpen(p); err != nil {
+		return nil, err
+	}
 	if d.holdsData(p) {
 		return nil, ErrKeptBoxOwn
 	}
@@ -251,7 +276,7 @@ func (d *Drive) mkdirAll(p string) error {
 	}
 	root, rel, ok, err := d.inUserRoot(p)
 	if !ok {
-		return os.MkdirAll(p, 0o750)
+		return d.ownFolder(p)
 	}
 	if err != nil {
 		return err
@@ -334,7 +359,37 @@ func (d *Drive) renameMaybeSync(from, to string, sync bool) error {
 	if sync {
 		dst.Sync() // make the rename durable across power loss
 	}
+	d.noteMoved(to)
 	return nil
+}
+
+// noteMoved remembers what a rename on an attached disk put at p, for as long as the write goes on: should it have to be taken back later, once
+// the disk is there again, that is how it is known (lateBack).
+func (d *Drive) noteMoved(p string) {
+	if d.attachedDiskOf(p) == "" {
+		return
+	}
+	fi, err := d.lstat(p)
+	d.movedMu.Lock()
+	defer d.movedMu.Unlock()
+	if err != nil {
+		delete(d.moved, p)
+		return
+	}
+	if d.moved == nil {
+		d.moved = map[string]fs.FileInfo{}
+	}
+	d.moved[p] = fi
+}
+
+// sameAfterwards says whether two looks, with the disk away in between, were at the same thing. Not every file system gives a file the same number
+// again, nor its time to the last digit.
+func sameAfterwards(was, now fs.FileInfo) bool {
+	if was.Mode().Type() != now.Mode().Type() || was.Mode().IsRegular() && was.Size() != now.Size() {
+		return false
+	}
+	apart := was.ModTime().Sub(now.ModTime()).Abs()
+	return apart <= 2*time.Second || inode(was) != 0 && inode(was) == inode(now)
 }
 
 // Temp is a file KeptBox made for content on its way in. Its name is its whole path, which a file opened in

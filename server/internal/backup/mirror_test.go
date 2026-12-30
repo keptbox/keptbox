@@ -99,7 +99,7 @@ func TestAWrongClockEmptiesNothingOfTheCopy(t *testing.T) {
 	if err := os.MkdirAll(deleted, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := markMirror(dir, "alice", "u", false); err != nil {
+	if err := markMirror(dir, "alice", "u", true); err != nil {
 		t.Fatal(err)
 	}
 	src := &memSource{files: map[string]string{"a.txt": "here"}}
@@ -387,6 +387,8 @@ func TestNewContentOfTheSameSizeAndDateIsCopied(t *testing.T) {
 
 // A copy from before 0.10.6 does not say what its files hold. They are read, once, and the one that is wrong is put right.
 func TestACopyFromBeforeIsReadOnce(t *testing.T) {
+	defer func(was int) { lookFiles = was }(lookFiles)
+	lookFiles = 0 // what each run reads by chance (ADR 0125) would be counted too
 	dir := t.TempDir()
 	if err := PrepareMirror(dir, "alice"); err != nil {
 		t.Fatal(err)

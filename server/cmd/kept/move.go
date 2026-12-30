@@ -134,6 +134,9 @@ func moveData(named, target string, force bool, stdout io.Writer) error {
 	if err := config.PointTo(named, target); err != nil {
 		return fail(err)
 	}
+	if err := config.LeaveMoved(from, target); err != nil {
+		fmt.Fprintln(stdout, "Note: the old copy could not be marked as one:", err)
+	}
 	fmt.Fprintf(stdout, "Done: the data is now in %s, and the start command stays the same.\n", target)
 	if from == named {
 		fmt.Fprintln(stdout, "The old copy is still here. When everything works, delete it with: kept move --remove-old")
@@ -144,7 +147,7 @@ func moveData(named, target string, force bool, stdout io.Writer) error {
 }
 
 // notMoved is what belongs to one disk or one run.
-var notMoved = []string{"location", "location.tmp", ".kept/server.lock", ".kept/reserve", ".kept/reserve.tmp", movingWord}
+var notMoved = []string{"location", "location.tmp", ".kept/server.lock", ".kept/reserve", ".kept/reserve.tmp", ".kept/reserve-last", ".kept/reserve-last.tmp", ".kept/moved-to", movingWord}
 
 func skipMoving(rel string) bool { return slices.Contains(notMoved, filepath.ToSlash(rel)) }
 
@@ -207,7 +210,7 @@ func pointToFound(named, found string, stdout io.Writer) error {
 	if !config.HasData(target) {
 		return fmt.Errorf("there is no KeptBox data in %s; nothing was changed", target)
 	}
-	if err := config.PointTo(named, target); err != nil {
+	if err := errors.Join(config.PointTo(named, target), config.Unmoved(target)); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "The data is now looked for in %s.\n", target)

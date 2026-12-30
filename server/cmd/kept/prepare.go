@@ -121,7 +121,8 @@ func prepareAll(ctx context.Context, log *slog.Logger, d *drive.Drive, p *previe
 }
 
 // prepareOne makes the previews of one. here is false when it went to the trash meanwhile, by itself or with its folder: it
-// waits as it did, for when it comes back. One whose file cannot be opened is here, and has no preview.
+// waits as it did, for when it comes back. So does one that came when the server had too much open: it would never have had
+// its picture, its faces and its text. One whose file cannot be opened is here, and has no preview.
 func prepareOne(ctx context.Context, log *slog.Logger, d *drive.Drive, p *preview.Service, n drive.Node) (hash []byte, here bool) {
 	f, _, err := d.Open(ctx, n.OwnerID, n.ID)
 	if err != nil {
@@ -129,7 +130,7 @@ func prepareOne(ctx context.Context, log *slog.Logger, d *drive.Drive, p *previe
 			return nil, false
 		}
 		if f, _, err = d.Open(ctx, n.OwnerID, n.ID); err != nil { // once more: it may have come back from the trash between the two
-			return nil, true
+			return nil, !drive.IsBusy(err)
 		}
 	}
 	defer f.Close()
@@ -140,10 +141,15 @@ func prepareOne(ctx context.Context, log *slog.Logger, d *drive.Drive, p *previe
 			mime = *n.Mime
 		}
 		if p.CanFrame(n.Name, mime) {
-			_ = p.Frame(ctx, key, n.Name, mime, f)
+			if drive.IsBusy(p.Frame(ctx, key, n.Name, mime, f)) {
+				return nil, false
+			}
 		}
 	}
 	hash, err = p.Prepare(ctx, key, f)
+	if drive.IsBusy(err) {
+		return nil, false
+	}
 	if err != nil && !errors.Is(err, preview.ErrUnsupported) && !errors.Is(err, preview.ErrTooLarge) && ctx.Err() == nil {
 		log.Warn("prepare", "node", n.ID, "err", err)
 	}

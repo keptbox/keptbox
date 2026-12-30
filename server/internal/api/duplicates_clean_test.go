@@ -432,7 +432,7 @@ func TestBackgroundCleanDoesNotSurviveRestartDisableOrDelete(t *testing.T) {
 	})
 	carol.expect(carol.do("POST", "/api/v1/me/duplicates/cleaning", ""), 202)
 	<-carolPaused
-	alice.expect(alice.do("DELETE", "/api/v1/admin/users/"+carolUser.ID, `{"confirm":"carol"}`), 204)
+	alice.expect(alice.do("DELETE", "/api/v1/admin/users/"+carolUser.ID, `{"confirm":"carol","own_password":"correct horse battery"}`), 204)
 
 	// 3) Server restart: pause Alice after 1 group, stop old instance, start fresh instance on same DB+disk.
 	alicePaused := make(chan struct{})

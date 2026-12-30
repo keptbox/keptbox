@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -28,6 +30,13 @@ var ErrDiskAway = errors.New("this disk is not connected now")
 // listings pass over it.
 const keptOnDisk = ".keptbox"
 
+// onDiskAway is what is said of a file on such a disk: nothing can be had of it now, as of one that is gone, but it is not gone.
+type onDiskAway struct{}
+
+func (onDiskAway) Error() string { return ErrDiskAway.Error() }
+
+func (onDiskAway) Is(target error) bool { return target == ErrDiskAway || target == ErrNotFound }
+
 // diskMark is a file in keptOnDisk that says: this empty folder is the disk itself. It is written once,
 // when an empty folder is attached that is surely there (ADR 0054), or when the first thing on a disk goes to
 // its trash. An unmounted disk takes it along.
@@ -44,12 +53,15 @@ type mountPoint struct {
 // ready reports whether the disk is there now. A person's own folder on a disk may well be empty; the
 // disk it is on may not, so that is what tells whether it is mounted.
 func (m mountPoint) ready() bool {
-	if m.Root == "" || m.Root == m.Path {
+	if !m.isPart() {
 		return diskReady(m.Path)
 	}
 	fi, err := os.Stat(m.Path)
 	return err == nil && fi.IsDir() && diskReady(m.Root)
 }
+
+// isPart says whether it is a folder on the disk, which an empty mount point has not got.
+func (m mountPoint) isPart() bool { return m.Root != "" && m.Root != m.Path }
 
 // attached returns where a disk of this user with this name is. A real folder
 // of the same name wins: attaching a disk must not hide anyone's files.
@@ -169,34 +181,55 @@ func (d *Drive) onAttachedDisk(p string) bool {
 // unmounted disk leaves an empty folder, or none: that must never look like
 // all its files having been deleted.
 func diskReady(path string) bool {
-	dir, err := os.Open(path)
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	return isDisk(root.FS())
+}
+
+// makeEachFolder makes the folder of a person on a disk where each has their own, on the disk itself or not at all.
+func makeEachFolder(disk, username string) error {
+	root, err := os.OpenRoot(disk)
+	if err != nil {
+		return ErrDiskAway
+	}
+	defer root.Close()
+	if !isDisk(root.FS()) {
+		return ErrDiskAway
+	}
+	return noWrite(root.MkdirAll(filepath.Join(eachFolder, username), 0o750))
+}
+
+// isDisk is the same of a folder that is open.
+func isDisk(top fs.FS) bool {
+	// The mark first: every way to a file on a disk comes by here, and most disks have it.
+	if fi, err := fs.Lstat(top, path.Join(keptOnDisk, diskMark)); err == nil && fi.Mode().IsRegular() {
+		return true
+	}
+	dir, err := top.Open(".")
 	if err != nil {
 		return false
 	}
 	defer dir.Close()
-	if fi, err := dir.Stat(); err != nil || !fi.IsDir() {
-		return false
-	}
 	// KeptBox's own folder does not count: on an empty mount point it would make a disk that is away
 	// look as if it were there (ADR 0044).
-	names, err := dir.Readdirnames(2)
+	list, ok := dir.(fs.ReadDirFile)
+	if !ok {
+		return false
+	}
+	names, err := list.ReadDir(2)
 	if err != nil {
 		return false
 	}
-	if slices.ContainsFunc(names, func(n string) bool { return n != keptOnDisk }) {
+	if slices.ContainsFunc(names, func(n fs.DirEntry) bool { return n.Name() != keptOnDisk }) {
 		return true
 	}
-	if fi, err := os.Lstat(filepath.Join(path, keptOnDisk, diskMark)); err == nil && fi.Mode().IsRegular() {
-		return true
-	}
-	// Something in the trash there, or on its way in: KeptBox puts neither on a disk that is away, so this is
-	// the disk, with everything on it deleted (by a version that left no mark then).
-	for _, own := range []string{"trash", "uploads"} {
-		if in, err := os.ReadDir(filepath.Join(path, keptOnDisk, own)); err == nil && len(in) > 0 {
-			return true
-		}
-	}
-	return false
+	// Something in the trash there: this is the disk, with everything on it deleted (by a version that left no mark then). An upload on its
+	// way says nothing: older versions could leave one on the mount point of a disk that went in that very moment (ADR 0132).
+	in, err := fs.ReadDir(top, path.Join(keptOnDisk, "trash"))
+	return err == nil && len(in) > 0
 }
 
 // makeTrash makes the folder things wait in before they are deleted. On a disk it also leaves the mark that

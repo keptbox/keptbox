@@ -20,11 +20,12 @@ import (
 // these reach outside what an account normally can.
 
 var (
-	errNoRclone      = errors.New("rclone is not installed on the server")
-	errPlaceName     = errors.New("a place of that name exists")
-	errFixedPlace    = errors.New("this place is in the server's settings")
-	errBadRemote     = errors.New("this is not an rclone remote")
-	rcloneRemoteRule = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_ -]*:[^\x00-\x1f]*$`)
+	errNoRclone   = errors.New("rclone is not installed on the server")
+	errPlaceName  = errors.New("a place of that name exists")
+	errFixedPlace = errors.New("this place is in the server's settings")
+	errBadRemote  = errors.New("this is not an rclone remote")
+	// The names `rclone config` accepts, and no more.
+	rcloneRemoteRule = regexp.MustCompile(`^[\p{L}\p{N}_.+@][\p{L}\p{N}_.+@ -]*:[^\x00-\x1f]*$`)
 )
 
 type backupPlace struct {
@@ -64,7 +65,9 @@ func (s *server) adminStorage(w http.ResponseWriter, r *http.Request) {
 		places = append(places, backupPlace{Name: name, Spec: spec, Fixed: slices.Contains(s.Backup.Fixed, name)})
 	}
 	_, rcloneErr := exec.LookPath("rclone")
-	writeJSON(w, http.StatusOK, map[string]any{"disks": disks, "fixed_disks": fixed, "places": places, "rclone": rcloneErr == nil, "backup_hour": s.Backup.Hour(r.Context())})
+	writeJSON(w, http.StatusOK, map[string]any{"disks": disks, "fixed_disks": fixed, "places": places, "rclone": rcloneErr == nil,
+		"container":   s.UpdateHow == "container", // where `rclone config` is typed (ADR 0124)
+		"backup_hour": s.Backup.Hour(r.Context())})
 }
 
 // adminBackupHour chooses when backups run each night (K1040).

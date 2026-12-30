@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/keptbox/keptbox/server/internal/config"
+	"github.com/keptbox/keptbox/server/internal/disks"
 	"github.com/keptbox/keptbox/server/internal/drive"
 )
 
@@ -248,7 +249,7 @@ func get(ctx context.Context, url string) (io.ReadCloser, error) {
 
 // Prepare fetches what is missing of the models, checked against their SHA-256, and writes the script.
 func (f *Finder) Prepare(ctx context.Context) error {
-	if err := os.MkdirAll(f.dir, 0o750); err != nil {
+	if err := disks.MakeFolder(f.dir); err != nil {
 		return err
 	}
 	sweepPrefix(f.dir, ".model-")

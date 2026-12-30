@@ -325,6 +325,12 @@ func TestTheFileManagersSocket(t *testing.T) {
 			t.Fatal("one who does not read was never let go")
 		}
 	}
+	// Nor does the program wait for one of them. This connection goes on reading meanwhile, or it would be let go like them on a busy computer.
+	silent, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
 	done := make(chan struct{})
 	go func() {
 		for i := 0; i < 2000; i++ {
@@ -333,10 +339,15 @@ func TestTheFileManagersSocket(t *testing.T) {
 		c.Pause(false)
 		close(done)
 	}()
-	select {
-	case <-done:
-	case <-time.After(20 * time.Second):
-		t.Fatal("the program waited for one who does not read")
+	for late, pausing := time.After(20*time.Second), true; pausing; {
+		mark(filepath.Join(w.local, "a.txt"))
+		select {
+		case <-done:
+			pausing = false
+		case <-late:
+			t.Fatal("the program waited for one who does not read")
+		default:
+		}
 	}
 	// A line too long ends that connection, not the socket.
 	long, _ := net.Dial("unix", sock)

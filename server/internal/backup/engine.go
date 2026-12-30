@@ -8,11 +8,15 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"maps"
+	"math"
+	"math/rand/v2"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -43,14 +47,29 @@ type Snapshot struct {
 	Time    int64           `json:"time"`
 	Entries []Entry         `json:"entries"`
 	Extra   json.RawMessage `json:"extra,omitempty"`
+	// Before names the snapshots that were there when this one was made. A listing that leaves one of them out later
+	// must not cost it its files (prune).
+	Before []string `json:"before,omitempty"`
 }
 
 // Result says how a run went.
 type Result struct {
-	Files    int   // in the snapshot
-	Uploaded int   // sent this time
-	Bytes    int64 // sent this time, before encryption
-	Skipped  int   // could not be read now; the next run tries again
+	Files    int    // in the snapshot
+	Uploaded int    // sent this time
+	Bytes    int64  // sent this time, before encryption
+	Skipped  int    // could not be read now; the next run tries again
+	Damaged  int    // the target said it had them, and did not; sent again
+	Refused  int    // the target said it has them, and did not give them out when asked
+	Untaken  int    // the target does not take them: too large for it, or a name it does not know
+	First    string // the first of those
+	Why      error  // and what was said to it
+	Snapshot string // the name of the one this run wrote; empty when it came to none
+}
+
+func (r *Result) untaken(path string, why error) {
+	if r.Untaken++; r.Untaken == 1 {
+		r.First, r.Why = path, why
+	}
 }
 
 // Engine runs against one repository on one target.
@@ -64,6 +83,11 @@ type Engine struct {
 	Report func(Progress)
 	// Waits is how long to wait after each "too fast", before giving up for now.
 	Waits []time.Duration
+	// Last is the snapshot the run before this one wrote, as far as anybody here knows: a listing may leave it out.
+	Last string
+	// Wrote is told of the snapshot a run wrote as soon as it is there, before anything older goes: the next run has it as its Last, also
+	// when the server stops while this one is tidying up. When it could not be noted, nothing goes.
+	Wrote func(name string) error
 	// Room says whether a restore of that many bytes fits.
 	Room func(need int64) error
 
@@ -218,6 +242,14 @@ func (e *Engine) Run(ctx context.Context, src Source) (Result, error) {
 	}); err != nil {
 		return res, fullError(err)
 	}
+	batch := e.stager()
+	if batch != nil {
+		batch.Drop() // what a run that was cut off left; before looking into the target, or it would be taken for that
+		defer batch.Drop()
+	}
+	if err := e.lookInto(ctx, entries, stored, &res); err != nil {
+		return res, fullError(err)
+	}
 	var need int64
 	for _, entry := range entries {
 		if entry.Dir || entry.Hash == "" {
@@ -236,14 +268,26 @@ func (e *Engine) Run(ctx context.Context, src Source) (Result, error) {
 	if free, ok := e.room(ctx); ok && need > free {
 		return res, tooBig(need, free)
 	}
-	batch := e.stager()
-	if batch != nil {
-		batch.Drop() // what a run that was cut off left
-		defer batch.Drop()
-	}
 	e.progress.Phase = "sending"
 	e.tell()
 	snap := Snapshot{Time: e.Now().UnixMilli()}
+	if err := e.patient(ctx, func() (err error) {
+		snap.Before, err = e.Snapshots(ctx)
+		return err
+	}); err != nil {
+		return res, fullError(err)
+	}
+	if strings.HasPrefix(e.Last, e.Repo+"/snapshots/") && !slices.Contains(snap.Before, e.Last) {
+		snap.Before = append(snap.Before, e.Last)
+	}
+	most := int64(math.MaxInt64)
+	if f, ok := e.Target.(*Folder); ok {
+		most = mostOn(f.Dir)
+	}
+	// What the target did not take, though it still answers: asked for once more at the end, and then left out and told.
+	// One file that is too large for it must not keep all others from ever being backed up.
+	var later []Entry
+	inARow := 0
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return res, err
@@ -262,40 +306,85 @@ func (e *Engine) Run(ctx context.Context, src Source) (Result, error) {
 		}
 		entry.Blob = blob
 		if size, ok := stored[e.blobPath(blob)]; !ok || size != SealedSize(entry.Size) {
+			if SealedSize(entry.Size) > most {
+				res.untaken(entry.Path, syscall.EFBIG)
+				continue
+			}
 			if err := e.store(ctx, src, entry, blob, batch); err != nil {
 				if ctx.Err() != nil {
 					return res, ctx.Err()
 				}
 				if isTargetError(err) {
-					return res, fullError(err)
+					if inARow++; inARow > mostUntaken || !e.onlyThis(ctx, err) {
+						return res, fullError(err)
+					}
+					later = append(later, entry)
+					continue
 				}
 				res.Skipped++
 				continue
 			}
+			inARow = 0
 			stored[e.blobPath(blob)] = SealedSize(entry.Size)
 			res.Uploaded++
 			res.Bytes += entry.Size
 			e.progress.Files++
 			e.tell()
-			if e.staged >= stageFiles || e.stagedSz >= stageBytes {
-				if err := e.flush(ctx, batch); err != nil {
-					return res, fullError(err)
-				}
-			}
 		}
 		res.Files++
 		snap.Entries = append(snap.Entries, entry)
+		if e.staged >= stageFiles || e.stagedSz >= stageBytes { // with this one in the snapshot: it may be the one that is not taken
+			if err := e.flushed(ctx, batch, stored, &snap, &later, &res); err != nil {
+				return res, fullError(err)
+			}
+		}
 	}
 	// Before the snapshot: it must never name what is not there yet.
-	if err := e.flush(ctx, batch); err != nil {
+	if err := e.flushed(ctx, batch, stored, &snap, &later, &res); err != nil {
 		return res, fullError(err)
+	}
+	for _, entry := range later {
+		if size, ok := stored[e.blobPath(entry.Blob)]; !ok || size != SealedSize(entry.Size) {
+			err := e.patient(ctx, func() error { return e.put(ctx, src, entry, entry.Blob) })
+			switch {
+			case ctx.Err() != nil:
+				return res, ctx.Err()
+			case isTargetError(err) && !e.onlyThis(ctx, err):
+				return res, fullError(err)
+			case isTargetError(err):
+				res.untaken(entry.Path, err)
+				continue
+			case err != nil:
+				res.Skipped++
+				continue
+			}
+			stored[e.blobPath(entry.Blob)] = SealedSize(entry.Size)
+			res.Uploaded++
+			res.Bytes += entry.Size
+			e.progress.Files++
+			e.tell()
+		}
+		res.Files++
+		snap.Entries = append(snap.Entries, entry)
 	}
 	e.progress.Phase = "finishing"
 	e.tell()
 	if snap.Extra, err = src.Extra(ctx); err != nil {
 		return res, err
 	}
-	name := e.Repo + "/snapshots/" + e.Now().UTC().Format("20060102T150405.000Z")
+	name := ""
+	for at, asked := e.Now().UTC(), 0; ; at = at.Add(time.Millisecond) { // a clock put back says a time twice
+		name = e.Repo + "/snapshots/" + at.Format("20060102T150405.000Z")
+		if slices.Contains(snap.Before, name) {
+			continue
+		}
+		if !e.has(ctx, name) { // nor is the list taken at its word: what is put there takes the place of what was
+			break
+		}
+		if asked++; asked == 100 {
+			return res, errors.New("the backup place says that it holds every name it is asked for")
+		}
+	}
 	data, err := e.Keys.sealJSON(snap, name)
 	if err != nil {
 		return res, err
@@ -303,7 +392,186 @@ func (e *Engine) Run(ctx context.Context, src Source) (Result, error) {
 	if err := e.patient(ctx, func() error { return e.Target.Put(ctx, name, strings.NewReader(string(data))) }); err != nil {
 		return res, fullError(err)
 	}
-	return res, fullError(e.patient(ctx, func() error { return e.prune(ctx) }))
+	res.Snapshot, e.Last = name, name
+	if e.Wrote != nil {
+		if err := e.Wrote(name); err != nil {
+			return res, nil // the backup is made, and the next run tidies up
+		}
+	}
+	return res, fullError(e.patient(ctx, func() error { return e.prune(ctx, name) }))
+}
+
+// has says whether the place gives anything under that name. One that lets nothing be read just now says no; a backup goes on there, and in a folder
+// none takes the place of another (Folder.Put).
+func (e *Engine) has(ctx context.Context, name string) bool {
+	r, err := e.Target.Get(ctx, name)
+	if err != nil {
+		return false
+	}
+	defer r.Close()
+	n, _ := io.ReadFull(r, make([]byte, 1))
+	return n > 0
+}
+
+// mostUntaken is how many files a target may refuse, one after the other or of one batch, before that is about the
+// target and not about them.
+const mostUntaken = 10
+
+// onlyThis reports whether a failure of the target is about one file only: there is room, nothing is too fast, and
+// the target still answers.
+func (e *Engine) onlyThis(ctx context.Context, err error) bool {
+	return !limited(err) && !errors.Is(fullError(err), ErrTargetFull) && e.there(ctx, e.Repo+"/config") == nil
+}
+
+// flushed sends the batch. When that fails for some files only, those are taken out of the snapshot again and put with
+// the ones for later.
+func (e *Engine) flushed(ctx context.Context, batch Stager, stored map[string]int64, snap *Snapshot, later *[]Entry, res *Result) error {
+	err := e.flush(ctx, batch)
+	if err == nil || ctx.Err() != nil || !e.onlyThis(ctx, err) {
+		return err
+	}
+	have, lerr := e.Target.List(ctx, e.Repo+"/blobs")
+	if lerr != nil {
+		return err
+	}
+	lost := map[string]int64{} // with the size of the file
+	for _, entry := range snap.Entries {
+		if !entry.Dir && have[e.blobPath(entry.Blob)] != SealedSize(entry.Size) {
+			lost[e.blobPath(entry.Blob)] = entry.Size
+		}
+	}
+	if len(lost) > mostUntaken {
+		return err
+	}
+	snap.Entries = slices.DeleteFunc(snap.Entries, func(entry Entry) bool {
+		if entry.Dir {
+			return false
+		}
+		if _, gone := lost[e.blobPath(entry.Blob)]; !gone {
+			return false
+		}
+		*later = append(*later, entry)
+		res.Files--
+		return true
+	})
+	for name, size := range lost {
+		delete(stored, name)
+		res.Uploaded--
+		res.Bytes -= size
+		e.progress.Files--
+	}
+	batch.Drop()
+	e.staged, e.stagedSz = 0, 0
+	return nil
+}
+
+// How much of what the target says it has is read back in each run, to see that it really has it.
+var lookFiles = 20
+
+const (
+	lookBytes    = 16 << 20 // of one file, from its beginning
+	lookAllFiles = 1000     // when some are damaged: more are looked into then
+	lookAllBytes = 1 << 30
+	lookLargest  = 4 << 30 // of a plain copy, where only the whole file can be compared: more would hold up the night
+)
+
+// lookInto reads back some files, by chance, of those the target says it has (ADR 0125). A cloud or a disk that lost
+// or spoilt things goes on saying that they are there, and nobody would hear of it before the day they are needed.
+// What is damaged is taken out of stored, so that this run sends it again. Where some are damaged there may be more:
+// it goes on with twice as many until all of them are whole.
+func (e *Engine) lookInto(ctx context.Context, entries []Entry, stored map[string]int64, res *Result) error {
+	there := map[string]Entry{}
+	for _, entry := range entries {
+		if entry.Dir || entry.Hash == "" {
+			continue
+		}
+		blob, err := e.Keys.blobName(entry.Hash)
+		if err != nil {
+			return err
+		}
+		if size, ok := stored[e.blobPath(blob)]; ok && size == SealedSize(entry.Size) {
+			there[e.blobPath(blob)] = entry
+		}
+	}
+	names := slices.Collect(maps.Keys(there))
+	rand.Shuffle(len(names), func(i, j int) { names[i], names[j] = names[j], names[i] })
+	names = names[:min(len(names), lookAllFiles)]
+	var read int64
+	for round := lookFiles; len(names) > 0; round *= 2 {
+		found := 0
+		for _, name := range names[:min(round, len(names))] {
+			if read >= lookAllBytes {
+				return nil
+			}
+			entry := there[name]
+			read += min(entry.Size, lookBytes)
+			err := e.whole(ctx, name, entry)
+			if err != nil && !limited(err) {
+				err = e.whole(ctx, name, entry) // a line that broke once does not make it damaged
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err == nil {
+				continue
+			}
+			if limited(err) {
+				return nil // too much was asked for already: the files to send come first
+			}
+			// The file, or the target? A disk pulled out just now has lost nothing.
+			if err := e.there(ctx, e.Repo+"/config"); err != nil {
+				return err
+			}
+			found++
+			if !errors.Is(err, ErrDamaged) && !errors.Is(err, os.ErrNotExist) {
+				res.Refused++ // it may be whole
+				continue
+			}
+			// Away with it first: some clouds know no dates, and one of the same size would not be sent over it.
+			if err := e.Target.Delete(ctx, name); err != nil && !errors.Is(err, os.ErrNotExist) && !notThere(err) {
+				return err
+			}
+			delete(stored, name)
+			res.Damaged++
+		}
+		names = names[min(round, len(names)):]
+		if found == 0 {
+			break
+		}
+	}
+	return nil
+}
+
+var errEnough = errors.New("enough of it was read")
+
+// whole reads a file back, or the beginning of a large one, and fails if it is not what was sent.
+func (e *Engine) whole(ctx context.Context, name string, entry Entry) error {
+	r, err := e.Target.Get(ctx, name)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	h := e.NewHash()
+	err = e.Keys.open(&upTo{h, lookBytes}, r, name)
+	if errors.Is(err, errEnough) {
+		return nil // each piece was checked before it came here
+	}
+	if err == nil && hex.EncodeToString(h.Sum(nil)) != entry.Hash {
+		err = ErrDamaged
+	}
+	return err
+}
+
+type upTo struct {
+	w    io.Writer
+	left int64
+}
+
+func (u *upTo) Write(p []byte) (int, error) {
+	if u.left -= int64(len(p)); u.left < 0 {
+		return 0, errEnough
+	}
+	return u.w.Write(p)
 }
 
 // store puts one file in the batch, or sends it by itself if it is big: a copy of that on the
@@ -318,7 +586,7 @@ func (e *Engine) store(ctx context.Context, src Source, entry Entry, blob string
 		e.stagedSz += size
 		return nil
 	}
-	err := e.patient(ctx, func() error { return e.send(ctx, src, entry, blob, e.Target.Put) })
+	err := e.patient(ctx, func() error { return e.put(ctx, src, entry, blob) })
 	if err == nil {
 		e.progress.Bytes += size
 	}
@@ -334,6 +602,22 @@ func (t targetError) Unwrap() error { return t.error }
 func isTargetError(err error) bool {
 	var t targetError
 	return errors.As(err, &t)
+}
+
+// put sends one file by itself. Where the file could not be read to its end, a target may have kept the part it got: that goes
+// away again, but not what is whole there by its size. It was there before then, and an older snapshot can need it.
+func (e *Engine) put(ctx context.Context, src Source, entry Entry, blob string) error {
+	err := e.send(ctx, src, entry, blob, e.Target.Put)
+	if err == nil || isTargetError(err) {
+		return err
+	}
+	ctx, name := context.WithoutCancel(ctx), e.blobPath(blob)
+	if there, lerr := e.Target.List(ctx, path.Dir(name)); lerr == nil {
+		if size, ok := there[name]; ok && size != SealedSize(entry.Size) {
+			e.Target.Delete(ctx, name)
+		}
+	}
+	return err
 }
 
 func (e *Engine) send(ctx context.Context, src Source, entry Entry, blob string, put func(context.Context, string, io.Reader) error) error {
@@ -402,25 +686,42 @@ func (e *Engine) load(ctx context.Context, name string) (Snapshot, error) {
 
 // prune removes old snapshots, and blobs only they needed. It deletes nothing if
 // any kept snapshot cannot be read: an unknown list of what is needed must not
-// decide what goes.
-func (e *Engine) prune(ctx context.Context) error {
+// decide what goes. The snapshot just written stays whatever the names of the others
+// say: with a clock that was ahead for a while, it is the oldest of them.
+func (e *Engine) prune(ctx context.Context, written string) error {
 	names, err := e.Snapshots(ctx)
 	if err != nil {
 		return err
 	}
-	if len(names) <= Keep {
+	if len(names) <= Keep || !slices.Contains(names, written) { // a listing that does not know it yet knows too little
 		return nil
 	}
 	old, kept := names[:len(names)-Keep], names[len(names)-Keep:]
-	needed := map[string]bool{}
-	for _, name := range kept {
-		s, err := e.load(ctx, name)
+	if i := slices.Index(old, written); i >= 0 {
+		old, kept = slices.Delete(slices.Clone(old), i, i+1), append(slices.Clone(kept), written)
+	}
+	needed, asked := map[string]bool{}, map[string]bool{}
+	for _, name := range names {
+		asked[name] = true
+	}
+	oldest := slices.Min(kept)
+	for i := 0; i < len(kept); i++ {
+		s, err := e.load(ctx, kept[i])
+		if errors.Is(err, os.ErrNotExist) && !slices.Contains(names, kept[i]) {
+			continue // it is not listed because it is gone
+		}
 		if err != nil {
-			return fmt.Errorf("keeping everything: snapshot %s: %w", path.Base(name), err)
+			return fmt.Errorf("keeping everything: snapshot %s: %w", path.Base(kept[i]), err)
 		}
 		for _, entry := range s.Entries {
 			if entry.Blob != "" {
 				needed[e.blobPath(entry.Blob)] = true
+			}
+		}
+		for _, name := range s.Before { // known from then, and not listed now: asked for by its name
+			if !asked[name] && name > oldest {
+				asked[name] = true
+				kept = append(kept, name)
 			}
 		}
 	}
@@ -443,8 +744,94 @@ func (e *Engine) prune(ctx context.Context) error {
 	return nil
 }
 
+// Missed says which files a restore could not bring back. All others are there and whole.
+type Missed struct {
+	Files []string // as the snapshot names them
+	why   error    // what was wrong with the first
+}
+
+func (m *Missed) Error() string {
+	why := "missing"
+	if !errors.Is(m.why, os.ErrNotExist) {
+		why = m.why.Error()
+	}
+	return fmt.Sprintf("%s could not be brought back; the first: %s: %s", m.Count(), m.Files[0], why)
+}
+
+// Count is how many, in words.
+func (m *Missed) Count() string {
+	if len(m.Files) == 1 {
+		return "1 file"
+	}
+	return fmt.Sprintf("%d files", len(m.Files))
+}
+
+func (m *Missed) Unwrap() error { return m.why }
+
+func (m *Missed) add(path string, why error) {
+	if len(m.Files) == 0 {
+		m.why = why
+	}
+	m.Files = append(m.Files, path)
+}
+
+// WriteList puts the names of the files that did not come back into a text file beside those that did, and answers with
+// its name. It takes no file's place.
+func (m *Missed) WriteList(dir string) (string, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	for i := 1; ; i++ {
+		name := "Not brought back.txt"
+		if i > 1 {
+			name = fmt.Sprintf("Not brought back (%d).txt", i)
+		}
+		f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
+		if errors.Is(err, os.ErrExist) && i < 1000 {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		_, err = fmt.Fprintf(f, "Damaged or missing at the backup place, so not brought back: %s\n\n%s\n", m.Count(), strings.Join(m.Files, "\n"))
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		return name, err
+	}
+}
+
+// localError is what went wrong where a restore writes to. The next file would meet the same.
+type localError struct{ error }
+
+func (l localError) Unwrap() error { return l.error }
+
+func isLocalError(err error) bool {
+	var l localError
+	return errors.As(err, &l)
+}
+
+// oddName reports whether only this name is wrong for the disk written to, such as "a:b" on one from Windows.
+func oddName(err error) bool {
+	return errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENAMETOOLONG) || errors.Is(err, syscall.EILSEQ)
+}
+
+// newest is the snapshot a restore takes when none is named: not one from the days a clock was ahead, if there is another.
+func (e *Engine) newest(names []string) string {
+	for _, name := range slices.Backward(names) {
+		if snapshotTime(name) <= e.Now().Add(24*time.Hour).UnixMilli() {
+			return name
+		}
+	}
+	return names[len(names)-1]
+}
+
 // Restore writes a snapshot into an empty folder, the newest if name is
-// empty. Every file is checked against its hash. It returns the snapshot.
+// empty. Every file is checked against its hash. It returns the snapshot, and with
+// it a *Missed when some files were damaged or gone: one bad file must not cost
+// the others.
 func (e *Engine) Restore(ctx context.Context, name, dest string) (Snapshot, error) {
 	if entries, err := os.ReadDir(dest); err != nil {
 		return Snapshot{}, err
@@ -459,7 +846,7 @@ func (e *Engine) Restore(ctx context.Context, name, dest string) (Snapshot, erro
 		if len(names) == 0 {
 			return Snapshot{}, errors.New("this backup has no snapshots")
 		}
-		name = names[len(names)-1]
+		name = e.newest(names)
 	}
 	s, err := e.load(ctx, name)
 	if err != nil {
@@ -467,6 +854,9 @@ func (e *Engine) Restore(ctx context.Context, name, dest string) (Snapshot, erro
 	}
 	e.progress = Progress{Phase: "restoring"}
 	for _, entry := range s.Entries {
+		if !filepath.IsLocal(filepath.FromSlash(entry.Path)) {
+			return s, fmt.Errorf("%w: path %q", ErrDamaged, entry.Path)
+		}
 		if !entry.Dir && entry.Blob != "" {
 			e.progress.FilesTotal++
 			e.progress.BytesTotal += entry.Size
@@ -491,37 +881,82 @@ func (e *Engine) Restore(ctx context.Context, name, dest string) (Snapshot, erro
 		defer fetch.Drop()
 	}
 	fetched := map[string]bool{}
+	var missed Missed
+	inARow := 0 // files that did not come, one after the other
 	for i, entry := range s.Entries {
 		if err := ctx.Err(); err != nil {
 			return s, err
 		}
 		rel := filepath.FromSlash(entry.Path)
-		if !filepath.IsLocal(rel) {
-			return s, fmt.Errorf("%w: path %q", ErrDamaged, entry.Path)
+		dir := rel
+		if !entry.Dir {
+			dir = filepath.Dir(rel)
 		}
-		if entry.Dir {
-			if err := root.MkdirAll(rel, 0o750); err != nil {
-				return s, err
-			}
+		if err := root.MkdirAll(dir, 0o750); oddName(err) {
+			missed.add(entry.Path, err)
 			continue
-		}
-		if err := root.MkdirAll(filepath.Dir(rel), 0o750); err != nil {
+		} else if err != nil {
 			return s, err
 		}
-		if fetch != nil && !fetched[e.blobPath(entry.Blob)] {
-			if err := e.fetchAhead(ctx, fetch, s.Entries[i:], fetched); err != nil {
-				return s, err
-			}
+		if entry.Dir {
+			continue
 		}
-		err := e.patient(ctx, func() error { return e.restoreFile(ctx, root, rel, entry) })
-		if err != nil {
+		if fetch != nil && !fetched[e.blobPath(entry.Blob)] {
+			if err := e.fetchAhead(ctx, fetch, s.Entries[i:], fetched); limited(err) {
+				return s, err
+			} // what else went wrong shows with the files themselves: they are asked for one by one
+		}
+		get := func() error { return e.restoreFile(ctx, root, rel, entry) }
+		err := e.patient(ctx, get)
+		if err != nil && !oddName(err) && !isLocalError(err) && !limited(err) && ctx.Err() == nil {
+			// The file, or the place? A disk that was pulled out is one problem and not thousands of lost files.
+			if inARow++; inARow == 1 || inARow%25 == 0 {
+				if gone := e.there(ctx, name); gone != nil {
+					return s, fmt.Errorf("%s: %w", entry.Path, gone)
+				}
+			}
+			if fetch != nil {
+				fetch.Forget(e.blobPath(entry.Blob))
+			}
+			err = e.patient(ctx, get) // a line that broke once does not make a file lost
+		}
+		switch {
+		case err == nil:
+			inARow = 0
+		case ctx.Err() != nil:
+			return s, ctx.Err()
+		case !oddName(err) && (isLocalError(err) || limited(err)):
 			return s, fmt.Errorf("%s: %w", entry.Path, err)
+		default:
+			missed.add(entry.Path, err)
+			continue
 		}
 		e.progress.Files++
 		e.progress.Bytes += entry.Size
 		e.tell()
 	}
-	return s, nil
+	if len(missed.Files) == 0 {
+		return s, nil
+	}
+	if inARow > 0 {
+		if gone := e.there(ctx, name); gone != nil {
+			return s, gone
+		}
+	}
+	return s, &missed
+}
+
+// there fails when the target does not give this object any more, which it must have.
+func (e *Engine) there(ctx context.Context, name string) error {
+	return e.patient(ctx, func() error {
+		r, err := e.Target.Get(ctx, name)
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		_, err = io.ReadFull(r, make([]byte, len(magic)))
+		return err
+	})
 }
 
 // fetchAhead brings the next files down together, for the same reason they go up together.
@@ -545,7 +980,7 @@ func (e *Engine) fetchAhead(ctx context.Context, fetch Fetcher, next []Entry, fe
 			size += sealed
 		}
 	}
-	return e.patient(ctx, func() error { return fetch.Fetch(ctx, names) })
+	return e.patient(ctx, func() error { return fetch.Fetch(ctx, names, size) })
 }
 
 func (e *Engine) restoreFile(ctx context.Context, root *os.Root, rel string, entry Entry) error {
@@ -556,12 +991,16 @@ func (e *Engine) restoreFile(ctx context.Context, root *os.Root, rel string, ent
 	defer r.Close()
 	f, err := root.Create(rel)
 	if err != nil {
-		return err
+		return localError{err}
 	}
 	h := e.NewHash()
-	err = e.Keys.open(&measured{w: io.MultiWriter(f, h), left: entry.Size, more: e.beyond}, r, e.blobPath(entry.Blob))
-	if cerr := f.Close(); err == nil {
-		err = cerr
+	out := &measured{w: io.MultiWriter(f, h), left: entry.Size, more: e.beyond}
+	err = e.Keys.open(out, r, e.blobPath(entry.Blob))
+	if out.err != nil {
+		err = localError{out.err}
+	}
+	if cerr := f.Close(); err == nil && cerr != nil {
+		err = localError{cerr}
 	}
 	if err == nil && hex.EncodeToString(h.Sum(nil)) != entry.Hash {
 		err = ErrDamaged
@@ -571,7 +1010,10 @@ func (e *Engine) restoreFile(ctx context.Context, root *os.Root, rel string, ent
 		return err
 	}
 	t := time.UnixMilli(entry.Mtime)
-	return root.Chtimes(rel, t, t)
+	if err := root.Chtimes(rel, t, t); err != nil {
+		return localError{err}
+	}
+	return nil
 }
 
 // measured lets a file be larger than its snapshot said only when there is room for that too.
@@ -579,16 +1021,19 @@ type measured struct {
 	w    io.Writer
 	left int64
 	more func(bytes int64) error
+	err  error // what went wrong here, as opposed to with what is read
 }
 
 func (m *measured) Write(p []byte) (int, error) {
 	if m.left -= int64(len(p)); m.left < 0 {
-		if err := m.more(-m.left); err != nil {
-			return 0, err
+		if m.err = m.more(-m.left); m.err != nil {
+			return 0, m.err
 		}
 		m.left = 0
 	}
-	return m.w.Write(p)
+	n, err := m.w.Write(p)
+	m.err = err
+	return n, err
 }
 
 // beyond asks for room for what comes on top of what the snapshot said.

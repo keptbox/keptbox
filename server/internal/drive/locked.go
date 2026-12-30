@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -118,6 +119,9 @@ func (d *Drive) OpenLocked(ctx context.Context, userID, id string) (*os.File, No
 		return nil, Node{}, err
 	}
 	f, err := d.openRead(d.lockedPath(n.ID))
+	if IsBusy(err) {
+		return nil, Node{}, fmt.Errorf("%w: %w", ErrBusy, err)
+	}
 	if err != nil {
 		d.log.Warn("locked file missing on disk", "node", n.ID, "err", err) // never its name
 		return nil, Node{}, ErrNotFound
@@ -198,20 +202,7 @@ func (d *Drive) lockTx(ctx context.Context, tx *sql.Tx, userID, id string) (func
 	if d.onAttachedDisk(from) {
 		return nil, "", ErrLockOnDisk
 	}
-	parent, root := *n.ParentID, anc[len(anc)-1].ID
-	if err := d.endShowing(ctx, tx, n.ID); err != nil {
-		return nil, "", err
-	}
-	// Its revision stays: the content is the same, and what is known of it (its picture, when it was taken) goes
-	// by that.
-	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET trashed_at = ?, parent_id = ? WHERE id = ?`, lockedMark, root, n.ID); err != nil {
-		return nil, "", err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO locked_items (node_id, parent_id, locked_at) VALUES (?, ?, ?)`, n.ID, parent, d.now().UnixMilli()); err != nil {
-		return nil, "", err
-	}
-	// To every device and list it is gone for good, which has them forget it and offer nothing to bring back.
-	if err := d.logQuietPurge(ctx, tx, n); err != nil {
+	if err := d.lockRows(ctx, tx, n, anc); err != nil {
 		return nil, "", err
 	}
 	to := d.lockedPath(n.ID)
@@ -219,10 +210,28 @@ func (d *Drive) lockTx(ctx context.Context, tx *sql.Tx, userID, id string) (func
 		return nil, "", err
 	}
 	if err := d.recordStat(ctx, tx, n.ID, to); err != nil {
-		d.rename(to, from)
+		d.renameBack(to, from)
 		return nil, "", err
 	}
-	return func() { d.rename(to, from) }, d.lockedDir, nil
+	return func() { d.renameBack(to, from) }, d.lockedDir, nil
+}
+
+// lockRows has the database say that a file is in the locked folder.
+func (d *Drive) lockRows(ctx context.Context, tx *sql.Tx, n Node, anc []Node) error {
+	parent, root := *n.ParentID, anc[len(anc)-1].ID
+	if err := d.endShowing(ctx, tx, n.ID); err != nil {
+		return err
+	}
+	// Its revision stays: the content is the same, and what is known of it (its picture, when it was taken) goes
+	// by that.
+	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET trashed_at = ?, parent_id = ? WHERE id = ?`, lockedMark, root, n.ID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO locked_items (node_id, parent_id, locked_at) VALUES (?, ?, ?)`, n.ID, parent, d.now().UnixMilli()); err != nil {
+		return err
+	}
+	// To every device and list it is gone for good, which has them forget it and offer nothing to bring back.
+	return d.logQuietPurge(ctx, tx, n)
 }
 
 // endShowing ends what showed a file to others or in an album. It does not come back when the file is taken out:
@@ -288,10 +297,10 @@ func (d *Drive) unlockTx(ctx context.Context, tx *sql.Tx, userID, id string) (No
 		return fail(err)
 	}
 	if err := d.recordStat(ctx, tx, n.ID, to); err != nil {
-		d.rename(to, from)
+		d.renameBack(to, from)
 		return fail(err)
 	}
-	return n, func() { d.rename(to, from) }, parentPath, nil
+	return n, func() { d.renameBack(to, from) }, parentPath, nil
 }
 
 // homeFor is the folder a locked file goes to when it is taken out, and where that is: the one asked for if it is
@@ -364,10 +373,10 @@ func (d *Drive) addLocked(ctx context.Context, tx *sql.Tx, u Upload, tmp, sum, m
 		return Node{}, nil, err
 	}
 	if err := d.recordStat(ctx, tx, n.ID, dst); err != nil {
-		d.rename(dst, tmp)
+		d.renameBack(dst, tmp)
 		return Node{}, nil, err
 	}
-	return n, func() { d.rename(dst, tmp) }, nil
+	return n, func() { d.renameBack(dst, tmp) }, nil
 }
 
 // lockedEntries adds the locked folder to a backup, whichever folders were chosen: losing these because nobody

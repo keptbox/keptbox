@@ -1,0 +1,9 @@
+[keptbox]
+name=KeptBox
+baseurl=https://keptbox.github.io/keptbox/rpm
+enabled=1
+autorefresh=1
+# The list is signed, and it has the checksum of each package.
+repo_gpgcheck=1
+gpgcheck=0
+gpgkey=https://keptbox.github.io/keptbox/rpm/keptbox.asc

@@ -230,6 +230,13 @@ class Node {
   /// Only on this side: whose folder this is, when someone shared it and I keep it in My files (K908).
   String? sharedBy;
 
+  /// Only on this side: the disk it shows, among the folders of My files (ADR 0137). It is opened and shared there;
+  /// whoever runs the server names it and takes it away.
+  Disk? disk;
+
+  /// Whether it is mine to choose, move and delete: not someone else's folder kept in My files, nor a disk.
+  bool get mine => sharedBy == null && disk == null;
+
   /// Only on this side: opened from a folder someone shared with me, so it is theirs.
   bool ofOthers = false;
 
@@ -1424,7 +1431,11 @@ class Api {
   Future<Map<String, dynamic>> vault() async => await _json('GET', '/me/vault');
 
   /// Stores the vault's header. [revision] is the one read, so that two devices cannot overwrite each other.
-  Future<int> setVault(String header, int revision) async => (await _json('PUT', '/me/vault', body: {'header': header, 'revision': revision}))['revision'];
+  /// Answers its revision then, and which vault it is ([Vault.began]).
+  Future<({int revision, int? began})> setVault(String header, int revision) async {
+    final now = await _json('PUT', '/me/vault', body: {'header': header, 'revision': revision});
+    return (revision: now['revision'] as int, began: now['began'] as int?);
+  }
 
   /// The vault only in the app, or in a browser too. Turning it off is the app's alone.
   Future<void> setVaultAppOnly(bool on) => _json('PUT', '/me/vault/app-only', body: {'on': on});
@@ -1434,7 +1445,8 @@ class Api {
   /// Starts the vault over: everything in it goes for good. Needs the account password.
   Future<void> deleteVault(String password) => _json('POST', '/me/vault/delete', body: {'password': password});
 
-  Future<void> setVaultItem(String id, String meta) => _json('PUT', '/me/vault/items/$id', body: {'meta': meta});
+  /// [began] is the vault it was sealed for: another one, begun since, takes nothing of it.
+  Future<void> setVaultItem(String id, String meta, {int? began}) => _json('PUT', '/me/vault/items/$id', body: {'meta': meta, 'began': ?began});
 
   /// Which of these contents are safely here: the server reads and hashes its own files to say so.
   /// [backup]: which of them a backup need not send, wherever they are; never for what is about to be deleted.

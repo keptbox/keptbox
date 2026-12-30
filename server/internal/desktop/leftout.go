@@ -203,6 +203,9 @@ func (e *Engine) leave(ctx context.Context, rem map[string]Node) error {
 			return err
 		}
 	}
+	if err := e.folderHere(); err != nil {
+		return err
+	}
 	sort.Slice(dirs, func(i, j int) bool { return depthThenName(dirs[j], dirs[i]) }) // deepest first
 	for _, p := range dirs {
 		if e.plain(p) != nil {

@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/url"
 	"os"
@@ -26,6 +27,9 @@ type Config struct {
 	Signpost string
 	// NewData allows a new data folder in a place that looks like an unmounted disk.
 	NewData bool
+	// DataSeen is a file that is not among the data and says where they were at the last start; empty: nothing is noted. The Docker image names
+	// one in the container itself (KEPT_DATA_SEEN).
+	DataSeen string
 	// DataDirGiven is true when whoever runs the server named the data folder, so there is nothing
 	// to ask them at setup.
 	DataDirGiven bool
@@ -175,19 +179,31 @@ func (c Config) BackupDir() string { return filepath.Join(c.StateDir(), "backups
 
 // EnsureDirs creates the data layout if it does not exist yet.
 func (c Config) EnsureDirs() error {
-	defer c.markData()
+	if err := os.MkdirAll(c.StateDir(), 0o750); err != nil {
+		return fmt.Errorf("create data directory: %w", err)
+	}
+	return c.ensureIn()
+}
+
+// ensureIn makes what is missing in a state folder that is there, and never that one: with it, a disk that has just gone would look like a new server.
+func (c Config) ensureIn() error {
 	for _, d := range []string{
-		c.FilesDir(),
 		c.BackupDir(),
 		filepath.Join(c.StateDir(), "versions"),
 		filepath.Join(c.StateDir(), "trash"),
 		filepath.Join(c.StateDir(), "locked"),
 		filepath.Join(c.StateDir(), "thumbs"),
+		c.FilesDir(),
 	} {
-		if err := os.MkdirAll(d, 0o750); err != nil {
+		err := os.Mkdir(d, 0o750)
+		if errors.Is(err, fs.ErrExist) {
+			err = os.MkdirAll(d, 0o750) // a folder, or a link to one, and nothing else
+		}
+		if err != nil {
 			return fmt.Errorf("create data directory: %w", err)
 		}
 	}
+	c.markData()
 	return nil
 }
 
@@ -328,6 +344,7 @@ func Load(args []string, getenv func(string) string, output io.Writer) (Config, 
 		Signpost:       named,
 		DataDirGiven:   given,
 		NewData:        *newData,
+		DataSeen:       strings.TrimSpace(getenv("KEPT_DATA_SEEN")),
 		LogLevel:       level,
 		LogFormat:      *logFormat,
 		TrustProxy:     *trustProxy,

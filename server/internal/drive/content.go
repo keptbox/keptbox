@@ -6,10 +6,6 @@ import (
 	"database/sql"
 	"encoding/xml"
 	"errors"
-	"github.com/keptbox/keptbox/server/internal/machine"
-	"golang.org/x/text/runes"
-	"golang.org/x/text/transform"
-	"golang.org/x/text/unicode/norm"
 	"io"
 	"os/exec"
 	"path"
@@ -17,6 +13,12 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/keptbox/keptbox/server/internal/machine"
+	"github.com/keptbox/keptbox/server/internal/xmlcap"
+	"golang.org/x/text/runes"
+	"golang.org/x/text/transform"
+	"golang.org/x/text/unicode/norm"
 )
 
 // Search inside files (ADR 0016). A background job reads text out of files
@@ -34,211 +36,6 @@ const (
 	maxXMLAttrsPerElem   = 256      // bounds attributes on any one start element
 	maxXMLTotalAttrBytes = 4 << 20  // bounds cumulative attribute bytes across the document
 )
-
-var errXMLLimit = errors.New("xml token limit exceeded")
-
-type xmlReadState int
-
-const (
-	xmlStateText xmlReadState = iota
-	xmlStateTagStart
-	xmlStateBang
-	xmlStateBangDash
-	xmlStateComment
-	xmlStateCommentDash1
-	xmlStateCommentDash2
-	xmlStateCDATA
-	xmlStateCDATABracket1
-	xmlStateCDATABracket2
-	xmlStatePI
-	xmlStatePIQuestion
-	xmlStateTag
-	xmlStateDirective
-)
-
-// xmlTagLimiter wraps an XML stream so a single oversized tag, attribute flood,
-// comment, directive or text run is stopped before encoding/xml buffers it.
-type xmlTagLimiter struct {
-	r         io.Reader
-	maxTag    int
-	maxText   int
-	state     xmlReadState
-	quote     byte
-	dirDepth  int
-	cdataIdx  int
-	tagBytes  int
-	textBytes int
-	err       error
-}
-
-func (l *xmlTagLimiter) Read(p []byte) (int, error) {
-	if l.err != nil {
-		return 0, l.err
-	}
-	n, err := l.r.Read(p)
-	state, quote, dirDepth, cdataIdx := l.state, l.quote, l.dirDepth, l.cdataIdx
-	tagBytes, textBytes, maxTag, maxText := l.tagBytes, l.textBytes, l.maxTag, l.maxText
-	const cdata = "[CDATA["
-	for _, b := range p[:n] {
-		if state == xmlStateText {
-			if b == '<' {
-				state = xmlStateTagStart
-				tagBytes = 1
-				textBytes = 0
-				continue
-			}
-			textBytes++
-			if maxText > 0 && textBytes > maxText {
-				l.err = errXMLLimit
-				return 0, errXMLLimit
-			}
-			continue
-		}
-		if state == xmlStateCDATA || state == xmlStateCDATABracket1 || state == xmlStateCDATABracket2 {
-			textBytes++
-			if maxText > 0 && textBytes > maxText {
-				l.err = errXMLLimit
-				return 0, errXMLLimit
-			}
-		} else {
-			tagBytes++
-			if tagBytes > maxTag {
-				l.err = errXMLLimit
-				return 0, errXMLLimit
-			}
-		}
-		switch state {
-		case xmlStateTagStart:
-			switch b {
-			case '?':
-				state = xmlStatePI
-			case '!':
-				state = xmlStateBang
-				cdataIdx = 0
-			case '>':
-				state = xmlStateText
-			case '"', '\'':
-				state = xmlStateTag
-				quote = b
-			default:
-				state = xmlStateTag
-				quote = 0
-			}
-		case xmlStateBang:
-			if cdataIdx == 0 && b == '-' {
-				state = xmlStateBangDash
-			} else if b == cdata[cdataIdx] {
-				cdataIdx++
-				if cdataIdx == len(cdata) {
-					state = xmlStateCDATA
-					textBytes = 0
-				}
-			} else {
-				state = xmlStateDirective
-				dirDepth = 1
-				quote = 0
-				switch b {
-				case '"', '\'':
-					quote = b
-				case '<':
-					dirDepth++
-				case '>':
-					state = xmlStateText
-				}
-			}
-		case xmlStateBangDash:
-			if b == '-' {
-				state = xmlStateComment
-			} else {
-				state = xmlStateDirective
-				dirDepth = 1
-				quote = 0
-				switch b {
-				case '"', '\'':
-					quote = b
-				case '<':
-					dirDepth++
-				case '>':
-					state = xmlStateText
-				}
-			}
-		case xmlStateComment:
-			if b == '-' {
-				state = xmlStateCommentDash1
-			}
-		case xmlStateCommentDash1:
-			if b == '-' {
-				state = xmlStateCommentDash2
-			} else {
-				state = xmlStateComment
-			}
-		case xmlStateCommentDash2:
-			if b == '>' {
-				state = xmlStateText
-			} else if b != '-' {
-				state = xmlStateComment
-			}
-		case xmlStateCDATA:
-			if b == ']' {
-				state = xmlStateCDATABracket1
-			}
-		case xmlStateCDATABracket1:
-			if b == ']' {
-				state = xmlStateCDATABracket2
-			} else {
-				state = xmlStateCDATA
-			}
-		case xmlStateCDATABracket2:
-			if b == '>' {
-				state = xmlStateText
-				textBytes = 0
-			} else if b != ']' {
-				state = xmlStateCDATA
-			}
-		case xmlStatePI:
-			if b == '?' {
-				state = xmlStatePIQuestion
-			}
-		case xmlStatePIQuestion:
-			if b == '>' {
-				state = xmlStateText
-			} else if b != '?' {
-				state = xmlStatePI
-			}
-		case xmlStateTag:
-			if quote != 0 {
-				if b == quote {
-					quote = 0
-				}
-			} else if b == '"' || b == '\'' {
-				quote = b
-			} else if b == '>' {
-				state = xmlStateText
-			}
-		case xmlStateDirective:
-			if quote != 0 {
-				if b == quote {
-					quote = 0
-				}
-			} else {
-				switch b {
-				case '"', '\'':
-					quote = b
-				case '<':
-					dirDepth++
-				case '>':
-					dirDepth--
-					if dirDepth == 0 {
-						state = xmlStateText
-					}
-				}
-			}
-		}
-	}
-	l.state, l.quote, l.dirDepth, l.cdataIdx = state, quote, dirDepth, cdataIdx
-	l.tagBytes, l.textBytes = tagBytes, textBytes
-	return n, err
-}
 
 var textFiles = extensions(`txt md markdown rst log csv tsv json yaml yml toml ini conf xml html htm css
 	js ts jsx tsx svelte go py rb rs java kt c h cpp hpp cs php sh bat ps1 sql srt vtt tex`)
@@ -314,9 +111,8 @@ func documentText(r io.ReaderAt, size int64, inner string) (string, error) {
 	}
 	defer f.Close()
 	var out strings.Builder
-	xr := &xmlTagLimiter{r: io.LimitReader(f, maxXMLBytes), maxTag: maxXMLTagBytes, maxText: maxXMLTextBytes}
-	dec := xml.NewDecoder(xr)
-	dec.Strict = false
+	dec := xmlcap.NewDecoder(io.LimitReader(f, maxXMLBytes), maxXMLTagBytes, maxXMLTextBytes)
+	dec.Lax()
 	depth, attrBytes := 0, 0
 	for tokens := 0; out.Len() < maxIndexedText; {
 		if tokens++; tokens > maxXMLTokens {
@@ -324,7 +120,7 @@ func documentText(r io.ReaderAt, size int64, inner string) (string, error) {
 		}
 		tok, err := dec.RawToken()
 		if err != nil {
-			if errors.Is(err, errXMLLimit) || xr.err != nil {
+			if errors.Is(err, xmlcap.ErrLimit) {
 				return "", nil
 			}
 			break // the end, or broken XML: keep what was read
@@ -412,8 +208,8 @@ func (d *Drive) IndexPending(ctx context.Context) (int, error) {
 					continue
 				}
 				text, err = d.readText(ctx, n)
-				if errors.Is(err, ErrNotFound) {
-					continue // inside a trashed folder: read when it comes back
+				if errors.Is(err, ErrNotFound) || IsBusy(err) {
+					continue // inside a trashed folder: read when it comes back. Or not now
 				}
 				if err != nil {
 					d.log.Debug("content search: cannot read file", "node", n.ID, "err", err)
@@ -441,7 +237,7 @@ func (d *Drive) storeText(ctx context.Context, n Node, text string, seen bool) e
 		// Gone meanwhile (locked, or deleted for good while its text was read): its text is not kept anywhere, not
 		// even unlinked in the index, which a deletion for good must leave without a trace (K1791, audit A12).
 		var here int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM nodes WHERE id = ? AND (trashed_at IS NULL OR trashed_at >= 0)`, n.ID).Scan(&here); err != nil || here == 0 {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM nodes WHERE id = ? AND (trashed_at IS NULL OR trashed_at > 0)`, n.ID).Scan(&here); err != nil || here == 0 {
 			return nil, err
 		}
 		if seen {

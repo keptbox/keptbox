@@ -23,12 +23,13 @@ const (
 type VaultHeader struct {
 	Header   *string `json:"header"`
 	Revision int64   `json:"revision"`
+	Began    int64   `json:"began"`    // which vault: another one begun after this was deleted has a higher number
 	AppOnly  bool    `json:"app_only"` // opened only in the app: browsers get no header
 }
 
 func (d *Drive) VaultHeader(ctx context.Context, userID string) (VaultHeader, error) {
 	var v VaultHeader
-	err := d.db.QueryRowContext(ctx, `SELECT header, revision, app_only FROM vault WHERE user_id = ?`, userID).Scan(&v.Header, &v.Revision, &v.AppOnly)
+	err := d.db.QueryRowContext(ctx, `SELECT header, revision, began, app_only FROM vault WHERE user_id = ?`, userID).Scan(&v.Header, &v.Revision, &v.Began, &v.AppOnly)
 	if errors.Is(err, sql.ErrNoRows) {
 		return VaultHeader{}, nil
 	}
@@ -50,25 +51,30 @@ func (d *Drive) SetVaultAppOnly(ctx context.Context, userID string, on bool) err
 // SetVaultHeader stores a header. Losing it would lose the vault, so it only
 // replaces the revision the caller has read, and the one before stays stored.
 // It returns ErrStale otherwise.
-func (d *Drive) SetVaultHeader(ctx context.Context, userID, header string, revision int64) (int64, error) {
+//
+// The revisions of a new vault begin at the time it is made, not at 1 again.
+func (d *Drive) SetVaultHeader(ctx context.Context, userID, header string, revision int64) (VaultHeader, error) {
 	now := d.now().UnixMilli()
-	var res sql.Result
-	var err error
+	v := VaultHeader{Header: &header, Revision: revision + 1}
+	var row *sql.Row
 	if revision == 0 {
-		res, err = d.db.ExecContext(ctx, `INSERT INTO vault (user_id, header, revision, updated_at) VALUES (?, ?, 1, ?) ON CONFLICT DO NOTHING`, userID, header, now)
+		// After the last one of the vault before it, also when the clock was put back since.
+		const begins = `CASE WHEN vault_last >= CAST(? AS BIGINT) THEN vault_last + 1 ELSE CAST(? AS BIGINT) END`
+		row = d.db.QueryRowContext(ctx, `INSERT INTO vault (user_id, header, revision, began, updated_at)
+			SELECT id, CAST(? AS TEXT), `+begins+`, `+begins+`, CAST(? AS BIGINT) FROM users WHERE id = ?
+			ON CONFLICT DO NOTHING RETURNING began`, header, now, now, now, now, now, userID)
 	} else {
-		res, err = d.db.ExecContext(ctx, `UPDATE vault SET previous_header = header, header = ?, revision = revision + 1, updated_at = ?
-			WHERE user_id = ? AND revision = ?`, header, now, userID, revision)
+		row = d.db.QueryRowContext(ctx, `UPDATE vault SET previous_header = header, header = ?, revision = revision + 1, updated_at = ?
+			WHERE user_id = ? AND revision = ? RETURNING began`, header, now, userID, revision)
 	}
-	if err != nil {
-		return 0, err
+	err := row.Scan(&v.Began)
+	if errors.Is(err, sql.ErrNoRows) {
+		return VaultHeader{}, ErrStale
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return 0, err
-	} else if n == 0 {
-		return 0, ErrStale
+	if revision == 0 {
+		v.Revision = v.Began
 	}
-	return revision + 1, nil
+	return v, err
 }
 
 // VaultItem is a file in the vault: the node's numbers and the sealed meta.
@@ -151,8 +157,12 @@ func (d *Drive) VaultItems(ctx context.Context, userID string) ([]VaultItem, err
 // could be hidden from My files by marking it (review F7, 2026-11-12).
 var ErrNotInVaultFolder = errors.New("only a file in the vault's folder can be a vault item")
 
-// SetVaultItem stores the sealed meta of one of the user's files, which must be in the vault's folder.
-func (d *Drive) SetVaultItem(ctx context.Context, userID, nodeID, meta string) error {
+// ErrOtherVault: the vault a file was sealed for is not there any more.
+var ErrOtherVault = errors.New("the vault was started over since you opened it; open it again")
+
+// SetVaultItem stores the sealed meta of one of the user's files, which must be in the vault's folder. began is the vault it was sealed for
+// (VaultHeader); 0 is a program from before there was that number.
+func (d *Drive) SetVaultItem(ctx context.Context, userID, nodeID, meta string, began int64) error {
 	// In one: a plain file moved out of the folder between the look and the mark would be taken for a sealed one.
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		n, _, err := d.live(ctx, tx, userID, nodeID)
@@ -169,6 +179,15 @@ func (d *Drive) SetVaultItem(ctx context.Context, userID, nodeID, meta string) e
 		}
 		if !inFolder {
 			return ErrNotInVaultFolder
+		}
+		var now int64
+		if err := tx.QueryRowContext(ctx, `SELECT began FROM vault WHERE user_id = ?`, userID).Scan(&now); errors.Is(err, sql.ErrNoRows) {
+			return ErrOtherVault
+		} else if err != nil {
+			return err
+		}
+		if began != 0 && began != now {
+			return ErrOtherVault
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO vault_items (node_id, meta, created_at) VALUES (?, ?, ?)
 			ON CONFLICT (node_id) DO UPDATE SET meta = excluded.meta`, nodeID, meta, d.now().UnixMilli())
@@ -236,8 +255,14 @@ func (d *Drive) DeleteVault(ctx context.Context, userID string) error {
 			return err
 		}
 	}
-	_, err = d.db.ExecContext(ctx, `DELETE FROM vault WHERE user_id = ?`, userID)
-	return err
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET vault_last = (SELECT revision FROM vault WHERE user_id = users.id)
+			WHERE id = ? AND EXISTS (SELECT 1 FROM vault WHERE user_id = users.id)`, userID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM vault WHERE user_id = ?`, userID)
+		return err
+	})
 }
 
 // endVaultFolder takes the vault's folder away for good once nothing but sealed files is in it: a folder of that name that holds

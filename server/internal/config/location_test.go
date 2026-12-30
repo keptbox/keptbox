@@ -2,10 +2,12 @@ package config
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func dataIn(t *testing.T, dir string) {
@@ -120,6 +122,60 @@ func TestANewServerOnAnUnmountedDiskIsRefused(t *testing.T) {
 	}
 }
 
+// A container is started again while the NAS behind its data folder is not mounted yet: the folder is there and empty.
+func TestAnEmptyFolderWhereTheDataWasBeginsNoServer(t *testing.T) {
+	dir, seen := t.TempDir(), filepath.Join(t.TempDir(), "seen")
+	c, err := Load(nil, func(k string) string { return map[string]string{"KEPT_DATA_DIR": dir, "KEPT_DATA_SEEN": seen}[k] }, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CheckNewData(); err != nil {
+		t.Fatal("the first start:", err)
+	}
+	if err := c.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.NoteData(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CheckNewData(); err != nil {
+		t.Error("with its data:", err)
+	}
+	before, err := os.Stat(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(seen, time.Unix(1, 0), time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.NoteData(); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.Stat(seen); err != nil || !os.SameFile(before, after) || !after.ModTime().Equal(time.Unix(1, 0)) {
+		t.Error("written again, and a stop in the middle of that would have lost it:", err)
+	}
+	nowhere := c
+	nowhere.DataSeen = t.TempDir()
+	if err := nowhere.NoteData(); err == nil {
+		t.Error("nobody is told that it could not be noted")
+	}
+	if err := os.RemoveAll(c.StateDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CheckNewData(); !errors.Is(err, ErrDiskMissing) {
+		t.Error("with an empty folder:", err)
+	}
+	other := c
+	other.DataDir = t.TempDir()
+	if err := other.CheckNewData(); err != nil {
+		t.Error("another folder:", err)
+	}
+	c.NewData = true
+	if err := c.CheckNewData(); err != nil {
+		t.Error("said that it is meant:", err)
+	}
+}
+
 func TestDataThatIsThereIsNeverRefused(t *testing.T) {
 	old := onSystemDisk
 	defer func() { onSystemDisk = old }()
@@ -166,5 +222,49 @@ func TestNamingTheDataFolderMeansTheChoiceIsMade(t *testing.T) {
 		if err != nil || cfg.DataDirGiven != c.want {
 			t.Errorf("%s: %+v %v", name, cfg.DataDirGiven, err)
 		}
+	}
+}
+
+// The signpost lies on another disk than the data: lost with the power, the server started with the old copy. So it is on the disk with its name
+// before a move is said to be done.
+func TestTheSignpostIsOnTheDisk(t *testing.T) {
+	was := toDisk
+	defer func() { toDisk = was }()
+	named := t.TempDir()
+	if err := os.Mkdir(filepath.Join(named, ".kept"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	disk := map[string]string{} // what a power cut leaves
+	toDisk = func(f *os.File) error {
+		if fi, err := f.Stat(); err != nil || !fi.IsDir() {
+			return err
+		}
+		in, err := os.ReadDir(f.Name())
+		for _, e := range in {
+			if !e.IsDir() {
+				b, _ := os.ReadFile(filepath.Join(f.Name(), e.Name()))
+				disk[e.Name()] = string(b)
+			}
+		}
+		return err
+	}
+	if err := PointTo(named, "/mnt/a"); err != nil {
+		t.Fatal(err)
+	}
+	if disk[signpost] != "/mnt/a\n" {
+		t.Fatalf("the signpost: %q", disk)
+	}
+	if err := LeaveMoved(named, "/mnt/a"); err != nil {
+		t.Fatal(err)
+	}
+	if disk["moved-to"] != "/mnt/a\n" {
+		t.Fatalf("the mark of the old copy: %q", disk)
+	}
+	toDisk = func(*os.File) error { return errors.New("the disk is gone") }
+	if PointTo(named, "/mnt/b") == nil || LeaveMoved(named, "/mnt/b") == nil {
+		t.Fatal("said yes to what the disk did not take")
+	}
+	if b, _ := os.ReadFile(filepath.Join(named, signpost)); string(b) != "/mnt/a\n" {
+		t.Fatalf("%q", b)
 	}
 }

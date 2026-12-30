@@ -204,7 +204,7 @@ func TestAWorkIsItsOwnersAlone(t *testing.T) {
 		t.Fatalf("told the name: %+v", other.Work)
 	}
 	// Bob's account goes, and with it what was going on for it.
-	c.expect(c.do("DELETE", "/api/v1/admin/users/"+u.ID, `{"confirm":"bob"}`), 204)
+	c.expect(c.do("DELETE", "/api/v1/admin/users/"+u.ID, `{"confirm":"bob","own_password":"correct horse battery"}`), 204)
 	bob.expect(bob.do("GET", "/api/v1/me/work", ""), 401)
 	c.expect(c.do("DELETE", "/api/v1/me/work/"+other.Work.ID, ""), 204)
 	c.over(other.Work.ID)

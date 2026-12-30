@@ -67,6 +67,7 @@ type Entry struct {
 	Size      int64        `json:"size,omitempty"`
 	Mtime     int64        `json:"mtime,omitempty"` // nanoseconds, the local file's
 	Ino       uint64       `json:"ino,omitempty"`   // the local file's identity, to follow a rename (K1805)
+	Born      int64        `json:"born,omitempty"`  // when what has that identity was made: a disk gives it again (bornAt)
 	Gone      bool         `json:"gone,omitempty"`  // Only in a folder that is backed up: sent once, and deleted there since.
 	// Only in a folder that goes into the vault (vault.go).
 	Said    int64  `json:"said,omitempty"`    // the date its name there has, ms
@@ -207,6 +208,8 @@ type Engine struct {
 	space       func(string) (int64, int64, error)
 	tempWriter  func(*os.File) io.Writer
 	beforePlace func(rel string) // tests: runs as a file brought here is about to take its place
+	here        fs.FileInfo      // the folder as the pass that runs found it; nil between passes
+	meanwhile   func(at string)  // tests: runs just before the folder is prepared, listed or added to
 	skipped     map[string]bool  // what the last look here could not keep: links, names the server refuses
 	seen        atomic.Pointer[look]
 	fresh       sync.Map // path -> Entry: what a batch changed since seen was published, for the view
@@ -711,9 +714,7 @@ func (e *Engine) scanLocal() (map[string]*local, error) {
 	out := map[string]*local{}
 	e.skipped, e.aside, e.mixedHere = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	root := e.F.Local
-	if err := e.folderHere(); err != nil {
-		return nil, err
-	}
+	e.disturb("list")
 	var changed changeTimes
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) && p != root {
@@ -775,6 +776,9 @@ func (e *Engine) scanLocal() (map[string]*local, error) {
 		return nil
 	})
 	e.forgetAside()
+	if err == nil {
+		err = e.folderHere() // or what is missing went with its disk
+	}
 	return out, err
 }
 
@@ -863,6 +867,9 @@ func (e *Engine) hashOf(rel string, l *local) (string, error) {
 	if fi, err := f.Stat(); err != nil || fi.Size() != l.size || fi.ModTime().UnixNano() != l.mtime {
 		return "", errors.New("it changed while it was looked at; the next pass looks again")
 	}
+	if err := e.transfer(rel, func() error { return writeOut(f) }); err != nil {
+		return "", err
+	}
 	l.hash = hex.EncodeToString(h.Sum(nil))
 	return l.hash, nil
 }
@@ -946,7 +953,8 @@ func (e *Engine) abs(rel string) string {
 }
 
 // folderHere looks whether the folder is there, and a folder. A link in its place leads to another one: nothing is listed through it, so
-// all would look deleted here.
+// all would look deleted here. During a pass it has to be the very one the pass began with, too: a disk that is unplugged in the middle
+// leaves its empty mount point.
 func (e *Engine) folderHere() error {
 	fi, err := os.Lstat(e.F.Local)
 	if err == nil && leadsAway(fi.Mode()) {
@@ -955,6 +963,42 @@ func (e *Engine) folderHere() error {
 	if err != nil || !fi.IsDir() {
 		return fmt.Errorf("the folder %s is not there: %w", e.F.Local, cmp.Or(err, fs.ErrNotExist))
 	}
+	if e.here != nil && !os.SameFile(e.here, fi) {
+		return e.noDisk()
+	}
+	return nil
+}
+
+// makeHere makes a folder, and those above it, in the folder of this pass, whatever is in its place by now: one made where its disk was
+// would be the first of a folder that looks emptied, and the engine's own would say that it is the one.
+func (e *Engine) makeHere(rel string, mode fs.FileMode) error {
+	root, err := os.OpenRoot(e.F.Local)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if fi, err := root.Stat("."); err != nil || e.here != nil && !os.SameFile(e.here, fi) {
+		return cmp.Or(err, e.noDisk())
+	}
+	return root.MkdirAll(filepath.FromSlash(rel), mode)
+}
+
+func (e *Engine) noDisk() error {
+	return fmt.Errorf("%s is empty. Check that its disk is connected.", e.F.Local)
+}
+
+// stayHere takes the folder that is there now for the one of this pass.
+func (e *Engine) stayHere() error {
+	e.here = nil
+	if err := e.folderHere(); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(e.F.Local)
+	if err != nil {
+		return err
+	}
+	os.SameFile(fi, fi) // Windows looks up which file it is only when it is first asked, by its path: now, and not once another is there
+	e.here = fi
 	return nil
 }
 
@@ -964,11 +1008,17 @@ func leadsAway(m fs.FileMode) bool {
 	return !m.IsDir() && m&(fs.ModeSymlink|fs.ModeIrregular) != 0
 }
 
+func (e *Engine) disturb(at string) {
+	if e.meanwhile != nil {
+		e.meanwhile(at)
+	}
+}
+
 // sameFolder looks whether the folder is the one the last passes kept: there, and with the engine's own
-// folder in it. A disk that is not mounted leaves an empty folder in its place, and a pass over that would
-// empty the server's.
+// folder in it, or with one of its files. A disk that is not mounted leaves an empty folder in its place, and a pass over that would
+// empty the server's. A folder of the base alone does not say that it is the one: an earlier version could make one there.
 func (e *Engine) sameFolder() error {
-	if err := e.folderHere(); err != nil {
+	if err := e.stayHere(); err != nil {
 		return err
 	}
 	if len(e.base) == 0 {
@@ -977,12 +1027,20 @@ func (e *Engine) sameFolder() error {
 	if _, err := os.Lstat(filepath.Join(e.F.Local, Kept)); !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	for p := range e.base {
-		if _, err := os.Lstat(e.abs(p)); err == nil {
-			return nil // only the engine's folder was deleted
+	files, folder := false, false
+	for p, b := range e.base {
+		files = files || !b.Dir && !b.Online
+		if fi, err := os.Lstat(e.abs(p)); err == nil {
+			if !fi.IsDir() {
+				return nil // only the engine's folder was deleted
+			}
+			folder = true
 		}
 	}
-	return fmt.Errorf("%s is empty. Check that its disk is connected.", e.F.Local)
+	if folder && !files {
+		return nil
+	}
+	return e.noDisk()
 }
 
 // sweep takes away what an earlier run, ended in the middle, left of a file on its way here.
@@ -1002,7 +1060,7 @@ func (e *Engine) Sync(ctx context.Context) (rep Report, err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.trackEdits()
-	defer func() { e.edits = nil }()
+	defer func() { e.edits, e.here = nil, nil }()
 	defer func() { e.publish(err == nil) }() // what is kept, for the file manager's marks (K1815)
 	e.report, e.listed, e.twin = &Report{}, nil, false
 	if e.F.Sealed {
@@ -1209,9 +1267,17 @@ func (e *Engine) Sync(ctx context.Context) (rep Report, err error) {
 		}
 		b := e.base[p]
 		r, inR := rem[p]
+		e.disturb("delete")
 		fi, lerr := os.Lstat(e.abs(p))
 		inL := lerr == nil
 		var err error
+		if !inL {
+			if err := e.folderHere(); err != nil { // it went with its disk: nothing is known of it, and it is not forgotten
+				e.noteTail(ctx)
+				e.save()
+				return *e.report, err
+			}
+		}
 		switch {
 		case inL && inR:
 			if fi.IsDir() && r.IsDir() {
@@ -1469,11 +1535,24 @@ func (e *Engine) asWrittenThere(loc map[string]*local, rem map[string]Node) bool
 // this pass wrote down anew (its identity not known yet), kept for the rest.
 func (e *Engine) noteInodes() {
 	for p, b := range e.base {
-		if b.Ino == 0 && !b.Online && !e.changedSinceScan(p) {
-			b.Ino = fileID(e.abs(p))
+		if (b.Ino == 0 || b.Born == 0) && !b.Online && !e.changedSinceScan(p) {
+			b.Ino, b.Born = fileID(e.abs(p)), bornAt(e.abs(p))
 			e.base[p] = b
 		}
 	}
+}
+
+// notTold stands for the time a file was made on a disk that does not say it.
+const notTold = -1
+
+// isMoved says whether what is new at p, with the identity here of what was at q, is that. A disk gives the identity of what was deleted to what
+// is made next. Only the two made at the same time are the same;
+// where that is not known, their bytes tell.
+func (e *Engine) isMoved(q, p string, b Entry, loc map[string]*local) bool {
+	if born := bornAt(e.abs(p)); b.Born > 0 && born > 0 {
+		return born == b.Born
+	}
+	return e.sameThing(q, p, b, loc)
 }
 
 // noteCtimes keeps when each file last changed for those it is not known of: from a version that did not read it on this system.
@@ -1559,6 +1638,9 @@ func (e *Engine) moves(ctx context.Context, loc map[string]*local, rem map[strin
 		if !known || b.Dir != l.dir || !there || r.ID != b.NodeID || r.Rev != b.Rev {
 			continue // gone, moved or changed there since: the pass decides, keeping both
 		}
+		if !e.isMoved(q, p, b, loc) {
+			continue // something new
+		}
 		parent, err := e.parentID(ctx, p, rem)
 		if err != nil {
 			e.problem(p, words(err))
@@ -1617,7 +1699,8 @@ func (e *Engine) moves(ctx context.Context, loc map[string]*local, rem map[strin
 			e.problem(p, words(err))
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		e.disturb("rename")
+		if err := e.makeHere(path.Dir(p), 0o755); err != nil {
 			e.problem(p, words(err))
 			continue
 		}
@@ -1981,7 +2064,10 @@ func (e *Engine) plain(p string) error {
 // bring puts what is on the server here: a folder made, a file written under a temporary name and moved
 // into place, only if what is in its place is what was seen (want: nil for nothing there).
 func (e *Engine) bring(ctx context.Context, p string, n Node, want *local) error {
-	dst := e.abs(p)
+	e.disturb("bring")
+	if err := e.folderHere(); err != nil {
+		return err
+	}
 	if err := e.plain(path.Dir(p)); err != nil {
 		return err
 	}
@@ -1989,14 +2075,14 @@ func (e *Engine) bring(ctx context.Context, p string, n Node, want *local) error
 		if err := e.plain(p); err != nil {
 			return err
 		}
-		if err := os.MkdirAll(dst, 0o755); err != nil {
+		if err := e.makeHere(p, 0o755); err != nil {
 			return err
 		}
 		e.base[p] = Entry{NodeID: n.ID, Rev: n.Rev, Dir: true}
 		return nil
 	}
 	if e.F.OnDemand && !e.pinned(p) {
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		if err := e.makeHere(path.Dir(p), 0o755); err != nil {
 			return err
 		}
 		if want != nil {
@@ -2117,7 +2203,8 @@ func (e *Engine) download(ctx context.Context, p string, n Node, want *local) er
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	e.disturb("place")
+	if err := e.makeHere(path.Dir(p), 0o755); err != nil {
 		return err
 	}
 	if want != nil {
@@ -2169,6 +2256,10 @@ func (e *Engine) both(ctx context.Context, p string, l *local, r Node, b Entry, 
 	hash, err := e.hashOf(p, l)
 	if err != nil {
 		return err
+	}
+	if emptied(b, l) { // known as empty from here on, and older than what the server has: that comes, now or in the next pass
+		b.Hash, b.Size, b.Rev = hash, 0, 0
+		e.base[p] = b
 	}
 	if r.ID == b.NodeID && r.Rev < b.Rev && hash != r.Hash() {
 		return e.conflict(ctx, p, l, r, rem) // a revision never goes down but when a server loses what it had
@@ -2348,7 +2439,8 @@ func (e *Engine) toTrash(p string, move func(string, string) error) error {
 		return err
 	}
 	to := e.abs(path.Join(dir, path.Base(p)))
-	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+	e.disturb("trash")
+	if err := e.makeHere(dir, 0o700); err != nil {
 		return err
 	}
 	for i := 1; ; i++ {

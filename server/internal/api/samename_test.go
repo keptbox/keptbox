@@ -30,7 +30,7 @@ func TestAPlainCopyIsNotHandedToTheNextOfThatName(t *testing.T) {
 	if len(was) != 1 {
 		t.Fatalf("not copied: %v", was)
 	}
-	c.expect(c.do("DELETE", "/api/v1/admin/users/"+first.ID, `{"confirm":"bob"}`), 204)
+	c.expect(c.do("DELETE", "/api/v1/admin/users/"+first.ID, `{"confirm":"bob","own_password":"correct horse battery"}`), 204)
 
 	_, next, nextRoot := c.addUser("bob", "")
 	next.tusUpload(nextRoot, "mine.txt", "the second bob's")

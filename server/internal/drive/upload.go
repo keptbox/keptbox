@@ -11,11 +11,9 @@ import (
 	"io"
 	"io/fs"
 	"math"
-	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -305,6 +303,9 @@ func (d *Drive) createUpload(ctx context.Context, userID, parentID, name string,
 	// uploads starting: concurrent uploads cannot together exceed a limit.
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if err := allowedNow(ctx); err != nil { // as every write (Drive.write)
+		return Upload{}, err
+	}
 	if rev > 0 {
 		n, err := d.sibling(ctx, d.db, parentID, name)
 		if err != nil && !errors.Is(err, ErrNotFound) {
@@ -424,13 +425,30 @@ func (d *Drive) GetUpload(ctx context.Context, userID, id string) (Upload, error
 	}
 	st, err := d.lstat(d.uploadPath(id))
 	if errors.Is(err, fs.ErrNotExist) {
-		return Upload{}, ErrNotFound
+		if d.waitsOnDiskAway(ctx, u) {
+			return Upload{}, ErrDiskAway // told that it is gone, whoever sends it would begin again
+		}
+		return Upload{}, d.OrAway(ErrNotFound)
 	}
 	if err != nil {
 		return Upload{}, err
 	}
 	u.Received = min(st.Size(), u.Size)
 	return u, nil
+}
+
+// waitsOnDiskAway says whether what has come of an upload is on an attached disk that is not there now.
+func (d *Drive) waitsOnDiskAway(ctx context.Context, u Upload) bool {
+	_, anc, err := d.liveDir(ctx, d.db, u.UserID, u.ParentID)
+	if err != nil {
+		return false
+	}
+	dir, err := d.diskPath(ctx, d.db, anc)
+	if err != nil || d.uploadDirFor(dir) == d.uploadsDir {
+		return false
+	}
+	m, on := d.diskAt(dir)
+	return on && !m.ready()
 }
 
 // WriteUpload appends body at offset. When the last byte arrives, the file is
@@ -735,25 +753,86 @@ func (d *Drive) dropFinished(ctx context.Context) error {
 
 type allowedKey struct{}
 
+// allowance is what says whether a request may go on, and whether a write has asked it.
+type allowance struct {
+	signedIn func(context.Context) error // whether whoever asked is still signed in
+	may      func(context.Context) error // whether they may still do this here
+	asked    *atomic.Bool
+	again    bool
+}
+
 // WhileAllowed has what is done with this context ask once more whether it may be done, after what can take long: the bytes of a big file
 // come in for hours, a few lines of JSON as slowly as their sender likes, and who sends them may have been signed out meanwhile, or taken
 // out of the folder. What was to be asked already still is, before still.
 func WhileAllowed(ctx context.Context, still func(context.Context) error) context.Context {
-	before := ctx
-	return context.WithValue(ctx, allowedKey{}, func(ctx context.Context) error {
-		if err := StillAllowed(context.WithValue(ctx, allowedKey{}, before.Value(allowedKey{}))); err != nil {
-			return err
+	before, a := allowanceOf(ctx)
+	a.may = func(ctx context.Context) error {
+		ctx = context.WithValue(ctx, allowedKey{}, before) // still may ask that itself, and must not find itself there
+		if before.may != nil {
+			if err := before.may(ctx); err != nil {
+				return err
+			}
 		}
 		return still(ctx)
-	})
+	}
+	return context.WithValue(ctx, allowedKey{}, a)
 }
 
-// StillAllowed is nil while everything WhileAllowed was given still says so.
+// WhileSignedIn is the same for the sign-in. It is asked as long as nothing has been written: what was begun by then goes on to its end,
+// whoever signs out (ADR 0104).
+func WhileSignedIn(ctx context.Context, still func(context.Context) error) context.Context {
+	_, a := allowanceOf(ctx)
+	a.signedIn = still
+	return context.WithValue(ctx, allowedKey{}, a)
+}
+
+func allowanceOf(ctx context.Context) (before, next allowance) {
+	before, _ = ctx.Value(allowedKey{}).(allowance)
+	if before.asked == nil {
+		before.asked = new(atomic.Bool)
+	}
+	return before, before
+}
+
+// StillAllowed is nil while everything WhileSignedIn and WhileAllowed were given still says so.
 func StillAllowed(ctx context.Context) error {
-	if still, ok := ctx.Value(allowedKey{}).(func(context.Context) error); ok {
-		return still(ctx)
+	a, _ := ctx.Value(allowedKey{}).(allowance)
+	for _, still := range []func(context.Context) error{a.signedIn, a.may} {
+		if still != nil {
+			if err := still(ctx); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
+}
+
+// allowedNow is asked by a write whose turn it is, before it begins. The first
+// write of a request asks. Those after it finish what it began, or put it right again, and that has to be done whatever has ended. For a
+// file (askAgain) it is asked each time whether it may still go there, as one can come long after the other.
+func allowedNow(ctx context.Context) error {
+	a, ok := ctx.Value(allowedKey{}).(allowance)
+	switch {
+	case !ok:
+		return nil
+	case !a.asked.Load():
+		if err := StillAllowed(ctx); err != nil {
+			return err
+		}
+		a.asked.Store(true)
+	case a.again && a.may != nil:
+		return a.may(ctx)
+	}
+	return nil
+}
+
+func askAgain(ctx context.Context) context.Context {
+	a, ok := ctx.Value(allowedKey{}).(allowance)
+	if !ok {
+		return ctx
+	}
+	a.again = true
+	return context.WithValue(ctx, allowedKey{}, a)
 }
 
 func (d *Drive) finishUpload(ctx context.Context, u Upload) (Node, error) {
@@ -802,7 +881,7 @@ func hashOpen(f *os.File) (string, error) {
 func (d *Drive) detectMime(p, name string) string { return detectMimeWith(d.openRead, p, name) }
 
 func detectMimeWith(open func(string) (*os.File, error), p, name string) string {
-	if t := mime.TypeByExtension(strings.ToLower(filepath.Ext(name))); t != "" {
+	if t := filetypes.TypeOf(name); t != "" {
 		return t
 	}
 	f, err := open(p)
@@ -839,7 +918,7 @@ func (d *Drive) commitFile(ctx context.Context, u Upload, tmp, sum, mimeType str
 		d.settleBefore(ctx, u)
 		d.hashBefore(ctx, u)
 	}
-	err := d.write(ctx, func(tx *sql.Tx) (func(), error) {
+	err := d.write(askAgain(ctx), func(tx *sql.Tx) (func(), error) {
 		if h := holdOf(ctx); h != nil {
 			d.after = append(d.after, func() { h.landed(u.Size) })
 		}
@@ -912,9 +991,7 @@ func (d *Drive) commitFile(ctx context.Context, u Upload, tmp, sum, mimeType str
 			return d.replaceContent(ctx, tx, existing, parentPath, tmp, sum, mimeType, u.Size, now, &out)
 		}
 		if found && u.once && !existing.IsDir() && existing.ContentHash != nil && *existing.ContentHash == sum {
-			d.afterCommit(func() { d.remove(tmp) })
-			out = existing
-			return nil, nil
+			return d.replaceContent(ctx, tx, existing, parentPath, tmp, sum, mimeType, u.Size, now, &out) // changes nothing, if it is on the disk
 		}
 		if found && u.OnConflict == "fail" {
 			return nil, ErrConflict
@@ -957,23 +1034,45 @@ func (d *Drive) commitFile(ctx context.Context, u Upload, tmp, sum, mimeType str
 			return nil, err
 		}
 		if err := d.recordStat(ctx, tx, out.ID, dst); err != nil {
-			d.rename(dst, tmp)
+			d.renameBack(dst, tmp)
 			return nil, err
 		}
-		return func() { d.rename(dst, tmp) }, nil
+		return func() { d.renameBack(dst, tmp) }, nil
 	})
 	return out, err
+}
+
+// replacedToTrash gives what a file on a disk held before a replace, which lies in the disk's trash at aside, a row of its own there.
+func (d *Drive) replacedToTrash(ctx context.Context, tx *sql.Tx, n Node, id, aside string, now int64) error {
+	old := Node{ID: id, OwnerID: n.OwnerID, ParentID: n.ParentID, Name: n.Name, Kind: "file", Size: n.Size,
+		ContentHash: n.ContentHash, Mime: n.Mime, Rev: 1, Mtime: n.Mtime, CreatedAt: n.CreatedAt, TrashedAt: &now}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, size, content_hash, mime, rev, mtime, created_at, trashed_at, added_by)
+		 SELECT ?, owner_id, parent_id, name, name_key, 'file', size, content_hash, mime, 1, mtime, created_at, ?, added_by FROM nodes WHERE id = ?`,
+		old.ID, now, n.ID); err != nil {
+		return err
+	}
+	if err := d.recordStat(ctx, tx, old.ID, aside); err != nil {
+		return err
+	}
+	return d.logChange(ctx, tx, old, "trash")
 }
 
 // replaceContent keeps the current content as a version and puts the new
 // content in its place.
 func (d *Drive) replaceContent(ctx context.Context, tx *sql.Tx, n Node, parentPath, tmp, sum, mimeType string, size, now int64, out *Node) (func(), error) {
 	path := filepath.Join(parentPath, n.Name)
-	if n.ContentHash != nil && *n.ContentHash == sum {
+	t, err := trackedNode(ctx, tx, n.ID)
+	if err != nil {
+		return nil, err
+	}
+	same := d.isStill(path, t)
+	if same && n.ContentHash != nil && *n.ContentHash == sum {
 		d.afterCommit(func() { d.remove(tmp) }) // identical content: nothing changes
 		*out = n
 		return nil, nil
 	}
+	gone := !same && d.takenAway(ctx, tx, t, path)
 	var undo []func()
 	rollback := func() {
 		for i := len(undo) - 1; i >= 0; i-- {
@@ -981,11 +1080,25 @@ func (d *Drive) replaceContent(ctx context.Context, tx *sql.Tx, n Node, parentPa
 		}
 	}
 
-	if kept, onDisk := d.keptDirFor(path); onDisk {
+	kept, onDisk := d.keptDirFor(path)
+	if !same && !gone { // changed since settleBefore looked, or it could not look: what the file held before may still wait to be put back
+		if err := d.keepReplaced(ctx, tx, t, path, orphans{}); err != nil {
+			return nil, err
+		}
+		n.Rev++
+	}
+	if gone {
+		// Somebody took it off the disk, and no look at the disk has seen that yet: there is nothing to keep, and what came takes its place. Moved
+		// elsewhere on the disk, it is a file of its own from the next look on.
+		if onDisk {
+			if err := d.checkWrite(path); err != nil {
+				return nil, err
+			}
+		}
+	} else if onDisk {
 		// No versions on a disk (ADR 0044): the file replaced goes to the disk's trash, as an item of
 		// its own under its name, for as long as anything stays there.
-		old := Node{ID: ids.New(), OwnerID: n.OwnerID, ParentID: n.ParentID, Name: n.Name, Kind: "file", Size: n.Size,
-			ContentHash: n.ContentHash, Mime: n.Mime, Rev: 1, Mtime: n.Mtime, CreatedAt: n.CreatedAt, TrashedAt: &now}
+		old := ids.New()
 		if err := d.checkWrite(path); err != nil {
 			return nil, err
 		}
@@ -993,32 +1106,16 @@ func (d *Drive) replaceContent(ctx context.Context, tx *sql.Tx, n Node, parentPa
 		if err := d.makeTrash(trash); err != nil {
 			return nil, err
 		}
-		aside := filepath.Join(trash, old.ID)
+		aside := filepath.Join(trash, old)
 		if err := d.rename(path, aside); err != nil {
 			return nil, err
 		}
-		undo = append(undo, func() { d.rename(aside, path) })
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO nodes (id, owner_id, parent_id, name, name_key, kind, size, content_hash, mime, rev, mtime, created_at, trashed_at, added_by)
-			 SELECT ?, owner_id, parent_id, name, name_key, 'file', size, content_hash, mime, 1, mtime, created_at, ?, added_by FROM nodes WHERE id = ?`,
-			old.ID, now, n.ID); err != nil {
-			rollback()
-			return nil, err
-		}
-		if err := d.recordStat(ctx, tx, old.ID, aside); err != nil {
-			rollback()
-			return nil, err
-		}
-		if err := d.logChange(ctx, tx, old, "trash"); err != nil {
+		undo = append(undo, func() { d.renameBack(aside, path) })
+		if err := d.replacedToTrash(ctx, tx, n, old, aside, now); err != nil {
 			rollback()
 			return nil, err
 		}
 	} else {
-		t, err := trackedNode(ctx, tx, n.ID)
-		if err != nil {
-			return nil, err
-		}
-		same := d.isStill(path, t)
 		if n.ContentHash == nil || !same {
 			// Added outside KeptBox and not hashed yet, or changed there this very moment (settleBefore looked):
 			// hash it now, so the current content can be kept as a version.
@@ -1038,7 +1135,7 @@ func (d *Drive) replaceContent(ctx context.Context, tx *sql.Tx, n Node, parentPa
 			}
 		}
 	}
-	if _, onDisk := d.keptDirFor(path); !onDisk {
+	if !gone && !onDisk {
 		blob := d.versionBlob(*n.ContentHash)
 		if d.exists(blob) {
 			// Same content is already stored as a version; keep the current
@@ -1047,16 +1144,16 @@ func (d *Drive) replaceContent(ctx context.Context, tx *sql.Tx, n Node, parentPa
 			if err := d.rename(path, aside); err != nil {
 				return nil, err
 			}
-			undo = append(undo, func() { d.rename(aside, path) })
+			undo = append(undo, func() { d.renameBack(aside, path) })
 			d.afterCommit(func() { d.remove(aside) })
 		} else {
-			if err := os.MkdirAll(filepath.Dir(blob), 0o750); err != nil {
+			if err := d.ownFolder(filepath.Dir(blob)); err != nil {
 				return nil, err
 			}
 			if err := d.rename(path, blob); err != nil {
 				return nil, err
 			}
-			undo = append(undo, func() { d.rename(blob, path) })
+			undo = append(undo, func() { d.renameBack(blob, path) })
 		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO node_versions (id, node_id, rev, size, content_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
@@ -1069,7 +1166,7 @@ func (d *Drive) replaceContent(ctx context.Context, tx *sql.Tx, n Node, parentPa
 		rollback()
 		return nil, err
 	}
-	undo = append(undo, func() { d.rename(path, tmp) })
+	undo = append(undo, func() { d.renameBack(path, tmp) })
 	if err := d.recordStat(ctx, tx, n.ID, path); err != nil {
 		rollback()
 		return nil, err
@@ -1185,6 +1282,9 @@ func (d *Drive) spaceLeft(ctx context.Context, userID, linkID string) ([]spaceLi
 		out = append(out, spaceLimit{left, ErrLinkFull})
 	}
 	if free, _, ok := d.statfs(d.uploadsDir); ok {
+		if d.isTight() {
+			free = 0
+		}
 		_, coming, err := d.onTheirWay(ctx, "", anybodys, `1 = 1`)
 		if err != nil {
 			return nil, err

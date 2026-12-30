@@ -1744,7 +1744,50 @@ test('an account is deleted only after typing its name', async () => {
 	// As a phone's keyboard writes it in Turkish: a capital with its dot, and a space at the end.
 	await typed.getByRole('textbox').fill('İlkan.tmp ');
 	await typed.getByRole('button', { name: 'Delete forever' }).click();
+	// And the administrator's own password: a page left open is not enough.
+	const own = page.getByRole('dialog').filter({ hasText: 'Your password' });
+	await own.getByLabel('Password', { exact: true }).fill('not that one');
+	await own.getByRole('button', { name: 'Delete forever' }).click();
+	await expect(page.getByText(/password is wrong|wrong password/i).first()).toBeVisible();
+	await there.click();
+	await page.getByRole('button', { name: 'Delete account…' }).click();
+	await page.getByRole('dialog').filter({ hasText: 'all their files' }).getByRole('button', { name: 'Continue' }).click();
+	await typed.getByRole('textbox').fill('ilkan.tmp');
+	await typed.getByRole('button', { name: 'Delete forever' }).click();
+	await own.getByLabel('Password', { exact: true }).fill('correct horse battery');
+	await own.getByRole('button', { name: 'Delete forever' }).click();
 	await expect(there).toHaveCount(0);
+});
+
+test('making somebody an administrator, or giving them a password, asks for one’s own', async () => {
+	await page.goto('/admin#people');
+	await page.getByRole('button', { name: 'Add person' }).click();
+	const own = page.getByRole('dialog').filter({ hasText: 'Your password' });
+	const form = page.getByRole('dialog').filter({ hasText: 'Email' });
+	await form.getByLabel('Username').fill('second');
+	await form.getByLabel('Email').fill('second@example.com');
+	await form.getByLabel('Password', { exact: true }).fill('a long enough password');
+	await form.getByLabel(/administrator/i).check();
+	await form.getByRole('button', { name: 'Add', exact: true }).click();
+	await own.getByRole('button', { name: 'Cancel' }).click(); // nothing happens, and what was typed is still there
+	await expect(form.getByLabel('Username')).toHaveValue('second');
+	await form.getByRole('button', { name: 'Add', exact: true }).click();
+	await own.getByLabel('Password', { exact: true }).fill('correct horse battery');
+	await own.getByRole('button', { name: 'Save' }).click();
+	const there = page.getByRole('button', { name: /^Edit second/ });
+	await expect(there).toBeVisible();
+	// The quota is nobody's way in.
+	await there.click();
+	await form.getByLabel(/administrator/i).uncheck();
+	await form.getByRole('button', { name: 'Save' }).click();
+	await expect(form).toHaveCount(0);
+	await there.click();
+	await form.getByLabel('New password').fill('another long password');
+	await form.getByRole('button', { name: 'Save' }).click();
+	await own.getByLabel('Password', { exact: true }).fill('correct horse battery');
+	await own.getByRole('button', { name: 'Save' }).click();
+	await expect(page.getByText('signs them out everywhere')).toBeVisible();
+	await expect(form).toHaveCount(0);
 });
 
 test('a folder can be left out of a kind\'s list, and the files stay', async () => {

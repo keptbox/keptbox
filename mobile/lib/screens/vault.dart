@@ -233,6 +233,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver, 
   Future<void> _load() async {
     final temp = await getTemporaryDirectory();
     final v = Vault(widget.api, widget.me.rootId, Directory('${temp.path}/vault'))..sealedPictures = Directory('${temp.path}/vault-pictures');
+    v.onAnew = _anew;
     await trustCipher(NativeCipher(), Directory('${temp.path}/vault-check'));
     fileSha256 = nativeSha256;
     debugPrint('vault cipher: $cipherName');
@@ -257,6 +258,13 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver, 
       failed = e;
       _fail(wordsFor(e, stack), _Status.away);
     }
+  }
+
+  /// The open vault was deleted on another device: what is there now is asked for, and why is said.
+  Future<void> _anew() async {
+    await _lock();
+    await _load();
+    if (mounted && error == null) setState(() => error = Vault.anewText);
   }
 
   @override

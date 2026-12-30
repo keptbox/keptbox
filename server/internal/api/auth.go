@@ -116,7 +116,7 @@ func (s *server) authed(h http.HandlerFunc) http.Handler {
 		}
 		ctx := context.WithValue(context.WithValue(r.Context(), ctxKey{}, u), appKey{}, sess.App && !viaCookie)
 		ctx = context.WithValue(ctx, tokenKey{}, token)
-		ctx = drive.WhileAllowed(ctx, func(ctx context.Context) error {
+		ctx = drive.WhileSignedIn(ctx, func(ctx context.Context) error {
 			if lives, err := s.Auth.SessionLives(ctx, token); err != nil || !lives {
 				return cmp.Or(err, auth.ErrSessionNotFound)
 			}

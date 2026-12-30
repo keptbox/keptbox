@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/keptbox/keptbox/server/internal/db"
 	"github.com/keptbox/keptbox/server/internal/drive"
 	"github.com/keptbox/keptbox/server/internal/ids"
 )
@@ -229,6 +230,9 @@ func (s *server) work(w http.ResponseWriter, r *http.Request, kind, parentID str
 				}
 				return do(r.WithContext(drive.WithProgress(ctx, job.progress)))
 			})
+		}
+		if err == nil { // as an answer to a request does
+			err = db.Settle(s.DB)
 		}
 		s.works.mu.Lock()
 		defer s.works.mu.Unlock()

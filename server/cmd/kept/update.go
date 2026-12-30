@@ -225,10 +225,22 @@ and come back with the next scan. The database of now is kept next to it`, r.Ver
 			if err := update.CanRestore(ctx, exe, r); err != nil {
 				return fmt.Errorf("%w; nothing was changed", err)
 			}
-			if err := restoreDatabase(ctx, cfg, backup, r.Schema); err != nil {
+			in, unread := whoGetsInNow(ctx, cfg)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err := restoreDatabase(ctx, cfg, backup, r.Schema, in); err != nil {
 				return err
 			}
 			fmt.Fprintf(stdout, "The database is back as it was before the upgrade (%s).\n", filepath.Base(backup))
+			if unread != nil {
+				fmt.Fprintf(stdout, `The database of now could not be read (%v), so everybody has to sign in again. Links, shares and
+passwords are as they were before the upgrade: look through them.
+`, unread)
+			} else {
+				fmt.Fprintln(stdout, `Sign-ins, app passwords, links and shares that were ended since then stay ended, and passwords are those of now.
+Photos put into the locked folder since then are back where they were before: put them in again.`)
+			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -275,15 +287,15 @@ func backupFor(cfg config.Config, r update.Record) (string, error) {
 	return "", fmt.Errorf("no copy of the database from this upgrade in %s: nothing was changed", cfg.BackupDir())
 }
 
-func restoreDatabase(ctx context.Context, cfg config.Config, backup string, schema int) error {
+func restoreDatabase(ctx context.Context, cfg config.Config, backup string, schema int, in *whoGetsIn) error {
 	if db.IsPostgres(cfg.Database) {
-		return restorePostgres(ctx, cfg, backup, schema)
+		return restorePostgres(ctx, cfg, backup, schema, in)
 	}
 	path := cfg.DBPath()
 	tmp := path + ".restoring"
 	err := copyPlain(backup, tmp)
 	if err == nil {
-		err = readyAs(ctx, tmp, schema)
+		err = readyAs(ctx, tmp, schema, in)
 	}
 	if err != nil {
 		os.Remove(tmp)
@@ -316,7 +328,7 @@ func restoreDatabase(ctx context.Context, cfg config.Config, backup string, sche
 
 // readyAs looks into a copy of the database before it takes the place of one that works: that it is whole, and of the schema that the
 // older build opens.
-func readyAs(ctx context.Context, path string, schema int) error {
+func readyAs(ctx context.Context, path string, schema int, in *whoGetsIn) error {
 	d, err := db.Open(ctx, path)
 	if err != nil {
 		return err
@@ -332,6 +344,9 @@ func readyAs(ctx context.Context, path string, schema int) error {
 	v, err := migrate.CurrentVersion(ctx, d)
 	if err == nil && v != schema {
 		err = fmt.Errorf("it is of schema %d, not %d", v, schema)
+	}
+	if err == nil {
+		err = in.keepEnded(ctx, d)
 	}
 	return err
 }
@@ -458,7 +473,7 @@ func trimNewline(b []byte) []byte {
 // restorePostgres puts a PostgreSQL database back as its copy from before an upgrade (ADR 0040): the
 // database of now is copied beside it first; then KeptBox's tables are dropped, made again at the old
 // schema, and the copy read into them, all or nothing.
-func restorePostgres(ctx context.Context, cfg config.Config, backup string, schema int) error {
+func restorePostgres(ctx context.Context, cfg config.Config, backup string, schema int, in *whoGetsIn) error {
 	f, err := os.Open(backup)
 	if err != nil {
 		return err
@@ -468,6 +483,13 @@ func restorePostgres(ctx context.Context, cfg config.Config, backup string, sche
 		return fmt.Errorf("%s: %w; nothing was changed", backup, err)
 	} else if v != schema {
 		return fmt.Errorf("%s is of schema %d, not %d; nothing was changed", backup, v, schema)
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	// To its end, before anything goes: its first line can be right and the rest of it missing.
+	if err := dbcopy.Check(schema, f); err != nil {
+		return fmt.Errorf("%s: %w; nothing was changed", backup, err)
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
@@ -486,14 +508,34 @@ func restorePostgres(ctx context.Context, cfg config.Config, backup string, sche
 	if err := dbcopy.Save(ctx, database, now); err != nil {
 		return fmt.Errorf("the database of now could not be kept, so nothing was changed: %w", err)
 	}
-	if err := dbcopy.Wipe(ctx, database); err != nil {
-		return fmt.Errorf("%w; the database of now is in %s", err, now)
+	current, err := migrate.CurrentVersion(ctx, database)
+	if err != nil {
+		return fmt.Errorf("%w; nothing was changed", err)
 	}
-	if _, err := migrate.RunTo(ctx, database, migrate.Embedded(), cfg.BackupDir(), schema); err != nil {
-		return fmt.Errorf("%w; the database of now is in %s", err, now)
+	put := func(ctx context.Context, from io.Reader, schema int) error {
+		if err := dbcopy.Wipe(ctx, database); err != nil {
+			return err
+		}
+		if _, err := migrate.RunTo(ctx, database, migrate.Embedded(), cfg.BackupDir(), schema); err != nil {
+			return err
+		}
+		_, err := dbcopy.Load(ctx, database, schema, from)
+		return err
 	}
-	if _, err := dbcopy.Load(ctx, database, schema, f); err != nil {
-		return fmt.Errorf("%w; the database of now is in %s", err, now)
+	if err = put(ctx, f, schema); err == nil {
+		err = in.keepEnded(ctx, database)
 	}
-	return nil
+	if err == nil {
+		return nil
+	}
+	// PostgreSQL drops tables one by one here, so what went wrong left the database without them. The one of now goes in again, also when it was Ctrl-C.
+	was, back := os.Open(now)
+	if back == nil {
+		defer was.Close()
+		back = put(context.WithoutCancel(ctx), was, current)
+	}
+	if back != nil {
+		return fmt.Errorf("%w; the database of now could not be put back either (%w): it is in %s", err, back, now)
+	}
+	return fmt.Errorf("%w; the database is as it was", err)
 }

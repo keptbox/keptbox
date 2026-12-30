@@ -103,6 +103,27 @@ func TestInstallReplacesTheBinaryAndKeepsTheOldOne(t *testing.T) {
 	}
 }
 
+// Two updates begun on the same version, the one of the older release slower: it does not go over the newer one that came first, nor over anything else.
+func TestADelayedUpdateLeavesTheNewerOne(t *testing.T) {
+	s := newSetup(t)
+	slow, m := s.in, s.manifest()
+	s.binary, s.version = script("v1.2.0"), "1.2.0"
+	if err := s.in.Install(context.Background(), s.manifest()); err != nil {
+		t.Fatal(err)
+	}
+	s.oldExe, s.binary = s.binary, script("v1.1.0")
+	if err := slow.Install(context.Background(), m); !errors.Is(err, ErrAnotherVersion) {
+		t.Errorf("the slow one: %v", err)
+	}
+	s.untouched(t)
+	if r, err := Previous(s.in.Exe); err != nil || r.Version != "1.0.0" {
+		t.Errorf("what going back goes back to: %+v, %v", r, err)
+	}
+	if s.hits.Load() != 1 {
+		t.Errorf("%d downloads", s.hits.Load())
+	}
+}
+
 func TestInstallFromALocalManifest(t *testing.T) {
 	s := newSetup(t)
 	m := s.manifest()
@@ -408,6 +429,7 @@ func TestTwoUpdatesAtOnceDoNotMix(t *testing.T) {
 	if old, _ := os.ReadFile(s.in.Exe + previousExt); string(old) != string(s.oldExe) {
 		t.Errorf("the build before is %q", old)
 	}
+	s.in.Current, s.version, s.binary = "1.1.0", "1.2.0", script("v1.2.0")
 	if err := s.in.Install(context.Background(), s.manifest()); err != nil {
 		t.Errorf("the lock stayed: %v", err)
 	}
@@ -484,5 +506,50 @@ func TestASilentServerIsNotWaitedForWithoutEnd(t *testing.T) {
 		if string(got) != want || (path == "/slow") != (err == nil) || (err != nil && !errors.Is(err, errSilent)) {
 			t.Errorf("%s: %q, %v", path, got, err)
 		}
+	}
+}
+
+// What is there to go back to is on the disk before it has its name, whole or not at all: a power cut right after an update left it empty.
+func TestWhatToGoBackToIsOnTheDisk(t *testing.T) {
+	was := toDisk
+	defer func() { toDisk = was }()
+	dir := t.TempDir()
+	record, from, to := filepath.Join(dir, "kept"+recordExt), filepath.Join(dir, "kept"), filepath.Join(dir, "kept"+previousExt)
+	if err := os.WriteFile(from, script("1.0.0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var asked []string
+	fail := false
+	toDisk = func(f *os.File) error {
+		if fail {
+			return errors.New("the disk is gone")
+		}
+		b, err := os.ReadFile(f.Name())
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(record); err == nil && filepath.Base(f.Name()) != "kept"+previousExt {
+			t.Error("it had its name before the disk had it")
+		}
+		asked = append(asked, string(b))
+		return nil
+	}
+	if err := writeAtomic(record, []byte("the record"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyFile(from, to); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 2 || asked[0] != "the record" || asked[1] != string(script("1.0.0")) {
+		t.Fatalf("%q", asked)
+	}
+	fail = true
+	os.Remove(to)
+	if writeAtomic(record, []byte("another"), 0o640) == nil || copyFile(from, to) == nil {
+		t.Fatal("said yes to what the disk did not take")
+	}
+	left, _ := filepath.Glob(filepath.Join(dir, "*"))
+	if b, _ := os.ReadFile(record); string(b) != "the record" || len(left) != 2 {
+		t.Fatalf("%q, %v", b, left)
 	}
 }

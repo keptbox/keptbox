@@ -706,6 +706,7 @@ class Vault {
 
   Map<String, dynamic>? header;
   int revision = 0;
+  int? began; // which vault this is, from a server that says so: one begun after it was deleted has another number
   Uint8List? _key;
   VaultKeys? _keys;
   int get unreadable => unread.length;
@@ -725,6 +726,9 @@ class Vault {
 
   String get _seenKey => 'vault-seen-$rootId';
 
+  /// So many headers gone by are remembered.
+  static const mostSeen = 5000;
+
   Future<void> _note(String stored, int rev) async {
     _offered = (text: stored, revision: rev);
     final hash = base64.encode((await Sha256().hash(utf8.encode(stored))).bytes);
@@ -742,7 +746,7 @@ class Vault {
     older = null;
     if (rev <= seen) return;
     if (before != null && before['hash'] != hash) past.add(before['hash']);
-    await p.setString(_seenKey, jsonEncode({'revision': rev, 'hash': hash, 'past': past.length > 100 ? past.sublist(past.length - 100) : past}));
+    await p.setString(_seenKey, jsonEncode({'revision': rev, 'hash': hash, 'past': past.length > mostSeen ? past.sublist(past.length - mostSeen) : past}));
   }
 
   /// The header as it is now is taken, after the person said why it is older (the vault started over
@@ -769,10 +773,38 @@ class Vault {
     revision = rev;
   }
 
+  /// Called when the open vault turns out to be deleted on another device. It has closed itself by then.
+  void Function()? onAnew;
+
+  /// Whether what the server has is another vault than the open one: this one was deleted elsewhere, and maybe a new one begun.
+  bool _isAnother(Map<String, dynamic> now) => isOpen && began != null && now['began'] != began && !(now['app_only'] == true && now['header'] == null);
+
+  /// Then these keys open nothing any more.
+  Future<VaultError> _startedOver() async {
+    await lock();
+    await forgetSeen();
+    onAnew?.call();
+    return VaultError(anewText);
+  }
+
+  static String get anewText => t('The vault was started over on another device. Open it again.');
+
+  /// Gives a file its sealed name, in the vault it was sealed for.
+  Future<void> _name(String id, String meta, int? began) async {
+    try {
+      await api.setVaultItem(id, meta, began: began);
+    } on ApiError catch (e) {
+      if (e.code != 'other_vault') rethrow;
+      throw isOpen && began == this.began ? await _startedOver() : VaultError(anewText);
+    }
+  }
+
   /// Whether this account has a vault. One that is open never goes back to an older header: a phone
   /// taken off the list would be on it again, and an old password would open the vault once this is saved.
   Future<bool> load() async {
     final v = await api.vault();
+    if (_isAnother(v)) throw await _startedOver();
+    began = v['began'];
     final int rev = v['revision'] ?? 0;
     appOnly = v['app_only'] == true;
     final stored = v['header'];
@@ -922,7 +954,9 @@ class Vault {
   Future<int> _put(String text) async {
     final after = revision;
     try {
-      return await api.setVault(text, after);
+      final now = await api.setVault(text, after);
+      if (after == 0) began = now.began;
+      return now.revision;
     } on ApiError catch (e) {
       if (!unreachable(e) && e.status < 500 && e.code != 'stale') rethrow;
       for (final seconds in const [0, 1, 3]) {
@@ -933,7 +967,11 @@ class Vault {
         } on ApiError {
           continue;
         }
-        if (now['header'] == text && (now['revision'] ?? 0) > after) return now['revision'];
+        if (_isAnother(now)) throw await _startedOver();
+        if (now['header'] == text && (now['revision'] ?? 0) > after) {
+          if (after == 0) began = now['began'];
+          return now['revision'];
+        }
         rethrow;
       }
       _doubt = text;
@@ -946,6 +984,7 @@ class Vault {
     final sent = _doubt;
     if (sent == null) return;
     final now = await api.vault();
+    if (_isAnother(now)) throw await _startedOver();
     if (now['header'] == sent) {
       _take(sent, now['revision']);
       await _note(sent, revision);
@@ -1058,6 +1097,14 @@ class Vault {
         strange.add(item['id']);
       }
     }
+    if (strange.isNotEmpty && allowed == null) {
+      try {
+        final now = await api.vault();
+        if (_isAnother(now)) throw await _startedOver();
+      } on ApiError {
+        // What this vault can read is shown all the same.
+      }
+    }
     thumbs
       ..clear()
       ..addAll(small);
@@ -1076,6 +1123,7 @@ class Vault {
       // What was read when it opened will do: at worst a dropped file waits for the next look.
     } on VaultError {
       // An older one, or one that is not safe: likewise.
+      if (!isOpen) rethrow;
     }
     return phones();
   }
@@ -1110,7 +1158,7 @@ class Vault {
       final said = Completer<void>();
       _naming[f.id] = said.future;
       try {
-        await api.setVaultItem(f.id, await sealMeta(keys, f.meta));
+        await _name(f.id, await sealMeta(keys, f.meta), began);
         adopted.add(f);
       } on ApiError {
         // It stays as it is, and is shown; the next look tries again.
@@ -1211,11 +1259,11 @@ class Vault {
   /// [picture] makes a small picture of the file while it is here unsealed (a video's frame, a
   /// PDF's first page), which is sealed beside it: the vault cannot ask the server for one.
   Future<String> add(File file, {required String name, String type = '', int? mtime, String folder = '', void Function(int sent, int total)? progress, Future<List<int>?> Function(File plain)? picture, bool Function()? cancelled, FileNetwork? net}) async {
-    final sealed = File('${temp.path}/${_unique()}.kbv');
+    final sealed = File('${temp.path}/${_unique()}.kbv'), keys = _now;
     try {
       final stat = await file.stat();
-      final id = await sealFile(_now, file, sealed);
-      final node = await _send(sealed, id, name: name, type: type, size: stat.size, mtime: mtime ?? stat.modified.millisecondsSinceEpoch, folder: folder, progress: progress, cancelled: cancelled, net: net);
+      final id = await sealFile(keys, file, sealed);
+      final node = await _send(keys, sealed, id, name: name, type: type, size: stat.size, mtime: mtime ?? stat.modified.millisecondsSinceEpoch, folder: folder, progress: progress, cancelled: cancelled, net: net);
       await _pictureOf(file, id, picture);
       return node;
     } finally {
@@ -1226,22 +1274,34 @@ class Vault {
   /// Seals what is being moved in. Only tests put something else here, to see a wrong seal caught.
   Future<String> sealForMove(File plain, File sealed) => sealFile(_keys!, plain, sealed);
 
-  /// Uploads a sealed file and gives it its sealed name.
-  Future<String> _send(File sealed, String id, {required String name, required String type, required int size, required int mtime, required String folder, void Function(int sent, int total)? progress, bool Function()? cancelled, FileNetwork? net}) async {
+  /// Uploads a file sealed with [keys] and gives it its sealed name. Not when another vault was opened here while it went up.
+  Future<String> _send(VaultKeys keys, File sealed, String id, {required String name, required String type, required int size, required int mtime, required String folder, void Function(int sent, int total)? progress, bool Function()? cancelled, FileNetwork? net}) async {
     final home = await api.mkdir(rootId, vaultFolder, existOk: true);
     final node = await api.upload(sealed, home.id, name: '${_unique()}.kbv', cancelled: cancelled, before: net?.before, progress: (sent, total) {
       net?.sent(sent);
       progress?.call(sent, total);
     });
-    final meta = await sealMeta(_now, {'file_id': id, 'name': name, 'type': type, 'size': size, 'mtime': mtime, if (folder.isNotEmpty) 'folder': folder});
+    if (!identical(_now, keys)) throw VaultError(anewText); // [_now] says so when it is locked
+    final began = this.began;
+    final meta = await sealMeta(keys, {'file_id': id, 'name': name, 'type': type, 'size': size, 'mtime': mtime, if (folder.isNotEmpty) 'folder': folder});
     // Without this the file is there but has no name: worth a few tries.
     for (var tries = 1;; tries++) {
       try {
-        await api.setVaultItem(node, meta);
+        await _name(node, meta, began);
         break;
       } on ApiError {
         if (tries == 4) rethrow;
         await api.wait(Duration(seconds: tries));
+      } on VaultError {
+        // Sealed for a vault that is gone it is nothing to anybody, and would only take room.
+        try {
+          final n = await api.node(node);
+          await api.trash(n);
+          await api.purge(n);
+        } on ApiError {
+          // It stays, without a name.
+        }
+        rethrow;
       }
     }
     return node;
@@ -1260,7 +1320,7 @@ class Vault {
   Future<void> bringIn(Node n, {String folder = '', File? local, void Function(double)? progress, void Function(MoveTiming)? timing, Future<List<int>?> Function(File plain)? picture, bool Function()? cancelled}) async {
     final place = Directory('${temp.path}/${_unique()}');
     await place.create();
-    final clock = Stopwatch()..start(), took = MoveTiming();
+    final clock = Stopwatch()..start(), took = MoveTiming(), keys = _now;
     try {
       final usable = local != null && await local.exists() && await local.length() == n.size;
       final plain = usable ? local : await api.download(n, File('${place.path}/plain'), cancelled: cancelled, progress: (got) => progress?.call(_step(0, got, n.size)));
@@ -1271,7 +1331,7 @@ class Vault {
       if (!await sameBytes(back, plain)) throw VaultError(_different);
       await back.delete();
       took.seal = clock.elapsed - took.download;
-      final id = await _send(sealed, fileId, name: n.name, type: n.mime ?? '', size: n.size, mtime: n.mtime, folder: folder, cancelled: cancelled, progress: (sent, total) => progress?.call(_step(1, sent, total)));
+      final id = await _send(keys, sealed, fileId, name: n.name, type: n.mime ?? '', size: n.size, mtime: n.mtime, folder: folder, cancelled: cancelled, progress: (sent, total) => progress?.call(_step(1, sent, total)));
       took.upload = clock.elapsed - took.download - took.seal;
       await _confirmed(
         () async {
@@ -1286,6 +1346,7 @@ class Vault {
       took.downloaded = !usable;
       timing?.call(took);
       await _pictureOf(plain, fileId, picture);
+      if (!identical(_now, keys)) throw VaultError(anewText); // locked meanwhile, or another one opened: the original stays
       await api.trash(n);
       await api.purge(n);
     } finally {
@@ -1520,13 +1581,13 @@ class Vault {
         own.meta.fillRange(0, own.meta.length, 0);
       }
     }();
-    final alone = _mine([for (final f in now) if (!f.implied) f.id]);
+    final alone = _mine([for (final f in now) if (!f.implied) f.id]), began = this.began;
     return () async {
       await alone;
       return eachAtOnce(await sealing, 6, ((String, String) one) async {
           for (var tries = 1;; tries++) {
             try {
-              return await api.setVaultItem(one.$1, one.$2);
+              return await _name(one.$1, one.$2, began);
             } on ApiError catch (e) {
               if (tries == 4 || e.status >= 400 && e.status < 500) rethrow;
               await api.wait(Duration(seconds: tries));

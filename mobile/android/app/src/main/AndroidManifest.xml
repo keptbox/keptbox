@@ -75,12 +75,14 @@
         <service android:name=".WorkService" android:exported="false" android:foregroundServiceType="dataSync"/>
         <!-- The same from Android 14 on, as the job Android has for it (TransferJob.kt). -->
         <service android:name=".TransferJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
-        <service android:name="com.ryanheise.audioservice.AudioService" android:foregroundServiceType="mediaPlayback" android:exported="true">
+        <!-- Not exported.
+             The notification, the lock screen, a headset and a car's buttons reach it through the system's media session. -->
+        <service android:name="com.ryanheise.audioservice.AudioService" android:foregroundServiceType="mediaPlayback" android:exported="false">
             <intent-filter>
                 <action android:name="android.media.browse.MediaBrowserService"/>
             </intent-filter>
         </service>
-        <receiver android:name="com.ryanheise.audioservice.MediaButtonReceiver" android:exported="true">
+        <receiver android:name="com.ryanheise.audioservice.MediaButtonReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.MEDIA_BUTTON"/>
             </intent-filter>

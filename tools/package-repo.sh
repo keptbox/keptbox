@@ -9,7 +9,6 @@
 # by hand: keep a copy of KEY_FOLDER where the key of the updates is kept.
 . "$(dirname "$0")/env.sh"
 set -euo pipefail
-SITE=https://keptbox.github.io/keptbox
 do=${1:?key, make or sign}; shift
 pgp() { gpg --homedir "$KEYS" --batch --no-tty --quiet --pinentry-mode loopback --passphrase '' --digest-algo SHA512 "$@"; }
 # gpg leaves a helper running for each key folder.
@@ -38,17 +37,7 @@ make)
     apt-ftparchive -oAPT::FTPArchive::Release::{Origin=KeptBox,Label=KeptBox,Suite=stable,Codename=stable,Architectures=amd64,Components=main,Acquire-By-Hash=yes} \
       release dists/stable > /tmp/Release; mv /tmp/Release dists/stable/Release
     createrepo_c -q --general-compress-type=gz /out/rpm'
-  cat > "$OUT/rpm/keptbox.repo" <<REPO
-[keptbox]
-name=KeptBox
-baseurl=$SITE/rpm
-enabled=1
-autorefresh=1
-# The list is signed, and it has the checksum of each package.
-repo_gpgcheck=1
-gpgcheck=0
-gpgkey=$SITE/rpm/keptbox.asc
-REPO
+  cp "$ROOT/desktop/linux/keptbox.repo" "$OUT/rpm/"
   echo "$OUT" ;;
 
 sign)
@@ -56,13 +45,13 @@ sign)
   D=$REPO/apt/dists/stable; M=$REPO/rpm/repodata/repomd.xml
   rm -f "$D/InRelease" "$D/Release.gpg" "$M.asc"
   pgp --clearsign -o "$D/InRelease" "$D/Release"; pgp --armor --detach-sign -o "$D/Release.gpg" "$D/Release"; pgp --armor --detach-sign -o "$M.asc" "$M"
-  for f in apt rpm; do pgp --armor --export > "$REPO/$f/keptbox.asc"; done
+  # The same key as always: whoever has the repository knows that one, and refuses all others. Whoever makes one of their own puts their public key in its place.
+  PUB=$ROOT/desktop/linux/keptbox-packages.asc
+  [ "$(pgp --export | sha256sum)" = "$(gpg --dearmor < "$PUB" | sha256sum)" ] || { echo "$KEYS is not the key of ${PUB#"$ROOT"/}: nothing is made" >&2; exit 1; }
+  for f in apt rpm; do cp "$PUB" "$REPO/$f/keptbox.asc"; done
   # By the public key alone, as everybody else has it.
-  PUB=$(mktemp); trap 'rest; rm -f "$PUB"' EXIT; gpg --dearmor < "$REPO/apt/keptbox.asc" > "$PUB"
-  for s in "$D/InRelease" "$D/Release.gpg" "$M.asc"; do
-    f=${s%.gpg}; f=${f%.asc}; [ "$f" != "$s" ] || f=
-    gpgv --keyring "$PUB" "$s" ${f:+"$f"} 2>/dev/null || { echo "the signature of ${s##*/} does not hold" >&2; exit 1; }
-  done
+  V=$(sed -n 's/^Version: //p' "$REPO/apt/dists/stable/main/binary-amd64/Packages")
+  python3 -I "$ROOT/tools/package-repo-check.py" "$REPO" "${V%-*}" >&2
   tar -C "$REPO" --owner=0 --group=0 --numeric-owner --sort=name -czf "$OUT" apt rpm
   echo "$OUT" ;;
 *) echo "unknown: $do" >&2; exit 2 ;;

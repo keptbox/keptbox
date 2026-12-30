@@ -8,13 +8,14 @@ import '../disks.dart';
 import '../i18n.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
-import 'disk_deck.dart' show listing;
+import 'disk_deck.dart' show diskSays;
 import 'files.dart';
 import 'shell.dart';
 
 /// My files, the tab (ADR 0044). With disks besides KeptBox's own, the disks are tabs under the title,
 /// swiped across as Photos' tabs are, with a down arrow at their end for the whole list; the disk in
-/// front is the one Home shows. With none, it is My files as it always was.
+/// front is the one Home shows. With none, it is My files as it always was; so it is for whom the disks are folders of
+/// My files (ADR 0137), among the others there.
 class MyFilesTab extends StatefulWidget {
   const MyFilesTab({super.key, required this.app});
   final App app;
@@ -43,7 +44,7 @@ class _MyFilesTabState extends State<MyFilesTab> {
         listenable: Disks.instance,
         builder: (context, _) {
           final app = widget.app, disks = Disks.instance;
-          if (!disks.many) return FilesScreen(api: app.api, folderId: app.me.rootId, title: t('My files'), app: app);
+          if (!disks.many || disks.inside) return FilesScreen(api: app.api, folderId: app.me.rootId, title: t('My files'), app: app);
           final on = disks.chosen;
           final id = on?.nodeId ?? app.me.rootId;
           return AnimatedSwitcher(
@@ -158,7 +159,7 @@ class DiskTabs extends StatelessWidget implements PreferredSizeWidget {
               d.nodeId,
               d.name,
               [
-                if (!d.online) t('Not connected') else if (d.indexing case final found?) listing(found) else t('{size} free', {'size': formatSize(d.free)}),
+                diskSays(d),
                 if (!d.write) t('Reads only'),
                 if (d.owner != null) t('From {name}', {'name': d.owner!}),
               ].join(' · '),

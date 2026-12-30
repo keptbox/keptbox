@@ -438,6 +438,7 @@ test('Word, Excel and PowerPoint are previewed in the browser, safely, with thei
 
 // Anybody can have made the file: one of 300 KB that unpacks to 300 MB, and a workbook whose sheets each have one cell far out.
 test('an Office file made to fill the browser is not read, and a workbook draws only the sheet that is looked at', async () => {
+	test.setTimeout(90_000); // making the two files here takes most of the time
 	const JSZip = (await import('jszip')).default;
 	const z = new JSZip();
 	z.file('word/document.xml', Buffer.alloc(300 << 20, ' '));

@@ -113,7 +113,7 @@ Run "kept serve -h" or "kept backup -h" to see their flags.
 func serve(args []string, stderr io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	err := serveUntil(ctx, args, stderr)
+	err := untilTheDiskIsThere(ctx, 2*time.Second, stderr, func() error { return serveUntil(ctx, args, stderr) })
 	if errors.Is(err, errRestart) {
 		return startAgain()
 	}
@@ -124,7 +124,7 @@ func serve(args []string, stderr io.Writer) error {
 var errRestart = errors.New("restart")
 
 // serveUntil runs the server until ctx ends.
-func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
+func serveUntil(ctx context.Context, args []string, stderr io.Writer) (err error) {
 	cfg, err := config.Load(args, os.Getenv, stderr)
 	if err != nil {
 		return err
@@ -136,13 +136,25 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	log := newLogger(cfg, stderr)
+	seen, listens := cfg.See(), false
+	defer func() { // whatever failed on the way, it did because of that
+		if away := seen.StillThere(); err != nil && !listens && away != nil && !errors.Is(err, config.ErrDiskMissing) {
+			err = fmt.Errorf("%w (%w)", away, err)
+		}
+	}()
 	log.Info("starting KeptBox", "version", version.Version, "data_dir", cfg.DataDir)
 
 	if err := cfg.CheckNewData(); err != nil {
 		return err
 	}
-	if err := cfg.EnsureDirs(); err != nil {
+	if os.Getenv(startedAgain) != "" && !config.HasData(cfg.DataDir) {
+		return fmt.Errorf("%w: %s had this server's data a moment ago", config.ErrDiskMissing, cfg.DataDir)
+	}
+	if err := seen.EnsureDirs(); err != nil {
 		return explainStart(cfg, err)
+	}
+	if err := cfg.NoteData(); err != nil {
+		log.Warn("that the data is in this folder could not be noted (KEPT_DATA_SEEN); started with the data's disk away, KeptBox would begin a new server in the empty folder", "data_dir", cfg.DataDir, "err", err)
 	}
 	// A crash anywhere, a goroutine's included, leaves what happened in a file the administrator sees
 	// in the web app (K1102): a page that said only "500" while the server started again told nobody why.
@@ -162,6 +174,9 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 	stopMark := keepRunningMark(cfg, log, time.Minute)
 	defer stopMark()
 
+	if drive.RoomToStart(cfg.DataDir) {
+		log.Warn("the disk is full: gave up some of the room set aside, so that the server can start and people can make room")
+	}
 	// KeptBox's own PostgreSQL (ADR 0048), under the lock: no other server runs on this data folder.
 	var pg *pgrun.Server
 	if cfg.DatabaseManaged {
@@ -173,11 +188,18 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 
 	// A move to the other database asked for on the admin page, before anything opens this one (K1730).
 	cfg, pg = movePending(ctx, cfg, pg, log)
-	database, err := openDatabase(ctx, cfg)
+	open := openDatabase
+	if seen.SQLite && !db.IsPostgres(cfg.Database) { // it was there, so none is made
+		open = func(ctx context.Context, cfg config.Config) (*sql.DB, error) { return db.OpenThere(ctx, cfg.DBPath()) }
+	}
+	database, err := open(ctx, cfg)
 	if err != nil {
 		return explainStart(cfg, err)
 	}
 	defer database.Close()
+	if err := seen.StillThere(); err != nil { // PostgreSQL is elsewhere, and is not to be tied to what is here now
+		return err
+	}
 	if db.DialectOf(database) == db.Postgres {
 		log.Info("database: PostgreSQL", "at", db.Redacted(cfg.Database))
 	} else {
@@ -202,6 +224,9 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 		log.Warn(note, "data_dir", cfg.DataDir, "file_system", report.Type)
 	}
 
+	if _, _, err := belongTogether(ctx, cfg, database); errors.Is(err, ErrOtherDatabase) { // any other error is that of a database without tables yet
+		return err
+	}
 	res, err := migrate.Run(ctx, database, migrate.Embedded(), cfg.BackupDir())
 	if err != nil {
 		return err
@@ -338,12 +363,13 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 		Handler:           api.New(api.Deps{Restart: askRestart, Stopping: stopping, Background: asked, DB: database, Config: cfg, Log: log, Backup: backups, Updates: updates, InstallUpdate: installUpdate, UpdateHow: updateHow, Auth: authSvc, Drive: drv, Preview: prev, Share: links, FacesOn: facesOn, FacesOpenCV: facesOpenCV, FacesStatus: facesStatus, TextsStatus: textsStatus}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    api.MaxHead,
 		// No Read/WriteTimeout: large uploads and downloads must not be cut off.
 	}
 
 	srv.RegisterOnShutdown(func() { close(stopping) })
 
-	errc := make(chan error, 1)
+	errc := make(chan error, 2)
 	go func() {
 		l, err := net.Listen("tcp", cfg.Listen)
 		if err != nil {
@@ -354,6 +380,15 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) error {
 		errc <- srv.Serve(l)
 	}()
 
+	if db.DialectOf(database) == db.Postgres { // a SQLite database lies in its folder
+		inBackground(func() {
+			if err := untilSomebodyIsHere(ctx, cfg, database, 2*time.Second); err != nil {
+				errc <- err
+			}
+		})
+	}
+
+	listens = true
 	select {
 	case err := <-errc:
 		if !errors.Is(err, http.ErrServerClosed) {
@@ -417,6 +452,8 @@ func explainStart(cfg config.Config, err error) error {
 			how = fmt.Sprintf("The newest copy is %s: copy it over %s and remove the -wal and -shm files beside it.", copies[0], cfg.DBPath())
 		}
 		return fmt.Errorf("the database is damaged, often after a power cut, so the server did not start. Your files are plain files and are not affected. %s (%w)", how, err)
+	case drive.TakesNothing(cfg.DataDir):
+		return fmt.Errorf("there is no room left where the data is (%s): the disk is full, or the folder holds all it may (a quota). Make room on the disk, or raise the quota, and start again. Nothing was changed: %w", cfg.DataDir, err)
 	case cfg.DatabaseManaged:
 		return fmt.Errorf("%w. KeptBox's own PostgreSQL is in %s and writes what went wrong to %s", err, pgrun.Cluster(cfg.StateDir()), filepath.Join(cfg.StateDir(), "postgres.log"))
 	case db.IsPostgres(cfg.Database) && !cfg.DatabaseGiven:
@@ -470,6 +507,9 @@ func resetTwoFactor(args []string, stdout, stderr io.Writer) error {
 	if err := svc.TOTPReset(ctx, u.ID); err != nil {
 		return err
 	}
+	if err := db.Settle(database); err != nil {
+		return err
+	}
 	fmt.Fprintf(stdout, "Two-factor sign-in is off for %s\n", u.Username)
 	return nil
 }
@@ -506,9 +546,24 @@ func restore(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// From a cloud, many files come down together: one by one, each costs a new start of rclone. They wait beside the
+	// folder restored into, where there must be room anyway.
+	if cloud, ok := t.(*bkp.Rclone); ok {
+		if dir, err := os.MkdirTemp(filepath.Dir(filepath.Clean(*to)), ".keptbox-restore-"); err == nil {
+			defer os.RemoveAll(dir)
+			cloud.Staging = filepath.Join(dir, "batch")
+		}
+	}
 	e := &bkp.Engine{Target: t, Repo: repo, Keys: keys, NewHash: func() hash.Hash { return blake3.New() }, Now: time.Now}
 	s, err := e.Restore(ctx, *snapshot, *to)
-	if err != nil {
+	var missed *bkp.Missed
+	if errors.As(err, &missed) {
+		if list, werr := missed.WriteList(*to); werr != nil {
+			fmt.Fprintln(stderr, strings.Join(missed.Files, "\n"))
+		} else {
+			fmt.Fprintf(stderr, "What could not be brought back is listed in %s\n", filepath.Join(*to, list))
+		}
+	} else if err != nil {
 		return err
 	}
 	if len(s.Extra) > 0 {
@@ -516,7 +571,12 @@ func restore(args []string, stdout, stderr io.Writer) error {
 			return err
 		}
 	}
-	fmt.Fprintf(stdout, "Restored %d items from %s\n", len(s.Entries), time.UnixMilli(s.Time).Format(time.RFC1123))
+	when := time.UnixMilli(s.Time).Format(time.RFC1123)
+	if missed != nil {
+		fmt.Fprintf(stdout, "Restored %d of %d items from %s\n", len(s.Entries)-len(missed.Files), len(s.Entries), when)
+		return missed // so that a script sees it too
+	}
+	fmt.Fprintf(stdout, "Restored %d items from %s\n", len(s.Entries), when)
 	return nil
 }
 
@@ -597,6 +657,11 @@ func maintenance(ctx context.Context, log *slog.Logger, cfg config.Config, datab
 			if due.due(sinceBoot(), saved()) {
 				run()
 				due.done(sinceBoot(), saved())
+			} else if time.Since(d.LastUse()) < 2*look && d.StorageProblem() == nil {
+				// Somebody is here, and may have made room on a full disk: what was given up for that is set aside before it is full again.
+				if err := d.EnsureBallast(); err != nil {
+					log.Warn("maintenance: room for signing in on a full disk", "err", err)
+				}
 			}
 		}
 	}

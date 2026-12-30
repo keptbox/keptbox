@@ -191,3 +191,7 @@ func TestAPostgresUpgradeIsBackedUpFirst(t *testing.T) {
 		t.Fatal("a version this build does not know")
 	}
 }
+
+func TestFilesWithoutATypeGetTheirOwnOnPostgres(t *testing.T) {
+	typesByName(t, dbtest.Postgres(t), migrate.Embedded(), t.TempDir())
+}

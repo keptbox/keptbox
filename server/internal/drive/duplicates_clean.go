@@ -544,7 +544,7 @@ func (d *Drive) TrashDuplicateGroups(ctx context.Context, userID string, groups 
 						rollback()
 						return nil, err
 					}
-					undo = append(undo, func() { d.rename(to, from) })
+					undo = append(undo, func() { d.renameBack(to, from) })
 					flush[trash] = true
 				}
 				n.Rev++

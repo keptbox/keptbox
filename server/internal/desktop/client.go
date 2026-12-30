@@ -283,11 +283,7 @@ func (c *Client) save() error {
 	if err != nil {
 		return err
 	}
-	tmp := c.path + ".new"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return replaceFile(tmp, c.path)
+	return replaceWith(c.path, b)
 }
 
 // account is the session's name in the keyring: the server and who signed in.

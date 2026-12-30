@@ -86,8 +86,13 @@ func (c *appCodes) take(code string) (appGrant, bool) {
 func (s *server) appCode(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Challenge string `json:"challenge"`
+		UserID    string `json:"user_id"` // whom the page named
 	}
 	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.UserID != "" && in.UserID != userFrom(r.Context()).ID {
+		writeError(w, http.StatusConflict, "conflict", "somebody else is signed in now; open the page again")
 		return
 	}
 	if !appChallenge.MatchString(in.Challenge) {

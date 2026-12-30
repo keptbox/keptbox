@@ -2,15 +2,17 @@
 	import { locale, t } from '#lib/i18n/index.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { BookOpen, ChevronRight, HandHeart, HardDrive, FolderLock, Map as MapIcon, Plus } from '@lucide/svelte';
+	import { BookOpen, ChevronDown, ChevronRight, HandHeart, HardDrive, FolderLock, Map as MapIcon, Plus } from '@lucide/svelte';
 	import { onDestroy, type Snippet } from 'svelte';
-	import { disks, listing, loadDisks } from '#lib/disks.svelte.ts';
+	import type { Disk } from '#lib/api.ts';
+	import { disks, diskSays, loadDisks } from '#lib/disks.svelte.ts';
 	import { onFilesChanged } from '#lib/events.ts';
 	import { currentFolder } from '#lib/actions.svelte.ts';
 	import { fileTypes, sections } from '#lib/nav.ts';
 	import { docs, sourceCode } from '#lib/project.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { updates } from '#lib/updates.svelte.ts';
+	import { fileView } from '#lib/view.svelte.ts';
 	import { formatSize } from './FileList.svelte';
 	import Logo from './Logo.svelte';
 
@@ -21,9 +23,12 @@
 
 	function isActive(href: string) {
 		const p = page.url.pathname;
-		if (href === '/') return p === '/' || p.startsWith('/folder/');
+		if (href === '/') return p === '/' || (p.startsWith('/folder/') && !(under && disks.list.some((d) => p === `/folder/${d.node_id}`)));
 		return p === href;
 	}
+	// The disks under My files, once chosen there (ADR 0137), instead of at the end of the menu; they fold away.
+	const under = $derived(fileView.disksInside && disks.list.length > 0);
+	const folded = $derived(fileView.disksFolded);
 
 	// Act on the folder on screen; from other pages, go to My files first.
 	async function withFolder(fn: (a: NonNullable<typeof currentFolder.actions>) => void) {
@@ -33,6 +38,26 @@
 	}
 
 </script>
+
+<!-- One disk: its room under its name, or what it says instead. -->
+{#snippet disk(d: Disk, says: string)}
+	{@const active = page.url.pathname === `/folder/${d.node_id}`}
+	<li>
+		<a
+			href="/folder/{d.node_id}"
+			onclick={onnavigate}
+			aria-current={active ? 'page' : undefined}
+			title={under ? `${d.name} · ${diskSays(d) || `${formatSize(d.free)} ${t('free')}`}` : undefined}
+			class={['flex min-h-9 items-center gap-3 rounded-md px-3 py-1 transition-colors [@media(pointer:coarse)]:min-h-10', active ? 'bg-side-active text-fg' : 'text-side hover:bg-hover hover:text-fg']}
+		>
+			<HardDrive size={17} strokeWidth={active ? 2.1 : 1.8} class={active ? 'text-accent' : ''} />
+			<span class="min-w-0 flex-1">
+				<span class="block truncate">{d.name}</span>
+				{#if says}<span class="block truncate text-xs text-faint">{says}</span>{/if}
+			</span>
+		</a>
+	</li>
+{/snippet}
 
 <nav class={['flex h-full flex-col border-e border-frame bg-shell', !width && 'w-60']} style:width={width ? `${width}px` : undefined} aria-label={t('Main')}>
 	<a href="/" class="flex h-14 items-center gap-2.5 px-5" onclick={onnavigate}>
@@ -57,7 +82,8 @@
 	<ul class="flex flex-col gap-0.5 px-3">
 		{#each sections as s (s.href)}
 			{@const active = isActive(s.href)}
-			<li>
+			{@const holds = s.href === '/' && under}
+			<li class={holds ? 'relative' : undefined}>
 				<a
 					href={s.href}
 					onclick={onnavigate}
@@ -70,6 +96,16 @@
 					<s.icon size={17} strokeWidth={active ? 2.1 : 1.8} class={active ? 'text-accent' : ''} />
 					{t(s.label)}
 				</a>
+				{#if holds}
+					<button type="button" class="absolute end-0.5 top-0.5 grid size-8 place-items-center rounded-md text-faint hover:bg-hover hover:text-fg [@media(pointer:coarse)]:size-9" aria-label={t('Disks')} aria-expanded={!folded} onclick={() => fileView.setDisksFolded(!folded)}>
+						<ChevronDown size={15} class={folded ? '-rotate-90 rtl:rotate-90' : ''} />
+					</button>
+					{#if !folded}
+						<ul class="mt-0.5 flex flex-col gap-0.5 ps-4" aria-label={t('Disks')}>
+							{#each disks.list as d (d.node_id)}{@render disk(d, diskSays(d))}{/each}
+						</ul>
+					{/if}
+				{/if}
 			</li>
 		{/each}
 	</ul>
@@ -122,25 +158,9 @@
 
 	</ul>
 
-	{#if disks.list.length}
+	{#if disks.list.length && !under}
 		<ul class="mt-3 flex flex-col gap-0.5 border-t border-line px-3 pt-3" aria-label={t('Disks')}>
-			{#each disks.list as d (d.node_id)}
-				{@const active = page.url.pathname === `/folder/${d.node_id}`}
-				<li>
-					<a
-						href="/folder/{d.node_id}"
-						onclick={onnavigate}
-						aria-current={active ? 'page' : undefined}
-						class={['flex min-h-9 items-center gap-3 rounded-md px-3 py-1 transition-colors [@media(pointer:coarse)]:min-h-10', active ? 'bg-side-active text-fg' : 'text-side hover:bg-hover hover:text-fg']}
-					>
-						<HardDrive size={17} strokeWidth={active ? 2.1 : 1.8} class={active ? 'text-accent' : ''} />
-						<span class="min-w-0 flex-1">
-							<span class="block truncate">{d.name}</span>
-							<span class="block truncate text-xs text-faint">{!d.online ? t('Not connected') : d.indexing != null ? listing(d.indexing) : `${formatSize(d.free)} ${t('free')}`}</span>
-						</span>
-					</a>
-				</li>
-			{/each}
+			{#each disks.list as d (d.node_id)}{@render disk(d, diskSays(d) || `${formatSize(d.free)} ${t('free')}`)}{/each}
 		</ul>
 	{/if}
 	</div>

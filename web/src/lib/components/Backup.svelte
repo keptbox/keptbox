@@ -248,7 +248,7 @@
 					</div>
 				{/if}
 
-				{#if p.note}<p class="text-muted" role="status">{p.note}</p>{/if}
+				{#if p.said}<p class="text-muted break-words" role="status">{p.said.map((s) => t(s.text, s.with)).join(' ')}</p>{/if}
 
 				{#if open?.name === p.name && open.mode === 'on' && !job && !p.progress}
 					{@const secret = encrypt || p.kind === 'cloud'}

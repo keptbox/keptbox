@@ -62,7 +62,7 @@ everyone. Also rclone is installed by whoever runs the server, not downloaded on
 
 - A "Connect Google Drive" button in the web app. For now `rclone config` is run once on
   the server, and the account of whoever runs the server is what it connects.
-- Restoring from the web app, and a scheduled test restore.
+- Restoring from the web app, and a scheduled test restore. (Both are there since.)
 - Scheduling other than daily; bandwidth limits.
 
 ## Tested

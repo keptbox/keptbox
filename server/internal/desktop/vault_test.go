@@ -333,7 +333,7 @@ func TestWhatTheVaultTookInIsLeftToIt(t *testing.T) {
 	s.keep()
 	s.well()
 	first := s.inside()[0]
-	if err := s.d.SetVaultItem(s.ctx, s.user.ID, first.id, s.v.Own(first.Item)); err != nil {
+	if err := s.d.SetVaultItem(s.ctx, s.user.ID, first.id, s.v.Own(first.Item), 0); err != nil {
 		t.Fatal(err)
 	}
 	s.swap("a.txt", "two") // a program that puts the old date back
@@ -1182,7 +1182,7 @@ func TestTheVaultHasAllInTheEnd(t *testing.T) {
 				case 2: // the vault is opened, and takes in what is there
 					for _, i := range s.inside() {
 						if !i.taken {
-							s.d.SetVaultItem(s.ctx, s.user.ID, i.id, s.v.Own(i.Item))
+							s.d.SetVaultItem(s.ctx, s.user.ID, i.id, s.v.Own(i.Item), 0)
 						}
 					}
 				case 3:

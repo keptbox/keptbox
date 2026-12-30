@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
 	"github.com/keptbox/keptbox/server/internal/desktop"
 )
@@ -220,7 +222,7 @@ func TestLinuxFileCallsWithoutMount(t *testing.T) {
 	list := fuse.NewDirEntryList(make([]byte, 4096), 0)
 	code := view.ReadDir(nil, &fuse.ReadIn{InHeader: root, Fh: dir.Fh, Size: 4096}, list)
 	view.ReleaseDir(&fuse.ReleaseIn{InHeader: root, Fh: dir.Fh})
-	if code != fuse.OK || list.Offset != 2 || net.gets.Load() != 0 {
+	if code != fuse.OK || list.Offset != 4 || net.gets.Load() != 0 { // the two files, and "." and ".."
 		t.Fatalf("readdir %v, %d entries", code, list.Offset)
 	}
 	var entry fuse.EntryOut
@@ -407,6 +409,65 @@ func TestFilesOnDemandMounted(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.same()
+}
+
+// "." and ".." are in every folder's list, as on a disk: a file manager takes from "." whether it may put something
+// there, and a new folder, which has nothing else, was one it would not paste into.
+func TestAFoldersListHasItselfAndTheOneAbove(t *testing.T) {
+	dev, err := os.OpenFile("/dev/fuse", os.O_RDWR, 0)
+	if err != nil {
+		t.Skip(err)
+	}
+	dev.Close()
+	if _, err := exec.LookPath("fusermount3"); err != nil {
+		t.Skip("no fusermount3 here: mounting needs one")
+	}
+	w, net := demandWorld(t)
+	w.upload(w.synced, "a", "abc")
+	c := demandClient(t, w)
+	c.UseHTTP(&http.Client{Transport: net})
+	c.Pass(w.ctx)
+	if s := c.Status(); s.State != desktop.Idle {
+		t.Fatal(s)
+	}
+	made := filepath.Join(w.local, "made")
+	if err := os.Mkdir(made, 0755); err != nil {
+		t.Fatal(err)
+	}
+	inode := func(p string) uint64 {
+		var st syscall.Stat_t
+		if err := syscall.Stat(p, &st); err != nil {
+			t.Fatal(err)
+		}
+		return st.Ino
+	}
+	for dir, want := range map[string]map[string]uint64{
+		w.local: {".": 0, "..": 0, "a": inode(filepath.Join(w.local, "a")), "made": inode(made)},
+		made:    {".": inode(made), "..": 0},
+	} {
+		got := map[string]uint64{}
+		ds, errno := fs.NewLoopbackDirStream(dir)
+		if errno != 0 {
+			t.Fatal(errno)
+		}
+		for ds.HasNext() {
+			d, errno := ds.Next()
+			if _, twice := got[d.Name]; errno != 0 || twice {
+				t.Fatal(d, errno)
+			}
+			if (d.Name == "." || d.Name == "..") && d.Mode&syscall.S_IFMT != syscall.S_IFDIR {
+				t.Fatalf("%q is no folder: %o", d.Name, d.Mode)
+			}
+			if d.Ino == 1<<32-1 { // how FUSE says that it knows no number: the folder at the top has none
+				d.Ino = 0
+			}
+			got[d.Name] = d.Ino
+		}
+		ds.Close()
+		if !maps.Equal(got, want) {
+			t.Fatalf("%s: %v, want %v", dir, got, want)
+		}
+	}
 }
 
 func TestOnlineRenameDeleteAndConflict(t *testing.T) {

@@ -209,7 +209,7 @@ test('an old header with a higher number on it is said too', async () => {
 	await page.reload();
 	await expect(page.getByLabel('Vault password', { exact: true })).toBeVisible();
 	await expect(page.locator('[data-older-header]')).toHaveCount(0); // a new one
-	offer = { header: now.header, revision: 999 };
+	offer = { header: now.header, revision: now.revision + 900 };
 	await page.reload();
 	await expect(page.locator('[data-older-header]')).toContainText('older than the one this browser saw');
 	await page.unroute('**/api/v1/me/vault');

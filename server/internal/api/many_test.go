@@ -214,7 +214,7 @@ func TestTwoDemotionsAtOnceLeaveAnAdministrator(t *testing.T) {
 	for round := 0; round < 5; round++ {
 		a := newClient(t)
 		a.setup()
-		bu, b, _ := a.addUser("bob", `,"is_admin":true`)
+		bu, b, _ := a.addUser("bob", `,"is_admin":true,"own_password":"correct horse battery"`)
 		var me struct {
 			User struct {
 				ID string `json:"id"`
