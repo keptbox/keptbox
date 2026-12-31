@@ -30,5 +30,5 @@ problem: its name is unique there already, and it stays in the list while the di
 
 ## Tested
 
-`web/e2e/disks-inside.spec.ts`: the menu and the list before and after, kept over a reload, first or among the others, folding, the path, all four ways of choosing passing a disk over and no request sent, dropping onto a disk, someone else's disk,
+`web/e2e/files-disks.spec.ts`: the menu and the list before and after, kept over a reload, first or among the others, folding, the path, all four ways of choosing passing a disk over and no request sent, dropping onto a disk, someone else's disk,
 and back. `mobile/test/disks_test.dart`: the choice, first or among the others, the marks, what a disk says while it is away, the menu, choosing. Not tried with many disks on a real NAS.

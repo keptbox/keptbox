@@ -3,26 +3,35 @@ import { expect, test } from './test.ts';
 import { signedIn } from './helpers.ts';
 
 // The disks as folders of My files, for whom they are "my files" (ADR 0137). Places of their own until that is chosen.
+// By its name this file runs after drive.spec.ts, which begins with the first visit to a new server. The account is its own, and empty.
 
 const account = { username: 'alice', email: 'alice@example.com', password: 'correct horse battery' };
+const meri = { username: 'meri', email: 'meri@example.com', password: 'one more long password' };
 const dana = { username: 'dana', email: 'dana@example.com', password: 'a long enough password' };
 type Disk = { name: string; node_id: string; owner?: string };
 
 test('disks show in My files once chosen there, and are never chosen, renamed or deleted from it', async ({ page, browser }) => {
 	await page.request.post('/api/v1/setup', { data: account }); // refused once set up
 	await signedIn(page.request, account);
+	const admin = await page.request.post('/api/v1/admin/users', { data: { ...meri, is_admin: true, own_password: account.password } });
+	expect(admin.status(), await admin.text()).toBe(201);
+	await signedIn(page.request, meri);
 	const me = await (await page.request.get('/api/v1/me')).json();
 	mkdirSync('../.e2e-roots/shares', { recursive: true });
 	writeFileSync('../.e2e-roots/shares/series.txt', 'one');
+	mkdirSync('../.e2e-roots/old', { recursive: true });
 	const made = await page.request.post('/api/v1/admin/users', { data: dana });
 	const danaId = (await made.json()).id as string;
 	const roots = (await (await page.request.get('/api/v1/admin/folders?path=&for=disk')).json()).items as { path: string }[];
 	const at = roots.map((r) => r.path).find((p) => p.endsWith('.e2e-roots'))!;
-	const attached = await page.request.post('/api/v1/admin/disks', {
-		data: { name: 'Shares', path: `${at}/shares`, layout: 'shared', in_photos: false, limit: null, password: account.password, people: [{ user_id: me.user.id, write: true, limit: null }, { user_id: danaId, write: false, limit: null }] }
-	});
-	expect(attached.status(), await attached.text()).toBe(201);
-	const disk = (await attached.json()).id as string;
+	const attach = async (name: string, folder: string, others: object[]) => {
+		const attached = await page.request.post('/api/v1/admin/disks', {
+			data: { name, path: `${at}/${folder}`, layout: 'shared', in_photos: false, limit: null, password: meri.password, people: [{ user_id: me.user.id, write: true, limit: null }, ...others] }
+		});
+		expect(attached.status(), await attached.text()).toBe(201);
+		return (await attached.json()).id as string;
+	};
+	const disks = [await attach('Shares', 'shares', [{ user_id: danaId, write: false, limit: null }]), await attach('Old Disk', 'old', [])];
 	for (const name of ['Own folder', 'Other folder']) expect((await page.request.post(`/api/v1/nodes/${me.root_id}/children`, { data: { name, kind: 'dir', exist_ok: true } })).ok()).toBeTruthy();
 
 	const nav = page.getByRole('navigation', { name: 'Main' });
@@ -162,7 +171,7 @@ test('disks show in My files once chosen there, and are never chosen, renamed or
 		const friend = await theirs.newPage();
 		await signedIn(friend.request, dana);
 		const l = (await (await friend.request.get('/api/v1/me/disks')).json()).items as Disk[];
-		expect(l.map((d) => [d.name, d.owner])).toEqual([['Shares', 'alice']]);
+		expect(l.map((d) => [d.name, d.owner])).toEqual([['Shares', 'meri']]);
 		await friend.goto('/');
 		await expect(friend.getByRole('row').filter({ hasText: 'Shares' })).toHaveCount(0);
 		await friend.getByRole('button', { name: 'More options' }).click();
@@ -192,5 +201,5 @@ test('disks show in My files once chosen there, and are never chosen, renamed or
 		await expect(page.getByTestId('disk-button')).toBeVisible();
 		expect(await below('Shares', 'Archives')).toBe(true);
 	});
-	expect((await page.request.post(`/api/v1/admin/disks/${disk}/remove`, { data: { password: account.password } })).ok()).toBeTruthy();
+	for (const disk of disks) expect((await page.request.post(`/api/v1/admin/disks/${disk}/remove`, { data: { password: meri.password } })).ok()).toBeTruthy();
 });
