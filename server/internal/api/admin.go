@@ -41,13 +41,17 @@ type overview struct {
 	Bytes       int64           `json:"bytes"`
 	DiskFree    *int64          `json:"disk_free"`
 	DiskTotal   *int64          `json:"disk_total"`
+	// The folder with the database and the small pictures, where it is not in the data folder (ADR 0139).
+	FastDir   string `json:"fast_dir,omitempty"`
+	FastFree  *int64 `json:"fast_free,omitempty"`
+	FastTotal *int64 `json:"fast_total,omitempty"`
 	// The last time the server stopped unexpectedly, and how: from CrashFile (K1102).
 	Crash   string `json:"crash,omitempty"`
 	CrashAt int64  `json:"crash_at,omitempty"`
 }
 
 // CrashFile is where the Go runtime writes what made the server stop unexpectedly.
-func CrashFile(cfg config.Config) string { return filepath.Join(cfg.StateDir(), "last-crash.txt") }
+func CrashFile(cfg config.Config) string { return filepath.Join(cfg.FastState(), "last-crash.txt") }
 
 // lastCrash is the end of CrashFile, when there is one.
 func (s *server) lastCrash() (string, int64) {
@@ -97,6 +101,11 @@ func (s *server) adminOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	if free, total, ok := s.Drive.DiskSpace(); ok {
 		o.DiskFree, o.DiskTotal = &free, &total
+	}
+	if o.FastDir = s.Config.FastDir; o.FastDir != "" {
+		if free, total, ok := s.Drive.QuickSpace(); ok {
+			o.FastFree, o.FastTotal = &free, &total
+		}
 	}
 	o.Crash, o.CrashAt = s.lastCrash()
 	writeJSON(w, http.StatusOK, o)

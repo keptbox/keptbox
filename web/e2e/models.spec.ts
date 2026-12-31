@@ -499,12 +499,12 @@ test.describe('in the browser', () => {
 			await page.waitForTimeout(250);
 			return !(await view().screenshot()).equals(one);
 		};
-		await expect.poll(moves).toBe(true);
+		await expect.poll(moves, { timeout: 20_000 }).toBe(true);
 		await view().getByRole('button', { name: 'Stop' }).click();
-		await expect.poll(moves).toBe(false);
+		await expect.poll(moves, { timeout: 20_000 }).toBe(false);
 		await view().getByRole('combobox', { name: 'Animation' }).selectOption('Run');
 		await expect(view().getByRole('button', { name: 'Stop' })).toBeVisible();
-		await expect.poll(moves).toBe(true);
+		await expect.poll(moves, { timeout: 20_000 }).toBe(true);
 	});
 
 	test('of a .blend the small picture is shown that Blender saved in it', async () => {

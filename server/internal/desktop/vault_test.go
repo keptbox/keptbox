@@ -995,6 +995,39 @@ func TestANameTooLongForTheVaultIsSaidBeforeAnythingGoes(t *testing.T) {
 // --- When things break ----------------------------------------------------------
 
 // The server has the file, and could not be told what it is.
+// The vault is started over while a file is on its way: the new one does not get a name that nobody could read there, and once its password is
+// known here, the file goes again.
+func TestTheVaultIsStartedOverWhileAFileGoes(t *testing.T) {
+	s := newSafe(t)
+	s.write("a.txt", "a")
+	s.keep()
+	over := false
+	s.first(func(q *http.Request) (*http.Response, error) {
+		if q.Method == "PUT" && strings.Contains(q.URL.Path, "/vault/items/") && !over {
+			over = true
+			s.d.DeleteVault(s.ctx, s.user.ID)
+			var header string
+			s.v, header = vaulttest.New(vaultPassword)
+			s.put(header)
+		}
+		return nil, nil
+	})
+	if said := s.pass(); said == "" || !over {
+		t.Fatalf("%q", said)
+	}
+	if items, err := s.d.VaultItems(s.ctx, s.user.ID); err != nil || len(items) != 0 {
+		t.Fatalf("in the new vault: %+v %v", items, err)
+	}
+	if said := s.pass(); !strings.Contains(said, desktop.ErrOtherVault.Error()) {
+		t.Fatalf("%q", said)
+	}
+	if err := s.c.VaultAgain(s.ctx, vaultPassword); err != nil {
+		t.Fatal(err)
+	}
+	s.well()
+	s.holds(map[string]string{"a.txt": "a"})
+}
+
 func TestAFileWithoutItsNameGetsItInTheNextPass(t *testing.T) {
 	s := newSafe(t)
 	s.write("a.txt", "a")

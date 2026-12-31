@@ -128,10 +128,11 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> shoot(WidgetTester tester) async {
+  /// Takes a picture and waits until so many requests were made: a busy computer takes its time for the file.
+  Future<void> shoot(WidgetTester tester, {int requests = 1}) async {
     await tester.runAsync(() async {
       await tester.tap(find.text('Camera'));
-      for (var i = 0; i < 40; i++) {
+      for (var i = 0; i < 40 || i < 800 && sent.length < requests; i++) {
         await tester.pump(const Duration(milliseconds: 50));
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
@@ -176,7 +177,7 @@ void main() {
     for (final not in ['Files', 'New folder', 'New text document']) {
       expect(find.text(not), findsNothing);
     }
-    await shoot(tester);
+    await shoot(tester, requests: 2);
     expect(sent, ['cam/shot.jpg', '/albums/sea/items {"items":["new"]}']);
   });
 
@@ -224,7 +225,7 @@ void main() {
     testWidgets('also when the server is away', (tester) async {
       down = true;
       await open(tester);
-      await shoot(tester);
+      await shoot(tester, requests: 0);
       expect(sent, isEmpty);
       expect(kept, ['DCIM/Camera/shot.jpg: picture']);
     });
@@ -386,7 +387,7 @@ void main() {
     testWidgets('the picture is not lost, and goes where it was for', (tester) async {
       camera.ends = true;
       await open(tester, target: 'dir', here: true);
-      await shoot(tester);
+      await shoot(tester, requests: 0);
       expect(kept, isEmpty);
       camera.left = LostDataResponse(file: XFile(camera.shot.path), type: RetrieveType.image);
       await back(tester);

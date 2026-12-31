@@ -299,3 +299,40 @@ func hashNow(size int64, open func() (*os.File, Node, error)) (string, error) {
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
+
+// Never says which of these ids the person's journal has no word of. A file that was deleted has an entry there, which outlives
+// it; one without any was made after the backup this server was put back from, or is none of this person's (ADR 0138).
+func (d *Drive) Never(ctx context.Context, userID string, ids []string) ([]string, error) {
+	out := []string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, userID)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT DISTINCT node_id FROM change_log WHERE owner_id = ? AND node_id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	known := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		known[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if !known[id] {
+			out = append(out, id)
+			known[id] = true // once, however often it was asked
+		}
+	}
+	return out, nil
+}

@@ -87,6 +87,16 @@ Les photos arrivées sur le serveur autrement, copiées depuis un ordinateur par
 Après cela, votre serveur détient l'unique copie. Mettez d'abord en place une [sauvegarde du serveur](/run/backups).
 :::
 
+## Après la restauration du serveur à partir d'une sauvegarde {#after-the-server-was-put-back-from-a-backup}
+
+L'application détecte si la sauvegarde restaurée date d'avant les derniers envois du téléphone ou si le serveur a été réinstallé à la même adresse.
+Elle renvoie automatiquement les photos manquantes et les remet dans leurs albums. Les photos que vous aviez supprimées du serveur restent supprimées.
+Pour un dossier entier, l'application renvoie tout ce qui manque sur le serveur, même ce que vous y aviez supprimé.
+
+Les fichiers que vous gardez sur le téléphone avec **Garder hors ligne** y restent même s'ils ne sont plus sur le serveur. La page **Sur ce téléphone**
+vous signale chacun de ces fichiers et vous demande confirmation avant de le supprimer. **Envoyer vers…** permet de le remettre sur le serveur.
+Si votre serveur est définitivement perdu, enregistrez ces fichiers depuis cette page avant de vous déconnecter. Quand vous vous déconnectez, l'application vous demande confirmation avant de supprimer les copies gardées sur le téléphone.
+
 ## Si elle ne se lance pas {#if-it-does-not-run}
 
 - **Est-elle en attente ?** La page Sauvegarde et **Tâches** (dans les paramètres) indiquent ce qu'elle attend, et combien de fichiers : le Wi-Fi, le chargeur, la batterie, que le téléphone refroidisse, ou quelque chose à réparer de votre côté, comme un serveur dont le disque est plein.

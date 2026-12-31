@@ -99,6 +99,16 @@ Fotos que chegaram ao servidor de outro jeito, copiadas de um computador, por ex
 Depois disso, o servidor passa a ter a única cópia. Tenha um [backup do servidor](/run/backups) antes.
 :::
 
+## Depois de restaurar o servidor a partir de um backup {#after-the-server-was-put-back-from-a-backup}
+
+O aplicativo percebe quando o backup restaurado é anterior aos últimos envios do celular ou quando o servidor foi configurado do zero no mesmo endereço.
+Ele reenvia automaticamente o que falta, inclusive para os álbuns. As fotos que você excluiu do servidor continuam excluídas.
+Já no backup de uma pasta inteira, o aplicativo reenvia tudo o que falta no servidor, inclusive o que você excluiu.
+
+Os arquivos que você guarda no celular com **Manter offline** ficam nele mesmo que já não estejam no servidor. A página **Neste telefone** indica
+quais arquivos estão nessa situação e pede confirmação antes de excluir cada um. Use **Enviar para…** para colocá-los de volta no servidor. Se o servidor
+não voltar mais, salve os arquivos por essa página antes de sair da conta. Ao sair, o aplicativo pede confirmação e exclui as cópias offline do celular.
+
 ## Se não estiver funcionando {#if-it-does-not-run}
 
 - **Está aguardando?** A página de Backup e **Tarefas** (em Configurações) informam o motivo, e quantos arquivos: Wi-Fi, o carregador, a bateria, o celular esfriar, ou algo que você precise resolver, como um servidor cujo disco está cheio.

@@ -78,6 +78,7 @@ gratuito e já vem na versão que você pode baixar hoje.
 - **Um único programa** com o aplicativo web e o banco de dados (SQLite) incluídos. Se preferir, use o [PostgreSQL](/run/database).
 - **[Uma conta para cada pessoa](/run/people)**, com limite de espaço.
 - **[Vários discos](/run/disks)**, inclusive os que já têm arquivos. Tudo aparece como está.
+- **[Um SSD para o banco de dados](/start/disk)** e as miniaturas, se quiser, e um disco grande para os arquivos. Esse disco pode ficar em espera enquanto você navega pelo KeptBox.
 - **[Um backup toda noite](/run/backups)** em outro disco ou, com criptografia, em um dos cerca de 70 serviços de nuvem disponíveis. Isso também funciona com Docker. A cada backup, o KeptBox lê alguns arquivos do local de backup para conferir se estão intactos.
 - **[Atualizações assinadas](/run/updates)**, com a opção de voltar à versão anterior.
 - **[Importação de arquivos](/use/bring-in)** do Nextcloud, ownCloud, Immich, Dropbox, Google Takeout ou de um NAS. Do Immich também vêm os álbuns, os favoritos e os nomes das pessoas.

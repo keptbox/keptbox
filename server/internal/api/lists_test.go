@@ -57,12 +57,15 @@ func TestKeptPicturesKeepTheirDoors(t *testing.T) {
 	}
 	ask := func(c *client, path, id string, want int) {
 		t.Helper()
-		r := c.do("GET", fmt.Sprintf(path, id), "")
-		if r.StatusCode != want {
-			t.Errorf("%s: %d, want %d", fmt.Sprintf(path, id), r.StatusCode, want)
-		}
-		if want != 200 && r.Header.Get("Content-Type") == "image/jpeg" {
-			t.Errorf("%s: a picture with %d", path, r.StatusCode)
+		// The smaller one nobody asked for before: it is made out of the one there is.
+		for _, at := range []string{path, strings.Replace(path, "size=768", "size=256", 1)} {
+			r := c.do("GET", fmt.Sprintf(at, id), "")
+			if r.StatusCode != want {
+				t.Errorf("%s: %d, want %d", fmt.Sprintf(at, id), r.StatusCode, want)
+			}
+			if want != 200 && r.Header.Get("Content-Type") == "image/jpeg" {
+				t.Errorf("%s: a picture with %d", at, r.StatusCode)
+			}
 		}
 	}
 	ask(owner, own, photo, 200)

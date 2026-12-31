@@ -111,6 +111,16 @@ Sunucuya başka bir yoldan ulaşan fotoğraflar, örneğin bilgisayardan kopyala
 Bundan sonra tek kopya sunucunuzda kalır. Önce bir [sunucu yedeğiniz](/run/backups) olduğundan emin olun.
 :::
 
+## Sunucuyu yedekten geri yükledikten sonra {#after-the-server-was-put-back-from-a-backup}
+
+Uygulama, sunucunuzun telefonun son gönderdiği verilerden daha eski bir hâle döndüğünü ya da aynı adreste yeniden kurulduğunu fark eder.
+Eksikleri kendiliğinden yeniden gönderir ve albümlere de ekler. Sunucuda sildiğiniz fotoğraflar silinmiş olarak kalır. Bir klasörün tamamını
+yedekliyorsanız uygulama sildikleriniz de dahil olmak üzere sunucuda eksik olan her şeyi yeniden gönderir.
+
+**Çevrimdışı tut** ile telefonda tuttuğunuz dosyalar artık sunucuda olmasa bile telefonda kalır. **Bu telefonda** sayfasında bu dosyaların
+her birinin artık sunucuda olmadığı belirtilir. Uygulama dosyayı silmeden önce size sorar. **Şuraya yükle…** ile dosyayı sunucuya geri yükleyebilirsiniz. Sunucuya bir daha
+erişemeyecekseniz çıkış yapmadan önce dosyaları bu sayfadan kaydedin. Çıkış yaptığınızda telefonda tutulan kopyalar silinir. Uygulama önce size sorar.
+
 ## Yedekleme çalışmıyorsa {#if-it-does-not-run}
 
 - **Beklemede mi?** Yedekleme sayfası ve (Ayarlar'daki) **İşler** neyi ve kaç dosyanın beklediğini söyler: Wi-Fi, şarj aleti, pil, telefonun soğuması ya da sizin düzeltmeniz gereken bir şey, örneğin diski dolu bir sunucu.

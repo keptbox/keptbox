@@ -48,6 +48,7 @@ func setupWith(t *testing.T, disks []config.Disk) *env {
 	if err := cfg.EnsureDirs(); err != nil {
 		t.Fatal(err)
 	}
+	fastApart(t, &cfg)
 	database := dbtest.Open(t, cfg.DBPath())
 	if _, err := migrate.Run(ctx, database, migrate.Embedded(), cfg.BackupDir()); err != nil {
 		t.Fatal(err)
@@ -63,6 +64,31 @@ func setupWith(t *testing.T, disks []config.Disk) *env {
 		t.Fatal(err)
 	}
 	return &env{t: t, cfg: cfg, db: database, d: d, user: u, root: root, ctx: ctx}
+}
+
+// fastApart puts the database into a fast folder of its own when KEPT_TEST_FAST is set (KEPT_FAST_DIR, ADR 0139).
+func fastApart(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	if os.Getenv("KEPT_TEST_FAST") != "" && cfg.FastDir == "" {
+		inFastFolder(t, cfg, t.TempDir())
+	}
+}
+
+func inFastFolder(t *testing.T, cfg *config.Config, dir string) {
+	t.Helper()
+	err := cfg.BeginFast(dir)
+	if err == nil {
+		err = cfg.SwitchFast(dir)
+	}
+	if err == nil {
+		*cfg, err = cfg.WithFast(dir)
+	}
+	if err == nil {
+		err = cfg.EnsureDirs()
+	}
+	if err != nil || cfg.FastDir != dir {
+		t.Fatalf("a fast folder at %s: %v", dir, err)
+	}
 }
 
 // filesApart puts the accounts' folders on another file system, in a folder of the one KEPT_TEST_FILES names, as with files/ on a NAS and the rest

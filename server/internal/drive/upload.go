@@ -1282,7 +1282,7 @@ func (d *Drive) spaceLeft(ctx context.Context, userID, linkID string) ([]spaceLi
 		out = append(out, spaceLimit{left, ErrLinkFull})
 	}
 	if free, _, ok := d.statfs(d.uploadsDir); ok {
-		if d.isTight() {
+		if d.isTight() || d.quickFull() {
 			free = 0
 		}
 		_, coming, err := d.onTheirWay(ctx, "", anybodys, `1 = 1`)

@@ -64,6 +64,7 @@ Utilisez la même version de KeptBox ou une version plus récente. Connectez-vou
 ## 4. Mettez les adresses à jour {#_4-point-everything-to-it}
 
 - Si l'adresse a changé, réglez `KEPT_PUBLIC_URL` sur la [nouvelle adresse](/start/outside) et modifiez l'adresse dans l'application en haut de *Paramètres*.
+  Vous pouvez aussi vous reconnecter à la nouvelle adresse. Si vous utilisez le même compte, le téléphone garde ses fichiers et ne renvoie pas tout.
 - Les clés d'accès sont liées à un nom d'hôte. S'il a changé, connectez-vous avec votre mot de passe et ajoutez-les de nouveau.
 - Les liens que vous avez partagés auparavant ne fonctionnent que si l'adresse reste la même.
 

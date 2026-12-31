@@ -176,6 +176,14 @@ func TestAPhoneAsksWhatItNeedNotSend(t *testing.T) {
 	if got := string(c.expect(c.do("POST", "/api/v1/files/gone", `{"ids":[]}`), 200).body); !strings.Contains(got, `"gone":[]`) {
 		t.Fatal(got)
 	}
+	if strings.Contains(string(c.expect(c.do("POST", "/api/v1/files/gone", `{"ids":["no-such"]}`), 200).body), "never") {
+		t.Fatal("not asked for")
+	}
+	trashed := c.tusUpload(folder, "y.jpg", "another photo")
+	c.expect(c.do("DELETE", "/api/v1/nodes/"+trashed, "", "If-Match", `"1"`), 204)
+	if got := string(c.expect(c.do("POST", "/api/v1/files/gone", fmt.Sprintf(`{"never":true,"ids":[%q,"no-such",%q]}`, here, trashed)), 200).body); !strings.Contains(got, `"never":["no-such"]`) || !strings.Contains(got, fmt.Sprintf(`"gone":["no-such",%q]`, trashed)) {
+		t.Fatal(got)
+	}
 	c.expect(c.do("POST", "/api/v1/files/gone", `{"ids":[`+strings.Repeat(`"a",`, 500)+`"a"]}`), 400)
 	anon := c.anon()
 	anon.expect(anon.do("POST", "/api/v1/files/sizes", `{"sizes":[]}`), 401)

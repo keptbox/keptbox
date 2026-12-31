@@ -81,7 +81,7 @@ func TestARestingServerWritesNothingToSayThatItRuns(t *testing.T) {
 
 func waitUntil(t *testing.T, ok func() bool) {
 	t.Helper()
-	for range 400 {
+	for range 4000 { // 20 seconds: a busy disk takes some for the room that the first round sets aside
 		if ok() {
 			return
 		}

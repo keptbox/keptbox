@@ -140,10 +140,53 @@ disque est présent. Si le disque revient sous un autre chemin, lancez `kept mov
 web indiquent que le disque est indisponible, rien n'est écrit sur le disque système, et tout refonctionne
 dès le retour du disque.
 
+**Un SSD pour la base de données et un disque dur pour les fichiers (facultatif).** Si vous n'avez qu'un disque ou si vous avez installé
+tout KeptBox sur un seul grand disque, passez cette étape. Tout reste dans le dossier de données comme avant. Si vous avez les deux,
+indiquez dans `KEPT_FAST_DIR` un dossier sur le SSD et redémarrez le serveur. Il y déplace sa base de données, puis les vignettes de vos photos.
+Vos fichiers restent en place. KeptBox utilise alors le SSD pour afficher les listes, faire des recherches et parcourir les photos.
+Le disque dur peut rester en veille jusqu'à ce que quelqu'un ouvre un fichier.
+
+Avec Docker, dans `compose.yml` :
+
+```yaml
+services:
+  kept:
+    volumes:
+      - ./data:/data
+      - /path/on/the/ssd/keptbox:/fast
+    environment:
+      KEPT_FAST_DIR: "/fast"
+```
+
+Avec le service systemd, créez le dossier et attribuez-le à l'utilisateur avec `sudo install -d -o kept -g kept /ssd/keptbox`,
+puis lancez `sudo systemctl edit keptbox` et ajoutez :
+
+```ini
+[Service]
+Environment=KEPT_FAST_DIR=/ssd/keptbox
+ReadWritePaths=/ssd/keptbox
+```
+
+Les vignettes occupent environ 0,5 Mo par photo, soit 5 Go pour 10 000 photos. Les copies quotidiennes de la base restent
+avec vos fichiers. Ainsi, si un disque tombe en panne, vous ne perdez pas à la fois la base et ses copies.
+
+- Les deux dossiers vont de pair. Pour une copie manuelle, arrêtez le serveur et copiez les deux dossiers. Pour faire tourner
+  la copie en même temps que l'original, indiquez dans `KEPT_FAST_DIR` sa propre copie du dossier du SSD. KeptBox refuse de la démarrer avec la base d'origine.
+- Si vous retirez ce réglage, la base reste sur le SSD. `KEPT_FAST_DIR=off` la ramène dans le dossier de données.
+  Si vous indiquez un autre dossier, KeptBox y déplace la base.
+- Si le dossier est absent, KeptBox ne démarre pas et explique pourquoi. Il ne repart pas avec une base vide.
+- Avant de revenir à une version qui ne connaît pas ce réglage, démarrez KeptBox une fois avec `KEPT_FAST_DIR=off`.
+- Si vous perdez le SSD, vos fichiers et les copies quotidiennes de la base sont sur l'autre disque. Arrêtez KeptBox, supprimez
+  le fichier `.kept/fast` du dossier de données, puis copiez le fichier le plus récent de `.kept/backups` vers `.kept/db.sqlite`.
+  Redémarrez en indiquant dans `KEPT_FAST_DIR` un dossier sur le nouveau SSD ou en retirant ce réglage. Vous retrouvez les comptes,
+  les partages et les réglages du jour de la copie. Avec le PostgreSQL intégré à KeptBox, supprimez aussi `.kept/database` et créez
+  le fichier à partir de la copie avec `kept database copy --from <copy> --to <data folder>/.kept/db.sqlite`. Vous pourrez à nouveau choisir PostgreSQL sur la page d'administration.
+
 **Réunir plusieurs disques en un seul.** KeptBox n'utilise qu'un seul dossier : laissez Linux assembler les
 disques avec LVM, btrfs ou ZFS. En miroir, un disque peut tomber en panne sans rien perdre, au prix de la
 moitié de la capacité. Assemblés sans miroir, la perte d'un disque peut tout faire perdre. Un miroir ne
-remplace pas une sauvegarde. `mergerfs` est déconseillé pour le dossier de données.
+remplace pas une sauvegarde. `mergerfs` et les partages Unraid (`/mnt/user`) conviennent aux fichiers, mais pas à la
+base de données. Si vous y stockez vos données, placez la base sur le disque de cache ou sur un SSD avec `KEPT_FAST_DIR`.
 
 <!-- #endregion which-disk -->
 
@@ -295,7 +338,7 @@ Sauvegardez l'ensemble du dossier de données. Il contient vos fichiers (`files/
 
 Comme les fichiers sont des fichiers ordinaires, vous pouvez aussi les restaurer séparément avec n'importe
 quel outil. Pour tout restaurer : arrêtez KeptBox, remettez le dossier de données en place, puis remplacez
-`.kept/db.sqlite` par la copie de l'étape 1. Sous PostgreSQL, la copie est un fichier `.keptdump.gz` :
+`.kept/db.sqlite` par la copie de l'étape 1 (avec `KEPT_FAST_DIR`, supprimez aussi `.kept/fast`). Sous PostgreSQL, la copie est un fichier `.keptdump.gz` :
 importez-le dans une base vide avec `kept database copy --from <copy> --to postgres://…`.
 
 <!-- #endregion backups -->
@@ -433,10 +476,11 @@ Un interrupteur accepte `on` et `off`, ou `true`, `false`, `yes`, `no`, `1` et `
 | Variable | Valeur par défaut | Rôle |
 |---|---|---|
 | `KEPT_DATA_DIR` | `./data` (`/data` sous Docker) | Emplacement des fichiers et de l'état |
+| `KEPT_FAST_DIR` | — | Dossier sur un disque rapide (SSD) pour la base de données et les vignettes. Les fichiers restent dans le dossier de données. Avec `off`, la base et les vignettes y retournent (voir [Quel disque choisir](#which-disk)) |
 | `KEPT_LISTEN` | `:8080` | Adresse et port d'écoute |
 | `KEPT_TRUST_PROXY` | `false` | Faire confiance aux en-têtes `X-Forwarded-*` d'un proxy inverse |
 | `KEPT_PUBLIC_URL` | — | Adresse externe, p. ex. `https://kept.example.com` : considérée comme HTTPS pour les cookies et les clés d'accès |
-| `KEPT_SCAN_INTERVAL` | `auto` | Tout parcourir pour détecter les changements faits hors de KeptBox. `auto` : une fois par jour, et toutes les 15 minutes seulement ce qui ne peut pas être surveillé, comme les partages réseau. Ou une durée, comme `12h` (`0` = jamais) |
+| `KEPT_SCAN_INTERVAL` | `auto` | Tout parcourir pour détecter les changements faits hors de KeptBox. Avec `auto`, KeptBox parcourt tout une fois par jour. Toutes les 15 minutes, il parcourt seulement ce qu'il ne peut pas surveiller, à savoir les partages réseau et, quand quelqu'un utilise KeptBox, les ensembles de disques. Vous pouvez aussi indiquer une durée, comme `12h` (`0` = jamais) |
 | `KEPT_WATCH` | `true` | Détecter en quelques secondes les changements dans le dossier de données et sur les disques ajoutés |
 | `KEPT_PREVIEW_WORKERS` | jusqu'à 4, autant que de cœurs CPU ; avec moins de 4 Go de mémoire, la moitié des cœurs, entre 2 et 4 | Nombre de vignettes et de listes d'archives traitées en parallèle |
 | `KEPT_VERSION_DAYS` | `90` | Conserver les anciennes versions de fichiers pendant ce nombre de jours (les 3 plus récentes sont toujours gardées ; `0` = sans limite) |
@@ -667,7 +711,7 @@ Sept copies quotidiennes sont conservées.
 Tout revient à l'état du jour de la copie. Les appareils déconnectés depuis retrouvent leur accès. Les liens et les mots de passe d'application
 supprimés depuis fonctionnent à nouveau, tout comme l'ancien mot de passe si vous l'avez changé depuis. Vérifiez ces accès.
 
-**Le disque est complètement plein.** Vous pouvez toujours vous connecter : KeptBox garde 64 Mo en réserve
+**Le disque est complètement plein.** Vous pouvez toujours vous connecter : KeptBox garde 80 Mo en réserve
 pour cela et les libère lorsque le disque se remplit. Supprimez des fichiers et videz la corbeille, et cette
 réserve est aussitôt reconstituée.
 
@@ -694,10 +738,12 @@ réserve est aussitôt reconstituée.
   `sudo chown -R 1000:1000 /path/to/the/folder`. Pour que le problème ne revienne pas, faites tourner ce conteneur
   sous le même utilisateur (`user: "1000:1000"` dans son fichier compose, ou ses variables `PUID` et `PGID`).
 - **Un disque dur qui ne se met jamais en veille** : quand personne ne s'en sert, KeptBox laisse les disques tranquilles,
-  à part un parcours complet par jour. Si `KEPT_SCAN_INTERVAL` est réglé sur une durée courte, retirez-le. Un partage
-  réseau ou un ensemble de disques comme mergerfs est parcouru toutes les 15 minutes, car il ne signale pas les
-  changements. Le moment où un disque se met en veille se règle dans le système, avec `hdparm -S` par exemple, et une
-  sauvegarde ou un autre programme peut aussi le garder éveillé.
+  à part un parcours complet par jour. Si vous avez choisi un intervalle court pour `KEPT_SCAN_INTERVAL`, retirez ce réglage.
+  Un ensemble de disques (partages Unraid, mergerfs) ne signale pas les changements. KeptBox le parcourt donc toutes les 15 minutes,
+  mais seulement quand quelqu'un utilise KeptBox. Si toutes les modifications passent par cet ensemble ou par KeptBox, `KEPT_SCAN_INTERVAL=24h` suffit.
+  La mise en veille se règle dans le système, par exemple avec `hdparm -S`. Une sauvegarde ou un autre programme peut aussi garder le disque éveillé.
+- **Le disque dur se réveille à chaque ouverture de KeptBox**. La base de données se trouve sur ce disque. Si votre machine
+  a un SSD, déplacez-y la base (`KEPT_FAST_DIR`, voir [Quel disque choisir](#which-disk)).
 - **« Le serveur manque d'espace disque »** : les envois sont refusés tant qu'il resterait moins de 512 Mo
   de libres, afin que la base de données puisse toujours écrire.
 - Consultez le journal avec `docker compose logs -f`, ou `journalctl -u keptbox -f`.

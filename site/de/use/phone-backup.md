@@ -108,6 +108,16 @@ Fotos, die auf einem anderen Weg auf den Server gekommen sind – etwa von einem
 Danach liegt die einzige Kopie auf deinem Server. Richte zuerst eine [Sicherung des Servers](/run/backups) ein.
 :::
 
+## Nach der Wiederherstellung des Servers aus einer Sicherung {#after-the-server-was-put-back-from-a-backup}
+
+Die App erkennt, wenn der Stand deines Servers älter ist als die letzte Übertragung vom Telefon oder wenn der Server unter derselben Adresse neu eingerichtet wurde.
+Sie sendet fehlende Fotos automatisch erneut und fügt sie auch wieder den Alben hinzu. Fotos, die du auf dem Server gelöscht hast, bleiben gelöscht.
+Sicherst du einen ganzen Ordner, sendet die App alles, was auf dem Server fehlt, auch die Dateien, die du dort gelöscht hast.
+
+Dateien, die du mit **Offline behalten** auf dem Telefon speicherst, bleiben dort, auch wenn sie auf dem Server fehlen. Unter **Auf diesem Telefon**
+siehst du bei jeder Datei, ob sie auf dem Server fehlt. Vor dem Löschen fragt die App nach. Mit **Hochladen nach…** bringst du die Datei zurück auf den Server.
+Ist der Server dauerhaft nicht mehr erreichbar, sichere die Dateien auf dieser Seite, bevor du dich abmeldest. Beim Abmelden löscht die App die Offline-Kopien vom Telefon. Sie fragt vorher nach.
+
 ## Wenn es nicht läuft {#if-it-does-not-run}
 
 - **Wartet sie auf etwas?** Die Seite „Sicherung“ und **Aufgaben** (in den Einstellungen) sagen, worauf, und wie viele Dateien: WLAN, das Ladegerät, den Akku, das Abkühlen des Telefons oder etwas, das du beheben musst, etwa einen Server, dessen Festplatte voll ist.

@@ -38,6 +38,7 @@ type Seen struct {
 	SQLite bool // the database is among them
 	c      Config
 	state  fs.FileInfo // nil when there were no data
+	fast   fs.FileInfo // the fast folder, nil without one
 }
 
 // See looks at the data folder.
@@ -46,8 +47,12 @@ func (c Config) See() Seen {
 	if err != nil || !HasData(c.DataDir) {
 		state = nil
 	}
+	var fast fs.FileInfo
+	if c.FastDir != "" {
+		fast, _ = os.Stat(c.FastState())
+	}
 	file, err := os.Stat(c.DBPath())
-	return Seen{state != nil && err == nil && file.Mode().IsRegular(), c, state}
+	return Seen{state != nil && err == nil && file.Mode().IsRegular(), c, state, fast}
 }
 
 // StillThere answers ErrDiskMissing when there were data and they are not there any more, or in another folder under the same name.
@@ -55,10 +60,16 @@ func (s Seen) StillThere() error {
 	if s.state == nil {
 		return nil
 	}
-	if now, err := os.Stat(s.c.StateDir()); err == nil && os.SameFile(s.state, now) {
+	if now, err := os.Stat(s.c.StateDir()); err != nil || !os.SameFile(s.state, now) {
+		return fmt.Errorf("%w: %s had this server's data a moment ago", ErrDiskMissing, s.c.DataDir)
+	}
+	if s.c.FastDir == "" {
 		return nil
 	}
-	return fmt.Errorf("%w: %s had this server's data a moment ago", ErrDiskMissing, s.c.DataDir)
+	if now, err := os.Stat(s.c.FastState()); s.fast == nil || err != nil || !os.SameFile(s.fast, now) {
+		return fmt.Errorf("%w: %s had this server's database a moment ago", ErrDiskMissing, s.c.FastDir)
+	}
+	return nil
 }
 
 // EnsureDirs is Config.EnsureDirs, for where there may be data already.
@@ -169,6 +180,9 @@ func writeDown(path, text string, mode os.FileMode) error {
 	return err
 }
 
+// SyncNames has the disk write down the names in a folder.
+func SyncNames(dir string) { syncNames(dir) }
+
 // Not every disk can be asked for this, and the file itself is there.
 func syncNames(dir string) {
 	if f, err := os.Open(dir); err == nil {
@@ -192,6 +206,9 @@ func (c Config) CheckNewData() error {
 	}
 	if b, err := os.ReadFile(c.DataSeen); err == nil && string(b) == c.DataDir {
 		return fmt.Errorf("%w: %s held this server's data when it was last started here, and now it is empty. Is the disk connected and mounted? To start a new server there, add --new-data, or make the container anew (docker compose down, then docker compose up -d)", ErrDiskMissing, c.DataDir)
+	}
+	if IsFast(c.FastWanted) {
+		return fmt.Errorf("%w: %s holds the database of a KeptBox, and here (%s) there are none of its files. Is their disk connected and mounted?", ErrDiskMissing, c.FastWanted, c.DataDir)
 	}
 	if WithoutItsDisk(c.DataDir) {
 		return fmt.Errorf("%w: %s has no data, and it is on the system disk, not on a disk of its own. Is the disk connected and mounted? To start a new server there, add --new-data", ErrDiskMissing, c.DataDir)

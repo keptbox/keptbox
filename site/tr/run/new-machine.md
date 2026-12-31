@@ -63,7 +63,8 @@ Aynı ya da daha yeni bir KeptBox sürümü kullanın. Eskisi gibi, aynı parola
 
 ## 4. Her şeyi yeni sunucuya yönlendirin {#_4-point-everything-to-it}
 
-- Adres değiştiyse `KEPT_PUBLIC_URL` ayarını [yeni adrese](/start/outside) göre güncelle ve uygulamada *Ayarlar* sayfasının üstünden adresi değiştir.
+- Adres değiştiyse `KEPT_PUBLIC_URL` ayarını [yeni adrese](/start/outside) göre güncelleyin ve uygulamada *Ayarlar* sayfasının üstünden adresi değiştirin.
+  Yeni adresten tekrar giriş de yapabilirsiniz. Aynı hesabı kullanırsanız telefon dosyalarını saklar ve her şeyi baştan göndermez.
 - Geçiş anahtarları bir sunucu adına bağlıdır. Bu ad değiştiyse parolanızla giriş yapıp geçiş anahtarlarını yeniden ekleyin.
 - Daha önce paylaştığınız bağlantılar yalnızca adres aynı kalırsa çalışır.
 

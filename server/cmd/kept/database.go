@@ -26,16 +26,16 @@ import (
 // it (ADR 0048): with the server running, its PostgreSQL does; without, the command starts it, holding
 // the data folder's lock as the server would (locked: the command holds it already), and stops it when done.
 func managedUp(ctx context.Context, cfg config.Config, locked bool) (stop func(), err error) {
-	if !cfg.DatabaseManaged || pgrun.Answers(ctx, cfg.StateDir()) {
+	if !cfg.DatabaseManaged || pgrun.Answers(ctx, cfg.FastState()) {
 		return func() {}, nil
 	}
 	release := func() {}
 	if !locked {
-		if release, err = db.Lock(lockPath(cfg)); err != nil {
+		if release, err = lockAll(cfg); err != nil {
 			return nil, fmt.Errorf("KeptBox's PostgreSQL does not answer, and the server holds the data folder: try again once it has started (%w)", err)
 		}
 	}
-	s, err := pgrun.Start(ctx, cfg.StateDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s, err := pgrun.Start(ctx, cfg.FastState(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		release()
 		return nil, err
@@ -87,7 +87,7 @@ func databaseCommand(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	ctx := context.Background()
-	release, err := db.Lock(lockPath(cfg))
+	release, err := lockAll(cfg)
 	if errors.Is(err, db.ErrLocked) {
 		return errors.New("the server is running: stop it first, nothing was changed")
 	}
@@ -229,6 +229,21 @@ func belongTogether(ctx context.Context, cfg config.Config, d *sql.DB) (folder, 
 		}
 	}
 	return folder, stored, nil
+}
+
+// databaseThere refuses a start of a data folder that was used with a database when there is none: belongTogether refuses the empty one that would be
+// made, and it would be left there.
+func databaseThere(cfg config.Config) error {
+	if db.IsPostgres(cfg.Database) || cfg.NewData {
+		return nil
+	}
+	if _, err := os.Stat(cfg.DBPath()); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if raw, err := os.ReadFile(filepath.Join(cfg.StateDir(), "database-id")); err != nil || strings.TrimSpace(string(raw)) == "" {
+		return nil
+	}
+	return fmt.Errorf("%w: this data folder (%s) was used with a database, and %s is not there. If its database is a PostgreSQL one, name that again with KEPT_DATABASE. Else the daily copies are in %s: copy the newest one to that place and start again, or start with --new-data to set up a new server over this folder. Nothing was changed", ErrOtherDatabase, cfg.DataDir, cfg.DBPath(), cfg.BackupDir())
 }
 
 // bindFolder ties the data folder and its database together with an id written in both (ADR 0040): on

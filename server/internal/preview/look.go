@@ -160,7 +160,7 @@ func (g grey) lost(f image.Rectangle, dx, dy int) (float64, bool) {
 func (s *Service) Look(key string) (look Look, ok bool) {
 	path, ok := s.PreparedPath(key)
 	if !ok {
-		if path = s.cachePath(key, GridSize); !isFile(path) {
+		if path = s.cachePath(key, GridSize); !s.has(path) {
 			return Look{}, false
 		}
 	}

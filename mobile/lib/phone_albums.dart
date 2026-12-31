@@ -47,6 +47,23 @@ class _Link {
 
 String _named(String name) => name.trim().toLowerCase();
 
+/// The server went back to a backup (ADR 0138): an album it has no more is made again, unless it was deleted there before, and the photos
+/// that were [lost] go into theirs once more.
+Future<void> albumsWentBack(Api api, String rootId, Set<String> lost) async {
+  final all = await _file.read() ?? {}, key = _key(api, rootId);
+  if (all[key] case final Map<String, dynamic> links when links.isNotEmpty) {
+    final mine = {for (final a in await api.albums()) if (a.mine) a.id};
+    all[key] = {
+      for (final e in links.entries)
+        e.key: switch (_Link.fromJson(e.value)) {
+          _Link(gone: false, :final album?) when !mine.contains(album) => _Link(null, {}),
+          final link => link..added.removeAll(lost),
+        }.toJson(),
+    };
+    await _file.write(all);
+  }
+}
+
 /// Puts what the backup found of each album into its album on the server, making it when needed. [found]
 /// is each album with its photos and the folder they go to; [places] the folders' ids by path. Answers how
 /// many photos went in. Fails quietly: an album left out now is tried again next run.

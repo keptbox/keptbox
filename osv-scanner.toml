@@ -1,0 +1,9 @@
+# Findings of `make audit` (osv-scanner) that were looked at and are none here.
+
+[[IgnoredVulns]]
+id = "GHSA-4r6h-8v6p-xvw6"
+reason = "Mended in xlsx 0.19.3. The list knows only the package on npm, which was given up; ours is 0.20.3 from its makers' own site."
+
+[[IgnoredVulns]]
+id = "GHSA-5pgg-2g8v-p4x9"
+reason = "Mended in xlsx 0.20.2; the same."

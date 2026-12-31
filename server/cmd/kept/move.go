@@ -67,12 +67,15 @@ func moveData(named, target string, force bool, stdout io.Writer) error {
 	if !config.HasData(from) {
 		return fmt.Errorf("there is no KeptBox data in %s", from)
 	}
+	if in := config.Real(cfg.FastState()); cfg.FastDir != "" && (config.Real(target) == in || strings.HasPrefix(config.Real(target), in+string(filepath.Separator))) {
+		return fmt.Errorf("%s is where the database is; choose a folder elsewhere", target)
+	}
 	// Also where links lead: a copy into itself never ends.
 	realFrom, realTarget := config.Real(from), config.Real(target)
 	if realTarget == realFrom || strings.HasPrefix(realTarget, realFrom+string(filepath.Separator)) || strings.HasPrefix(realFrom, realTarget+string(filepath.Separator)) {
 		return fmt.Errorf("%s and %s are inside each other; choose a folder elsewhere", from, target)
 	}
-	release, err := db.Lock(lockPath(cfg))
+	release, err := lockAll(cfg)
 	if errors.Is(err, db.ErrLocked) {
 		return errors.New("the server is running: stop it first, nothing was changed")
 	}
@@ -82,6 +85,9 @@ func moveData(named, target string, force bool, stdout io.Writer) error {
 	defer release()
 
 	report := disks.Check(target)
+	if cfg.FastDir != "" {
+		report = report.OfFiles()
+	}
 	if len(report.Problems) > 0 && !force {
 		return fmt.Errorf("%s (%s); nothing was changed. To go on anyway, add --force", strings.Join(report.Problems, "; "), report.Type)
 	}
@@ -98,8 +104,10 @@ func moveData(named, target string, force bool, stdout io.Writer) error {
 	if free, _, ok := spaceFor(target); ok && free < size+size/100+(64<<20) {
 		return fmt.Errorf("%s has %d MB free and the data needs %d MB; nothing was changed", target, free>>20, size>>20)
 	}
-	if err := leaveWAL(cfg); err != nil {
-		return err
+	if cfg.FastDir == "" { // else it stays where it is, and the data find it there (ADR 0139)
+		if err := leaveWAL(cfg); err != nil {
+			return err
+		}
 	}
 	fmt.Fprintf(stdout, "Copying %d MB to %s\n", size>>20, target)
 	if err := os.MkdirAll(target, 0o750); err != nil {
@@ -227,8 +235,16 @@ func removeOldCopy(named string, stdout io.Writer) error {
 	if target == named {
 		return errors.New("this data was not moved, so this is the only copy; nothing was deleted")
 	}
+	cfg, err := located(named)
+	if err != nil {
+		return err
+	}
 	for _, old := range []string{"files", ".kept"} {
-		if err := os.RemoveAll(filepath.Join(named, old)); err != nil {
+		dir := filepath.Join(named, old)
+		if cfg.FastDir != "" && config.Real(dir) == config.Real(cfg.FastState()) {
+			continue // on the disk the data were on before is the database now
+		}
+		if err := os.RemoveAll(dir); err != nil {
 			return err
 		}
 	}

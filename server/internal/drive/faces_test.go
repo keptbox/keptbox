@@ -137,6 +137,11 @@ func TestFacesAreGroupedIntoPeople(t *testing.T) {
 		t.Fatalf("bob after one out: %d", len(got))
 	}
 
+	// Into themself: nothing to do.
+	if err := e.d.MergePeople(e.ctx, e.user.ID, a, a); err != nil {
+		t.Fatal(err)
+	}
+
 	// Merged: one person, the name kept.
 	if err := e.d.MergePeople(e.ctx, e.user.ID, a, b); err != nil {
 		t.Fatal(err)

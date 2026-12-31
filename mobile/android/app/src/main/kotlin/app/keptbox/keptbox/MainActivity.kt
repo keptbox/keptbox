@@ -239,6 +239,10 @@ class MainActivity : AudioServiceFragmentActivity() {
                         openNode = null
                     }
                     "addShortcut" -> addShortcut(call.argument<String>("id")!!, call.argument<String>("name")!!, call.argument<Boolean>("dir") == true, result)
+                    "namelessShortcuts" -> {
+                        namelessShortcuts(call.arguments as List<String>?)
+                        result.success(null)
+                    }
                     "printFile" -> printFile(call.argument<String>("path")!!, call.argument<String>("name")!!, call.argument<Boolean>("pdf") == true, result)
                     "sharedOpen" -> sharedOpen(Uri.parse(call.argument<String>("uri")), result)
                     "sharedRead" -> sharedRead(call.argument<Int>("key")!!, call.argument<Number>("offset")!!.toLong(), call.argument<Int>("count")!!, result)
@@ -601,6 +605,21 @@ class MainActivity : AudioServiceFragmentActivity() {
             .build()
         ShortcutManagerCompat.requestPinShortcut(this, shortcut, null)
         result.success(true)
+    }
+
+    // A shortcut the person put on the home screen carries a file's name, and an app cannot take one away from there: it stays, says KeptBox
+    // and opens what it did, for who may. Of these files, or of all.
+    private fun namelessShortcuts(nodes: List<String>?) {
+        val pinned = ShortcutManagerCompat.getShortcuts(this, ShortcutManagerCompat.FLAG_MATCH_PINNED)
+            .filter { it.id.startsWith("node-") && (nodes == null || it.id.removePrefix("node-") in nodes) }
+        if (pinned.isEmpty()) return
+        ShortcutManagerCompat.updateShortcuts(this, pinned.map {
+            ShortcutInfoCompat.Builder(this, it.id)
+                .setShortLabel("KeptBox")
+                .setIcon(IconCompat.createWithResource(this, R.mipmap.ic_launcher))
+                .setIntent(Intent(this, MainActivity::class.java).setAction(OPEN_NODE).putExtra("node", it.id.removePrefix("node-")).putExtra("name", "").putExtra("dir", it.intent.getBooleanExtra("dir", false)))
+                .build()
+        })
     }
 
     // What a long press on the app's icon offers, in the language of the app.

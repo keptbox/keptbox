@@ -200,7 +200,7 @@
 		<a href={`/albums/${id}/add`} class="flex h-9 items-center gap-2 rounded-md px-3 hover:bg-hover max-sm:px-2.5" aria-label={t('Add')}><Plus size={16} class="text-muted" /> <span class="max-sm:hidden">{t('Add')}</span></a>
 	{/if}
 	{#if album?.mine}
-		<button type="button" class="flex h-9 items-center gap-2 rounded-md px-3 hover:bg-hover max-sm:px-2.5" onclick={() => (sharing = true)}><UserPlus size={16} class="text-muted" /> <span class="max-sm:hidden">{t('Share album')}</span></button>
+		<button type="button" class="flex h-9 items-center gap-2 rounded-md px-3 hover:bg-hover max-sm:px-2.5" aria-label={t('Share album')} onclick={() => (sharing = true)}><UserPlus size={16} class="text-muted" /> <span class="max-sm:hidden">{t('Share album')}</span></button>
 	{/if}
 	<button type="button" class="grid size-9 place-items-center rounded-md text-muted hover:bg-hover" aria-label={t('More actions')} onclick={more}><EllipsisVertical size={18} /></button>
 </div>

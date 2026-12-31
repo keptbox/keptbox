@@ -213,7 +213,7 @@ func (d *Drive) checkFree(ctx context.Context, at, disk string, size int64) erro
 	if !ok {
 		return nil
 	}
-	if disk == "" && d.isTight() {
+	if disk == "" && d.isTight() || d.quickFull() {
 		return ErrDiskFull
 	}
 	_, coming, err := d.onTheirWay(ctx, disk, anybodys, `1 = 1`)

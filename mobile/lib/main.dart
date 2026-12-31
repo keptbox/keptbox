@@ -447,7 +447,7 @@ class _StartState extends State<Start> with WidgetsBindingObserver {
   Future<void> _signedIn(Api a, Me m) async {
     _turn++;
     await (await SharedPreferences.getInstance()).setString(lastServerKey, a.base); // filled in after signing out
-    await useAccount('${a.base}|${m.username}');
+    await useAccount('${a.base}|${m.username}', root: m.rootId);
     await widget.session.save(a);
     tailnet?.signedIn(true);
     await rememberMe(m);
@@ -484,6 +484,15 @@ class _StartState extends State<Start> with WidgetsBindingObserver {
       if (alone.isNotEmpty && (!mounted || !await askSure(context,
         title: alone.length == 1 ? t('One item in the locked folder is only on this phone') : t('{n} items in the locked folder are only on this phone', {'n': alone.length}),
         body: t('They stay on this phone and are there again when you sign in with this account. They are lost if KeptBox is removed from this phone first.'),
+        confirm: t('Sign out'), danger: true,
+      ))) {
+        return;
+      }
+      // What is kept here goes with the sign-out. With the server gone, that is the last there is of it.
+      final away = api == null || (connection?.unreachable ?? false), last = away ? Offline.instance.files.length : Offline.instance.aloneCount;
+      if (last > 0 && (!mounted || !await askSure(context,
+        title: last == 1 ? t('One file kept on this phone may be the last copy') : t('{n} files kept on this phone may be the last copies', {'n': last}),
+        body: t('What your server no longer has, or cannot be asked about now, is deleted from this phone when you sign out. To keep it, save it from “On this phone” first.'),
         confirm: t('Sign out'), danger: true,
       ))) {
         return;

@@ -600,6 +600,19 @@ Future<_Went> _wentOf(Api api, WatchedFolder f, Map<String, String> seen) async 
   }
 }
 
+/// The server went back to a backup (ADR 0138). Of a plain folder's files the phone has no ids: none is taken for sent, and the next
+/// run compares each with what lies there, by its name, length and date. The name one was given there stays, or it would go a second
+/// time under another. Of the vault the server knows its own ids: those it never had are forgotten.
+Future<void> forgetWentBack(Api api, Map<String, String> seen) async {
+  final ids = <String, String>{for (final key in seen.keys) if (key.startsWith('vault|') && !_aside(key)) key: ?seen['$key$_there']};
+  final keys = ids.keys.toList();
+  for (var i = 0; i < keys.length; i += 500) {
+    final part = keys.skip(i).take(500).toList(), lost = await api.neverHad([for (final k in part) ids[k]!]);
+    part.where((k) => lost.contains(ids[k])).forEach((k) => forgetSent(seen, k));
+  }
+  seen.removeWhere((k, _) => !k.startsWith('vault|') && !k.endsWith(_calls));
+}
+
 /// Sends what is new or changed in the folders to where each goes ([WatchedFolder.place]), a few
 /// files at a time ([width]).
 ///

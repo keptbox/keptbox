@@ -43,7 +43,9 @@ FROM alpine:3.22
 # the server works without them. Here they are Alpine's, so the server fetches none of its own (K1717: those
 # are for glibc). PostgreSQL 17 is there for the setup's "KeptBox sets it up" (ADR 0048): one major
 # version, named, so that a new image never meets a database it cannot read.
-RUN apk add --no-cache ca-certificates tzdata su-exec ffmpeg poppler-utils python3 py3-opencv py3-numpy postgresql17 \
+# The base image comes out less often than Alpine's own corrections: `upgrade` takes those that are there by now.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache ca-certificates tzdata su-exec ffmpeg poppler-utils python3 py3-opencv py3-numpy postgresql17 \
  && adduser -D -H -u 1000 kept \
  && mkdir /data /var/lib/keptbox && chown kept:kept /data && chmod 1777 /var/lib/keptbox
 COPY --from=server /out/kept /usr/local/lib/keptbox/kept

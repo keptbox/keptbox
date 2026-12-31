@@ -164,10 +164,11 @@ type Engine struct {
 	lone                  map[string]bool // Folders here with nothing else in them, not on the server.
 	pruned                map[string]Node // The server's that are not here, taken out of this pass.
 
-	places  places                   // big uploads cut off, to go on with
-	box     string                   // the vault that the base is of
-	told    map[string]string        // what the journal says of each node, while somebody wants to know
-	renewed func(*vaultdrop.Dropper) // hears that F.Vault is another by now
+	places   places                   // big uploads cut off, to go on with
+	box      string                   // the vault that the base is of
+	boxBegan int64                    // which one that is on the server, as it said in this pass
+	told     map[string]string        // what the journal says of each node, while somebody wants to know
+	renewed  func(*vaultdrop.Dropper) // hears that F.Vault is another by now
 
 	F     Folder
 	R     *Remote

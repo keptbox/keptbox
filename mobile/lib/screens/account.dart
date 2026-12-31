@@ -376,7 +376,7 @@ class _AccountScreenState extends State<AccountScreen> {
           ),
           Row2(icon: LucideIcons.users, title: t('Shared with me'), onTap: () => _open(SharedScreen(api: app.api, app: app))),
           Row2(icon: LucideIcons.link, title: t('Shared links'), onTap: () => _open(LinksScreen(api: app.api))),
-          Row2(icon: LucideIcons.download, title: t('On this phone'), onTap: () => _open(SavedScreen(api: app.api))),
+          Row2(icon: LucideIcons.download, title: t('On this phone'), onTap: () => _open(SavedScreen(api: app.api, app: app))),
           Row2(icon: LucideIcons.clock, title: t('Recent'), onTap: () => _open(RecentScreen(api: app.api))),
           Row2(icon: LucideIcons.brushCleaning, title: t('Clean up'), onTap: () => _open(CleanupScreen(api: app.api, app: app))),
           Row2(key: const ValueKey('account-rewind'), icon: LucideIcons.history, title: t('Rewind'), onTap: () => _open(RewindScreen(app: app))),

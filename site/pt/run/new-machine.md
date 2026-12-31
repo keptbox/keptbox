@@ -67,6 +67,7 @@ Use a mesma versão do KeptBox ou uma mais nova. Entre como antes, com a mesma s
 ## 4. Aponte tudo para ele {#_4-point-everything-to-it}
 
 - Se o endereço mudou, defina `KEPT_PUBLIC_URL` com o [novo endereço](/start/outside) e altere o endereço no aplicativo no topo de *Configurações*.
+  Você também pode entrar novamente pelo novo endereço. Se usar a mesma conta, o celular mantém os arquivos e não envia tudo de novo.
 - Chaves de acesso pertencem a um nome de host. Se ele mudou, entre com sua senha e adicione-as novamente.
 - Os links que você compartilhou antes só continuam funcionando se o endereço continuar o mesmo.
 

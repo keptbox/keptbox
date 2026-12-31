@@ -141,10 +141,52 @@ en otra ruta, ejecuta `kept move --found /new/path/keptbox`.
 la página web muestran que el disco no está disponible, no se escribe nada en el disco del sistema y todo
 vuelve a funcionar cuando el disco regresa.
 
+**Un SSD para la base de datos y un disco duro para los archivos (opcional).** Si solo tienes un disco o lo guardas todo en uno grande,
+omite este paso. Todo seguirá en la carpeta de datos como hasta ahora. Si tienes ambos, indica una carpeta del SSD en `KEPT_FAST_DIR` y reinicia
+el servidor. KeptBox mueve allí la base de datos y luego las miniaturas de tus fotos. Tus archivos se quedan donde están.
+Así, al consultar listas, buscar o ver fotos, KeptBox usa el SSD y el disco duro puede seguir en reposo hasta que alguien abra un archivo.
+
+Con Docker, en `compose.yml`:
+
+```yaml
+services:
+  kept:
+    volumes:
+      - ./data:/data
+      - /path/on/the/ssd/keptbox:/fast
+    environment:
+      KEPT_FAST_DIR: "/fast"
+```
+
+Con el servicio systemd, crea la carpeta y asígnasela al usuario con `sudo install -d -o kept -g kept /ssd/keptbox`. Luego ejecuta
+`sudo systemctl edit keptbox` y añade:
+
+```ini
+[Service]
+Environment=KEPT_FAST_DIR=/ssd/keptbox
+ReadWritePaths=/ssd/keptbox
+```
+
+Las miniaturas ocupan alrededor de medio megabyte por foto, unos 5 GB por cada 10 000 fotos. Las copias diarias de la base de datos se guardan
+junto a tus archivos. Así, si falla un disco, no pierdes a la vez la base de datos y sus copias.
+
+- Las dos carpetas van juntas. Para hacer una copia a mano, detén el servidor y copia ambas. Si vas a ejecutar la copia a la vez que el original,
+  indica en `KEPT_FAST_DIR` la copia de la carpeta del disco rápido. KeptBox no arranca la copia con la base de datos del original.
+- Si quitas el ajuste, la base de datos se queda donde está. Con `KEPT_FAST_DIR=off` vuelve a la carpeta de datos.
+  Si indicas otra carpeta, KeptBox la mueve allí.
+- Si falta la carpeta, KeptBox no arranca y te explica por qué. No empieza con una base de datos vacía.
+- Antes de volver a una versión que aún no tenía este ajuste, arranca KeptBox una vez con `KEPT_FAST_DIR=off`.
+- Si pierdes el SSD, tus archivos y las copias diarias de la base de datos siguen en el otro disco. Detén KeptBox, borra el archivo
+  `.kept/fast` de la carpeta de datos, copia el archivo más reciente de `.kept/backups` a `.kept/db.sqlite` y vuelve a arrancar
+  con `KEPT_FAST_DIR` apuntando a una carpeta del nuevo SSD o sin ese ajuste. Las cuentas, los elementos compartidos y los ajustes quedan como estaban ese día.
+  Si usas el PostgreSQL que configura KeptBox, borra también `.kept/database` y crea el archivo a partir de la copia con
+  `kept database copy --from <copy> --to <data folder>/.kept/db.sqlite`. Puedes volver a elegir PostgreSQL en la página de Administración.
+
 **Varios discos como uno solo.** KeptBox usa una sola carpeta, así que deja que Linux una los discos:
 LVM, btrfs o ZFS. En espejo, puede fallar un disco sin perder nada, a costa de la mitad del espacio.
-Unidos sin espejo, perder un disco puede hacerlo perder todo. Un espejo no es una copia de seguridad. No
-se recomienda `mergerfs` para la carpeta de datos.
+Sin espejo, si falla un disco, puedes perderlo todo. Un espejo no es una copia de seguridad. Tanto `mergerfs` como las carpetas
+compartidas de Unraid (`/mnt/user`) van bien para los archivos, pero no para la base de datos. Si guardas ahí tus datos,
+usa `KEPT_FAST_DIR` para poner la base de datos en la caché o en un SSD.
 
 <!-- #endregion which-disk -->
 
@@ -296,7 +338,7 @@ KeptBox (`.kept/`: la base de datos, las versiones antiguas y la papelera).
 
 Los archivos son archivos normales, así que también puedes restaurarlos por separado con cualquier
 herramienta. Para restaurarlo todo: detén KeptBox, vuelve a colocar la carpeta de datos y sustituye
-`.kept/db.sqlite` por la copia del paso 1. En PostgreSQL la copia es un archivo `.keptdump.gz`: cárgala
+`.kept/db.sqlite` por la copia del paso 1 (si usas `KEPT_FAST_DIR`, borra también `.kept/fast`). En PostgreSQL la copia es un archivo `.keptdump.gz`: cárgala
 en una base de datos vacía con `kept database copy --from <copy> --to postgres://…`.
 
 <!-- #endregion backups -->
@@ -435,10 +477,11 @@ el arranque hasta que sean un número.
 | Variable | Por defecto | Significado |
 |---|---|---|
 | `KEPT_DATA_DIR` | `./data` (`/data` en Docker) | Dónde se guardan los archivos y el estado |
+| `KEPT_FAST_DIR` | — | Carpeta en un disco rápido (SSD) para la base de datos y las miniaturas. Los archivos siguen en la carpeta de datos. Con `off`, la base de datos y las miniaturas vuelven a esa carpeta (ver [Qué disco usar](#which-disk)) |
 | `KEPT_LISTEN` | `:8080` | Dirección y puerto |
 | `KEPT_TRUST_PROXY` | `false` | Confiar en `X-Forwarded-*` de un proxy inverso |
 | `KEPT_PUBLIC_URL` | — | Dirección externa, p. ej. `https://kept.example.com`: se trata como HTTPS para cookies y claves de acceso |
-| `KEPT_SCAN_INTERVAL` | `auto` | Revisarlo todo en busca de cambios hechos fuera de KeptBox. `auto`: una vez al día, y cada 15 minutos solo lo que no se puede vigilar, como las carpetas de red. O un tiempo, como `12h` (`0` = nunca) |
+| `KEPT_SCAN_INTERVAL` | `auto` | Revisarlo todo en busca de cambios hechos fuera de KeptBox. `auto`: una vez al día, y cada 15 minutos solo lo que no se puede vigilar. Esto incluye las carpetas de red y, mientras alguien usa KeptBox, las agrupaciones de discos. O un tiempo, como `12h` (`0` = nunca) |
 | `KEPT_WATCH` | `true` | Detectar en segundos los cambios en la carpeta de datos y en los discos añadidos |
 | `KEPT_PREVIEW_WORKERS` | hasta 4, tantas como CPU haya; con menos de 4 GB de memoria, la mitad de las CPU, de 2 a 4 | Miniaturas y listados de archivos comprimidos a la vez |
 | `KEPT_VERSION_DAYS` | `90` | Días que se conservan las versiones antiguas de los archivos (las 3 más recientes siempre se guardan; `0` = para siempre) |
@@ -668,7 +711,7 @@ diarias.
 Todo queda como estaba ese día. Se reactivan las sesiones que cerraste desde entonces en tus dispositivos.
 Los enlaces y las contraseñas de aplicación que eliminaste vuelven a funcionar. Si cambiaste tu contraseña, vuelve a valer la anterior. Revisa todo esto.
 
-**El disco está completamente lleno.** Todavía puedes iniciar sesión: KeptBox reserva 64 MB para ello y
+**El disco está completamente lleno.** Todavía puedes iniciar sesión: KeptBox reserva 80 MB para ello y
 los libera cuando el disco se llena. Elimina archivos y vacía la papelera, y ese espacio volverá a quedar
 reservado.
 
@@ -694,10 +737,13 @@ reservado.
   Para que no vuelva a pasar, haz que ese contenedor se ejecute con el mismo usuario (`user: "1000:1000"` en
   su archivo compose, o sus variables `PUID` y `PGID`).
 - **Un disco duro que nunca entra en reposo**: cuando nadie lo usa, KeptBox deja los discos en paz salvo una
-  revisión completa al día. Si tienes `KEPT_SCAN_INTERVAL` con un tiempo corto, quítalo. Una carpeta de red,
-  o una agrupación de discos como mergerfs, se revisa cada 15 minutos porque no avisa de lo que cambia.
-  Cuándo entra en reposo un disco se configura en el sistema, por ejemplo con `hdparm -S`, y una copia de
-  seguridad u otro programa pueden mantenerlo despierto.
+  revisión completa al día. Si has elegido un intervalo corto en `KEPT_SCAN_INTERVAL`, quita ese ajuste. Las agrupaciones de discos
+  (carpetas compartidas de Unraid, mergerfs) no avisan de los cambios. KeptBox las revisa cada 15 minutos, pero solo mientras
+  alguien usa KeptBox. Si todos los cambios se hacen a través de la agrupación o de KeptBox, basta con `KEPT_SCAN_INTERVAL=24h`.
+  En el sistema puedes configurar cuándo entra en reposo el disco, por ejemplo con `hdparm -S`. Una copia de seguridad
+  u otro programa pueden mantenerlo activo.
+- **El disco duro sale del reposo cada vez que abres KeptBox**: la base de datos está en ese disco. Si el equipo tiene un SSD, pásala al SSD
+  (`KEPT_FAST_DIR`, consulta [Qué disco usar](#which-disk)).
 - **"Al servidor se le acaba el espacio en disco"**: se rechazan las subidas si quedarían menos de 512 MB
   libres, para que siempre se pueda escribir en la base de datos.
 - Consulta el registro con `docker compose logs -f` o `journalctl -u keptbox -f`.

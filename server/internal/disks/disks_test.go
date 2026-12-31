@@ -3,6 +3,7 @@ package disks
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -248,6 +249,24 @@ func TestWhetherAFolderTellsOfItsChanges(t *testing.T) {
 			t.Errorf("%s: tells %v, waits %v", name, tells, waits)
 		}
 	}
+	for name, c := range map[string]struct {
+		all    Mounts
+		pooled bool
+	}{
+		"a disk":                 {at(big), false},
+		"a share":                {at("2 1 0:9 / /mnt/big rw - cifs //nas/x rw"), false},
+		"a pool":                 {at("2 1 0:9 / /mnt/big rw - fuse.mergerfs a:b rw"), true},
+		"Unraid's":               {at("2 1 0:9 / /mnt/big rw - fuse.shfs shfs rw"), true},
+		"a pool inside a disk":   {at(big, "3 2 0:9 / /mnt/big/films/all rw - fuse.mergerfs a:b rw"), true},
+		"a share inside a pool":  {at("2 1 0:9 / /mnt/big rw - fuse.mergerfs a:b rw", "3 2 0:9 / /mnt/big/films/nas rw - nfs4 nas:/x rw"), false},
+		"a share beside, a pool": {at("2 1 0:9 / /mnt/big rw - fuse.mergerfs a:b rw", "3 2 0:9 / /mnt/big/nas rw - nfs4 nas:/x rw"), true},
+		"a cloud":                {at("2 1 0:9 / /mnt/big rw - fuse.rclone gdrive: rw"), false},
+		"nothing known":          {nil, false},
+	} {
+		if pooled := c.all.Pooled("/mnt/big/films"); pooled != c.pooled {
+			t.Errorf("%s: a pool %v", name, pooled)
+		}
+	}
 	key := func(m Mounts) string { k, _, _ := m.Under("/mnt/big/films"); return k }
 	if key(at()) == key(at(big)) || key(at(big)) == key(at(big, "3 2 0:9 / /mnt/big/films/x rw - ext4 /dev/sdc1 rw")) {
 		t.Error("a mount that matters does not show")
@@ -257,5 +276,16 @@ func TestWhetherAFolderTellsOfItsChanges(t *testing.T) {
 	}
 	if key(at(big)) != key(at("9 1 0:40 / /run/x rw - tmpfs t rw", big)) {
 		t.Error("a mount elsewhere shows")
+	}
+}
+
+// With the database on another disk, what is said of a pool or a share for its sake is not said.
+func TestWhatIsSaidOfADiskWithTheFilesAlone(t *testing.T) {
+	r := Report{Type: "fuse.shfs", Problems: []string{netNote, "too small"}, Warnings: []string{noOwners, fuseNote}}
+	if got := r.OfFiles(); got.Type != r.Type || !slices.Equal(got.Problems, []string{"too small"}) || !slices.Equal(got.Warnings, []string{noOwners}) {
+		t.Errorf("%+v", got)
+	}
+	if len(r.Problems) != 2 || len(r.Warnings) != 2 {
+		t.Errorf("the report itself was changed: %+v", r)
 	}
 }

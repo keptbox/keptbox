@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -125,7 +124,7 @@ func New(d Deps) http.Handler {
 		}
 	}
 	if d.Preview == nil {
-		d.Preview = preview.New(filepath.Join(d.Config.StateDir(), "thumbs"), d.Config.PreviewWorkers, d.Log)
+		d.Preview = preview.New(d.Config.ThumbsDir(), d.Config.PreviewWorkers, d.Log)
 	}
 	d.Preview.Full = d.Drive.Full
 	if d.Share == nil {

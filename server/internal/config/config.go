@@ -22,6 +22,9 @@ import (
 type Config struct {
 	Listen  string // address to listen on, e.g. ":8080"
 	DataDir string // root of all persistent data
+	// FastDir is where the database and the small pictures are, when not in the data folder (ADR 0139), and FastWanted where whoever runs the
+	// server wants them: "" for where they are, FastOff for the data folder.
+	FastDir, FastWanted string
 	// Signpost is the folder named at start. It differs from DataDir when the data was moved
 	// to another disk (ADR 0025).
 	Signpost string
@@ -172,9 +175,11 @@ func Real(path string) string {
 //	.kept/versions/   older file versions (content-addressed)
 //	.kept/trash/      trashed file contents
 //	.kept/thumbs/     generated previews
+//
+// With a fast folder, the database and the previews are in its .kept instead (fast.go).
 func (c Config) FilesDir() string  { return filepath.Join(c.DataDir, "files") }
 func (c Config) StateDir() string  { return filepath.Join(c.DataDir, ".kept") }
-func (c Config) DBPath() string    { return filepath.Join(c.StateDir(), "db.sqlite") }
+func (c Config) DBPath() string    { return filepath.Join(c.FastState(), "db.sqlite") }
 func (c Config) BackupDir() string { return filepath.Join(c.StateDir(), "backups") }
 
 // EnsureDirs creates the data layout if it does not exist yet.
@@ -192,7 +197,7 @@ func (c Config) ensureIn() error {
 		filepath.Join(c.StateDir(), "versions"),
 		filepath.Join(c.StateDir(), "trash"),
 		filepath.Join(c.StateDir(), "locked"),
-		filepath.Join(c.StateDir(), "thumbs"),
+		c.ThumbsDir(),
 		c.FilesDir(),
 	} {
 		err := os.Mkdir(d, 0o750)
@@ -247,6 +252,8 @@ func Load(args []string, getenv func(string) string, output io.Writer) (Config, 
 	fs.SetOutput(output)
 	listen := fs.String("listen", env("KEPT_LISTEN", ":8080"), "address to listen on (env KEPT_LISTEN)")
 	dataDir := fs.String("data-dir", env("KEPT_DATA_DIR", "./data"), "data directory (env KEPT_DATA_DIR)")
+	fastDir := fs.String("fast-dir", env("KEPT_FAST_DIR", ""), "a folder on a fast disk (SSD) for the database and the small pictures, the files staying in the data folder; "+
+		"off brings them back (env KEPT_FAST_DIR)")
 	database := fs.String("database", env("KEPT_DATABASE", ""), "empty for SQLite in the data folder, or postgres://user:password@host/name (env KEPT_DATABASE)")
 	newData := fs.Bool("new-data", false, "start a new server even where it looks like a disk is not mounted")
 	logLevel := fs.String("log-level", env("KEPT_LOG_LEVEL", "info"), "debug, info, warn or error (env KEPT_LOG_LEVEL)")
@@ -331,7 +338,11 @@ func Load(args []string, getenv func(string) string, output io.Writer) (Config, 
 		return Config{}, err
 	}
 
-	return Config{
+	fast, err := fastSetting(*fastDir)
+	if err != nil {
+		return Config{}, err
+	}
+	c := Config{
 		BackupTargets:  targets,
 		UpdateURL:      updateAddress(*updateURL),
 		DropboxAppKey:  strings.TrimSpace(*dropboxKey),
@@ -354,7 +365,27 @@ func Load(args []string, getenv func(string) string, output io.Writer) (Config, 
 		ScanInterval:   time.Duration(scanInterval),
 		Watch:          *watch,
 		PreviewWorkers: min(max(1, *previewWorkers), 64),
-	}, nil
+	}
+	if IsFast(abs) {
+		return Config{}, fmt.Errorf("%s holds only a database, whose files are elsewhere: it is the folder of KEPT_FAST_DIR, not of KEPT_DATA_DIR", abs)
+	}
+	if c, err = c.WithFast(fast); err != nil {
+		return Config{}, err
+	}
+	if c.inFast(abs) {
+		return Config{}, fmt.Errorf("%s is in the hidden folder with KeptBox's database; choose a data folder elsewhere", abs)
+	}
+	for _, d := range c.Disks {
+		if c.inFast(d.Path) {
+			return Config{}, fmt.Errorf("invalid disk %q: KeptBox's database is there", d.Path)
+		}
+	}
+	for _, t := range c.BackupTargets {
+		if !strings.HasPrefix(t.Spec, "rclone:") && c.inFast(t.Spec) {
+			return Config{}, fmt.Errorf("invalid backup target %q: KeptBox's database is there", t.Spec)
+		}
+	}
+	return c, nil
 }
 
 // longest is a hundred years in days: more than 292 years of nanoseconds wrap around, and what was deleted an hour

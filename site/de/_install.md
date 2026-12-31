@@ -137,10 +137,52 @@ Festplatte unter einem anderen Pfad wieder auf, führe `kept move --found /new/p
 die Festplatte nicht verfügbar ist, auf die Systemplatte wird nichts geschrieben, und alles funktioniert wieder, sobald
 die Festplatte wieder da ist.
 
+**Eine SSD für die Datenbank, eine Festplatte für die Dateien (optional).** Hast du nur eine Festplatte oder liegt ganz KeptBox
+auf einer großen Festplatte, überspringe diesen Schritt. Alles bleibt wie bisher im Datenordner. Hast du beides, gib in `KEPT_FAST_DIR`
+einen Ordner auf der SSD an und starte den Server neu. Er verschiebt zuerst die Datenbank und dann die Vorschaubilder deiner Fotos
+dorthin. Deine Dateien bleiben, wo sie sind. Für Listen, die Suche und das Blättern durch deine Fotos greift KeptBox dann auf die SSD zu. Die Festplatte kann im Ruhezustand bleiben, bis jemand eine Datei öffnet.
+
+Mit Docker ergänze in `compose.yml` folgende Einträge:
+
+```yaml
+services:
+  kept:
+    volumes:
+      - ./data:/data
+      - /path/on/the/ssd/keptbox:/fast
+    environment:
+      KEPT_FAST_DIR: "/fast"
+```
+
+Beim systemd-Dienst legst du mit `sudo install -d -o kept -g kept /ssd/keptbox` den Ordner an und übergibst ihn dem Benutzer des Dienstes.
+Führe dann `sudo systemctl edit keptbox` aus und füge diese Zeilen ein:
+
+```ini
+[Service]
+Environment=KEPT_FAST_DIR=/ssd/keptbox
+ReadWritePaths=/ssd/keptbox
+```
+
+Die Vorschaubilder brauchen etwa ein halbes Megabyte pro Foto, also rund 5 GB für 10.000 Fotos. Die täglichen Kopien der Datenbank
+bleiben bei deinen Dateien. So gehen beim Ausfall einer Festplatte nicht gleichzeitig die Datenbank und ihre Kopien verloren.
+
+- Die beiden Ordner gehören zusammen. Für eine Kopie von Hand stoppst du den Server und kopierst beide Ordner. Soll die Kopie neben dem Original laufen,
+  muss `KEPT_FAST_DIR` auf ihre eigene Kopie des SSD-Ordners verweisen. KeptBox startet die Kopie nicht mit der Datenbank des Originals.
+- Wenn du die Einstellung wieder entfernst, bleibt die Datenbank auf der SSD. Mit `KEPT_FAST_DIR=off` holst du sie in den Datenordner zurück.
+  Gibst du einen anderen Ordner an, verschiebt KeptBox sie dorthin.
+- Fehlt der Ordner, startet KeptBox nicht und meldet den Grund. Es legt keine leere Datenbank an.
+- Bevor du zu einer Version zurückkehrst, die diese Einstellung noch nicht kennt, starte KeptBox einmal mit `KEPT_FAST_DIR=off`.
+- Fällt die SSD aus, liegen deine Dateien und die täglichen Kopien der Datenbank auf der anderen Festplatte. Stoppe KeptBox, lösche die Datei
+  `.kept/fast` im Datenordner und kopiere die neueste Datei aus `.kept/backups` nach `.kept/db.sqlite`. Gib in `KEPT_FAST_DIR` einen Ordner
+  auf der neuen SSD an oder lass die Einstellung weg. Starte KeptBox neu. Konten, Freigaben und Einstellungen sind dann auf dem Stand der Sicherung.
+  Nutzt du das von KeptBox eingerichtete PostgreSQL, lösche auch `.kept/database` und erstelle die Datei aus der Sicherung mit
+  `kept database copy --from <copy> --to <data folder>/.kept/db.sqlite`. Auf der Verwaltungsseite kannst du wieder PostgreSQL wählen.
+
 **Mehrere Festplatten als eine nutzen.** KeptBox verwendet einen einzigen Ordner – lass Linux die Festplatten also zusammenführen,
 mit LVM, btrfs oder ZFS. Gespiegelt darf eine Festplatte ausfallen, ohne dass etwas verloren geht, allerdings zum Preis der halben Kapazität.
-Ohne Spiegelung kann der Ausfall einer einzelnen Festplatte alles kosten. Ein Spiegel ersetzt kein Backup. `mergerfs` wird für
-den Datenordner nicht empfohlen.
+Ohne Spiegelung kann der Ausfall einer einzelnen Festplatte alles kosten. Ein Spiegel ersetzt kein Backup. `mergerfs` und die
+Freigaben von Unraid (`/mnt/user`) eignen sich gut für deine Dateien, aber nicht für die Datenbank. Liegen deine Daten dort,
+lege die Datenbank mit `KEPT_FAST_DIR` auf den Cache oder auf eine SSD.
 
 <!-- #endregion which-disk -->
 
@@ -289,7 +331,7 @@ Sichere den gesamten Datenordner. Er enthält deine Dateien (`files/`) und den Z
 
 Deine Dateien sind ganz normale Dateien und lassen sich daher auch einzeln mit jedem Werkzeug wiederherstellen.
 Um alles wiederherzustellen: Stoppe KeptBox, spiele den Datenordner zurück und ersetze `.kept/db.sqlite`
-durch die Kopie aus Schritt 1. Bei PostgreSQL ist die Kopie eine `.keptdump.gz`-Datei: Spiele sie mit
+durch die Kopie aus Schritt 1 (wenn du `KEPT_FAST_DIR` nutzt, lösche auch `.kept/fast`). Bei PostgreSQL ist die Kopie eine `.keptdump.gz`-Datei: Spiele sie mit
 `kept database copy --from <copy> --to postgres://…` in eine leere Datenbank ein.
 
 <!-- #endregion backups -->
@@ -425,10 +467,11 @@ halten den Start an, bis sie eine Zahl sind.
 | Variable | Standard | Bedeutung |
 |---|---|---|
 | `KEPT_DATA_DIR` | `./data` (`/data` in Docker) | Wo Dateien und Zustandsdaten liegen |
+| `KEPT_FAST_DIR` | — | Ordner auf einer schnellen Festplatte (SSD) für die Datenbank und die Vorschaubilder. Deine Dateien bleiben im Datenordner. Mit `off` holst du die Datenbank und die Vorschaubilder zurück (siehe [Welche Festplatte](#which-disk)) |
 | `KEPT_LISTEN` | `:8080` | Adresse und Port |
 | `KEPT_TRUST_PROXY` | `false` | `X-Forwarded-*`-Headern eines Reverse-Proxys vertrauen |
 | `KEPT_PUBLIC_URL` | — | Adresse von außen, z. B. `https://kept.example.com`: gilt für Cookies und Passkeys als HTTPS |
-| `KEPT_SCAN_INTERVAL` | `auto` | Alles nach Änderungen außerhalb von KeptBox durchsuchen. `auto`: einmal am Tag, und alle 15 Minuten nur, was sich nicht überwachen lässt, wie Netzwerkfreigaben. Oder eine Zeit, z. B. `12h` (`0` = nie) |
+| `KEPT_SCAN_INTERVAL` | `auto` | Alles nach Änderungen außerhalb von KeptBox durchsuchen. Bei `auto` prüft KeptBox einmal am Tag alles und alle 15 Minuten nur, was sich nicht überwachen lässt. Das gilt für Netzwerkfreigaben und, solange jemand KeptBox nutzt, auch für Festplattenverbünde. Oder gib eine Zeit an, z. B. `12h` (`0` = nie) |
 | `KEPT_WATCH` | `true` | Änderungen im Datenordner und auf eingebundenen Festplatten innerhalb weniger Sekunden erkennen |
 | `KEPT_PREVIEW_WORKERS` | bis zu 4, so viele wie CPU-Kerne; bei unter 4 GB RAM die Hälfte der Kerne, 2 bis 4 | Gleichzeitige Erstellung von Vorschaubildern und Archivinhalten |
 | `KEPT_VERSION_DAYS` | `90` | So viele Tage werden ältere Dateiversionen aufbewahrt (die 3 neuesten pro Datei bleiben immer erhalten; `0` = für immer) |
@@ -649,7 +692,7 @@ bleiben unversehrt. Die Meldung nennt die neueste tägliche Kopie in `.kept/back
 Dann ist alles wie an diesem Tag. Seither abgemeldete Geräte sind wieder angemeldet, gelöschte Links und App-Passwörter
 gelten wieder. Hast du dein Passwort seither geändert, gilt wieder das alte. Prüfe das alles.
 
-**Die Festplatte ist komplett voll.** Du kannst dich trotzdem noch anmelden: KeptBox hält dafür 64 MB zurück und gibt sie
+**Die Festplatte ist komplett voll.** Du kannst dich trotzdem noch anmelden: KeptBox hält dafür 80 MB zurück und gibt sie
 frei, sobald die Festplatte vollläuft. Lösche Dateien und leere den Papierkorb, dann wird die Reserve wieder angelegt.
 
 - **„Passkeys erfordern, dass der Server über seinen Domainnamen mit HTTPS geöffnet wird“**: Du nutzt eine
@@ -674,10 +717,12 @@ frei, sobald die Festplatte vollläuft. Lösche Dateien und leere den Papierkorb
   `KEPT_UID` nichts anderes vorgibt): `sudo chown -R 1000:1000 /path/to/the/folder`. Damit das nicht wieder passiert, lass
   diesen Container unter demselben Benutzer laufen (`user: "1000:1000"` in seiner Compose-Datei oder über `PUID` und `PGID`).
 - **Eine Festplatte, die nie in den Ruhezustand geht**: Wenn niemand KeptBox nutzt, lässt es die Festplatten in Ruhe –
-  bis auf einen Durchgang durch alles am Tag. Wenn `KEPT_SCAN_INTERVAL` auf eine kurze Zeit steht, nimm es heraus.
-  Eine Netzwerkfreigabe oder ein Verbund aus Festplatten wie mergerfs wird alle 15 Minuten geprüft, da er Änderungen
-  nicht selbst meldet. Wann eine Festplatte in den Ruhezustand geht, stellst du im System ein, etwa mit `hdparm -S`,
-  und eine Sicherung oder ein anderes Programm kann sie wachhalten.
+  bis auf eine tägliche Prüfung aller Dateien. Hast du für `KEPT_SCAN_INTERVAL` eine kurze Zeit eingestellt, entferne die Einstellung.
+  Ein Festplattenverbund (Unraid-Freigaben, mergerfs) meldet keine Änderungen. Deshalb prüft KeptBox ihn alle 15 Minuten,
+  aber nur, solange jemand KeptBox nutzt. Laufen alle Änderungen über den Verbund oder über KeptBox, reicht `KEPT_SCAN_INTERVAL=24h`.
+  Wann die Festplatte in den Ruhezustand geht, stellst du im System ein, etwa mit `hdparm -S`. Eine Sicherung oder ein anderes Programm kann sie wachhalten.
+- **Die Festplatte wacht jedes Mal auf, wenn du KeptBox öffnest** – die Datenbank liegt auf dieser Festplatte. Hat der Rechner eine SSD, verschiebe die Datenbank dorthin
+  (`KEPT_FAST_DIR`, siehe [Welche Festplatte](#which-disk)).
 - **„Dem Server geht der Speicherplatz aus“**: Uploads werden abgelehnt, wenn weniger als
   512 MB frei blieben, damit die Datenbank jederzeit schreiben kann.
 - Das Protokoll siehst du mit `docker compose logs -f` oder `journalctl -u keptbox -f`.

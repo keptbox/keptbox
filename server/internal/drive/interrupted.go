@@ -113,9 +113,11 @@ func (d *Drive) awayAt(t tracked, path string) (at string, locked bool) {
 
 // madeWay says whether what is in a tracked item's place (e) is something else that came after KeptBox had moved the item away, and the server stopped before
 // either was committed: something copied or moved over it, or sent under its name.
-func (d *Drive) madeWay(t tracked, path string, e diskEntry) bool {
+func (d *Drive) madeWay(t tracked, path string, e diskEntry, p *plan) bool {
 	if e.name == t.Name && e.isDir == t.IsDir() && t.ino.Valid && uint64(t.ino.Int64) == e.ino && (e.isDir || t.matches(e)) {
-		return false // it is that very one
+		if !e.isDir || !d.foldersInTrash(p, path)[t.ID] {
+			return false // it is that very one
+		}
 	}
 	at, _ := d.awayAt(t, path)
 	return at != ""
@@ -169,6 +171,7 @@ func (d *Drive) finishBack(ctx context.Context, userID string, p *plan) (int, er
 	}
 	defer rows.Close()
 	away, across := map[uint64]tracked{}, map[[2]int64][]tracked{} // by their number on the disk, and by size and time (cameAcross)
+	folders := map[int64][]tracked{}                               // by their time, for a pool (pool.go)
 	for rows.Next() {
 		var t tracked
 		n := &t.Node
@@ -180,6 +183,8 @@ func (d *Drive) finishBack(ctx context.Context, userID string, p *plan) (int, er
 		if !t.IsDir() {
 			k := [2]int64{t.Size, acrossTime(t.mtime.Int64)}
 			across[k] = append(across[k], t)
+		} else {
+			folders[t.mtime.Int64] = append(folders[t.mtime.Int64], t)
 		}
 	}
 	if err := cmpErr(rows.Err(), rows.Close()); err != nil {
@@ -195,6 +200,15 @@ func (d *Drive) finishBack(ctx context.Context, userID string, p *plan) (int, er
 		if ok {
 			if ok, err = d.isBack(ctx, t, a); err != nil {
 				return done, err
+			}
+		} else if some := folders[a.e.mtime]; a.e.isDir && len(some) > 0 && d.poolAt(a.path) {
+			for i := 0; i < len(some) && !ok; i++ {
+				if ok, err = d.holdsAsKnown(ctx, some[i], a.path); ok && err == nil {
+					ok, err = d.isBack(ctx, some[i], a)
+				}
+				if err != nil {
+					return done, err
+				}
 			}
 		}
 		if ok {

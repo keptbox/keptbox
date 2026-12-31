@@ -64,6 +64,7 @@ Usa la misma versión de KeptBox o una más reciente. Inicia sesión como antes,
 ## 4. Apunta todo hacia él {#_4-point-everything-to-it}
 
 - Si la dirección ha cambiado, actualiza `KEPT_PUBLIC_URL` con la [nueva](/start/outside) y cambia la dirección en la aplicación en la parte superior de *Ajustes*.
+  También puedes volver a iniciar sesión en la nueva dirección. Si usas la misma cuenta, el teléfono conserva sus archivos y no vuelve a enviarlo todo.
 - Las claves de acceso pertenecen a un nombre de host. Si ahora es otro, inicia sesión con tu contraseña y vuelve a añadirlas.
 - Los enlaces que compartiste antes solo funcionan si la dirección sigue siendo la misma.
 

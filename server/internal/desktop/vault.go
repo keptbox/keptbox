@@ -62,31 +62,40 @@ func AsksVaultPassword(said string) bool {
 	return said == ErrVaultPassword.Error() || said == ErrOtherVault.Error() || said == ErrVaultRemoved.Error()
 }
 
-// vaultHeader is the vault as the server keeps it.
-func (r *Remote) vaultHeader(ctx context.Context) (*vaultdrop.Header, int64, error) {
-	var v struct {
-		Header   *string `json:"header"`
-		Revision int64   `json:"revision"`
-		AppOnly  bool    `json:"app_only"`
-	}
+// vaultAt is the vault as the server keeps it.
+type vaultAt struct {
+	Header   *string `json:"header"`
+	Revision int64   `json:"revision"`
+	Began    int64   `json:"began"` // which vault it is; 0 from a server that does not say
+	AppOnly  bool    `json:"app_only"`
+}
+
+func (r *Remote) vaultHeader(ctx context.Context) (*vaultdrop.Header, vaultAt, error) {
+	var v vaultAt
 	if err := r.json(ctx, http.MethodGet, "/api/v1/me/vault", nil, &v, nil); err != nil {
-		return nil, 0, err
+		return nil, v, err
 	}
 	switch {
 	case v.AppOnly:
-		return nil, 0, ErrVaultAppOnly
+		return nil, v, ErrVaultAppOnly
 	case v.Header == nil:
-		return nil, 0, ErrNoVault
+		return nil, v, ErrNoVault
 	}
 	h, err := vaultdrop.ParseHeader(*v.Header)
 	if err != nil {
-		return nil, 0, ErrVaultUnsafe
+		return nil, v, ErrVaultUnsafe
 	}
-	return h, v.Revision, nil
+	return h, v, nil
 }
 
-func (r *Remote) nameInVault(ctx context.Context, id, name string) error {
-	return r.json(ctx, http.MethodPut, "/api/v1/me/vault/items/"+url.PathEscape(id), map[string]string{"meta": name}, nil, nil)
+// nameInVault says what a file sent there is. began is the vault it was sealed for: another one, begun meanwhile, could not open it, and the
+// server refuses it.
+func (r *Remote) nameInVault(ctx context.Context, id, name string, began int64) error {
+	body := map[string]any{"meta": name}
+	if began != 0 {
+		body["began"] = began
+	}
+	return r.json(ctx, http.MethodPut, "/api/v1/me/vault/items/"+url.PathEscape(id), body, nil, nil)
 }
 
 // trashDropped takes away what was sent before, while it still has the name it was given here (SumOf). A server before this was asked for
@@ -128,8 +137,9 @@ func (e *Engine) sameVault(ctx context.Context) error {
 		return ErrVaultPassword
 	}
 	var h *vaultdrop.Header
+	var at vaultAt
 	err := e.unlocked(func() (err error) {
-		h, _, err = e.R.vaultHeader(ctx)
+		h, at, err = e.R.vaultHeader(ctx)
 		return err
 	})
 	if errors.Is(err, ErrNoVault) && len(e.base) > 0 {
@@ -144,6 +154,7 @@ func (e *Engine) sameVault(ctx context.Context) error {
 	if on, known := h.Listed(d); known && !on {
 		return ErrVaultRemoved
 	}
+	e.boxBegan = at.Began
 	if !d.Noted(h) { // its password was changed: noted, or a recovery key changed later would make it look like another vault
 		e.F.Vault = d.As(h)
 		if e.renewed != nil {
@@ -488,7 +499,7 @@ type sealedBody struct {
 
 // nameOne tells the vault what b is.
 func (e *Engine) nameOne(ctx context.Context, p string, b Entry) error {
-	if err := e.transfer(p, func() error { return e.R.nameInVault(ctx, b.NodeID, b.Unnamed) }); err != nil {
+	if err := e.transfer(p, func() error { return e.R.nameInVault(ctx, b.NodeID, b.Unnamed, e.boxBegan) }); err != nil {
 		return err
 	}
 	b.Name, b.Unnamed = vaultdrop.SumOf(b.Unnamed), ""
@@ -679,7 +690,7 @@ func (c *Client) joinVault(ctx context.Context, password string, add *Pair, what
 	}
 	var d *vaultdrop.Dropper
 	for try := 0; ; try++ {
-		h, rev, err := r.vaultHeader(ctx)
+		h, at, err := r.vaultHeader(ctx)
 		if err != nil {
 			return err
 		}
@@ -712,7 +723,7 @@ func (c *Client) joinVault(ctx context.Context, password string, add *Pair, what
 		if err != nil {
 			return ErrVaultUnsafe
 		}
-		err = r.putVaultHeader(ctx, text, rev)
+		err = r.putVaultHeader(ctx, text, at.Revision)
 		if err == nil {
 			break
 		}

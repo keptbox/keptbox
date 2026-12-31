@@ -16,6 +16,7 @@ import '../ui/file_badge.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'files.dart';
+import 'folder_picker.dart' show pickFolderAt;
 import 'share_targets.dart';
 import 'share_sheet.dart' show linkPage;
 import 'home.dart' show timeAgo;
@@ -53,6 +54,7 @@ class _Item {
   final int when;
 
   bool get isFolder => root?.isDir ?? false;
+  bool get alone => root?.alone ?? false; // the server has it no more
 
   /// As a file of the server, to be drawn as My files draws one.
   Node get node => kept?.node(when: when) ?? Node(root?.id ?? key, name, isFolder, size ?? 0, saved?.mime, 0, when);
@@ -65,8 +67,9 @@ class _Item {
 
 /// What is on this phone, with or without a connection, looked at and chosen the way files are.
 class SavedScreen extends StatefulWidget {
-  const SavedScreen({super.key, this.api, this.folder});
+  const SavedScreen({super.key, this.api, this.folder, this.app});
   final Api? api; // none when the server cannot be reached
+  final App? app; // the same, for what goes back to the server
   final OfflineRoot? folder; // a kept folder, opened
   @override
   State<SavedScreen> createState() => _SavedScreenState();
@@ -151,7 +154,7 @@ class _SavedScreenState extends State<SavedScreen> {
   Future<void> _open(_Item x) async {
     final root = x.root;
     if (x.isFolder && root != null) {
-      await Navigator.push(context, MaterialPageRoute(builder: (_) => SavedScreen(api: widget.api, folder: root)));
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => SavedScreen(api: widget.api, folder: root, app: widget.app)));
     } else if (x.kind == Kind.audio) {
       await _play(x);
     } else if (x.kept case final f?) {
@@ -235,17 +238,30 @@ class _SavedScreenState extends State<SavedScreen> {
   Future<void> _remove(List<_Item> chosen) async {
     final gone = chosen.where(_canRemove).toList();
     if (gone.isEmpty) return;
-    final room = gone.fold<int>(0, (n, x) => n + (x.size ?? 0));
+    final room = gone.fold<int>(0, (n, x) => n + (x.size ?? 0)), last = [for (final x in gone) if (x.alone) x];
     final sure = await askSure(
       context,
       title: gone.length == 1 ? t('Delete from this phone?') : t('Delete {n} from this phone?', {'n': gone.length}),
-      body: gone.length == 1 ? t('{name} stays on your server.', {'name': gone.single.name}) : t('{size} comes free. It stays on your server.', {'size': formatSize(room)}),
+      body: last.length == 1
+          ? t('{name} is no longer found on your server. This may be the last copy.', {'name': last.single.name})
+          : last.isNotEmpty
+          ? t('{n} of these are no longer found on your server. They may be the last copies.', {'n': last.length})
+          : gone.any((x) => x.saved != null) // which file of the server it was is not known, nor whether that is still there
+          ? t('What is on your server stays as it is.')
+          : gone.length == 1 ? t('{name} stays on your server.', {'name': gone.single.name}) : t('{size} comes free. It stays on your server.', {'size': formatSize(room)}),
       confirm: t('Delete'),
       danger: true,
     );
     if (!sure) return;
     setState(selected.clear);
     await _delete(gone);
+  }
+
+  // The server has it no more: it goes there again, where the person says, and stays here as that one.
+  Future<void> _giveBack(App app, OfflineRoot root) async {
+    final to = await pickFolderAt(context, app, title: t('Upload to…'), action: t('Upload here'), shared: (r) => r.add);
+    if (to == null || !mounted) return;
+    await guard(context, () => o.giveBack(app.api, root, to.$1, (f, into, there) => Transfers.instance.upload(app.api, o.pathOf(f), into, name: f.name, there: there)));
   }
 
   // Gone from the list at once, as anywhere: deleting a big file takes the phone a while.
@@ -286,6 +302,7 @@ class _SavedScreenState extends State<SavedScreen> {
               if (x.kept != null) Row2(icon: LucideIcons.folderDown, title: t('Save as…'), chevron: false, onTap: () => act(() => _saveAs(x))),
             ],
             if (root != null) ...[
+              if (x.alone && widget.app != null) Row2(icon: LucideIcons.upload, title: t('Upload to…'), chevron: false, onTap: () => act(() => _giveBack(widget.app!, root))),
               if (api != null) Row2(icon: LucideIcons.refreshCw, title: t('Refresh'), chevron: false, onTap: () => act(() async => guard(context, () => o.sync(api, only: root.id)))),
               Row2(
                 icon: LucideIcons.wifi,
@@ -304,10 +321,14 @@ class _SavedScreenState extends State<SavedScreen> {
               Row2(
                 icon: LucideIcons.smartphone,
                 title: t('Remove from this phone'),
-                subtitle: t('{size} comes free. It stays on your server.', {'size': formatSize(x.size ?? 0)}),
+                subtitle: x.alone
+                    ? t('No longer found on your server. This may be the last copy.')
+                    : x.saved != null
+                    ? t('What is on your server stays as it is.')
+                    : t('{size} comes free. It stays on your server.', {'size': formatSize(x.size ?? 0)}),
                 color: c.kb.danger,
                 chevron: false,
-                onTap: () => act(() => _delete([x])),
+                onTap: () => act(() => x.alone ? _remove([x]) : _delete([x])),
               ),
             const SizedBox(height: 10),
           ]);
@@ -395,6 +416,7 @@ class _SavedScreenState extends State<SavedScreen> {
       (t('Where'), x.saved != null ? savedIn.where : x.root != null ? t('Kept offline') : t('Kept with its folder')),
       (t('Size'), formatSize(x.size ?? 0)),
       if (root != null && root.isDir) (t('Files'), '${o.filesOf(root.id).length}'),
+      if (x.alone) (t('Server'), t('No longer found on your server. This may be the last copy.')),
       if (root != null) (t('Updated'), checked == null ? t('Not updated yet') : timeAgo(DateTime.fromMillisecondsSinceEpoch(checked))),
       if (root != null) (t('Updates'), root.auto ? t('By itself on Wi-Fi') : t('By hand')),
       if (x.saved != null) (t('Saved'), formatDate(context, x.when)),

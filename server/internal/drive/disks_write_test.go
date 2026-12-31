@@ -32,6 +32,12 @@ func setupRoots(t *testing.T) (*env, string) { t.Helper(); return setupRootsData
 // disk holds KeptBox's data and an archive beside it; "" is a folder of its own.
 func setupRootsData(t *testing.T, data string) (*env, string) {
 	t.Helper()
+	return setupRootsFast(t, data, "")
+}
+
+// setupRootsFast is setupRootsData with the database in a fast folder at fast inside the disk; "" is none.
+func setupRootsFast(t *testing.T, data, fast string) (*env, string) {
+	t.Helper()
 	ctx := context.Background()
 	roots := t.TempDir()
 	disk := filepath.Join(roots, "e")
@@ -48,6 +54,13 @@ func setupRootsData(t *testing.T, data string) (*env, string) {
 	if err := cfg.EnsureDirs(); err != nil {
 		t.Fatal(err)
 	}
+	if fast != "" {
+		if err := os.MkdirAll(filepath.Join(disk, fast), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		inFastFolder(t, &cfg, filepath.Join(disk, fast))
+	}
+	fastApart(t, &cfg)
 	database := dbtest.Open(t, cfg.DBPath())
 	if _, err := migrate.Run(ctx, database, migrate.Embedded(), cfg.BackupDir()); err != nil {
 		t.Fatal(err)

@@ -19,6 +19,6 @@ run() {
   done
 }
 run pgrun.test 'TestARealOne' 'TestARealOne'
-run kept.test 'TestTheMoveIntoKeptBoxsOwnPostgreSQL' 'TestTheMoveIntoKeptBoxsOwnPostgreSQL'
+run kept.test 'TestTheMoveIntoKeptBoxsOwnPostgreSQL|TestKeptBoxsOwnPostgreSQLGoesToTheFastFolder' 'TestTheMoveIntoKeptBoxsOwnPostgreSQL TestKeptBoxsOwnPostgreSQLGoesToTheFastFolder'
 run api.test 'TestKeptBoxsOwnPostgreSQL' 'TestKeptBoxsOwnPostgreSQLIsChosenOnlyWhereItRuns TestKeptBoxsOwnPostgreSQLChosenAtSetup'
 echo "KeptBox's own PostgreSQL: the real tests passed"

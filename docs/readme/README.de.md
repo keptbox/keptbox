@@ -116,7 +116,7 @@ Die ganze Liste mit einer Seite zu jeder Funktion findest du unter **[Alles, was
 
 ## Apps
 
-Die neueste Version ist **0.10.9** ([Was ist neu?](../releases/0.10.9.md)).
+Die neueste Version ist **0.10.10** ([Was ist neu?](../releases/0.10.10.md)).
 
 | | |
 |---|---|

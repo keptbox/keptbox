@@ -24,7 +24,7 @@ import '../phone_words.dart';
 import '../posters.dart';
 import '../notify.dart';
 import '../offline.dart';
-import '../phone.dart' show RealPhone;
+import '../phone.dart' show RealPhone, namelessShortcuts;
 import '../share_in.dart';
 import '../transfers.dart';
 import '../ui/theme.dart';
@@ -964,6 +964,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver, 
           }
           await Transfers.instance.forget(n);
           await Offline.instance.forget(n.id);
+          await namelessShortcuts([n.id]);
           await forgetPictures(widget.api, n);
           await _refresh();
         } on Cancelled {

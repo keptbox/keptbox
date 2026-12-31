@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/keptbox/keptbox/server/internal/config"
+	"github.com/keptbox/keptbox/server/internal/api"
 	"github.com/keptbox/keptbox/server/internal/db"
 )
 
@@ -31,7 +31,7 @@ func newDisk(t *testing.T) (*client, *theDisk) {
 		t.Skip("PostgreSQL waits for the disk by itself")
 	}
 	d := &theDisk{t: t, there: t.TempDir()}
-	srv, _ := newServerDeps(t, func(c *config.Config) { d.path = c.DBPath() }, nil)
+	srv, _ := newServerDeps(t, nil, func(deps *api.Deps) { d.path = deps.Config.DBPath() })
 	t.Cleanup(db.ImagineDisk(func(f *os.File) error {
 		if d.fails.Load() {
 			return syscall.EIO

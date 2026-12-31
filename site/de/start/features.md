@@ -78,6 +78,7 @@ Alles ist kostenlos und schon in der Version enthalten, die du heute herunterlad
 - **Ein einziges Programm** mit integrierter Web-App und Datenbank (SQLite). Auf Wunsch kannst du [PostgreSQL](/run/database) nutzen.
 - **[Ein Konto für jede Person](/run/people)** mit eigenem Speicherlimit.
 - **[Mehrere Festplatten](/run/disks)**, auch solche, auf denen schon Dateien liegen. Sie erscheinen so, wie sie sind.
+- **[Eine SSD für die Datenbank](/start/disk)** und die Vorschaubilder kannst du auf Wunsch mit einer großen Festplatte für die Dateien kombinieren. Die Festplatte kann im Ruhezustand bleiben, während du stöberst.
 - **[Jede Nacht eine Sicherung](/run/backups)** auf einer anderen Festplatte oder verschlüsselt bei einem von rund 70 Cloud-Diensten – auch mit Docker. Bei jedem Durchlauf liest KeptBox einige gesicherte Dateien zurück und prüft, ob sie vollständig und unbeschädigt sind.
 - **[Signierte Updates](/run/updates)** mit der Möglichkeit, zur vorherigen Version zurückzukehren.
 - **[Umzug](/use/bring-in)** von Nextcloud, ownCloud, Immich, Dropbox, Google Takeout oder einem NAS. Von Immich kommen auch Alben, Favoriten und die Namen der Personen mit.

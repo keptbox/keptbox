@@ -202,9 +202,11 @@ func (s *server) giveRoom(r *http.Request) {
 // fail writes the error response for err. Known errors carry a stable code
 // and a message meant for people; anything else is logged and hidden.
 func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
-	if r.Context().Err() != nil {
+	if r.Context().Err() != nil && !errors.Is(err, drive.ErrUploadBusy) {
 		// The client went away (a video was skipped, a tab closed): nobody is
-		// listening, and it is not a fault of the server.
+		// listening, and it is not a fault of the server. A write to an upload that was
+		// ended for a newer one looks the same from here, and may still be listening:
+		// with nothing written it would hear 200.
 		s.Log.Debug("request abandoned", "method", r.Method, "path", logPath(r), "err", err)
 		return
 	}

@@ -78,6 +78,7 @@ free, and all of it is in the version you download today.
 - **One program**, with the web app and the database (SQLite) inside. [PostgreSQL](/run/database) if you like.
 - **[An account for each person](/run/people)**, with a storage limit.
 - **[Several disks](/run/disks)**, also ones that have files on them already: they show up as they are.
+- **[An SSD for the database](/start/disk)** and the small pictures, if you like, and a big disk for the files: it can sleep while you look around.
 - **[A backup every night](/run/backups)** to another disk, or encrypted to one of about 70 cloud services, with Docker too. Each run reads some files back, to see that they are whole.
 - **[Signed updates](/run/updates)**, with a way back to the version before.
 - **[Moving in](/use/bring-in)** from Nextcloud, ownCloud, Immich, Dropbox, Google Takeout or a NAS. From Immich the albums, favorites and names of people come too.

@@ -143,6 +143,8 @@ type plan struct {
 
 	// leave names attached disks that are not looked at: nothing changed there, so what is known of them stays as it is.
 	leave map[string]bool
+
+	inTrash map[string]map[string]bool // per attached disk, "" for the data folder: the folders in its trash, on a pool (pool.go)
 }
 
 type planItem struct {
@@ -321,18 +323,19 @@ func (d *Drive) listDisk(dirPath string, preferred map[string]string, p *plan) (
 		return nil, err
 	}
 	out := map[string]diskEntry{}
-	own, real := "", "" // on a disk that holds the data folder: the folder here on the way to it, passed over
+	var own []string // on a disk that holds the data folder, or that of the database: the folders here on the way to them, passed over
+	real := ""
 	if m, onDisk := d.diskAt(dirPath); onDisk {
 		if r, err := filepath.Rel(d.filesDir, dirPath); err == nil {
 			parts := strings.Split(r, string(filepath.Separator))
 			real = filepath.Join(append([]string{m.Path}, parts[2:]...)...)
-			own = d.dataChild(real)
+			own = d.ownIn(real)
 		}
 	}
 	for _, de := range des {
 		name := de.Name()
 		path := filepath.Join(dirPath, name)
-		if ignored(name) || name == own || name == stateFolder && real != "" && config.HasData(real) { // another server's, as in holdsData
+		if ignored(name) || slices.Contains(own, name) || name == stateFolder && real != "" && config.HasData(real) { // another server's, as in holdsData
 			if asideName(name) {
 				p.asides = append(p.asides, path)
 			} else if partialName(name) {
@@ -440,7 +443,7 @@ func (d *Drive) collect(ctx context.Context, dir Node, dirPath string, p *plan) 
 			continue
 		}
 		delete(onDisk, k)
-		if d.madeWay(c, path, e) {
+		if d.madeWay(c, path, e, p) {
 			p.madeWay = append(p.madeWay, planItem{node: c, path: path})
 			p.added = append(p.added, planItem{parentID: dir.ID, parentPath: dirPath, path: filepath.Join(dirPath, e.name), e: e})
 			continue
@@ -508,6 +511,7 @@ func (d *Drive) apply(ctx context.Context, userID string, p *plan, res *ScanResu
 		return 0, err
 	}
 	used := map[string]bool{}
+	pooled := d.newOnPool(lost)
 
 	for start := 0; start < len(p.changed); start += applyBatch {
 		n, err := d.applyChanged(ctx, p.changed[start:min(start+applyBatch, len(p.changed))])
@@ -525,7 +529,7 @@ func (d *Drive) apply(ctx context.Context, userID string, p *plan, res *ScanResu
 		for ; start < len(p.added) && len(entries) < applyBatch && p.added[start].parentID == a.parentID; start++ {
 			entries = append(entries, p.added[start].e)
 		}
-		m, added, err := d.addEntries(ctx, userID, a.parentID, a.parentPath, entries, lost, used, p)
+		m, added, err := d.addEntries(ctx, userID, a.parentID, a.parentPath, entries, lost, used, pooled, p)
 		if err != nil {
 			return moved, err
 		}
@@ -554,7 +558,7 @@ func (d *Drive) apply(ctx context.Context, userID string, p *plan, res *ScanResu
 	blocked := p.blocked
 	p.blocked = nil
 	for _, b := range blocked {
-		m, added, err := d.addEntries(ctx, userID, b.parentID, b.parentPath, []diskEntry{b.e}, lost, used, p)
+		m, added, err := d.addEntries(ctx, userID, b.parentID, b.parentPath, []diskEntry{b.e}, lost, used, pooled, p)
 		if err != nil {
 			return moved, err
 		}
@@ -602,15 +606,24 @@ func (d *Drive) lostByInode(ctx context.Context, missing []planItem) (map[uint64
 // addEntries handles entries that appeared in parentPath: each one is either
 // a lost item that moved here, or new and indexed, folders recursively.
 func (d *Drive) addEntries(ctx context.Context, userID, parentID, parentPath string, entries []diskEntry,
-	lost map[uint64]planItem, used map[string]bool, p *plan) (moved, added int, err error) {
+	lost map[uint64]planItem, used map[string]bool, pooled *newOnPool, p *plan) (moved, added int, err error) {
 	var fresh []diskEntry
 	for _, e := range entries {
-		if m, ok := lost[e.ino]; ok && e.ino != 0 && !used[m.node.ID] && m.node.IsDir() == e.isDir {
-			a := planItem{parentID: parentID, parentPath: parentPath, path: filepath.Join(parentPath, e.name), e: e}
-			ok, err := d.isMoved(ctx, m.node, a.path, e)
-			if ok && err == nil {
-				ok, err = d.applyMove(ctx, m, a)
+		a := planItem{parentID: parentID, parentPath: parentPath, path: filepath.Join(parentPath, e.name), e: e}
+		m, ok := lost[e.ino]
+		if ok = ok && e.ino != 0 && !used[m.node.ID] && m.node.IsDir() == e.isDir; ok {
+			if ok, err = d.isMoved(ctx, m.node, a.path, e); err != nil {
+				return moved, added, err
 			}
+		}
+		if !ok && e.isDir {
+			if m, ok, err = pooled.was(ctx, a.path, e); err != nil {
+				return moved, added, err
+			}
+			ok = ok && !used[m.node.ID]
+		}
+		if ok {
+			ok, err := d.applyMove(ctx, m, a)
 			if err != nil {
 				return moved, added, err
 			}
@@ -644,7 +657,7 @@ func (d *Drive) addEntries(ctx context.Context, userID, parentID, parentPath str
 			list = append(list, e)
 		}
 		for start := 0; start < len(list); start += applyBatch {
-			m, a, err := d.addEntries(ctx, userID, dir.id, dir.path, list[start:min(start+applyBatch, len(list))], lost, used, p)
+			m, a, err := d.addEntries(ctx, userID, dir.id, dir.path, list[start:min(start+applyBatch, len(list))], lost, used, pooled, p)
 			moved += m
 			added += a
 			if err != nil {

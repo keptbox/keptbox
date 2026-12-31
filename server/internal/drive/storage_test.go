@@ -68,7 +68,7 @@ func waitFor(t *testing.T, ok func() bool) {
 
 func TestRoomIsSetAsideAndGivenUpWhenTheDiskFills(t *testing.T) {
 	e := setup(t)
-	reserve := filepath.Join(e.cfg.StateDir(), "reserve")
+	reserve := filepath.Join(e.cfg.FastState(), "reserve")
 	free := int64(10 << 30)
 	e.d.SetStatfs(func(string) (int64, int64, bool) { return free, 20 << 30, true })
 	if err := e.d.EnsureBallast(); err != nil {
@@ -109,7 +109,7 @@ func TestRoomIsSetAsideAndGivenUpWhenTheDiskFills(t *testing.T) {
 // something was told that the disk is full, and goes for them alone.
 func TestTheLastOfTheRoomIsForAPerson(t *testing.T) {
 	e := setup(t)
-	reserve, last := filepath.Join(e.cfg.StateDir(), "reserve"), filepath.Join(e.cfg.StateDir(), "reserve-last")
+	reserve, last := filepath.Join(e.cfg.FastState(), "reserve"), filepath.Join(e.cfg.FastState(), "reserve-last")
 	there := func(p string) bool { _, err := os.Stat(p); return err == nil }
 	free := int64(10 << 30)
 	e.d.SetStatfs(func(string) (int64, int64, bool) { return free, 20 << 30, true })
@@ -163,7 +163,7 @@ func TestTheRoomIsGivenUpOnePieceAtATime(t *testing.T) {
 	free = 0
 	for _, want := range []string{"reserve-last", ""} {
 		e.d.ReleaseBallast(true)
-		left, _ := filepath.Glob(filepath.Join(e.cfg.StateDir(), "reserve*"))
+		left, _ := filepath.Glob(filepath.Join(e.cfg.FastState(), "reserve*"))
 		if len(left) > 1 || len(left) == 1 && filepath.Base(left[0]) != want || len(left) == 0 && want != "" {
 			t.Fatalf("%v, not %q", left, want)
 		}
@@ -201,7 +201,7 @@ func TestAStartOnAFullDiskTakesAPiece(t *testing.T) {
 		left  string
 	}{{200 << 20, false, "db.sqlite reserve reserve-last"}, {5, true, "db.sqlite reserve-last"}, {5, true, "db.sqlite"}, {5, false, "db.sqlite"}} {
 		free = step.free
-		if given := drive.RoomToStart(dir); given != step.given || left() != step.left {
+		if given := drive.RoomToStart(state); given != step.given || left() != step.left {
 			t.Fatalf("%d free: %v, left %s", free, given, left())
 		}
 	}
@@ -218,7 +218,7 @@ func TestAFolderThatHoldsAllItMayIsFullAndNotGone(t *testing.T) {
 	drive.ImagineQuota(t, func() bool { return full })
 	io := errors.New("disk I/O error (778)")
 	left := func() (names []string) {
-		in, _ := filepath.Glob(filepath.Join(e.cfg.StateDir(), "r*"))
+		in, _ := filepath.Glob(filepath.Join(e.cfg.FastState(), "r*"))
 		for _, p := range in {
 			names = append(names, filepath.Base(p))
 		}
@@ -256,11 +256,11 @@ func TestAFolderThatHoldsAllItMayIsFullAndNotGone(t *testing.T) {
 	if err := e.d.EnsureBallast(); err != nil || len(left()) != 2 {
 		t.Fatalf("%v %q", err, left())
 	}
-	if drive.RoomToStart(e.cfg.DataDir) || len(left()) != 2 {
+	if drive.RoomToStart(e.cfg.FastState()) || len(left()) != 2 {
 		t.Fatalf("%q", left())
 	}
 	full = true
-	if !drive.RoomToStart(e.cfg.DataDir) || len(left()) != 1 {
+	if !drive.RoomToStart(e.cfg.FastState()) || len(left()) != 1 {
 		t.Fatalf("%q", left())
 	}
 }

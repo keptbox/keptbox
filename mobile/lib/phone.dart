@@ -102,6 +102,15 @@ Future<void> _remove(FileSystemEntity entry) async {
   }
 }
 
+/// The shortcuts to files on the phone's home screen say KeptBox from now on, not the file's name: of [nodes], or all of them.
+Future<void> namelessShortcuts([List<String>? nodes]) async {
+  try {
+    await platform.invokeMethod('namelessShortcuts', nodes);
+  } on Exception {
+    // Not on an Android phone, or its home screen has none.
+  }
+}
+
 /// After signing out nothing of the account stays: what camera backup knows, its background task, files that
 /// were opened, and what names its files: the list of those saved, the logs, what was looked up or added up.
 /// First what still works for it is ended: the app goes on running, and would write down or show the rest again.
@@ -137,6 +146,7 @@ Future<void> forgetPhone() async {
   await PhotoMarks.instance.forget();
   await TextDraft.forgetAll(prefs);
   await prefs.remove(_accountKey);
+  await prefs.remove(accountRootKey);
   await SavedFiles.forgetAll();
   Transfers.instance.end();
   await prefs.remove(lastPlaceKey);
@@ -146,6 +156,7 @@ Future<void> forgetPhone() async {
   await PhoneMatch.instance.forget(); // before what it writes down
   await PhoneCopies.instance.forget();
   await forgetLongLists();
+  await namelessShortcuts();
   try {
     await platform.invokeMethod('clearCrash');
     await _remove(File('${(await getApplicationSupportDirectory()).path}/$sumsName'));
@@ -179,11 +190,12 @@ Future<void> forgetPhone() async {
 }
 
 /// Another account on this phone starts clean: the token can end without a sign-out,
-/// and what the last account sent says nothing about this one's files.
-Future<void> useAccount(String account) async {
+/// and what the last account sent says nothing about this one's files. The same account ([root] is its own) at another address of its
+/// server is not another one: what it keeps here stays.
+Future<void> useAccount(String account, {String root = ''}) async {
   final prefs = await SharedPreferences.getInstance();
   final last = prefs.getString(_accountKey);
-  if (last != null && last != account) {
+  if (last != null && last != account && (root.isEmpty || root != prefs.getString(accountRootKey))) {
     await Offline.instance.clear();
     await forgetPhone();
   }

@@ -107,7 +107,50 @@ KeptBox 在打开数据库时会自动检测磁盘。如果磁盘不支持快速
 
 **如果磁盘在服务器运行期间断开**，数据不会丢失。客户端应用和网页都会提示磁盘不可用，不会向系统盘写入任何内容；等磁盘重新接回后，一切都会恢复正常。
 
-**把多块磁盘合并使用。** KeptBox 只使用一个数据文件夹，因此请交由 Linux 来合并磁盘，例如使用 LVM、btrfs 或 ZFS。做成镜像后，损坏一块盘也不会丢失数据，代价是可用空间减半。不带镜像地直接拼接，只要坏一块盘就可能丢失全部数据。镜像不能替代备份。不建议把 `mergerfs` 用于数据文件夹。
+**用固态硬盘（SSD）存数据库，用机械硬盘存文件（可选）。** 如果只有一块磁盘，或已把 KeptBox 的所有数据都放在一块大容量磁盘上，就可以跳过这一步。
+所有内容都会照旧留在数据文件夹里。如果两种硬盘都有，请用 `KEPT_FAST_DIR` 指定 SSD 上的一个文件夹，然后重启
+服务器。KeptBox 会先把数据库移过去，再把照片的缩略图也移过去。你的文件仍留在原处。
+这样，查看列表、搜索和浏览照片时都从 SSD 读取数据，直到有人打开文件，机械硬盘才需要唤醒。
+
+使用 Docker 时，在 `compose.yml` 中这样设置：
+
+```yaml
+services:
+  kept:
+    volumes:
+      - ./data:/data
+      - /path/on/the/ssd/keptbox:/fast
+    environment:
+      KEPT_FAST_DIR: "/fast"
+```
+
+使用 systemd 服务时，请先用 `sudo install -d -o kept -g kept /ssd/keptbox` 创建文件夹并将其归属给 `kept` 用户，再运行
+`sudo systemctl edit keptbox`，添加以下几行：
+
+```ini
+[Service]
+Environment=KEPT_FAST_DIR=/ssd/keptbox
+ReadWritePaths=/ssd/keptbox
+```
+
+每张照片的缩略图约占 0.5 MB，1 万张约占 5 GB。数据库的每日备份仍和你的文件放在一起，
+这样即使一块磁盘坏了，也不会同时丢失数据库和备份。
+
+- 这两个文件夹要配套使用。手动复制时，请先停止服务器，再把两个文件夹一起复制。要让副本和原服务器同时运行，
+  请将副本的 `KEPT_FAST_DIR` 指向复制出来的 SSD 文件夹。KeptBox 不允许副本使用原服务器的数据库启动。
+- 删除这项设置后，数据库仍留在 SSD 上。设为 `KEPT_FAST_DIR=off` 可将数据库移回数据文件夹，
+  指定其他文件夹则会将数据库移到那里。
+- 如果找不到指定的文件夹，KeptBox 不会启动，并会说明原因，不会用空数据库启动。
+- 要回退到还不支持这项设置的旧版本，请先用 `KEPT_FAST_DIR=off` 启动一次。
+- 如果 SSD 丢失或损坏，你的文件和数据库的每日备份都还在另一块磁盘上。请停止 KeptBox，删除数据文件夹中的
+  `.kept/fast`，将 `.kept/backups` 中最新的文件复制为 `.kept/db.sqlite`，然后重新启动。启动时可以用
+  `KEPT_FAST_DIR` 指定新 SSD 上的文件夹，也可以不设这一项。账户、共享和设置都会恢复到备份当天的状态。
+  如果用的是由 KeptBox 自动配置的 PostgreSQL，还要删除 `.kept/database`，并改用以下命令从备份生成数据库文件：
+  `kept database copy --from <copy> --to <data folder>/.kept/db.sqlite`。之后可以在管理页面重新选择 PostgreSQL。
+
+**把多块磁盘合并使用。** KeptBox 只使用一个数据文件夹，因此请交由 Linux 来合并磁盘，例如使用 LVM、btrfs 或 ZFS。做成镜像后，损坏一块盘也不会丢失数据，代价是可用空间减半。不带镜像地直接拼接，只要坏一块盘就可能丢失全部数据。镜像不能替代备份。`mergerfs` 和 Unraid 的共享目录
+（`/mnt/user`）适合存放文件，但不适合存放数据库。如果你的数据放在其中之一，
+请用 `KEPT_FAST_DIR` 把数据库放到缓存盘或 SSD 上。
 
 <!-- #endregion which-disk -->
 
@@ -226,7 +269,7 @@ kept.example.com {
    restic -r /mnt/backup/kept backup ./data
    ```
 
-因为文件都是普通文件，也可以随时用任意工具单独恢复。完整恢复的步骤是：停止 KeptBox，放回数据文件夹，然后用第 1 步生成的副本替换 `.kept/db.sqlite`。如果使用 PostgreSQL，副本是一个 `.keptdump.gz` 文件，可通过 `kept database copy --from <copy> --to postgres://…` 导入到一个空数据库中。
+因为文件都是普通文件，也可以随时用任意工具单独恢复。完整恢复的步骤是：停止 KeptBox，放回数据文件夹，然后用第 1 步生成的副本替换 `.kept/db.sqlite`（如果使用了 `KEPT_FAST_DIR`，还要删除 `.kept/fast`）。如果使用 PostgreSQL，副本是一个 `.keptdump.gz` 文件，可通过 `kept database copy --from <copy> --to postgres://…` 导入到一个空数据库中。
 
 <!-- #endregion backups -->
 
@@ -335,10 +378,11 @@ sudo systemctl start keptbox
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `KEPT_DATA_DIR` | `./data`（Docker 中为 `/data`） | 文件和状态数据的存放位置 |
+| `KEPT_FAST_DIR` | — | 快速磁盘（SSD）上存放数据库和缩略图的文件夹。文件仍留在数据文件夹里。设为 `off` 可将数据库和缩略图移回去（请参阅[选择磁盘](#which-disk)） |
 | `KEPT_LISTEN` | `:8080` | 监听地址和端口 |
 | `KEPT_TRUST_PROXY` | `false` | 信任来自反向代理的 `X-Forwarded-*` 请求头 |
 | `KEPT_PUBLIC_URL` | — | 外部访问地址，例如 `https://kept.example.com`：供 Cookie 和通行密钥识别 HTTPS |
-| `KEPT_SCAN_INTERVAL` | `auto` | 全面检查在 KeptBox 之外所做的更改。`auto`：每天一次，仅对无法监视的位置（如网络共享）每 15 分钟检查一次。也可填具体时间，如 `12h`（`0` = 从不） |
+| `KEPT_SCAN_INTERVAL` | `auto` | 全面检查在 KeptBox 之外所做的更改。`auto`：每天全面检查一次。只有无法监视的位置才会每 15 分钟检查一次，包括网络共享和磁盘池，其中对磁盘池的额外检查只在有人使用 KeptBox 时进行。也可填具体时间，如 `12h`（`0` = 从不） |
 | `KEPT_WATCH` | `true` | 在几秒内感知数据文件夹和已添加磁盘中的更改 |
 | `KEPT_PREVIEW_WORKERS` | 最多 4 个，与 CPU 核心数相同；内存低于 4 GB 时为 CPU 核心数的一半，介于 2 到 4 个之间 | 同时处理缩略图和压缩包列表的工作线程数 |
 | `KEPT_VERSION_DAYS` | `90` | 旧文件版本的保留天数（每个文件最新的 3 个版本始终保留；`0` = 永久保留） |
@@ -501,7 +545,7 @@ kept restore --target rclone:mycloud:KeptBox --to /some/empty/folder
 
 **“数据库已损坏”。** 这通常发生在断电之后。你的文件都是普通文件，不会受到影响。错误提示会给出 `.kept/backups` 中最新的每日副本名称：用它覆盖 `.kept/db.sqlite`，并删除旁边的 `-wal` 和 `-shm` 文件。系统会保留最近七份每日副本。恢复后，一切都会回到备份当天的状态。此后退出登录的设备会恢复登录，删除的链接和应用密码会重新生效。如果你改过密码，备份当天的密码也能再次使用。请逐一检查。
 
-**磁盘已完全占满。** 你依然可以登录：KeptBox 为此预留了 64 MB 空间，在磁盘写满时会临时释放出来。删除文件并清空回收站后，这部分预留空间会重新恢复。
+**磁盘已完全占满。** 你依然可以登录：KeptBox 为此预留了 80 MB 空间，在磁盘写满时会临时释放出来。删除文件并清空回收站后，这部分预留空间会重新恢复。
 
 - **“使用通行密钥时，需要通过 HTTPS 和域名打开服务器”**：你正在使用 IP 地址或普通 HTTP 访问。请改用[从外部访问](#3-reaching-it-from-outside)中的任意一种方式。
 - **经过代理时，刚登录就立即退出登录**：代理认为连接是 HTTPS 而浏览器用的是 HTTP（或相反）。请检查 `KEPT_PUBLIC_URL`，并确认代理正确发送了 `X-Forwarded-Proto`。
@@ -511,7 +555,12 @@ kept restore --target rclone:mycloud:KeptBox --to /some/empty/folder
 - **日志中出现“cannot watch every folder”**：目录树非常庞大时，会触及 Linux 监视文件夹数量的上限。可以提高限制（`sudo sysctl fs.inotify.max_user_watches=1048576`）；在此之前，KeptBox 会每 15 分钟检查一次那里的更改。
 - **日志中出现“withholding removals”**：大量文件同时消失，KeptBox 为防止只是磁盘未挂载而拒绝将它们从记录中移除。如果这些文件确实是你删除的，等存储恢复后的下一次扫描就会予以确认。请参阅 [ADR 0004](adr/0004-changes-outside-keptbox.md)。
 - **“KeptBox 在服务器磁盘上对此没有权限”**：这个文件或文件夹属于服务器上的另一个用户。当其他程序把文件放到那里时就会这样，常见的是以 root 运行的容器（例如音乐下载器）。把它们的所有权交给运行 KeptBox 的用户，使用 Docker 时默认是 uid 1000（除非 `KEPT_UID` 另有设置）：`sudo chown -R 1000:1000 /path/to/the/folder`。为避免再次出现，请让那个容器也以同一用户运行（在其 compose 文件中写 `user: "1000:1000"`，或设置它的 `PUID` 和 `PGID`）。
-- **硬盘一直不休眠**：没人使用时，KeptBox 除了每天全面检查一次外，不会去打扰磁盘。如果 `KEPT_SCAN_INTERVAL` 设成了很短的时间，请将其移除。网络共享或 mergerfs 这类磁盘池不会主动通知更改，所以会每 15 分钟检查一次。硬盘何时休眠由系统设置，例如通过 `hdparm -S`，备份或其他程序也可能会让硬盘保持唤醒。
+- **硬盘一直不休眠**：没人使用时，KeptBox 除了每天全面检查一次外，不会去打扰磁盘。如果 `KEPT_SCAN_INTERVAL` 设成了很短的时间，请将其移除。磁盘池（如 Unraid 共享目录、mergerfs）不会主动报告更改，
+  所以 KeptBox 会每 15 分钟检查一次，但只在有人使用 KeptBox 时才检查。如果所有更改都通过磁盘池或 KeptBox 进行，
+  设为 `KEPT_SCAN_INTERVAL=24h` 就够了。硬盘何时休眠由系统设置，
+  例如可以用 `hdparm -S` 设置。备份或其他程序也可能会让硬盘一直不休眠。
+- **每次打开 KeptBox 都会唤醒硬盘**：这是因为数据库在这块硬盘上。如果机器里有 SSD，请把数据库移到 SSD 上
+  （使用 `KEPT_FAST_DIR`，请参阅[选择磁盘](#which-disk)）。
 - **“服务器磁盘空间即将用完”**：当剩余可用空间不足 512 MB 时，服务器会拒绝上传，以保证数据库始终能够正常写入。
 - 使用 `docker compose logs -f` 或 `journalctl -u keptbox -f` 查看日志。
 

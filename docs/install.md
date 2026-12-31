@@ -137,10 +137,52 @@ comes back under another path, run `kept move --found /new/path/keptbox`.
 the disk is not available, nothing is written to the system disk, and everything works again when
 the disk is back.
 
+**An SSD for the database, a hard disk for the files (optional).** With one disk, or with all of KeptBox on a big one, leave this
+out: everything stays in the data folder, as it is now. If you have both, name a folder on the SSD in `KEPT_FAST_DIR` and start the
+server again. It takes its database there, and the small pictures of your photos after it, while your files stay where they are.
+Lists, the search and looking through photos then come from the SSD, and the hard disk can sleep until somebody opens a file.
+
+With Docker, in `compose.yml`:
+
+```yaml
+services:
+  kept:
+    volumes:
+      - ./data:/data
+      - /path/on/the/ssd/keptbox:/fast
+    environment:
+      KEPT_FAST_DIR: "/fast"
+```
+
+With the systemd service, make the folder and give it to the user with `sudo install -d -o kept -g kept /ssd/keptbox`, then run
+`sudo systemctl edit keptbox` and add:
+
+```ini
+[Service]
+Environment=KEPT_FAST_DIR=/ssd/keptbox
+ReadWritePaths=/ssd/keptbox
+```
+
+The small pictures take about half a megabyte for each photo, some 5 GB for 10,000 of them. The daily copies of the database stay
+with your files, so that one broken disk does not take the database and its copies together.
+
+- The two folders belong together. For a copy made by hand, stop the server and copy both. A copy that runs beside the original
+  needs `KEPT_FAST_DIR` naming its own copy of the fast folder; KeptBox does not start it on the original's database.
+- The database stays there when you take the setting out again. `KEPT_FAST_DIR=off` brings it back into the data folder, and
+  another folder takes it to that one.
+- If the folder is missing, KeptBox does not start, and says why. It does not begin with an empty database.
+- Before you go back to a version older than this setting, start once with `KEPT_FAST_DIR=off`.
+- If the SSD is lost, your files and the daily copies of the database are on the other disk. Stop KeptBox, delete the file
+  `.kept/fast` in the data folder, copy the newest file of `.kept/backups` to `.kept/db.sqlite`, and start again, with
+  `KEPT_FAST_DIR` naming a folder on the new SSD or without it. Accounts, shares and settings are then as they were that day.
+  With KeptBox's own PostgreSQL, delete `.kept/database` too and make the file from the copy with
+  `kept database copy --from <copy> --to <data folder>/.kept/db.sqlite`. PostgreSQL can be chosen again on the admin page.
+
 **Several disks as one.** KeptBox uses one folder, so let Linux join the disks: LVM, btrfs or ZFS.
 Mirrored, one disk can die without losing anything, at the cost of half the room. Joined without
-a mirror, losing one disk can lose everything. A mirror is not a backup. `mergerfs` is not advised
-for the data folder.
+a mirror, losing one disk can lose everything. A mirror is not a backup. `mergerfs` and the shares of
+Unraid (`/mnt/user`) hold the files well, but not the database: with your data on one, put the
+database on the cache or an SSD with `KEPT_FAST_DIR`.
 
 <!-- #endregion which-disk -->
 
@@ -290,7 +332,7 @@ Back up the whole data folder. It holds your files (`files/`) and KeptBox's stat
 
 Files are plain files, so they can also be restored on their own with any tool. A restore of
 everything is: stop KeptBox, put the data folder back, and replace `.kept/db.sqlite`
-with the copy from step 1. On PostgreSQL the copy is a `.keptdump.gz` file: put it into an empty
+with the copy from step 1 (with `KEPT_FAST_DIR`, delete `.kept/fast` as well). On PostgreSQL the copy is a `.keptdump.gz` file: put it into an empty
 database with `kept database copy --from <copy> --to postgres://…`.
 
 <!-- #endregion backups -->
@@ -425,10 +467,11 @@ start until they are a number.
 | Variable | Default | Meaning |
 |---|---|---|
 | `KEPT_DATA_DIR` | `./data` (`/data` in Docker) | Where files and state live |
+| `KEPT_FAST_DIR` | — | A folder on a fast disk (SSD) for the database and the small pictures, while the files stay in the data folder. `off` brings them back (see [Which disk](#which-disk)) |
 | `KEPT_LISTEN` | `:8080` | Address and port |
 | `KEPT_TRUST_PROXY` | `false` | Trust `X-Forwarded-*` from a reverse proxy |
 | `KEPT_PUBLIC_URL` | — | Outside address, e.g. `https://kept.example.com`: treated as HTTPS for cookies and passkeys |
-| `KEPT_SCAN_INTERVAL` | `auto` | Look through everything for changes made outside KeptBox. `auto`: once a day, and every 15 minutes only what cannot be watched, like network shares. Or a time, like `12h` (`0` = never) |
+| `KEPT_SCAN_INTERVAL` | `auto` | Look through everything for changes made outside KeptBox. `auto`: once a day, and every 15 minutes only what cannot be watched: network shares, and pools of disks while somebody uses KeptBox. Or a time, like `12h` (`0` = never) |
 | `KEPT_WATCH` | `true` | See changes in the data folder and on added disks within seconds |
 | `KEPT_PREVIEW_WORKERS` | up to 4, as many as there are CPUs; with under 4 GB of memory half the CPUs, 2 to 4 | Thumbnails and archive listings at once |
 | `KEPT_VERSION_DAYS` | `90` | Keep old file versions this many days (the 3 newest per file are always kept; `0` = for ever) |
@@ -656,7 +699,7 @@ not affected. The message names the newest daily copy in `.kept/backups`: copy i
 Everything is then as it was that day: a device signed out since, a link or app password deleted since,
 and a password changed since are valid again. Look through them.
 
-**The disk is completely full.** You can still sign in: KeptBox keeps 64 MB aside for that and gives
+**The disk is completely full.** You can still sign in: KeptBox keeps 80 MB aside for that and gives
 it up when the disk fills. Delete files and empty the trash, and the room is set aside again.
 
 - **"Passkeys need the server to be opened by its domain name over HTTPS"**: you are using
@@ -681,9 +724,12 @@ it up when the disk fills. Delete files and empty the trash, and the room is set
   otherwise: `sudo chown -R 1000:1000 /path/to/the/folder`. So that it does not come back, let that container run
   as the same user (`user: "1000:1000"` in its compose file, or its `PUID` and `PGID`).
 - **A hard disk that never spins down**: with nobody using it, KeptBox leaves the disks in peace but for one look through everything
-  a day. If `KEPT_SCAN_INTERVAL` is set to a short time, take it out. A network share, or a pool of disks like mergerfs, is
-  looked at every 15 minutes, as it does not say what changes. When a disk sleeps is set in the system, with `hdparm -S`
-  for example, and a backup or another program may keep it awake.
+  a day. If `KEPT_SCAN_INTERVAL` is set to a short time, take it out. A pool of disks (Unraid's shares, mergerfs) does not say what
+  changes on it, so it is looked through every 15 minutes, but only while somebody uses KeptBox. If all that changes there goes
+  through the pool or through KeptBox, `KEPT_SCAN_INTERVAL=24h` is enough. When a disk sleeps is set in the system, with
+  `hdparm -S` for example, and a backup or another program may keep it awake.
+- **The hard disk wakes each time KeptBox is opened**: the database is on it. With an SSD in the machine, put the database there
+  (`KEPT_FAST_DIR`, see [Which disk](#which-disk)).
 - **"the server is running out of disk space"**: uploads are refused while less than
   512 MB would remain free, so the database can always be written.
 - See the log with `docker compose logs -f`, or `journalctl -u keptbox -f`.

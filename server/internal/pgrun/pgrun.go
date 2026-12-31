@@ -272,6 +272,31 @@ func stopLeftOver(ctx context.Context, progs Programs, cluster string, log *slog
 	}
 }
 
+// Rest makes sure that no PostgreSQL runs on the cluster in stateDir, so that its files can be copied. Call it with the data folder locked.
+func Rest(ctx context.Context, stateDir string, log *slog.Logger) error {
+	cluster := Cluster(stateDir)
+	if _, err := os.Stat(filepath.Join(cluster, "postmaster.pid")); err != nil {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(cluster, "PG_VERSION"))
+	if err != nil {
+		return err
+	}
+	want, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		return fmt.Errorf("%s: %w", filepath.Join(cluster, "PG_VERSION"), err)
+	}
+	progs, err := Find(want)
+	if err != nil {
+		return err
+	}
+	stopLeftOver(ctx, progs, cluster, log)
+	if exec.CommandContext(ctx, filepath.Join(progs.Dir, "pg_ctl"), "status", "-D", cluster).Run() == nil {
+		return errors.New("KeptBox's PostgreSQL still runs, and could not be stopped")
+	}
+	return ctx.Err()
+}
+
 // ready waits until the database answers, and makes KeptBox's database in it the first time.
 func (s *Server) ready(ctx context.Context, stateDir string) error {
 	deadline := time.Now().Add(startWithin)

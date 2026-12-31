@@ -95,6 +95,16 @@ func twoDisks(t *testing.T) (*env, string, string) {
 	return e, big, old
 }
 
+// opens reads one of the files, as somebody who looks at it.
+func (e *env) opens(path string) {
+	e.t.Helper()
+	f, _, err := e.d.Open(e.ctx, e.user.ID, e.mustFind(path).ID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	f.Close()
+}
+
 func TestWhatIsPutOnADiskIsSeenAtOnce(t *testing.T) {
 	e, big, old := twoDisks(t)
 	f := e.follow(nil)
@@ -264,6 +274,89 @@ func TestOnlyWhatIsNotSurelyWatchedIsLookedAtOften(t *testing.T) {
 		if l.Left != "Big" {
 			t.Fatalf("left %q", l.Left)
 		}
+	}
+}
+
+// A pool of this machine's disks (Unraid, mergerfs) is looked through while somebody uses them, and not all night: that wakes every one of them.
+func TestAPoolIsLookedAtWhileItsDisksAreUsed(t *testing.T) {
+	for _, fast := range []string{"", "apart"} { // with the database on a disk of its own, looking at lists does not wake them
+		t.Run("the database "+fast, func(t *testing.T) {
+			if fast != "" {
+				t.Setenv("KEPT_TEST_FAST", "1")
+			}
+			e, _, old := twoDisks(t)
+			apart := e.cfg.FastDir != ""
+			f := e.follow(func(s *drive.Scanner) { s.Often = 100 * time.Millisecond })
+			pool := append(disks.Mounts{{Point: old, Type: "fuse.shfs", Source: "shfs"}}, ownDisk...)
+			f.mounts.Store(&pool)
+			f.rest() // the one that follows what is mounted, and what the tests did to begin with
+			for name, c := range map[string]struct {
+				use   func()
+				looks bool
+			}{"nobody is there": {func() {}, false}, "somebody looks at lists": {e.d.Used, !apart}, "somebody opens a file": {func() { e.d.Used(); e.opens("begun.txt") }, true}} {
+				time.Sleep(300 * time.Millisecond)
+				f.looks.Take()
+				c.use()
+				got := f.looks.Take()
+				for start := time.Now(); c.looks && len(got) == 0 && time.Since(start) < 10*time.Second; { // a busy computer rests longer after a scan
+					time.Sleep(20 * time.Millisecond)
+					got = f.looks.Take()
+				}
+				time.Sleep(500 * time.Millisecond)
+				got = append(got, f.looks.Take()...)
+				if (len(got) > 0) != c.looks || len(got) > 2 {
+					t.Errorf("%s: looked at %d times: %v", name, len(got), got)
+				}
+				for _, l := range got {
+					if l.Left != "Big" {
+						t.Errorf("%s: left %q", name, l.Left)
+					}
+				}
+			}
+			// What somebody changes on it is seen all the same, at once.
+			put(t, filepath.Join(old, "new.txt"), "n")
+			f.until("the change", func() bool { _, ok := e.find("Old/new.txt"); return ok })
+		})
+	}
+}
+
+// The daily scan comes early after somebody was there, as the disks are awake then. With the database on a disk of its own, whoever only looked at
+// lists did not wake them.
+func TestLookingAtListsDoesNotBringTheDailyScan(t *testing.T) {
+	t.Setenv("KEPT_TEST_FAST", "1")
+	e, _, _ := twoDisks(t)
+	f := e.follow(func(s *drive.Scanner) { s.Unused, s.Rarely = 300*time.Millisecond, 8*time.Second })
+	time.Sleep(4200 * time.Millisecond) // more than half of the day
+	f.looks.Take()
+	e.d.Used()
+	time.Sleep(1200 * time.Millisecond)
+	if got := f.looks.Take(); len(got) != 0 {
+		t.Fatalf("scanned: %v", got)
+	}
+}
+
+// The look that waited comes with the use, and not a quarter of an hour after it, when the disks may be asleep again.
+func TestAPoolThatWaitedIsLookedAtAtOnce(t *testing.T) {
+	for _, fast := range []string{"", "apart"} {
+		t.Run("the database "+fast, func(t *testing.T) {
+			if fast != "" {
+				t.Setenv("KEPT_TEST_FAST", "1")
+			}
+			e, _, old := twoDisks(t)
+			const often = 4 * time.Second
+			f := e.follow(func(s *drive.Scanner) { s.Often = often })
+			pool := append(disks.Mounts{{Point: old, Type: "fuse.shfs", Source: "shfs"}}, ownDisk...)
+			f.mounts.Store(&pool)
+			f.rest()
+			f.within(3*often, "it waits", e.d.PoolsWait) // from one of its rounds on: the next is as long away as can be
+			f.looks.Take()
+			if e.cfg.FastDir == "" {
+				e.d.Used()
+			} else {
+				e.opens("begun.txt")
+			}
+			f.within(often/2, "a look at once", func() bool { return len(f.looks.Take()) > 0 })
+		})
 	}
 }
 
@@ -524,12 +617,16 @@ func TestTheDailyScanFollowsTheLastUse(t *testing.T) {
 			ok := until(1200 * time.Millisecond)
 			e.d.Used() // less than half a day after the last one: only what waited
 			f.sees("Big/Films/a.mkv")
+			ok = until(1200*time.Millisecond) && ok // seen late, the last word of it may wait for the next use, which is no whole scan
 			ok = until(2400*time.Millisecond) && ok
 			if n := whole(f.looks.Take()); n != 0 {
 				return fmt.Sprintf("%d whole scans too early", n), ok
 			}
 			ok = until(3400*time.Millisecond) && ok
 			e.d.Used()
+			if e.cfg.FastDir != "" { // with the database elsewhere, only a file that is opened says that the disks are awake
+				e.opens("begun.txt")
+			}
 			f.looks.Take()
 			ok = until(3700*time.Millisecond) && ok
 			if n := whole(f.looks.Take()); n != 0 {

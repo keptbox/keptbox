@@ -67,6 +67,7 @@ Use the same version of KeptBox or a newer one. Sign in as before, with the same
 ## 4. Point everything to it
 
 - If the address changed, set `KEPT_PUBLIC_URL` to the [new one](/start/outside), and change the address in the app at the top of *Settings*.
+  You can also sign in again at the new address: with the same account, the phone keeps its files and does not send everything again.
 - Passkeys belong to a host name. If that is another one, sign in with your password and add them again.
 - Links you shared earlier work only if the address stays the same.
 

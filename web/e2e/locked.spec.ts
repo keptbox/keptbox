@@ -86,6 +86,9 @@ test('leaving the page closes it, on the server too', async () => {
 });
 
 test('closed by the server meanwhile, the page asks for the password and shows nothing', async () => {
+	// Before it hears of it: a change that is said has the page read its list again, and ask by itself.
+	await page.route('**/api/v1/events', (route) => route.abort());
+	await page.reload();
 	await unlock(account.password);
 	await expect(tile('hush-1.png')).toBeVisible();
 	await page.request.post('/api/v1/locked/close');
@@ -93,6 +96,8 @@ test('closed by the server meanwhile, the page asks for the password and shows n
 	await page.getByRole('menuitem', { name: 'Take out of the locked folder' }).click();
 	await expect(page.getByLabel('Account password', { exact: true })).toBeVisible();
 	await expect(tile('hush-1.png')).toHaveCount(0);
+	await page.unroute('**/api/v1/events');
+	await page.reload();
 });
 
 test('one is taken out into its folder, one is deleted for good from the viewer', async () => {

@@ -138,10 +138,52 @@ voltar em outro caminho, rode `kept move --found /new/path/keptbox`.
 o disco não está disponível, nada é gravado no disco do sistema e tudo volta ao normal quando
 o disco retornar.
 
+**Um SSD para o banco de dados e um disco rígido para os arquivos (opcional).** Se você só tem um disco ou já guarda todo o KeptBox
+em um disco grande, pule esta parte. Tudo continua na pasta de dados. Se tiver os dois, indique uma pasta no SSD em `KEPT_FAST_DIR`
+e reinicie o servidor. Ele move o banco de dados para lá e depois as miniaturas das fotos. Seus arquivos ficam onde estão.
+As listas, a pesquisa e a navegação pelas fotos passam a usar o SSD, e o disco rígido pode ficar em espera até alguém abrir um arquivo.
+
+Com Docker, use este trecho no `compose.yml`.
+
+```yaml
+services:
+  kept:
+    volumes:
+      - ./data:/data
+      - /path/on/the/ssd/keptbox:/fast
+    environment:
+      KEPT_FAST_DIR: "/fast"
+```
+
+Com o serviço systemd, crie a pasta e passe-a para o usuário com `sudo install -d -o kept -g kept /ssd/keptbox`. Depois, rode
+`sudo systemctl edit keptbox` e adicione estas linhas.
+
+```ini
+[Service]
+Environment=KEPT_FAST_DIR=/ssd/keptbox
+ReadWritePaths=/ssd/keptbox
+```
+
+As miniaturas ocupam cerca de meio megabyte por foto, ou uns 5 GB para 10 mil fotos. As cópias diárias do banco de dados ficam
+junto dos seus arquivos. Assim, se um disco falhar, você não perde o banco de dados e as cópias ao mesmo tempo.
+
+- As duas pastas formam um conjunto. Para fazer uma cópia à mão, pare o servidor e copie as duas. Se for rodar a cópia junto com o original,
+  indique em `KEPT_FAST_DIR` a cópia da pasta do SSD. O KeptBox não inicia a cópia do servidor com o banco de dados do original.
+- Se você remover a configuração, o banco de dados continua no SSD. Use `KEPT_FAST_DIR=off` para trazê-lo de volta à pasta de dados
+  ou indique outra pasta para movê-lo para lá.
+- Se a pasta não existir, o KeptBox não inicia e informa o motivo. Ele não começa com um banco de dados vazio.
+- Antes de voltar a uma versão anterior à criação dessa opção, inicie o KeptBox uma vez com `KEPT_FAST_DIR=off`.
+- Se você perder o SSD, seus arquivos e as cópias diárias do banco de dados estarão no outro disco. Pare o KeptBox, exclua o arquivo
+  `.kept/fast` da pasta de dados, copie o arquivo mais recente de `.kept/backups` para `.kept/db.sqlite` e reinicie o KeptBox
+  com `KEPT_FAST_DIR` apontando para uma pasta no novo SSD ou sem definir essa variável. Contas, compartilhamentos e configurações voltam a ser como eram naquele dia.
+  Se usar o PostgreSQL do próprio KeptBox, exclua também `.kept/database` e crie o arquivo a partir da cópia com
+  `kept database copy --from <copy> --to <data folder>/.kept/db.sqlite`. Você pode escolher o PostgreSQL de novo na página de administração.
+
 **Vários discos como um só.** O KeptBox usa uma única pasta, então deixe o Linux juntar os discos: LVM, btrfs ou ZFS.
 Com espelhamento, um disco pode falhar sem perda de dados, ao custo de metade do espaço. Juntos sem
-espelhamento, perder um disco pode fazer perder tudo. Espelhamento não é backup. O `mergerfs` não é recomendado
-para a pasta de dados.
+espelhamento, a falha de um disco pode levar à perda de tudo. Espelhamento não é backup. O `mergerfs` e os compartilhamentos
+do Unraid (`/mnt/user`) funcionam bem para os arquivos, mas não para o banco de dados. Se seus dados estiverem em um deles,
+use `KEPT_FAST_DIR` para colocar o banco de dados no cache ou em um SSD.
 
 <!-- #endregion which-disk -->
 
@@ -290,7 +332,7 @@ Faça backup de toda a pasta de dados. Ela guarda seus arquivos (`files/`) e o e
 
 Os arquivos são arquivos comuns, então também podem ser restaurados separadamente com qualquer ferramenta. Para restaurar
 tudo: pare o KeptBox, recoloque a pasta de dados no lugar e substitua `.kept/db.sqlite`
-pela cópia do passo 1. No PostgreSQL, a cópia é um arquivo `.keptdump.gz`: importe-o em um banco
+pela cópia do passo 1 (se usar `KEPT_FAST_DIR`, exclua também `.kept/fast`). No PostgreSQL, a cópia é um arquivo `.keptdump.gz`: importe-o em um banco
 vazio com `kept database copy --from <copy> --to postgres://…`.
 
 <!-- #endregion backups -->
@@ -425,10 +467,11 @@ inicialização até que sejam um número.
 | Variável | Padrão | Significado |
 |---|---|---|
 | `KEPT_DATA_DIR` | `./data` (`/data` no Docker) | Onde ficam os arquivos e o estado |
+| `KEPT_FAST_DIR` | — | Pasta em um disco rápido (SSD) para o banco de dados e as miniaturas. Os arquivos continuam na pasta de dados. Use `off` para trazer o banco e as miniaturas de volta (veja [Qual disco usar](#which-disk)) |
 | `KEPT_LISTEN` | `:8080` | Endereço e porta |
 | `KEPT_TRUST_PROXY` | `false` | Confiar nos cabeçalhos `X-Forwarded-*` de um proxy reverso |
 | `KEPT_PUBLIC_URL` | — | Endereço externo, ex.: `https://kept.example.com`: tratado como HTTPS para cookies e chaves de acesso |
-| `KEPT_SCAN_INTERVAL` | `auto` | Verifica tudo em busca de alterações feitas fora do KeptBox. `auto`: uma vez por dia, e a cada 15 minutos apenas o que não pode ser monitorado, como compartilhamentos de rede. Ou um tempo, como `12h` (`0` = nunca) |
+| `KEPT_SCAN_INTERVAL` | `auto` | Verifica tudo em busca de alterações feitas fora do KeptBox. Com `auto`, verifica tudo uma vez por dia. A cada 15 minutos, verifica só o que não pode monitorar, como compartilhamentos de rede e pools de discos (estes só enquanto alguém usa o KeptBox). Ou defina um intervalo, como `12h` (`0` = nunca) |
 | `KEPT_WATCH` | `true` | Detecta alterações na pasta de dados e em discos adicionados em poucos segundos |
 | `KEPT_PREVIEW_WORKERS` | até 4, conforme o número de CPUs; com menos de 4 GB de memória, metade das CPUs, de 2 a 4 | Miniaturas e listagens de arquivos compactados ao mesmo tempo |
 | `KEPT_VERSION_DAYS` | `90` | Por quantos dias manter versões antigas de arquivos (as 3 mais novas de cada arquivo ficam sempre; `0` = para sempre) |
@@ -645,7 +688,7 @@ não são afetados. A mensagem indica a cópia diária mais recente em `.kept/ba
 Tudo volta a ser como era naquele dia. Dispositivos desconectados desde então voltam a ter acesso, links e senhas de app
 excluídos voltam a funcionar e, se você mudou a senha, a antiga volta a valer. Confira tudo isso.
 
-**O disco está completamente cheio.** Você ainda consegue entrar: o KeptBox reserva 64 MB para isso e libera esse espaço
+**O disco está completamente cheio.** Você ainda consegue entrar: o KeptBox reserva 80 MB para isso e libera esse espaço
 quando o disco enche. Exclua arquivos e esvazie a lixeira, e a reserva volta a ser separada.
 
 - **"Chaves de acesso exigem abrir o servidor pelo nome de domínio com HTTPS"**: você está usando
@@ -669,10 +712,12 @@ quando o disco enche. Exclua arquivos e esvazie a lixeira, e a reserva volta a s
   menos que `KEPT_UID` indique outro: `sudo chown -R 1000:1000 /path/to/the/folder`. Para que isso não volte a
   acontecer, faça esse contêiner rodar como o mesmo usuário (`user: "1000:1000"` no arquivo compose dele, ou com `PUID` e `PGID`).
 - **Um disco rígido que nunca para de girar**: sem ninguém usando, o KeptBox deixa os discos em paz, exceto por uma
-  verificação completa por dia. Se `KEPT_SCAN_INTERVAL` estiver definido com um tempo curto, remova essa configuração.
-  Um compartilhamento de rede ou um pool de discos como mergerfs é verificado a cada 15 minutos, pois não avisa o que
-  muda. Quando o disco entra em espera é definido no sistema, com `hdparm -S`, por exemplo, e um backup ou outro programa
-  pode mantê-lo acordado.
+  verificação completa por dia. Se `KEPT_SCAN_INTERVAL` estiver definido com um intervalo curto, remova essa configuração. Um pool de discos
+  (compartilhamentos do Unraid, mergerfs) não avisa o que muda, então o KeptBox o verifica a cada 15 minutos, mas só enquanto alguém usa o KeptBox.
+  Se todas as alterações passarem pelo pool ou pelo KeptBox, basta usar `KEPT_SCAN_INTERVAL=24h`. Você define no sistema quando o disco entra em espera,
+  por exemplo, com `hdparm -S`. Um backup ou outro programa pode mantê-lo acordado.
+- **O disco rígido sai do modo de espera sempre que você abre o KeptBox**: o banco de dados está nesse disco. Se a máquina tiver um SSD, mova o banco para lá
+  (`KEPT_FAST_DIR`, veja [Qual disco usar](#which-disk)).
 - **"O servidor está ficando sem espaço em disco"**: envios são recusados quando sobram menos de
   512 MB livres, para garantir que o banco de dados sempre possa ser gravado.
 - Veja o log com `docker compose logs -f` ou `journalctl -u keptbox -f`.

@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -359,6 +360,40 @@ func TestUploadOffsetMismatch(t *testing.T) {
 	c.expect(c.do("PATCH", loc, "abc", "Tus-Resumable", "1.0.0", "Content-Type", "text/plain", "Upload-Offset", "0"), 415)
 	c.expect(c.do("DELETE", loc, "", "Tus-Resumable", "1.0.0"), 204)
 	c.expect(c.do("HEAD", loc, "", "Tus-Resumable", "1.0.0"), 404)
+}
+
+// A page asks for its list and listens; what changes between the two is told as soon as it listens.
+func TestAPageHearsOfWhatChangedBeforeItListened(t *testing.T) {
+	c := newClient(t)
+	root := c.setup()
+	time.Sleep(1200 * time.Millisecond)
+	quiet := func() (ms int) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", c.url+"/api/v1/events", nil)
+		res, err := c.c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		lines := bufio.NewScanner(res.Body)
+		for lines.Scan() {
+			if data, ok := strings.CutPrefix(lines.Text(), "data: "); ok {
+				if _, err := fmt.Sscanf(data, `{"quiet":%d}`, &ms); err != nil {
+					t.Fatalf("%q: %v", data, err)
+				}
+				return ms
+			}
+		}
+		t.Fatal("no word at the beginning")
+		return 0
+	}
+	if ms := quiet(); ms < 1200 {
+		t.Fatalf("nothing changed for %d ms", ms)
+	}
+	c.expect(c.do("POST", "/api/v1/nodes/"+root+"/children", `{"name":"live","kind":"dir"}`), 201)
+	if ms := quiet(); ms >= 1200 {
+		t.Fatalf("a folder was made just now, and nothing changed for %d ms", ms)
+	}
 }
 
 func TestEventsStream(t *testing.T) {

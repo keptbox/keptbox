@@ -15,6 +15,8 @@ Group=kept
 Environment=KEPT_DATA_DIR=/srv/kept
 # Listen on localhost when a reverse proxy is in front; use :8080 to allow LAN access.
 Environment=KEPT_LISTEN=127.0.0.1:8080
+# The database and the small pictures in a folder on an SSD (name it in ReadWritePaths below too):
+# Environment=KEPT_FAST_DIR=/ssd/keptbox
 # Environment=KEPT_TRUST_PROXY=true
 # Environment=KEPT_PUBLIC_URL=https://kept.example.com
 ExecStart=/usr/local/bin/kept serve
@@ -23,7 +25,8 @@ RestartSec=5
 # Watching many folders needs many open files.
 LimitNOFILE=65536
 
-# Sandboxing: the service can only write its data folder.
+# Sandboxing: the service can only write its data folder, and the one for the database where there is one:
+# ReadWritePaths=/srv/kept /ssd/keptbox
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

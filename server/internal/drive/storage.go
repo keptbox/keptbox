@@ -42,7 +42,12 @@ func (d *Drive) StorageProblem() error {
 	if _, err := os.Stat(d.marker); err != nil {
 		return ErrStorageOffline
 	}
-	if free, _, ok := d.statfs(d.dataDir); ok && free < ballastRelease {
+	if d.fastMarker != "" {
+		if _, err := os.Stat(d.fastMarker); err != nil {
+			return ErrStorageOffline
+		}
+	}
+	if free, _, ok := d.statfs(d.quickDir); ok && free < ballastRelease {
 		d.ReleaseBallast(false)
 	}
 	return nil
@@ -98,7 +103,7 @@ func StorageError(err error) error {
 // of the disk, and the server took the disk for gone and started again, for ever (ADR 0135).
 func (d *Drive) StorageError(err error) error {
 	known := StorageError(err)
-	if errors.Is(known, ErrStorageOffline) && takesNothing(d.dataDir, d.statfs) {
+	if errors.Is(known, ErrStorageOffline) && d.anyFull(func(state string) bool { return takesNothing(state, d.statfs) }) {
 		known = ErrDiskFull
 	}
 	if errors.Is(known, ErrDiskFull) {
@@ -114,19 +119,42 @@ func (d *Drive) isTight() bool {
 	if seen == 0 {
 		return false
 	}
-	if isFull(tryMuch(filepath.Join(d.dataDir, ".kept", "room-much"))) {
+	if d.anyFull(func(state string) bool { return isFull(tryMuch(filepath.Join(state, "room-much"))) }) {
 		return true
 	}
 	return !d.tight.CompareAndSwap(seen, 0) // else something did not fit while this was asked
 }
 
-// takesNothing says whether the data folder takes nothing more: the disk is full, or the folder holds all it may, of which the numbers of the disk say
+// anyFull asks about the disk of the database, and about that of the files where it is another (ADR 0139).
+func (d *Drive) anyFull(full func(state string) bool) bool {
+	return full(d.quickDir) || d.quickDir != d.stateDir && full(d.stateDir)
+}
+
+// quickFull says whether only the reserve is left on the disk of the database, where that is not the one of the files: nothing that is sent can be
+// written down then, whatever room there is for the files.
+func (d *Drive) quickFull() bool {
+	if d.quickDir == d.stateDir {
+		return false
+	}
+	free, _, ok := d.statfs(d.quickDir)
+	return ok && free < DiskReserve
+}
+
+// QuickSpace is DiskSpace for the disk of the database and the small pictures; ok is false when they are in the data folder.
+func (d *Drive) QuickSpace() (free, total int64, ok bool) {
+	if d.quickDir == d.stateDir {
+		return 0, 0, false
+	}
+	return d.statfs(d.quickDir)
+}
+
+// takesNothing says whether a state folder takes nothing more: the disk is full, or the folder holds all it may, of which the numbers of the disk say
 // nothing. It writes a little to find that out, so it is asked only when something could not be written, and at a start.
-func takesNothing(dataDir string, statfs func(string) (free, total int64, ok bool)) bool {
-	if free, _, ok := statfs(dataDir); ok && free < ballastRelease {
+func takesNothing(state string, statfs func(string) (free, total int64, ok bool)) bool {
+	if free, _, ok := statfs(state); ok && free < ballastRelease {
 		return true
 	}
-	return isFull(tryRoom(filepath.Join(dataDir, ".kept", "room")))
+	return isFull(tryRoom(filepath.Join(state, "room")))
 }
 
 func isFull(err error) bool { return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) }
@@ -175,13 +203,20 @@ var pieces = []struct {
 	{"reserve-last", 16 << 20, 256 << 20},
 }
 
-func piece(dataDir string, i int) string { return filepath.Join(dataDir, ".kept", pieces[i].name) }
+func piece(state string, i int) string { return filepath.Join(state, pieces[i].name) }
+
+// GiveUpRoom deletes them in a state folder that has not the database any more: they are kept for that.
+func GiveUpRoom(state string) {
+	for i := range pieces {
+		os.Remove(piece(state, i))
+	}
+}
 
 // EnsureBallast sets the room aside again once there is plenty, the last piece first: it needs less. The bytes are random: zeros would
 // take no room on a compressing file system.
 func (d *Drive) EnsureBallast() error {
 	for i := len(pieces) - 1; i >= 0; i-- {
-		if err := d.setAside(piece(d.dataDir, i), pieces[i].size, pieces[i].minFree); err != nil {
+		if err := d.setAside(piece(d.quickDir, i), pieces[i].size, pieces[i].minFree); err != nil {
 			return err
 		}
 	}
@@ -192,7 +227,7 @@ func (d *Drive) setAside(p string, size, minFree int64) error {
 	if _, err := os.Stat(p); err == nil || !errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	if free, _, ok := d.statfs(d.dataDir); !ok || free < minFree {
+	if free, _, ok := d.statfs(d.quickDir); !ok || free < minFree {
 		return nil
 	}
 	tmp := p + ".tmp"
@@ -214,31 +249,31 @@ func (d *Drive) setAside(p string, size, minFree int64) error {
 // ReleaseBallast gives the room up, so that people can sign in and delete something. The last piece goes only when asked says that somebody's
 // change could not be written, and when there still is no room.
 func (d *Drive) ReleaseBallast(asked bool) {
-	if err := os.Remove(piece(d.dataDir, 0)); err == nil {
+	if err := os.Remove(piece(d.quickDir, 0)); err == nil {
 		d.log.Warn("the disk is full: gave up the room set aside, so people can still sign in and make room")
 		return
 	}
-	if !asked || !takesNothing(d.dataDir, d.statfs) {
+	if !asked || !takesNothing(d.quickDir, d.statfs) {
 		return
 	}
-	if err := os.Remove(piece(d.dataDir, 1)); err == nil {
+	if err := os.Remove(piece(d.quickDir, 1)); err == nil {
 		d.log.Warn("the disk is still full: gave up the last of the room set aside. Another program may be filling it")
 	}
 }
 
 var statfsAtStart = statfs // tests have their own
 
-// TakesNothing says whether the data folder has no room for anything more.
-func TakesNothing(dataDir string) bool { return takesNothing(dataDir, statfsAtStart) }
+// TakesNothing says whether a state folder has no room for anything more.
+func TakesNothing(state string) bool { return takesNothing(state, statfsAtStart) }
 
-// RoomToStart gives up one piece when the data folder takes nothing more: opening the database needs a little, and a server that does not start
-// lets nobody delete anything. It is asked before the database is opened, and answers whether there was a piece.
-func RoomToStart(dataDir string) bool {
-	if !TakesNothing(dataDir) {
+// RoomToStart gives up one piece when the state folder with the database takes nothing more: opening it needs a little, and a server that does not
+// start lets nobody delete anything. It is asked before the database is opened, and answers whether there was a piece.
+func RoomToStart(state string) bool {
+	if !TakesNothing(state) {
 		return false
 	}
 	for i := range pieces {
-		if os.Remove(piece(dataDir, i)) == nil {
+		if os.Remove(piece(state, i)) == nil {
 			return true
 		}
 	}

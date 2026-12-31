@@ -202,7 +202,7 @@
 		</div>
 		{#if items.length}<ListSearch bind:value={query} label={t('Search in this folder')} />{/if}
 		<!-- Everything in this folder made as it was at this moment, after a preview and a yes (K1728). -->
-		<button type="button" class="flex h-9 items-center gap-2 rounded-md bg-accent px-3.5 font-medium text-accent-fg hover:bg-accent-hover" onclick={() => (restoring = true)}><RotateCcw size={16} /> <span class="max-sm:hidden">{t('Make it as it was then')}</span></button>
+		<button type="button" class="flex h-9 items-center gap-2 rounded-md bg-accent px-3.5 font-medium text-accent-fg hover:bg-accent-hover" aria-label={t('Make it as it was then')} onclick={() => (restoring = true)}><RotateCcw size={16} /> <span class="max-sm:hidden">{t('Make it as it was then')}</span></button>
 		<ViewToggle />
 	</div>
 	<nav class="flex min-w-0 items-center gap-1 px-4 pb-2 text-sm md:px-6" aria-label={t('Breadcrumb')}>

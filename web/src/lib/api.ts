@@ -67,6 +67,9 @@ export type Overview = {
 	bytes: number;
 	disk_free: number | null;
 	disk_total: number | null;
+	fast_dir?: string; // the folder with the database and the small pictures, where it is not in the data folder (ADR 0139)
+	fast_free?: number;
+	fast_total?: number;
 	crash?: string; // the last unexpected stop, as the Go runtime wrote it (K1102)
 	crash_at?: number;
 };

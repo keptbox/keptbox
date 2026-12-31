@@ -83,19 +83,21 @@ func TestTheImageNeverRunsTheServerAsRoot(t *testing.T) {
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip(err)
 	}
+	given := ""
 	run := func(owner string, files bool, vars ...string) (who string, said string) {
 		t.Helper()
 		dir := t.TempDir()
 		data, bin := filepath.Join(dir, "data"), filepath.Join(dir, "bin")
-		for _, d := range []string{data, bin, filepath.Join(dir, "elsewhere")} {
+		for _, d := range []string{data, bin, filepath.Join(dir, "elsewhere"), filepath.Join(dir, "fast"), filepath.Join(dir, "full-fast")} {
 			if err := os.Mkdir(d, 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}
+		os.WriteFile(filepath.Join(dir, "full-fast", "a.txt"), []byte("mine"), 0o644)
 		if files {
 			os.WriteFile(filepath.Join(data, "a.txt"), []byte("mine"), 0o644)
 		}
-		for name, does := range map[string]string{"id": "echo 0", "stat": `case "$3" in */data) echo ` + owner + `;; *) echo 1234;; esac`, "chown": "exit 0", "su-exec": `echo "$1"`} {
+		for name, does := range map[string]string{"id": "echo 0", "stat": `case "$3" in */data) echo ` + owner + `;; */fast | */full-fast) echo 0;; *) echo 1234;; esac`, "chown": `echo "$1 ${2##*/}" >> "$GIVEN"; case "$2" in */fast) exit 1;; esac`, "su-exec": `echo "$1"`} {
 			if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+does+"\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -106,10 +108,12 @@ func TestTheImageNeverRunsTheServerAsRoot(t *testing.T) {
 			vars[i] = strings.ReplaceAll(v, "HERE", dir)
 		}
 		c := exec.Command("sh", script, "serve")
-		c.Env = append([]string{"PATH=" + bin + ":" + os.Getenv("PATH")}, vars...)
+		c.Env = append([]string{"PATH=" + bin + ":" + os.Getenv("PATH"), "GIVEN=" + filepath.Join(dir, "given")}, vars...)
 		var errs strings.Builder
 		c.Stderr = &errs
 		out, _ := c.Output()
+		gave, _ := os.ReadFile(filepath.Join(dir, "given"))
+		given = strings.TrimSpace(string(gave))
 		return strings.TrimSpace(string(out)), errs.String()
 	}
 	for _, c := range []struct {
@@ -131,6 +135,20 @@ func TestTheImageNeverRunsTheServerAsRoot(t *testing.T) {
 	} {
 		if who, said := run(c.owner, c.files, c.vars...); who != c.want || !strings.Contains(said, c.says) || c.says == "" && said != "" {
 			t.Errorf("%+v: ran as %q, said %q", c, who, said)
+		}
+	}
+	// The folder for the database (KEPT_FAST_DIR), made by Docker as root: it goes to the same user, and only while it is empty. That it could
+	// not be given away is the server's to say.
+	for _, c := range []struct{ owner, fast, want, gave string }{
+		{"1001", "HERE/fast", "1001:1001", "1001:1001 fast"},
+		{"0", "HERE/fast", "1000:1000", "1000:1000 data\n1000:1000 fast"},
+		{"1001", "HERE/full-fast", "1001:1001", ""},
+		{"1001", "HERE/elsewhere", "1001:1001", ""}, // somebody else's
+		{"1001", "HERE/not there", "1001:1001", ""},
+		{"1001", "off", "1001:1001", ""},
+	} {
+		if who, said := run(c.owner, false, "KEPT_FAST_DIR="+c.fast); who != c.want || given != c.gave || said != "" {
+			t.Errorf("%+v: ran as %q, gave %q, said %q", c, who, given, said)
 		}
 	}
 }

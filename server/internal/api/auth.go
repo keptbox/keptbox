@@ -309,12 +309,27 @@ func (s *server) setupLocation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	folder := disks.Folder(place)
+	if config.IsFast(folder) {
+		writeError(w, http.StatusConflict, "disk_not_usable", "KeptBox's database is in that folder of the disk; choose another disk")
+		return
+	}
 	target := config.Config{DataDir: folder}
-	if !config.HasData(folder) { // with data it is a server coming back after a reinstall
+	had := config.HasData(folder) // with data it is a server coming back after a reinstall
+	if !had {
 		if err := target.EnsureDirs(); err != nil {
 			s.fail(w, r, err)
 			return
 		}
+	}
+	if err := s.Config.HandFast(folder, had); err != nil {
+		if errors.Is(err, config.ErrDiskMissing) {
+			writeError(w, http.StatusConflict, "disk_not_usable", err.Error())
+			return
+		}
+		s.fail(w, r, err)
+		return
+	}
+	if !had && s.Config.FastDir == "" {
 		f, err := os.OpenFile(target.DBPath(), os.O_CREATE|os.O_WRONLY, 0o640) // SQLite takes an empty file as new
 		if err != nil {
 			s.fail(w, r, err)

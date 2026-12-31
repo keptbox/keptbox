@@ -59,7 +59,7 @@ func (c Config) WithSavedDatabase() (Config, error) {
 	}
 	c.Database = saved
 	if saved == Managed {
-		c.Database, c.DatabaseManaged = pgrun.Address(c.StateDir()), true
+		c.Database, c.DatabaseManaged = pgrun.Address(c.FastState()), true
 	}
 	return c, nil
 }

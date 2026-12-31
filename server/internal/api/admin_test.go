@@ -1259,12 +1259,12 @@ func TestAppConfirmAsksForTheSecondFactor(t *testing.T) {
 }
 
 func TestAnUnexpectedStopIsShownToTheAdministratorUntilCleared(t *testing.T) {
-	var dataDir string
-	srv := newServerWith(t, func(c *config.Config) { dataDir = c.DataDir })
+	var deps api.Deps
+	srv, _ := newServerDeps(t, nil, func(d *api.Deps) { deps = *d })
 	jar, _ := cookiejar.New(nil)
 	admin := &client{t: t, url: srv.URL, c: &http.Client{Jar: jar}}
 	admin.setup()
-	file := api.CrashFile(config.Config{DataDir: dataDir})
+	file := api.CrashFile(deps.Config)
 	if err := os.WriteFile(file, []byte("panic: runtime error: index out of range\n\ngoroutine 7 [running]:\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

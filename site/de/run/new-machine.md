@@ -64,6 +64,7 @@ Nutze dieselbe Version von KeptBox oder eine neuere. Melde dich wie gewohnt mit 
 ## 4. Alles darauf umstellen {#_4-point-everything-to-it}
 
 - Hat sich die Adresse geändert, stelle `KEPT_PUBLIC_URL` auf die [neue Adresse](/start/outside) um und ändere sie in der App oben unter *Einstellungen*.
+  Du kannst dich auch unter der neuen Adresse erneut anmelden. Verwendest du dasselbe Konto, behält dein Telefon seine Dateien und lädt nicht alles noch einmal hoch.
 - Passkeys gehören zu einem Hostnamen. Hat sich dieser geändert, melde dich mit deinem Passwort an und füge sie neu hinzu.
 - Früher geteilte Links funktionieren nur weiter, wenn die Adresse gleich bleibt.
 

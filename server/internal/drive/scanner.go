@@ -19,7 +19,8 @@ const ScanAuto = config.ScanAuto
 // Scanner keeps the database in step with the files folder and the attached disks: it scans at startup, shortly
 // after the kernel reports a change, and on a timer. What does not report its changes (a network share, a pool,
 // more folders than the kernel watches) is looked through often; the rest is left in peace, so that a disk with
-// nothing to do can sleep.
+// nothing to do can sleep. A pool of this machine's own disks tells nearly everything, and looking through it wakes all of them: that is done
+// while they are used, and once a day (ADR 0139).
 type Scanner struct {
 	d        *Drive
 	log      *slog.Logger
@@ -38,11 +39,12 @@ type Scanner struct {
 	idle  chan struct{} // closed and replaced after each round; for tests
 
 	// Only Run's goroutine uses these.
-	roots map[string]*root    // by folder
-	away  map[string]away     // disks that were not there
-	rest  map[part]time.Time  // a disk is not looked through again before this
-	said  map[string]bool     // logged once
-	tells func() disks.Mounts // what is mounted; tests describe it
+	roots  map[string]*root    // by folder
+	away   map[string]away     // disks that were not there
+	rest   map[part]time.Time  // a disk is not looked through again before this
+	said   map[string]bool     // logged once
+	pooled time.Time           // when the pools were last looked at
+	tells  func() disks.Mounts // what is mounted; tests describe it
 }
 
 // part is what is scanned or left: a user's own folder, or one of their disks.
@@ -60,6 +62,7 @@ type root struct {
 	files  bool   // it is files/, not a disk
 	key    string // what was mounted there
 	tells  bool   // the file system reports its changes
+	pool   bool   // it reports those made through it, and not those made on one of its disks (disks.Pooled)
 	tree   *watch.Tree
 	since  time.Time
 	first  bool          // the scan at the start follows
@@ -138,7 +141,9 @@ func (s *Scanner) Run(ctx context.Context) {
 	s.d.lastUse.CompareAndSwap(0, time.Now().UnixNano()) // whoever starts it is about to use it
 	var scanned time.Time                                // everything, the last time
 	scanAll := func() {
+		began := time.Now()
 		made(s.ScanAll(ctx))
+		s.pooled = began
 		if scanned = time.Now(); all > 0 {
 			allDue.Reset(all)
 		}
@@ -170,6 +175,7 @@ func (s *Scanner) Run(ctx context.Context) {
 		case <-later.C:
 			made(s.round(ctx, later))
 		case <-s.d.used:
+			s.markPools(ctx)
 			made(s.round(ctx, later))
 		case <-s.kick:
 			// Wait until changes settle, so a large copy is scanned once; but not for ever, as a long backup never settles.
@@ -278,7 +284,7 @@ func (s *Scanner) nobody() bool {
 
 // justLeft reports whether somebody used KeptBox until a while ago. Disks usually wait half an hour before they sleep.
 func (s *Scanner) justLeft() bool {
-	return s.nobody() && time.Since(s.d.LastUse()) < 2*s.Unused
+	return s.nobody() && time.Since(s.d.DisksUsed()) < 2*s.Unused
 }
 
 // hold keeps in mind that a disk has changes, without a scan. A scan writes to the list of files, which is on the disk of the

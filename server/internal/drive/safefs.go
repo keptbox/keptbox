@@ -403,6 +403,7 @@ func (t *Temp) Name() string { return t.path }
 
 // create makes a new file of KeptBox's own at p, where nothing is yet.
 func (d *Drive) create(p string) (*Temp, error) {
+	d.reachesDisks()
 	root, rel, ok, err := d.inUserRoot(p)
 	if err != nil {
 		return nil, err
@@ -423,6 +424,7 @@ func (d *Drive) create(p string) (*Temp, error) {
 
 // openAppend opens a file of KeptBox's own to write on at its end: the regular file that is there, no link.
 func (d *Drive) openAppend(p string) (*os.File, error) {
+	d.reachesDisks()
 	root, rel, ok, err := d.inUserRoot(p)
 	if !ok {
 		return os.OpenFile(p, os.O_WRONLY|os.O_APPEND, 0)

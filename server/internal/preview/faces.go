@@ -12,7 +12,7 @@ import (
 // of a known size whatever the original was.
 func (s *Service) PreparedPath(key string) (string, bool) {
 	p := s.cachePath(key, 2048)
-	return p, isFile(p)
+	return p, s.has(p)
 }
 
 // FaceCrop answers a square picture of a face, with room around it, from the prepared preview of key. box
@@ -23,7 +23,7 @@ func (s *Service) FaceCrop(key string, box [4]float64, size int) ([]byte, error)
 	}
 	path, ok := s.PreparedPath(key)
 	if !ok {
-		if path = s.cachePath(key, GridSize); !isFile(path) {
+		if path = s.cachePath(key, GridSize); !s.has(path) {
 			return nil, ErrUnsupported
 		}
 	}

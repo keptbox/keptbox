@@ -82,6 +82,13 @@ func (l *lanes) give() {
 	}
 }
 
+// busy says whether somebody waits for a place.
+func (l *lanes) busy() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.asked) > 0 || l.free == 0
+}
+
 func remove(list *[]*waiting, w *waiting) bool {
 	for i, x := range *list {
 		if x == w {

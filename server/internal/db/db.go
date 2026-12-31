@@ -51,7 +51,9 @@ func open(ctx context.Context, path, mode string) (*sql.DB, error) {
 	// opened the database anew and read its schema, for one question (ADR 0052).
 	d.SetMaxIdleConns(8)
 
-	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	// After a power cut everything that was not in the database's own file yet is read first, and a hard disk may have to wake up for it. Whoever gave
+	// up after a few seconds would begin with that anew at each start.
+	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	if err := d.PingContext(pingCtx); err != nil {
 		d.Close()

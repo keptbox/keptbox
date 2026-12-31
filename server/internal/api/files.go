@@ -558,9 +558,13 @@ func (s *server) serveMotion(w http.ResponseWriter, r *http.Request, f *os.File,
 	if fromLocked(r.Context()) {
 		h.Set("Cache-Control", "no-store")
 	}
-	h.Set("ETag", fmt.Sprintf(`"%s-%d-motion"`, n.ID, n.Rev))
+	changed := time.Time{}
+	if !n.Unsure {
+		changed = time.UnixMilli(n.Mtime)
+		h.Set("ETag", fmt.Sprintf(`"%s-%d-motion"`, n.ID, n.Rev))
+	}
 	defer watched(w, r)()
-	http.ServeContent(w, r, "", time.UnixMilli(n.Mtime), io.NewSectionReader(f, at, size))
+	http.ServeContent(w, r, "", changed, io.NewSectionReader(f, at, size))
 }
 
 func (s *server) serveContent(w http.ResponseWriter, r *http.Request, f *os.File, n drive.Node) {
@@ -593,14 +597,17 @@ func (s *server) serveContent(w http.ResponseWriter, r *http.Request, f *os.File
 	if fromLocked(r.Context()) {
 		h.Set("Cache-Control", "no-store")
 	}
+	changed := time.UnixMilli(n.Mtime)
 	switch {
+	case n.Unsure: // by nothing of it can a client tell what it has: it gets all of it
+		changed = time.Time{}
 	case r.PathValue("token") != "": // through a link: what a file holds is not told by a hash of it (ADR 0007)
 		h.Set("ETag", fmt.Sprintf(`"%s-%d"`, n.ID, n.Rev))
 	case n.ContentHash != nil:
 		h.Set("ETag", `"`+*n.ContentHash+`"`)
 	}
 	defer watched(w, r)()
-	http.ServeContent(w, r, "", time.UnixMilli(n.Mtime), f)
+	http.ServeContent(w, r, "", changed, f)
 }
 
 // search finds by letters of the name and, inside files, of their text; with the filters (the owner,

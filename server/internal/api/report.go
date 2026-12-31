@@ -358,10 +358,12 @@ func (s *server) haveSizes(w http.ResponseWriter, r *http.Request) {
 
 const maxSizes = 500
 
-// goneFiles answers which files a phone's photos are paired with are no longer here.
+// goneFiles answers which files a phone's photos are paired with are no longer here, and when it asks for that ("never"), which of
+// those this account never had: what a server lost that was put back from a backup, and not what somebody deleted (ADR 0138).
 func (s *server) goneFiles(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		IDs []string `json:"ids"`
+		IDs   []string `json:"ids"`
+		Never bool     `json:"never"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -370,12 +372,22 @@ func (s *server) goneFiles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "at most "+strconv.Itoa(maxSizes)+" at a time")
 		return
 	}
-	gone, err := s.Drive.Gone(r.Context(), userFrom(r.Context()).ID, in.IDs)
+	me := userFrom(r.Context()).ID
+	gone, err := s.Drive.Gone(r.Context(), me, in.IDs)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"gone": gone})
+	out := map[string]any{"gone": gone}
+	if in.Never {
+		never, err := s.Drive.Never(r.Context(), me, gone)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		out["never"] = never
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // isSHA256 is 64 hex digits, in the lower case the hashes are kept in.

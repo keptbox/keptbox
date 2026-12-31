@@ -52,13 +52,13 @@ func movePending(ctx context.Context, cfg config.Config, pg *pgrun.Server, log *
 		// the backups, as it is, and the copy goes into a new one (ADR 0048).
 		log.Info("database move: copying", "from", result.From, "to", "KeptBox's PostgreSQL")
 		var made *pgrun.Server
-		if made, err = pgrun.StartFresh(ctx, cfg.StateDir(), cfg.BackupDir(), log); err == nil {
+		if made, err = pgrun.StartFresh(ctx, cfg.FastState(), cfg.AsideDir(), log); err == nil {
 			var next config.Config
 			if next, result.Rows, err = moveDatabase(ctx, cfg, to); err == nil {
 				cfg, pg = next, made
 			} else {
 				made.Stop()
-				os.RemoveAll(pgrun.Cluster(cfg.StateDir())) // made by this move, and only half filled
+				os.RemoveAll(pgrun.Cluster(cfg.FastState())) // made by this move, and only half filled
 			}
 		}
 	default:
@@ -115,7 +115,7 @@ func moveDatabase(ctx context.Context, cfg config.Config, to string) (config.Con
 	}
 	target := to
 	if to == config.Managed {
-		target = pgrun.Address(cfg.StateDir())
+		target = pgrun.Address(cfg.FastState())
 	}
 	if to == config.ToSQLite {
 		// Into a file of its own first: the one in its place is moved only once the copy is whole.
@@ -180,15 +180,15 @@ func moveDatabase(ctx context.Context, cfg config.Config, to string) (config.Con
 // sqliteFiles is a SQLite database's file and the two that may be beside it.
 func sqliteFiles(path string) []string { return []string{path, path + "-wal", path + "-shm"} }
 
-// setAside moves the SQLite database in the data folder, if there is one, among the backups as name.
+// setAside moves the SQLite database that was used, if there is one, among the ones kept on its disk as name.
 func setAside(cfg config.Config, name string) error {
 	if _, err := os.Stat(cfg.DBPath()); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	if err := os.MkdirAll(cfg.BackupDir(), 0o750); err != nil {
+	if err := os.MkdirAll(cfg.AsideDir(), 0o750); err != nil {
 		return err
 	}
-	if _, err := moveAll(sqliteFiles(cfg.DBPath()), sqliteFiles(filepath.Join(cfg.BackupDir(), name))); err != nil {
+	if _, err := moveAll(sqliteFiles(cfg.DBPath()), sqliteFiles(filepath.Join(cfg.AsideDir(), name))); err != nil {
 		return fmt.Errorf("put the old database aside: %w", err)
 	}
 	return nil

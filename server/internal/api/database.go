@@ -97,7 +97,7 @@ func tryManaged(ctx context.Context, cfg config.Config, log *slog.Logger) error 
 	if m := managedHere(); !m.Available {
 		return fmt.Errorf("%w: %s", errNoManaged, m.Why)
 	}
-	pg, err := pgrun.StartFresh(ctx, cfg.StateDir(), cfg.BackupDir(), log)
+	pg, err := pgrun.StartFresh(ctx, cfg.FastState(), cfg.AsideDir(), log)
 	if err != nil {
 		return err
 	}

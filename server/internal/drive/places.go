@@ -99,9 +99,10 @@ func (d *Drive) mayChoose(real string, disk bool) error {
 	if !d.mayLookAt(real) {
 		return ErrPlaceNotAllowed
 	}
-	data := d.realDataDir()
-	if inside(real, data) || (!disk && inside(data, real)) {
-		return ErrPlaceDataFolder
+	for _, own := range d.ownFolders() {
+		if inside(real, own) || (!disk && inside(own, real)) {
+			return ErrPlaceDataFolder
+		}
 	}
 	if d.belowRoot(real) {
 		return nil
@@ -117,11 +118,26 @@ func (d *Drive) mayChoose(real string, disk bool) error {
 	return nil
 }
 
-func (d *Drive) realDataDir() string {
-	if data, err := filepath.EvalSymlinks(d.dataDir); err == nil {
-		return data
+func (d *Drive) realDataDir() string { return realOr(d.dataDir) }
+
+func realOr(dir string) string {
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		return real
 	}
-	return d.dataDir
+	return dir
+}
+
+// ownFolders are the folders that are KeptBox's alone, as real paths: the data folder, and the one with the database where that is elsewhere.
+func (d *Drive) ownFolders() []string {
+	if d.quickDir == d.stateDir {
+		return []string{d.realDataDir()}
+	}
+	return []string{d.realDataDir(), realOr(d.quickDir)}
+}
+
+// inOwnFolder reports whether a real path is in one of them.
+func (d *Drive) inOwnFolder(real string) bool {
+	return slices.ContainsFunc(d.ownFolders(), func(own string) bool { return inside(real, own) })
 }
 
 // inside reports whether path is parent or below it.
@@ -200,22 +216,28 @@ func (d *Drive) lookAtPlace(path string, disk bool) PlaceHere {
 	if err != nil {
 		h := PlaceHere{Why: err.Error()}
 		// A folder that cannot be chosen whole may still get a new one, unless it is the data's.
-		if at, e := filepath.EvalSymlinks(filepath.Clean(path)); e == nil && d.mayLookAt(at) && !inside(at, d.realDataDir()) {
+		if at, e := filepath.EvalSymlinks(filepath.Clean(path)); e == nil && d.mayLookAt(at) && !d.inOwnFolder(at) {
 			h.Write = disks.CanWrite(at)
 		}
 		return h
 	}
-	return PlaceHere{Choose: true, Write: disks.CanWrite(real), Hides: d.dataChild(real)}
+	hides := slices.DeleteFunc(d.ownIn(real), func(name string) bool { return name == stateFolder }) // no folder of anybody's
+	return PlaceHere{Choose: true, Write: disks.CanWrite(real), Hides: strings.Join(hides, ", ")}
 }
 
-// dataChild is the name of the folder in real that holds the data folder, at any depth below it, or "".
-func (d *Drive) dataChild(real string) string {
-	rel, err := filepath.Rel(real, d.realDataDir())
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return ""
+// ownIn are the names of the folders in real that hold one of KeptBox's own, at any depth below it.
+func (d *Drive) ownIn(real string) []string {
+	var out []string
+	for _, own := range d.ownFolders() {
+		rel, err := filepath.Rel(real, own)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		if first, _, _ := strings.Cut(rel, string(filepath.Separator)); !slices.Contains(out, first) {
+			out = append(out, first)
+		}
 	}
-	first, _, _ := strings.Cut(rel, string(filepath.Separator))
-	return first
+	return out
 }
 
 // stateFolder is where a server keeps its database and what else is its own, in its data folder.
@@ -237,9 +259,10 @@ func (d *Drive) holdsData(p string) bool {
 		return false
 	}
 	real := filepath.Join(append([]string{m.Path}, parts[2:]...)...)
-	data := d.realDataDir()
-	if inside(real, data) || inside(data, real) {
-		return true
+	for _, own := range d.ownFolders() {
+		if inside(real, own) || inside(own, real) {
+			return true
+		}
 	}
 	// Another server's, or this one's from before: its files are there to be had, its database is not.
 	for dir := real; len(dir) > len(m.Path); dir = filepath.Dir(dir) {
@@ -248,8 +271,7 @@ func (d *Drive) holdsData(p string) bool {
 		}
 	}
 	// Its name in another case: the same folder where case does not count, and a twin where it does.
-	own := d.dataChild(filepath.Dir(real))
-	return own != "" && names.Key(own) == names.Key(filepath.Base(real))
+	return slices.ContainsFunc(d.ownIn(filepath.Dir(real)), func(own string) bool { return names.Key(own) == names.Key(filepath.Base(real)) })
 }
 
 // BrowsePlaces lists the folders in path, or where to start if path is empty.

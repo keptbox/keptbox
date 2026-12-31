@@ -296,27 +296,30 @@ func TestADocumentIsLookedInto(t *testing.T) {
 	}
 }
 
-// Two changes at once: the one that ends last tells of the link as it is, not as it was when that change began.
+// Two changes at once: the one written last tells of the link as it is, not as it was when that change began. Which of the two answers comes in last says
+// nothing of that: on one processor the other's may be on its way for longer.
 func TestAChangeTellsOfTheLinkAsItIs(t *testing.T) {
 	owner := newClient(t)
 	folder := owner.mkdir(owner.setup(), "In")
 	l := owner.link(folder.ID, `{"allow_upload":true,"upload_types":[".pdf"]}`)
 	for range 5 {
-		owner.expect(owner.do("PATCH", "/api/v1/links/"+l.ID, `{"upload_types":[".pdf"]}`), 200)
-		last := make(chan string, 2)
+		owner.expect(owner.do("PATCH", "/api/v1/links/"+l.ID, `{"upload_types":[".pdf"],"password":""}`), 200)
+		answers := make(chan string, 2)
 		var wg sync.WaitGroup
 		for i, change := range []string{`{"password":"a long password"}`, `{"upload_types":null}`} { // a password takes a while
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				time.Sleep(time.Duration(i) * 10 * time.Millisecond)
-				last <- string(owner.do("PATCH", "/api/v1/links/"+l.ID, change).body)
+				answers <- string(owner.do("PATCH", "/api/v1/links/"+l.ID, change).body)
 			}()
 		}
 		wg.Wait()
-		<-last
-		if got := <-last; !strings.Contains(got, `"upload_types":null`) || !strings.Contains(got, `"has_password":true`) {
-			t.Fatalf("the last word: %s", got)
+		both := func(got string) bool {
+			return strings.Contains(got, `"upload_types":null`) && strings.Contains(got, `"has_password":true`)
+		}
+		if one, other := <-answers, <-answers; !both(one) && !both(other) {
+			t.Fatalf("neither tells of both changes: %s and %s", one, other)
 		}
 	}
 }

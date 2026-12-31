@@ -116,7 +116,7 @@ func (s *server) serveThumbnail(w http.ResponseWriter, r *http.Request, open ope
 			s.fail(w, r, err)
 			return
 		}
-		if made, ok := s.Preview.Cached(fmt.Sprintf("%s-%d", n.ID, n.Rev), size); ok {
+		if made, ok := s.Preview.Ready(r.Context(), fmt.Sprintf("%s-%d", n.ID, n.Rev), size); ok {
 			s.sendThumbnail(w, r, n, size, made, count)
 			return
 		}

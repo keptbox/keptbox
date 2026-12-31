@@ -17,6 +17,7 @@ import 'package:keptbox/favorites.dart';
 import 'package:keptbox/locked_phone.dart';
 import 'package:keptbox/main.dart';
 import 'package:keptbox/media_exclusions.dart';
+import 'package:keptbox/offline.dart';
 import 'package:keptbox/screens/login.dart';
 import 'package:keptbox/screens/backup.dart';
 import 'package:keptbox/screens/new_text.dart';
@@ -25,6 +26,7 @@ import 'package:keptbox/phone_copies.dart';
 import 'package:keptbox/phone_question.dart';
 import 'package:keptbox/screens/files.dart';
 import 'package:keptbox/screens/phone_files.dart';
+import 'package:keptbox/share_in.dart' show platform;
 import 'package:keptbox/screens/photos.dart' show PhotosScreen;
 import 'package:keptbox/screens/shell.dart';
 import 'package:keptbox/screens/transfers_screen.dart';
@@ -445,6 +447,36 @@ void main() {
     await close(tester);
   });
 
+  // The server had died: "Sign out", to sign in at the new one, threw away the last copies without a word.
+  testWidgets('what is kept on this phone is said before signing out while the server is away', (tester) async {
+    await start(tester, lock: false, status: 503);
+    Offline.instance.roots.add(OfflineRoot('k', 'plan.txt', false));
+    Offline.instance.files['k'] = OfflineFile('k', 'plan.txt', 1, 4, 'text/plain', 'k-plan.txt', {'k'});
+    addTearDown(() {
+      Offline.instance.roots.clear();
+      Offline.instance.files.clear();
+    });
+    Future<void> until(Finder what) async {
+      for (var i = 0; i < 100 && what.evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    final asks = find.widgetWithText(AlertDialog, 'One file kept on this phone may be the last copy');
+    await tester.tap(find.text('Sign out'));
+    await until(asks);
+    await tester.tap(find.descendant(of: asks, matching: find.text('Cancel')));
+    await settle(tester);
+    expect((session.cleared, Offline.instance.files.length), (false, 1));
+    await tester.tap(find.text('Sign out'));
+    await until(asks);
+    await tester.tap(find.descendant(of: asks, matching: find.text('Sign out')));
+    await until(find.byType(LoginScreen));
+    expect((session.cleared, Offline.instance.files.length), (true, 0));
+    await close(tester);
+  });
+
   testWidgets('a tap on a notification opens nothing over the lock, and it waits behind it', (tester) async {
     await start(tester);
     openNotified('transfers');
@@ -580,7 +612,14 @@ void main() {
     Music.instance
       ..queue = [Node('s1', 'Song.mp3', false, 1, null, 1, 1)]
       ..api = server;
+    final asked = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(platform, (call) async {
+      asked.add('${call.method} ${call.arguments}');
+      return null;
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(platform, null));
     await forgetPhone();
+    expect(asked, contains('namelessShortcuts null'), reason: 'the names on the phone\'s home screen');
     expect(await SavedFiles.all(), isEmpty);
     expect((await SharedPreferences.getInstance()).getString('share-last-folder'), isNull);
     expect(await BackupLog.read(), isEmpty);

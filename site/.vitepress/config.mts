@@ -52,6 +52,7 @@ const guide: Record<string, string> = {
 	'#3-reaching-it-from-outside': '/start/outside',
 	'#backup': '/run/backups#places-from-the-settings',
 	'#other-disks': '/run/disks',
+	'#which-disk': '/start/disk',
 	'#disks-and-the-systemd-service': '/run/disks#disks-and-the-systemd-service',
 	'#postgresql-instead-of-sqlite': '/run/database',
 	'#faces-and-pictures-of-videos-and-pdfs': '/run/faces'

@@ -42,7 +42,11 @@ func located(dir string) (config.Config, error) {
 	// The database, as the server is told it (ADR 0040): the commands read the same setting.
 	// and the one chosen in the web app when it names none (K1730).
 	given := strings.TrimSpace(os.Getenv("KEPT_DATABASE"))
-	return config.Config{DataDir: real, Signpost: abs, Database: given, DatabaseGiven: given != ""}.WithSavedDatabase()
+	cfg, err := config.Config{DataDir: real, Signpost: abs, Database: given, DatabaseGiven: given != ""}.WithFast(strings.TrimSpace(os.Getenv("KEPT_FAST_DIR")))
+	if err != nil {
+		return config.Config{}, err
+	}
+	return cfg.WithSavedDatabase()
 }
 
 func lockPath(cfg config.Config) string { return filepath.Join(cfg.StateDir(), "server.lock") }
@@ -197,8 +201,12 @@ func rollback(ctx context.Context, exe, dataDir string, restoreDB bool, stdout i
 	if err != nil {
 		return err
 	}
+	if cfg.FastDir != "" && !update.PreviousKnows(ctx, exe, "fast-dir") {
+		return fmt.Errorf(`the database is in %s, and %s would not look for it there. Nothing was changed.
+Bring it back first: start this version once with KEPT_FAST_DIR=off, stop it, and run this again`, cfg.FastDir, r.Version)
+	}
 	if err := haveDatabase(cfg); err == nil {
-		release, err := db.Lock(lockPath(cfg))
+		release, err := lockAll(cfg)
 		if errors.Is(err, db.ErrLocked) {
 			return errors.New("the server is running: stop it first, nothing was changed")
 		}

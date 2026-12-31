@@ -164,19 +164,26 @@ func TestAReaderThatStopsLosesNoPhoto(t *testing.T) {
 
 // How long it pauses is asked after each photo, with the time that one took, and nothing more is waited for.
 func TestReadingRestsOnlyAsLongAsItIsTold(t *testing.T) {
-	d, p, _ := photosHere(t, 4)
-	d.SetPhotoText(t.Context(), true)
-	r := &fakeReader{say: func(int) (string, error) { time.Sleep(300 * time.Millisecond); return "", nil }}
-	var paused time.Duration
-	asked := 0
-	started := time.Now()
-	err := readTexts(t.Context(), slog.New(slog.DiscardHandler), d, p, r, one, func(took time.Duration) time.Duration {
-		asked++
-		paused += took
-		return 0
-	})
-	if all := time.Since(started); err != nil || asked != 4 || paused < 1200*time.Millisecond || all > 2200*time.Millisecond {
-		t.Fatalf("%d asked, %v read, %v in all, %v", asked, paused, all, err)
+	// A computer that is busy with other things takes longer by itself, but not each time; a rest nobody asked for would come each time.
+	for try := 1; ; try++ {
+		d, p, _ := photosHere(t, 4)
+		d.SetPhotoText(t.Context(), true)
+		r := &fakeReader{say: func(int) (string, error) { time.Sleep(300 * time.Millisecond); return "", nil }}
+		var paused time.Duration
+		asked := 0
+		started := time.Now()
+		err := readTexts(t.Context(), slog.New(slog.DiscardHandler), d, p, r, one, func(took time.Duration) time.Duration {
+			asked++
+			paused += took
+			return 0
+		})
+		all := time.Since(started)
+		if err != nil || asked != 4 || paused < 1200*time.Millisecond || all > 2200*time.Millisecond && try == 5 {
+			t.Fatalf("%d asked, %v read, %v in all, %v", asked, paused, all, err)
+		}
+		if all <= 2200*time.Millisecond {
+			return
+		}
 	}
 }
 

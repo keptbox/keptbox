@@ -114,6 +114,16 @@ Photos that reached the server another way, copied from a computer say, are not 
 After that, your server holds the only copy. Have a [backup of the server](/run/backups) first.
 :::
 
+## After the server was put back from a backup
+
+The app notices when your server is older than what the phone sent, or was set up anew at the same address. What is missing there goes
+again by itself, also into the albums. Photos you deleted there stay deleted. Of a whole folder the app sends everything that is not there,
+also what you deleted.
+
+Files you keep on the phone with **Keep offline** stay there, even if the server no longer has them. **On this phone** says so of each,
+asks before it deletes one, and **Upload to…** puts it back on the server. If the server is gone for good, save them there before you sign
+out: signing out deletes what is kept on the phone, and the app asks first.
+
 ## If it does not run
 
 - **Is it waiting?** The Backup page and **Jobs** (in Settings) say what for, and how many files: Wi-Fi, the charger, the battery, the

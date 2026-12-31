@@ -11,6 +11,7 @@ import 'package:http/testing.dart';
 import 'package:keptbox/api.dart';
 import 'package:keptbox/connection.dart';
 import 'package:keptbox/locked_phone.dart';
+import 'package:keptbox/offline.dart';
 import 'package:keptbox/phone_delete.dart';
 import 'package:keptbox/screens/locked.dart';
 import 'package:keptbox/screens/removal.dart';
@@ -104,6 +105,22 @@ void main() {
     expect(key('locked'), findsNothing);
     await tester.tap(key('go'));
     expect(called, contains('openAppPage'));
+  });
+
+  testWidgets('kept files the server has no more stand in the way, and are a tap away', (tester) async {
+    await tester.runAsync(() => Offline.instance.load(Directory('${dir.path}/offline')..createSync()));
+    Offline.instance.roots.add(OfflineRoot('k', 'plan.txt', false, alone: true));
+    Offline.instance.files['k'] = OfflineFile('k', 'plan.txt', 1, 4, 'text/plain', 'k-plan.txt', {'k'});
+    addTearDown(() {
+      Offline.instance.roots.clear();
+      Offline.instance.files.clear();
+    });
+    await show(tester);
+    expect(key('clear'), findsNothing);
+    expect(find.text('One file kept on this phone may be the last copy'), findsOneWidget);
+    await tester.tap(key('kept'));
+    await settle(tester);
+    expect(find.text('plan.txt'), findsOneWidget);
   });
 
   testWidgets('what is only here is counted, and stands in the way', (tester) async {

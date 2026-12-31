@@ -26,6 +26,7 @@ import 'network_wait.dart';
 import 'notify.dart';
 import 'phone_albums.dart';
 import 'phone_copies.dart';
+import 'server_memory.dart';
 import 'phone_folders.dart';
 import 'patience.dart';
 import 'phone.dart';
@@ -683,7 +684,7 @@ class BackupMonitor extends ChangeNotifier {
 
   static Future<String> _key(Phone phone, String rootId, Set<String>? chosen) async {
     final rules = await loadRules();
-    return lookKey(rootId, chosen, await phone.albumDestinations(), videos: rules.videos, from: rules.from);
+    return lookKey(rootId, chosen, await phone.albumDestinations(), videos: rules.videos, from: rules.from, anew: await looksAnew());
   }
 
   /// The key this phone seals with for the locked vault: null when it was not given one, or when the vault on the server is not
@@ -832,7 +833,7 @@ class BackupMonitor extends ChangeNotifier {
       if (!gone) sending = sending?.add(DateTime.now().difference(awaySince!));
       awaySince = gone ? DateTime.now() : null;
       said = DateTime.fromMillisecondsSinceEpoch(0);
-      if (latest case final now?) progress(now);
+      if (latest ?? (gone ? BackupProgress() : null) case final now?) progress(now); // also before anything else was said
     }
 
     // What went in this run, before what the list had. Written about once a second, not for each of many small files.
@@ -861,8 +862,10 @@ class BackupMonitor extends ChangeNotifier {
     }
 
     var bytes = 0;
+    final memory = ServerMemory(api, rootId);
     void sent(String name, int size, String? id, String? node, [String? vault]) {
       bytes += size;
+      memory.wrote();
       note(SentFile(name, size, DateTime.now().millisecondsSinceEpoch, id: id, node: node, vault: vault));
     }
 
@@ -888,6 +891,7 @@ class BackupMonitor extends ChangeNotifier {
 
     // On the server before: joined to the phone's own like one that was sent, but it is no news for the list.
     Future<void> cameraThere(int size, String id, String node) async {
+      memory.wrote();
       await PhoneCopies.instance.writeReceipts({node: (asset: id, size: size)});
       await onPhone(node, id);
     }
@@ -925,6 +929,8 @@ class BackupMonitor extends ChangeNotifier {
         begun = true;
         uploadsGoing.anew();
         await runBegins(lock.token, photos: photosGo, byHand: allFolders || only != null, onScreen: onScreen);
+        final fromPhone = folderPhone ?? RealFolders(phone.onWifi);
+        await memory.check(phone, fromPhone); // first: all that follows goes by what was written down
         final data = await loadMobileData(); // one for the photos and the folders: they share the limit (K7207)
         var result = BackupResult();
         if (photosGo) {
@@ -933,6 +939,7 @@ class BackupMonitor extends ChangeNotifier {
             // Asked on the albums page: what the server no longer has is not taken for sent.
             final again = p.getBool(checkAgainKey) ?? false;
             if (again) {
+              await lookAnew(); // also when this run is cut off
               await phone.markSent(await stillThere(api, await phone.sent(), await PhoneCopies.instance.assets()));
               await p.remove(checkAgainKey);
             }
@@ -990,7 +997,6 @@ class BackupMonitor extends ChangeNotifier {
           await knowCleared(api);
           // [only]: a folder's own Back up now, those folders and no other (K1701).
           final folders = (await watchedFolders()).where((f) => !f.paused && (only != null ? only.contains(f.uri) : allFolders || f.dueNow(at, charging: charging, wifi: wifi))).toList();
-          final fromPhone = folderPhone ?? RealFolders(phone.onWifi);
           final dropper = vault != null || !folders.any((f) => f.toVault) ? null : await _dropperOf(api, rootId, dropperFor);
           if (vault == null && dropper == null) await _leaveForOpen(api, fromPhone, rootId, [for (final f in folders) if (f.toVault) f], at, stop);
           if (vault == null && dropper == null) folders.removeWhere((f) => f.toVault);
@@ -1044,6 +1050,7 @@ class BackupMonitor extends ChangeNotifier {
           if (result.stopped == 'paused') result.stopped = hot ? 'hot' : rests ?? 'paused';
         }
         await sayFolders(api, rootId);
+        await memory.keep();
         if (!leftVault()) await saveLast(result);
         await BackupWeek.add(result.sent, bytes);
         await noteWaitsWifi(result);

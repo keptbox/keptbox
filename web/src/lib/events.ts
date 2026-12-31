@@ -33,20 +33,26 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 function connect() {
 	if (source || typeof EventSource === 'undefined') return;
 	source = new EventSource('/api/v1/events');
-	source.addEventListener('change', () => {
+	const changed = () => {
 		// Coalesce bursts (a folder copied onto the server) into one refresh.
 		if (timer) return;
 		timer = setTimeout(() => {
 			timer = null;
 			listeners.forEach((fn) => fn());
 		}, 300);
-	});
+	};
+	source.addEventListener('change', changed);
 	// After a reconnect, changes may have been missed: refresh once. Not the first time: the page is
-	// loading its list just then, and would load it twice.
-	let before = false;
+	// loading its list just then, and would load it twice; unless something changed since the page began,
+	// which its list may have been too early for.
+	let before = false, greeted = false;
 	source.addEventListener('open', () => {
 		if (before) listeners.forEach((fn) => fn());
 		before = true;
+	});
+	source.addEventListener('hello', (e) => {
+		if (!greeted && Number(JSON.parse(e.data).quiet) < performance.now()) changed();
+		greeted = true;
 	});
 }
 

@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/keptbox/keptbox/server/internal/api"
-	"github.com/keptbox/keptbox/server/internal/config"
 	"github.com/keptbox/keptbox/server/internal/db/dbtest"
 )
 
@@ -18,9 +17,9 @@ func TestWebDAVSaysWhenTheDiskTakesNothing(t *testing.T) {
 	if dbtest.OnPostgres() {
 		t.Skip("the disk is made full with a trigger of SQLite's")
 	}
-	var reserve string
 	var deps api.Deps
-	srv, _ := newServerDeps(t, func(c *config.Config) { reserve = filepath.Join(c.StateDir(), "reserve") }, func(d *api.Deps) { deps = *d })
+	srv, _ := newServerDeps(t, nil, func(d *api.Deps) { deps = *d })
+	reserve := filepath.Join(deps.Config.FastState(), "reserve") // on the disk of the database
 	jar, _ := cookiejar.New(nil)
 	c := &client{t: t, url: srv.URL, c: &http.Client{Jar: jar}}
 	c.setup()

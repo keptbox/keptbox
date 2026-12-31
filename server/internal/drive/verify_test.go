@@ -325,3 +325,36 @@ func TestBackedUpBeyondWhatIsRead(t *testing.T) {
 		t.Fatalf("%v %v", got, err)
 	}
 }
+
+// A server put back from a backup has no word of what came after it. What somebody deleted has one, however it was deleted.
+func TestNeverIsOnlyWhatTheJournalHasNoWordOf(t *testing.T) {
+	e := setup(t)
+	bob := addUser(t, e, "bob")
+	here, trashed, deleted := e.upload(e.root, "here.jpg", "here", ""), e.upload(e.root, "trashed.jpg", "trashed", ""), e.upload(e.root, "deleted.jpg", "deleted", "")
+	for _, n := range []drive.Node{trashed, deleted} {
+		if err := e.d.Trash(e.ctx, e.user.ID, n.ID, n.Rev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.d.Purge(e.ctx, e.user.ID, deleted.ID); err != nil {
+		t.Fatal(err)
+	}
+	asks := func(user string, ids ...string) []string {
+		t.Helper()
+		got, err := e.d.Never(e.ctx, user, ids)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := asks(e.user.ID, here.ID, "lost", trashed.ID, deleted.ID, "lost", "it's"); !slices.Equal(got, []string{"lost", "it's"}) {
+		t.Fatalf("%v", got)
+	}
+	if got := asks(e.user.ID); got == nil || len(got) != 0 {
+		t.Fatalf("nothing asked: %v", got)
+	}
+	// The journal is a person's own.
+	if got := asks(bob.ID, here.ID, deleted.ID, "lost"); !slices.Equal(got, []string{here.ID, deleted.ID, "lost"}) {
+		t.Fatalf("%v", got)
+	}
+}

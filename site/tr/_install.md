@@ -137,10 +137,52 @@ denemeyi sürdürür ve disk bağlanınca başlar. Disk başka bir yol altında 
 **Sunucu çalışırken disk kaybolursa** hiçbir şey kaybolmaz. Uygulamalar ve web sayfası diskin erişilemediğini
 gösterir, sistem diskine hiçbir şey yazılmaz ve disk geri geldiğinde her şey yeniden çalışır.
 
+**Veritabanı için SSD, dosyalar için sabit disk (isteğe bağlı).** Tek diskiniz varsa ya da KeptBox'ın tamamı büyük bir diskteyse
+bu adımı atlayın. Her şey eskisi gibi veri klasöründe kalır. İki tür disk de varsa `KEPT_FAST_DIR` ile SSD'de bir klasör belirtin ve
+sunucuyu yeniden başlatın. KeptBox önce veritabanını, ardından fotoğraflarınızın küçük resimlerini oraya taşır. Dosyalarınız yerinde kalır.
+Böylece listelere bakarken, arama yaparken ve fotoğrafları gezerken SSD kullanılır. Biri bir dosya açana kadar sabit disk uyuyabilir.
+
+Docker kullanıyorsanız `compose.yml` dosyasına şunları ekleyin.
+
+```yaml
+services:
+  kept:
+    volumes:
+      - ./data:/data
+      - /path/on/the/ssd/keptbox:/fast
+    environment:
+      KEPT_FAST_DIR: "/fast"
+```
+
+systemd servisini kullanıyorsanız `sudo install -d -o kept -g kept /ssd/keptbox` ile klasörü oluşturup sahipliğini kept kullanıcısına verin.
+Ardından `sudo systemctl edit keptbox` komutunu çalıştırıp şu satırları ekleyin.
+
+```ini
+[Service]
+Environment=KEPT_FAST_DIR=/ssd/keptbox
+ReadWritePaths=/ssd/keptbox
+```
+
+Küçük resimler fotoğraf başına yaklaşık yarım megabayt, 10.000 fotoğraf için yaklaşık 5 GB yer kaplar. Veritabanının günlük kopyaları
+dosyalarınızla aynı diskte kalır. Böylece tek bir disk bozulduğunda veritabanını ve kopyalarını birden kaybetmezsiniz.
+
+- İki klasör bir bütündür. Elle kopyalamak için sunucuyu durdurup ikisini de kopyalayın. Kopyayı aslıyla aynı anda çalıştıracaksanız
+  `KEPT_FAST_DIR` ile hızlı diskteki klasörün kopyasını belirtin. KeptBox kopyayı asıl veritabanıyla başlatmaz.
+- Ayarı kaldırsanız da veritabanı orada kalır. `KEPT_FAST_DIR=off` veritabanını veri klasörüne geri taşır.
+  Başka bir klasör belirtirseniz veritabanı oraya taşınır.
+- Klasör yoksa KeptBox başlamaz ve nedenini söyler. Boş bir veritabanıyla başlamaz.
+- Bu ayarı desteklemeyen eski bir sürüme dönmeden önce KeptBox'ı bir kez `KEPT_FAST_DIR=off` ile başlatın.
+- SSD bozulursa dosyalarınız ve veritabanının günlük kopyaları diğer disktedir. KeptBox'ı durdurun, veri klasöründeki
+  `.kept/fast` dosyasını silin ve `.kept/backups` içindeki en yeni dosyayı `.kept/db.sqlite` olarak kopyalayın. KeptBox'ı yeniden
+  başlatırken `KEPT_FAST_DIR` ile yeni SSD'de bir klasör belirtin ya da bu ayarı kaldırın. Hesaplar, paylaşımlar ve ayarlar o günkü hâline döner.
+  KeptBox'ın kendi PostgreSQL sunucusunu kullanıyorsanız `.kept/database` dizinini de silin ve dosyayı kopyadan oluşturmak için
+  `kept database copy --from <copy> --to <data folder>/.kept/db.sqlite` komutunu çalıştırın. Yönetici sayfasından tekrar PostgreSQL'i seçebilirsiniz.
+
 **Birden fazla diski tek disk gibi kullanma.** KeptBox tek bir klasör kullandığından diskleri Linux tarafında
 birleştirin: LVM, btrfs veya ZFS. Yansıtmalı düzende alanın yarısı karşılığında bir disk bozulsa bile
 hiçbir şey kaybolmaz. Yansıtma olmadan birleştirildiğinde tek bir diskin kaybı her şeyin kaybolmasına yol açabilir.
-Yansıtma bir yedek değildir. Veri klasörü için `mergerfs` önerilmez.
+Yansıtma bir yedek değildir. `mergerfs` ve Unraid paylaşımları (`/mnt/user`) dosyalar için uygundur ama veritabanı için uygun değildir.
+Verileriniz bunlardan birindeyse `KEPT_FAST_DIR` ile veritabanını önbellek diskine ya da bir SSD'ye taşıyın.
 
 <!-- #endregion which-disk -->
 
@@ -289,7 +331,7 @@ Tüm veri klasörünü yedekleyin. Dosyalarınızı (`files/`) ve KeptBox'ın du
 
 Dosyalar sıradan dosyalar olduğundan herhangi bir araçla tek başlarına da geri yüklenebilirler. Her şeyi
 geri yüklemek için KeptBox'ı durdurun, veri klasörünü yerine koyun ve `.kept/db.sqlite` dosyasını
-1. adımdaki kopyayla değiştirin. PostgreSQL'de bu kopya bir `.keptdump.gz` dosyasıdır: bunu
+1. adımdaki kopyayla değiştirin (`KEPT_FAST_DIR` kullanıyorsanız `.kept/fast` dosyasını da silin). PostgreSQL'de bu kopya bir `.keptdump.gz` dosyasıdır: bunu
 `kept database copy --from <copy> --to postgres://…` komutuyla boş bir veritabanına aktarın.
 
 <!-- #endregion backups -->
@@ -424,10 +466,11 @@ bir sayı olana kadar başlangıcı durdurur.
 | Değişken | Varsayılan | Anlamı |
 |---|---|---|
 | `KEPT_DATA_DIR` | `./data` (Docker'da `/data`) | Dosyaların ve durumun tutulduğu yer |
+| `KEPT_FAST_DIR` | — | Veritabanı ve küçük resimler için hızlı bir diskte (SSD) bulunan klasör. Dosyalar veri klasöründe kalır. `off` veritabanını ve küçük resimleri veri klasörüne geri taşır (bkz. [Hangi disk](#which-disk)) |
 | `KEPT_LISTEN` | `:8080` | Adres ve port |
 | `KEPT_TRUST_PROXY` | `false` | Ters vekilden gelen `X-Forwarded-*` başlıklarına güvenir |
 | `KEPT_PUBLIC_URL` | — | Dış adres, ör. `https://kept.example.com`: çerezler ve geçiş anahtarları için HTTPS sayılır |
-| `KEPT_SCAN_INTERVAL` | `auto` | KeptBox dışında yapılan değişiklikler için her yere bakar. `auto`: günde bir kez, ağ paylaşımları gibi izlenemeyen yerlerde 15 dakikada bir. Ya da `12h` gibi bir süre (`0` = asla) |
+| `KEPT_SCAN_INTERVAL` | `auto` | KeptBox dışında yapılan değişiklikleri arar. `auto` ile günde bir kez her yeri, 15 dakikada bir de yalnızca izlenemeyen yerleri tarar (ağ paylaşımlarını her zaman, disk havuzlarını yalnızca biri KeptBox'ı kullanırken). Ya da `12h` gibi bir süre (`0` = asla) |
 | `KEPT_WATCH` | `true` | Veri klasöründeki ve eklenen disklerdeki değişiklikleri saniyeler içinde görür |
 | `KEPT_PREVIEW_WORKERS` | en fazla 4, CPU sayısı kadar; 4 GB'tan az bellekte CPU'ların yarısı, 2 ile 4 arası | Aynı anda oluşturulan küçük resimler ve arşiv listeleri |
 | `KEPT_VERSION_DAYS` | `90` | Eski dosya sürümlerini bu kadar gün saklar (dosya başına en yeni 3 sürüm her zaman saklanır; `0` = sonsuza dek) |
@@ -646,7 +689,7 @@ kopyalayın ve yanındaki `-wal` ile `-shm` dosyalarını silin. Yedi günlük k
 Her şey o günkü haline döner. O günden sonra kapatılan cihaz oturumları, silinen bağlantılar ve uygulama
 parolaları yeniden geçerli olur. Parolanızı değiştirdiyseniz eski parolanız da yeniden geçerli olur. Bunları gözden geçirin.
 
-**Disk tamamen dolu.** Yine de giriş yapabilirsiniz: KeptBox bunun için 64 MB ayırır ve disk dolduğunda bu
+**Disk tamamen dolu.** Yine de giriş yapabilirsiniz: KeptBox bunun için 80 MB ayırır ve disk dolduğunda bu
 alanı bırakır. Dosyaları silip çöp kutusunu boşalttığınızda bu alan yeniden ayrılır.
 
 - **"Geçiş anahtarları için sunucunun HTTPS üzerinden alan adıyla açılması gerekir"**: bir IP adresi ya da
@@ -671,10 +714,12 @@ alanı bırakır. Dosyaları silip çöp kutusunu boşalttığınızda bu alan y
   etmemesi için o konteyneri de aynı kullanıcıyla çalıştırın (compose dosyasında `user: "1000:1000"` ya da
   `PUID` ve `PGID` ile).
 - **Hiç durmayan sabit disk**: kimse kullanmazken KeptBox günde bir kez her şeye göz atmak dışında
-  diskleri rahat bırakır. `KEPT_SCAN_INTERVAL` kısa bir süreye ayarlandıysa kaldırın. Bir ağ paylaşımı
-  ya da mergerfs gibi bir disk havuzu neyin değiştiğini bildirmediğinden 15 dakikada bir kontrol edilir.
-  Diskin ne zaman uyuyacağı sistemden ayarlanır, örneğin `hdparm -S` ile; bir yedekleme ya da başka bir
-  program da diski uyanık tutabilir.
+  diskleri rahat bırakır. `KEPT_SCAN_INTERVAL` kısa bir süreye ayarlandıysa kaldırın. Disk havuzları (Unraid paylaşımları, mergerfs)
+  nelerin değiştiğini bildirmez. Bu yüzden KeptBox bunları yalnızca biri KeptBox'ı kullanırken 15 dakikada bir tarar.
+  Tüm değişiklikler havuz ya da KeptBox üzerinden yapılıyorsa `KEPT_SCAN_INTERVAL=24h` yeterlidir. Diskin ne zaman uyuyacağını
+  sistemden, örneğin `hdparm -S` ile ayarlayabilirsiniz. Yedekleme ya da başka bir program diski uyanık tutabilir.
+- **KeptBox her açıldığında sabit disk uyanıyor**: veritabanı bu disktedir. Bilgisayarınızda SSD varsa veritabanını oraya taşıyın
+  (`KEPT_FAST_DIR`, bkz. [Hangi disk](#which-disk)).
 - **"Sunucunun disk alanı bitiyor"**: veritabanına her zaman yazılabilmesi için 512 MB'tan az boş alan
   kalacaksa yüklemeler reddedilir.
 - Günlüğü `docker compose logs -f` veya `journalctl -u keptbox -f` ile görebilirsiniz.

@@ -317,11 +317,11 @@ class Transfers extends ChangeNotifier {
 
   /// [replace]: a file of this name that is there already gets this one as its new version; otherwise
   /// the new one takes another name. [gallery]: the phone's gallery is getting this very file as well.
-  /// [waits] is told, once, that the server is out of reach.
-  Future<void> upload(Api api, File file, String parent, {required String name, bool removeAfter = false, bool replace = false, String? album, Future<String?>? gallery, void Function()? waits}) async {
+  /// [waits] is told, once, that the server is out of reach. [there] hears which file it is on the server.
+  Future<void> upload(Api api, File file, String parent, {required String name, bool removeAfter = false, bool replace = false, String? album, Future<String?>? gallery, void Function()? waits, Future<void> Function(String node)? there}) async {
     final chosen = await HandFile.of(file, parent, name, replace: replace, removeAfter: removeAfter, album: album, gallery: gallery);
     if (chosen == null) throw FileSystemException('not there', file.path);
-    await _upload(api, chosen, waits: waits);
+    await _upload(api, chosen, waits: waits, told: there);
   }
 
   /// All of them, [width] at a time. They are written down before the first goes, and go on after the app has ended.
@@ -379,7 +379,7 @@ class Transfers extends ChangeNotifier {
     return null;
   }
 
-  Future<void> _upload(Api api, HandFile f, {void Function()? waits}) async {
+  Future<void> _upload(Api api, HandFile f, {void Function()? waits, Future<void> Function(String node)? told}) async {
     final file = File(f.path), item = Transfer(f.name, f.size, file: file)..canPause = true.._waits = waits;
     await ByHand.instance.noteFiles([f]);
     Future<void> away() async {
@@ -404,6 +404,7 @@ class Transfers extends ChangeNotifier {
             await PhoneCopies.instance.note(node, asset);
             PhoneMatch.instance.joined.value++;
           }
+          await told?.call(node);
           arrived.value++;
         }
 

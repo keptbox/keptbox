@@ -110,7 +110,8 @@ paths:
       summary: Choose the disk for the data, on a new server, before any account exists
       description: >-
         The server starts again on that disk, so the page has to wait for it. Only a disk from the
-        list of GET /setup is accepted.
+        list of GET /setup is accepted, and not one where the folder for the data has only the database of a
+        server (409 disk_not_usable).
       tags: [auth]
       security: []
       requestBody:
@@ -1245,6 +1246,9 @@ paths:
     get:
       operationId: adminOverview
       summary: People, files, bytes, disk space and the database in use, sqlite or postgres (administrators only)
+      description: >-
+        With the database and the small pictures in a folder of their own (KEPT_FAST_DIR, ADR 0139), `fast_dir` is that
+        folder, and `fast_free` and `fast_total` are the space on its disk.
       tags: [admin]
       responses:
         "200": { description: OK }
@@ -4477,7 +4481,8 @@ paths:
       description: >-
         For a phone that shows its photos as backed up by files here: one that was deleted, is in the trash or is inside
         something that is, backs up nothing. An id nobody has is gone as well, and so is a file this person cannot get at.
-        At most 500.
+        With `never` the answer also says which of those that are gone this account's journal has no word of: a server that
+        was put back from a backup lost them, while what somebody deleted has an entry. At most 500.
       tags: [files]
       requestBody:
         required: true
@@ -4488,6 +4493,7 @@ paths:
               required: [ids]
               properties:
                 ids: { type: array, maxItems: 500, items: { type: string } }
+                never: { type: boolean, default: false, description: Say also which this account never had }
       responses:
         "200":
           description: Those that are gone
@@ -4498,6 +4504,7 @@ paths:
                 required: [gone]
                 properties:
                   gone: { type: array, items: { type: string } }
+                  never: { type: array, items: { type: string }, description: "Only when asked for: those of `gone` with no entry in the journal" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
 
@@ -4832,7 +4839,9 @@ paths:
       description: |
         Sends `event: change` whenever the user's files change (from any client, or on
         disk). The event carries no data; clients re-read what they show, or fetch
-        `/changes` from their cursor. A comment line is sent every 25 s to keep the
+        `/changes` from their cursor. The first is `event: hello`, with `quiet`: for how many milliseconds
+        nothing has changed (300000 at most is said), so that a program knows whether what it read just
+        before it listened may be out of date. Pass over events you do not know. A comment line is sent every 25 s to keep the
         connection open through proxies.
         An account can have a limited number open at once (429 `rate_limited` above it).
       tags: [sync]

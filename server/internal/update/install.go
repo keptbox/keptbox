@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -424,6 +425,14 @@ func CanRestore(ctx context.Context, exe string, r Record) error {
 	}
 	probe.Close()
 	return os.Remove(probe.Name())
+}
+
+// PreviousKnows says whether the server of the previous binary has this setting.
+func PreviousKnows(ctx context.Context, exe, flag string) bool {
+	ctx, cancel := context.WithTimeout(ctx, tryTimeout)
+	defer cancel()
+	said, _ := exec.CommandContext(ctx, exe+previousExt, "serve", "-h").CombinedOutput() // it ends with an error, having said it all
+	return slices.Contains(strings.Fields(string(said)), "-"+flag)
 }
 
 // Restore puts the previous binary back, after trying that it runs. The newer one stays

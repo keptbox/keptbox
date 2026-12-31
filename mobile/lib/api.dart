@@ -520,6 +520,8 @@ class _KnownServer extends http.BaseClient {
   }
 }
 
+typedef ServerMark = ({String mark, bool wentBack});
+
 /// The KeptBox server. Same API as the web app, with a session token as a
 /// Bearer token instead of a cookie.
 class Api {
@@ -1481,6 +1483,31 @@ class Api {
   /// Which of these files are gone from here: deleted, in the trash, or in something that is. At most 500.
   Future<Set<String>> goneOf(List<String> ids) async =>
       {for (final id in (await _json('POST', '/files/gone', body: {'ids': ids}))['gone'] as List) id as String};
+
+  /// Of these, those that are gone and that this account never had, as far as the server knows: lost when a backup was put back, not
+  /// deleted by somebody. A server from before it could say that tells what is gone. At most 500.
+  Future<Set<String>> neverHad(List<String> ids) async {
+    try {
+      final j = await _json('POST', '/files/gone', body: {'ids': ids, 'never': true});
+      return {for (final id in (j['never'] ?? j['gone']) as List) id as String};
+    } on ApiError catch (e) {
+      if (e.status != 400) rethrow;
+      return goneOf(ids);
+    }
+  }
+
+  /// The newest entry in the server's journal, and whether it is not past [known], one it gave before: then a backup was put back
+  /// (ADR 0108). Null: a server from before 0.10.5, which cannot say.
+  Future<ServerMark?> mark(String? known) async {
+    try {
+      final j = await _json('GET', '/changes?cursor=0&limit=1&mark=${Uri.encodeQueryComponent(known ?? '')}');
+      if (j case {'mark': final String mark, 'went_back': final bool back}) return (mark: mark, wentBack: back);
+      return null;
+    } on ApiError catch (e) {
+      if (e.status == 404 || e.status == 405) return null;
+      rethrow;
+    }
+  }
 
   /// Which of these lengths some file here has: only those can be here already. At most 500.
   Future<Set<int>> haveSizes(List<int> sizes) async =>

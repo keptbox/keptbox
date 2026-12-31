@@ -332,9 +332,15 @@
 					<div class="mt-2 h-1.5 rounded-full bg-line">
 						<div class={['h-1.5 rounded-full', usedPct > 90 ? 'bg-danger' : 'bg-accent']} style="width: {usedPct}%"></div>
 					</div>
-					<div class="mt-1 text-xs text-faint">of {formatSize(overview.disk_total)} · {overview.database === 'postgres' ? t('database on PostgreSQL') : t('database on SQLite')}</div>
+					<div class="mt-1 text-xs text-faint">{t('of {total}', { total: formatSize(overview.disk_total) })} · {overview.database === 'postgres' ? t('database on PostgreSQL') : t('database on SQLite')}</div>
 				{:else}
 					<div class="mt-1 text-muted">{t('Unknown on this system')}</div>
+				{/if}
+				{#if overview.fast_dir}
+					<!-- The database and the small pictures on a disk of their own (ADR 0139). -->
+					<div class="mt-1 text-xs text-faint" title={overview.fast_dir} data-fast>
+						{t('Database and small pictures on their own disk')}{#if overview.fast_free != null && overview.fast_total != null}: {t('{free} free of {total}', { free: formatSize(overview.fast_free), total: formatSize(overview.fast_total) })}{/if}
+					</div>
 				{/if}
 			</div>
 		</section>

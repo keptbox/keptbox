@@ -18,7 +18,7 @@ import 'locked_phone.dart';
 import 'native_cipher.dart' show nativeSha256;
 import 'network_wait.dart';
 import 'offline.dart';
-import 'phone.dart' show RealPhone, loadRules, forgetPhoneFiles, phoneFile;
+import 'phone.dart' show RealPhone, loadRules, forgetPhoneFiles, namelessShortcuts, phoneFile;
 import 'phone_delete.dart' show PhoneDelete;
 import 'phone_media.dart' show PhoneFolder, PhoneLibrary, PhonePhoto, PhotoStatus;
 import 'phone_question.dart';
@@ -647,6 +647,7 @@ class LockedMover {
       await _forget(n);
     }
     await Offline.instance.unlist(r.done); // the lists shown without a connection
+    if (r.done.isNotEmpty) await namelessShortcuts([...r.done]);
   }
 
   // Nothing of it stays readable on this phone, as for what goes into the vault.

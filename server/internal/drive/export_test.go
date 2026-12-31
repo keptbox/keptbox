@@ -11,6 +11,9 @@ import (
 	"time"
 )
 
+// SetRenumbers says for which folders a moved folder gets another number, as on a pool, for tests.
+func (d *Drive) SetRenumbers(f func(dir string) bool) { d.renumbers = f }
+
 // SetStatfs replaces the disk space probe, for tests.
 func (d *Drive) SetStatfs(f func(string) (free, total int64, ok bool)) { d.statfs = f }
 
@@ -161,11 +164,23 @@ func TooMuchOpen(dir string) (stop func()) {
 	return func() { openFails.Store(nil) }
 }
 
+// AtOpening has do called before each file is opened to be read, until the answer is called.
+func AtOpening(do func(p string)) (stop func()) {
+	fails := func(p string) error { do(p); return nil }
+	openFails.Store(&fails)
+	return func() { openFails.Store(nil) }
+}
+
 // ImagineQuota has the data folder take nothing more when full says so, whatever the numbers of the disk are.
 func ImagineQuota(t *testing.T, full func() bool) {
+	ImagineQuotaAt(t, func(string) bool { return full() })
+}
+
+// ImagineQuotaAt is that for one of two folders: full is asked with the path of what is tried.
+func ImagineQuotaAt(t *testing.T, full func(at string) bool) {
 	room, much := tryRoom, tryMuch
-	tryRoom = func(string) error {
-		if full() {
+	tryRoom = func(p string) error {
+		if full(p) {
 			return &os.PathError{Op: "write", Path: "room", Err: syscall.EDQUOT}
 		}
 		return nil

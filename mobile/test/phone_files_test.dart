@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -286,6 +287,89 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
     await tester.pumpAndSettle();
     expect(find.text('big.mkv'), findsNothing);
+  });
+
+  group('kept here, and the server has it no more', () {
+    Future<void> put(WidgetTester tester, {required bool alone, int n = 1}) async {
+      await tester.runAsync(() async {
+        File('${tmp.path}/index.json').writeAsStringSync(jsonEncode({
+          'roots': [for (var i = 0; i < n; i++) OfflineRoot('k$i', 'plan$i.txt', false, alone: alone && i < 2)],
+          'files': [for (var i = 0; i < n; i++) OfflineFile('k$i', 'plan$i.txt', 1, 4, 'text/plain', 'k$i-plan.txt', {'k$i'})],
+        }));
+        for (var i = 0; i < n; i++) {
+          File('${tmp.path}/k$i-plan.txt').writeAsStringSync('plan');
+        }
+        await Offline.instance.load(tmp);
+      });
+      addTearDown(() {
+        Offline.instance.roots.clear();
+        Offline.instance.files.clear();
+      });
+      await show(tester, []);
+    }
+
+    bool there(int i) => File('${tmp.path}/k$i-plan.txt').existsSync();
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 6; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('its menu does not say it stays there, and asks before the last copy goes', (tester) async {
+      await put(tester, alone: true);
+      await tester.tap(find.byTooltip('More actions'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('stays on your server'), findsNothing);
+      expect(find.text('No longer found on your server. This may be the last copy.'), findsOneWidget);
+      expect(find.text('Upload to…'), findsNothing, reason: 'no server to go to');
+      await tester.tap(find.text('Remove from this phone'));
+      await settle(tester);
+      expect(find.text('plan0.txt is no longer found on your server. This may be the last copy.'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await settle(tester);
+      expect((there(0), find.text('plan0.txt').evaluate().length), (true, 1));
+      await tester.tap(find.byTooltip('More actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove from this phone'));
+      await settle(tester);
+      await tester.tap(find.text('Delete'));
+      await settle(tester);
+      expect((there(0), find.text('plan0.txt').evaluate().length), (false, 0));
+    });
+
+    testWidgets('among several chosen it is counted', (tester) async {
+      await put(tester, alone: true, n: 3);
+      await tester.longPress(find.text('plan0.txt'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Select all'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Delete'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 of these are no longer found on your server. They may be the last copies.'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await settle(tester);
+      expect([for (var i = 0; i < 3; i++) there(i)], [true, true, true]);
+    });
+
+    testWidgets('one the server has goes from the menu as before', (tester) async {
+      await put(tester, alone: false);
+      await tester.tap(find.byTooltip('More actions'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('It stays on your server.'), findsOneWidget);
+      await tester.tap(find.text('Remove from this phone'));
+      await settle(tester);
+      expect(there(0), false);
+    });
+  });
+
+  testWidgets('of a file saved to Downloads nobody knows whether the server still has it, and nothing says so', (tester) async {
+    await show(tester, [file('letter.txt', 2048, 300)]);
+    await tester.tap(find.byTooltip('More actions'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('stays on your server'), findsNothing);
+    expect(find.text('What is on your server stays as it is.'), findsOneWidget);
   });
 
   testWidgets('rows are those of My files, and where a file is kept is in its details, not on the row', (tester) async {

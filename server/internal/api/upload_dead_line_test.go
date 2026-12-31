@@ -79,8 +79,8 @@ func TestAnUploadGoesOnWhenItsConnectionDiedSilently(t *testing.T) {
 	// The one before it was ended, and what it might still send goes nowhere.
 	select {
 	case got := <-dead.status:
-		if got == 204 {
-			t.Errorf("the dead connection was told that its write was fine")
+		if got != http.StatusLocked {
+			t.Errorf("the dead connection was told %d, not that another has the upload", got)
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("the dead connection is still held")

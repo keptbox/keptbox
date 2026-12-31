@@ -47,3 +47,6 @@ func (d *Drive) ScanLeaving(ctx context.Context, userID string, disks ...string)
 	}
 	return d.scanUser(ctx, userID, leave, nil)
 }
+
+// PoolsWait says whether a pool waits for its disks to be used.
+func (d *Drive) PoolsWait() bool { return d.pools.Load() }

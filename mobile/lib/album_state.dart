@@ -51,12 +51,14 @@ Future<Set<String>> editedSince(Set<String>? among, Future<Map<String, int>> Fun
 Future<void> askCheckAgain() async => (await SharedPreferences.getInstance()).setBool(checkAgainKey, true);
 
 /// Of [sent], those the server has now, by what it was given for each ([receipts]: the phone's id, the server's). The others are
-/// compared by their bytes in the run that follows, wherever they may be there, and sent if they are nowhere (ADR 0065).
-Future<Set<String>> stillThere(Api api, Set<String> sent, Map<String, String> receipts) async {
+/// compared by their bytes in the run that follows, wherever they may be there, and sent if they are nowhere (ADR 0065). [never]: of
+/// those that are gone only the ones the server never had count, after a backup was put back there (ADR 0138).
+Future<Set<String>> stillThere(Api api, Set<String> sent, Map<String, String> receipts, {bool never = false}) async {
   final nodes = {for (final id in sent) ?receipts[id]}.toList(), gone = <String>{};
   for (var i = 0; i < nodes.length; i += 500) {
     try {
-      gone.addAll(await api.goneOf(nodes.skip(i).take(500).toList()));
+      final part = nodes.skip(i).take(500).toList();
+      gone.addAll(await (never ? api.neverHad(part) : api.goneOf(part)));
     } on ApiError catch (e) {
       if (e.status == 404 || e.status == 405) return {}; // a server from before this question: all are compared
       rethrow;

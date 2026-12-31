@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/keptbox/keptbox/server/internal/drive"
 )
@@ -251,6 +252,7 @@ func TestATrashThatNeverEndedLosesNothing(t *testing.T) {
 func TestAFileTakenAwayOutsideIsStillForgotten(t *testing.T) {
 	e := setup(t)
 	f := e.upload(e.root, "a.txt", "same", "")
+	time.Sleep(10 * time.Millisecond) // on another file system it is known by its time (cameAcross), and some machines have 4 ms between two of them
 	e.upload(e.root, "b.txt", "same", "")
 	e.upload(e.root, "b.txt", "other", "replace")
 	if err := os.Remove(e.disk("a.txt")); err != nil {

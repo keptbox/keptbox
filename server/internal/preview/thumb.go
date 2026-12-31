@@ -19,6 +19,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -128,6 +129,9 @@ type Service struct {
 	noFrame   map[string]time.Time
 	framing   map[string]chan struct{} // whose picture is being drawn right now
 
+	from     atomic.Pointer[[]string] // where pictures were before, and some still are (fetch.go)
+	fetching sync.Mutex
+
 	// Full says why nothing more may be put on the disk, nil while there is room. No quota counts previews (ADR 0008),
 	// so for those people send this is the limit.
 	Full func() error
@@ -162,7 +166,26 @@ func (s *Service) Cached(key string, size int) (string, bool) {
 		return "", false
 	}
 	p := s.cachePath(key, size)
-	return p, isFile(p)
+	return p, s.has(p)
+}
+
+// Ready is Cached, or made now out of a larger picture of the same content: for this the file itself is not needed either, and the disk
+// it lies on may go on sleeping.
+func (s *Service) Ready(ctx context.Context, key string, size int) (string, bool) {
+	path, ok := s.Cached(key, size)
+	if ok || path == "" || !slices.ContainsFunc(Sizes, func(larger int) bool { return larger > size && s.has(s.cachePath(key, larger)) }) {
+		return path, ok
+	}
+	release, err := s.Limit(ctx)
+	if err != nil {
+		return "", false
+	}
+	defer release()
+	if isFile(path) { // another request made it while this one waited
+		return path, true
+	}
+	made, ok := s.fromLarger(ctx, key, size)
+	return path, ok && s.save(path, made) == nil
 }
 
 func (s *Service) cachePath(key string, size int) string {
@@ -177,7 +200,7 @@ func (s *Service) Thumbnail(ctx context.Context, key string, size int, src io.Re
 		return "", ErrUnsupported
 	}
 	path := s.cachePath(key, size)
-	if isFile(path) {
+	if s.has(path) {
 		return path, nil
 	}
 	release, err := s.Limit(ctx)
@@ -231,7 +254,7 @@ func jpegQuality(size int) int {
 // fromStored makes a size from the biggest picture of this content that is kept.
 func (s *Service) fromStored(ctx context.Context, key string, size int) ([]byte, bool) {
 	for i := len(Sizes) - 1; i >= 0; i-- {
-		have, err := os.ReadFile(s.cachePath(key, Sizes[i]))
+		have, err := s.read(s.cachePath(key, Sizes[i]))
 		if err != nil {
 			continue
 		}
@@ -283,8 +306,7 @@ func (s *Service) StoreThumbnail(ctx context.Context, key string, data []byte) e
 
 // HasThumbnail reports whether a picture is kept for key already.
 func (s *Service) HasThumbnail(key string) bool {
-	_, err := os.Stat(s.cachePath(key, Sizes[0]))
-	return err == nil
+	return s.has(s.cachePath(key, Sizes[0]))
 }
 
 // save writes a finished thumbnail in one step.
@@ -314,13 +336,21 @@ func (s *Service) Forget(ids ...string) {
 	for _, id := range ids {
 		gone[id] = true
 	}
-	entries, err := os.ReadDir(s.dir) // once for all of them: it can hold a hundred thousand
-	if err != nil {
-		return
+	s.fetching.Lock() // none comes back from where it was before
+	defer s.fetching.Unlock()
+	dirs := []string{s.dir}
+	if from := s.from.Load(); from != nil {
+		dirs = append(dirs, *from...)
 	}
-	for _, e := range entries {
-		if id, _, ok := strings.Cut(e.Name(), "-"); ok && gone[id] {
-			os.Remove(filepath.Join(s.dir, e.Name()))
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir) // once for all of them: it can hold a hundred thousand
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if id, _, ok := strings.Cut(e.Name(), "-"); ok && gone[id] {
+				os.Remove(filepath.Join(dir, e.Name()))
+			}
 		}
 	}
 }
@@ -531,7 +561,7 @@ func (s *Service) Prepare(ctx context.Context, key string, src io.ReadSeeker) (h
 		}
 	}()
 	var big image.Image
-	if isFile(s.cachePath(key, 2048)) && isFile(s.cachePath(key, GridSize)) {
+	if s.has(s.cachePath(key, 2048)) && s.has(s.cachePath(key, GridSize)) {
 		// Only the small picture of it is missing.
 		f, err := os.Open(s.cachePath(key, GridSize))
 		if err != nil {
@@ -569,7 +599,7 @@ func (s *Service) Prepare(ctx context.Context, key string, src io.ReadSeeker) (h
 		size int
 		img  image.Image
 	}{{2048, big}, {GridSize, small}} {
-		if isFile(s.cachePath(key, one.size)) {
+		if s.has(s.cachePath(key, one.size)) {
 			continue
 		}
 		data, err := encoded(one.img, one.size)
@@ -585,7 +615,7 @@ func (s *Service) Prepare(ctx context.Context, key string, src io.ReadSeeker) (h
 
 func (s *Service) biggestStored(key string) ([]byte, bool) {
 	for i := len(Sizes) - 1; i >= 0; i-- {
-		if have, err := os.ReadFile(s.cachePath(key, Sizes[i])); err == nil {
+		if have, err := s.read(s.cachePath(key, Sizes[i])); err == nil {
 			return have, true
 		}
 	}
@@ -598,7 +628,7 @@ func (s *Service) fromLarger(ctx context.Context, key string, size int) ([]byte,
 		if Sizes[i] <= size {
 			continue
 		}
-		have, err := os.ReadFile(s.cachePath(key, Sizes[i]))
+		have, err := s.read(s.cachePath(key, Sizes[i]))
 		if err != nil {
 			continue
 		}

@@ -40,7 +40,14 @@ Future<List<String>> serverAddresses([FlutterSecureStorage? storage]) async {
 
 const _meKey = 'me-remembered';
 
-Future<void> rememberMe(Me me) async => (await SharedPreferences.getInstance()).setString(_meKey, jsonEncode(me));
+/// Whose the things on this phone are, also after the token has ended (useAccount).
+const accountRootKey = 'account-root';
+
+Future<void> rememberMe(Me me) async {
+  final p = await SharedPreferences.getInstance();
+  await p.setString(_meKey, jsonEncode(me));
+  if (me.rootId.isNotEmpty) await p.setString(accountRootKey, me.rootId);
+}
 
 Future<void> forgetMe() async => (await SharedPreferences.getInstance()).remove(_meKey);
 

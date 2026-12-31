@@ -18,6 +18,8 @@ services:
       # (they go in a keptbox folder there). Remove these two lines to keep everything in ./data.
       - /mnt:/mnt:rslave
       - /media:/media:rslave
+      # A folder on an SSD for the database and the small pictures (see KEPT_FAST_DIR below):
+      # - /path/on/the/ssd/keptbox:/fast
     environment:
       TZ: UTC
       # The server runs as the owner of ./data; a new ./data is given to this user (default 1000:1000).
@@ -32,6 +34,9 @@ services:
       # Without it once a day, and every 15 minutes only what cannot be
       # watched, like network shares (other changes are seen within seconds):
       # KEPT_SCAN_INTERVAL: "12h"
+      # With ./data on a hard disk: keep the database and the small pictures in the folder on an SSD
+      # above, so that the hard disk can sleep. KeptBox takes them there; "off" brings them back:
+      # KEPT_FAST_DIR: "/fast"
       # Concurrent thumbnail/archive jobs (default: min(2, CPUs)):
       # KEPT_PREVIEW_WORKERS: "2"
       # KEPT_LOG_LEVEL: "info"   # debug, info, warn, error

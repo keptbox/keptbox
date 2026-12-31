@@ -76,7 +76,7 @@ func (d *Drive) disksIn(mounts []mount) []Place {
 		}
 		seen[real] = true
 		p := d.place(real, filepath.Base(real))
-		p.Kind, p.Data = PlaceDisk, inside(d.realDataDir(), real)
+		p.Kind, p.Data = PlaceDisk, slices.ContainsFunc(d.ownFolders(), func(own string) bool { return inside(own, real) })
 		out = append(out, p)
 	}
 	slices.SortFunc(out, func(a, b Place) int { return strings.Compare(a.Path, b.Path) })

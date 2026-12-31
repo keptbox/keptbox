@@ -78,6 +78,7 @@ type Node struct {
 	Song        *Song   `json:"song,omitempty"`        // what a music file says about itself, likewise (WithSongs)
 	Favorite    bool    `json:"favorite,omitempty"`    // for the person asking, where lists fill it in
 	Was         string  `json:"was,omitempty"`         // the ID it had before it was moved to another disk, in that move's answer
+	Unsure      bool    `json:"-"`                     // opened, and the file is not the one the list knows: nothing the list says of its content holds
 }
 
 func (n Node) IsDir() bool { return n.Kind == "dir" }
@@ -112,8 +113,10 @@ type Drive struct {
 	holds          map[*Hold]struct{}   // room kept for what is on its way in; guarded by mu
 	limits         map[string]limitSeen // see sawLimit; guarded by mu
 	marker         string               // a file that is only there when the disk is
+	fastMarker     string               // the same for the disk of the database, "" where that is in the data folder
 	events         *Hub
 	statfs         func(path string) (free, total int64, ok bool)
+	renumbers      func(dir string) bool                    // whether a folder below dir gets another number when it is moved (onPool)
 	tight          atomic.Int64                             // how often something did not fit since there was much room; see isTight
 	syncDir        func(dir string)                         // tests watch it
 	disks          map[string]map[string]mountPoint         // attached disks: username, name, where and how
@@ -137,6 +140,8 @@ type Drive struct {
 	home       string                           // the home folder, when the main disk may be chosen from (ADR 0054); else ""
 	program    string                           // the running program, whose folder is not to be chosen
 	dataDir    string
+	stateDir   string     // in the data folder: the trash, the versions and what is on its way in
+	quickDir   string     // with the database and the small pictures: stateDir, or on a fast disk (ADR 0139)
 	faceMu     sync.Mutex // who is in a photo, changed by one at a time: people carry sums that are read, added to and written
 	// Deleting for good, in the background (ADR 0053).
 	deleting   chan struct{}      // something was marked
@@ -161,6 +166,8 @@ type Drive struct {
 
 	lastUse atomic.Int64  // when somebody last used KeptBox (Used)
 	waits   atomic.Bool   // something on a disk waits for that
+	reached atomic.Int64  // when a file was last opened or written for somebody (reachesDisks)
+	pools   atomic.Bool   // a pool waits for its disks to be used
 	used    chan struct{} // it need not wait any more
 
 	beforeRestoreCommit func()       // for tests
@@ -190,6 +197,8 @@ func New(db *sql.DB, cfg config.Config, log *slog.Logger) *Drive {
 		home:         home,
 		program:      programPath(),
 		dataDir:      cfg.DataDir,
+		stateDir:     cfg.StateDir(),
+		quickDir:     cfg.FastState(),
 		db:           db,
 		filesDir:     cfg.FilesDir(),
 		trashDir:     filepath.Join(cfg.StateDir(), "trash"),
@@ -204,8 +213,10 @@ func New(db *sql.DB, cfg config.Config, log *slog.Logger) *Drive {
 		UploadQuiet:  10 * time.Second,
 		events:       newHub(),
 		statfs:       statfs,
+		renumbers:    onPool,
 		syncDir:      syncDir,
 		marker:       markerOf(cfg.DataMark(), cfg.StateDir()),
+		fastMarker:   cfg.FastMark(),
 		postgres:     dbpkg.DialectOf(db) == dbpkg.Postgres,
 	}
 }
@@ -232,7 +243,7 @@ func (d *Drive) DiskSpace() (free, total int64, ok bool) { return d.statfs(d.fil
 
 // Full is ErrDiskFull once only the reserve is left on the data disk.
 func (d *Drive) Full() error {
-	if free, _, ok := d.DiskSpace(); ok && free < DiskReserve {
+	if free, _, ok := d.DiskSpace(); ok && free < DiskReserve || d.quickFull() {
 		return ErrDiskFull
 	}
 	return nil
@@ -764,7 +775,28 @@ func (d *Drive) ListTrash(ctx context.Context, userID string) ([]Node, error) {
 
 // Open opens a file's current content for reading.
 func (d *Drive) Open(ctx context.Context, userID, id string) (*os.File, Node, error) {
-	return d.open(ctx, func() (Node, []Node, error) { return d.live(ctx, d.db, userID, id) })
+	for tries := 0; ; tries++ {
+		f, n, err := d.open(ctx, func() (Node, []Node, error) { return d.live(ctx, d.db, userID, id) })
+		if err != nil {
+			return nil, Node{}, err
+		}
+		// It may have been replaced between the look at the list and the opening, before the list says so or after. What was opened
+		// then is whole, and another content than n's: a download that goes on from there would be made of two (2026-12-31).
+		var rev int64
+		var at sql.NullInt64
+		fi, err := f.Stat()
+		if err == nil {
+			err = d.db.QueryRowContext(ctx, `SELECT rev, disk_mtime FROM nodes WHERE id = ?`, id).Scan(&rev, &at)
+		}
+		if err == nil && rev != n.Rev && tries < 3 {
+			f.Close()
+			continue
+		}
+		if err != nil || rev != n.Rev || fi.Size() != n.Size || at.Valid && fi.ModTime().UnixNano() != at.Int64 {
+			n.Unsure, n.ContentHash = true, nil
+		}
+		return f, n, nil
+	}
 }
 
 var openFails atomic.Pointer[func(p string) error] // tests imagine a server that has too much open
@@ -784,6 +816,7 @@ func IsBusy(err error) bool {
 // open opens the file that find names, with its ancestors. A folder on the way may be getting another name at this very moment, and the disk
 // has it a little before the list does: what is not where the list says is looked up once more while nothing is being changed.
 func (d *Drive) open(ctx context.Context, find func() (Node, []Node, error)) (*os.File, Node, error) {
+	d.reachesDisks()
 	for again := false; ; again = true {
 		n, anc, err := find()
 		if err != nil {

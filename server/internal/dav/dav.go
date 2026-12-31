@@ -20,6 +20,7 @@ import (
 	"golang.org/x/net/webdav"
 
 	"github.com/keptbox/keptbox/server/internal/drive"
+	"github.com/keptbox/keptbox/server/internal/ids"
 	"github.com/keptbox/keptbox/server/internal/names"
 )
 
@@ -248,6 +249,9 @@ func (f *FS) OpenFile(ctx context.Context, name string, flag int, _ os.FileMode)
 		if err != nil {
 			return nil, osErr(f.room(err)) // of a file on a disk that is away "not found" would say that it was deleted
 		}
+		if node.Unsure {
+			node.Mtime = 0 // that one is not its own either
+		}
 		return &readFile{File: file, n: node}, nil
 	}
 
@@ -343,6 +347,9 @@ func (i *fileInfo) Mode() fs.FileMode {
 // ETag changes whenever the content does: the content hash if known,
 // otherwise the revision.
 func (i *fileInfo) ETag(context.Context) (string, error) {
+	if i.n.Unsure {
+		return `"` + ids.New() + `"`, nil // another content than the list knows: like nothing a client has
+	}
 	if i.n.ContentHash != nil {
 		return `"` + *i.n.ContentHash + `"`, nil
 	}

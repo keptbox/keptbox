@@ -615,11 +615,11 @@ func (d *Drive) DeletePerson(ctx context.Context, ownerID, personID string, phot
 
 // MergePeople puts every face of from into into: the same person, found twice.
 func (d *Drive) MergePeople(ctx context.Context, ownerID, from, into string) error {
-	if from == into {
-		return nil
-	}
 	if err := d.ownPerson(ctx, ownerID, from); err != nil {
 		return err
+	}
+	if from == into {
+		return nil
 	}
 	if err := d.ownPerson(ctx, ownerID, into); err != nil {
 		return err

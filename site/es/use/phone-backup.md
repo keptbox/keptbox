@@ -110,6 +110,16 @@ Las fotos que llegaron al servidor de otro modo, por ejemplo copiadas desde un o
 Después de eso, tu servidor tendrá la única copia. Haz antes una [copia de seguridad del servidor](/run/backups).
 :::
 
+## Después de restaurar el servidor desde una copia de seguridad {#after-the-server-was-put-back-from-a-backup}
+
+La aplicación detecta si la copia del servidor es anterior al último envío del teléfono o si se ha configurado un servidor nuevo en la misma dirección.
+Vuelve a enviar automáticamente lo que falta, también a los álbumes. Las fotos que borraste del servidor no vuelven a subirse.
+Si haces copia de una carpeta entera, la aplicación vuelve a enviar todo lo que falte en el servidor, incluso lo que borraste.
+
+Los archivos que guardes con **Guardar sin conexión** siguen en el teléfono aunque ya no estén en el servidor. En **En este teléfono** puedes ver cuáles son.
+La aplicación te pregunta antes de borrarlos y puedes volver a subirlos al servidor con **Subir a…**. Si ya no vas a recuperar el servidor, guarda esos archivos
+desde **En este teléfono** antes de cerrar sesión. Al cerrarla se borran las copias del teléfono. La aplicación te pide confirmación antes de hacerlo.
+
 ## Si no se ejecuta {#if-it-does-not-run}
 
 - **¿Está esperando?** La página Copia de seguridad y **Tareas** (en Ajustes) dicen a qué, y cuántos archivos: Wi-Fi, el cargador, la batería,

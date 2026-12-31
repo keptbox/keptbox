@@ -108,13 +108,13 @@ No Docker, or want to reach it from outside your home? **[The documentation](htt
 | **Sharing** | Links with a password, an end date and a limit, links others can upload to, and folders and albums shared with the people on your server. |
 | **Private** | An encrypted vault, a locked folder, passkeys, two-step sign-in, and an app password for each program. |
 | **Undo** | Trash, old versions, and Rewind for a whole folder. |
-| **Running it** | An account and a storage limit for each person, several disks (also ones with files on them already), a backup every night to another disk or encrypted to a cloud, signed updates. SQLite inside, or PostgreSQL if you like. |
+| **Running it** | An account and a storage limit for each person, several disks (also ones with files on them already), an SSD for the database if you like, a backup every night to another disk or encrypted to a cloud, signed updates. SQLite inside, or PostgreSQL if you like. |
 
 The whole list, with a page about each: **[everything it does](https://keptbox.github.io/keptbox/start/features)**.
 
 ## Apps
 
-The newest version is **0.10.9** ([what is new](docs/releases/0.10.9.md)).
+The newest version is **0.10.10** ([what is new](docs/releases/0.10.10.md)).
 
 | | |
 |---|---|

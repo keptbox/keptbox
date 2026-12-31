@@ -10,6 +10,9 @@
 #   - /data owned by root and not empty: refuse, rather than run as root or change owners of files.
 # /data is what KEPT_DATA_DIR names, if that is there. Started as another user already (compose's `user:`,
 # podman --userns=keep-id), it just runs.
+#
+# KEPT_FAST_DIR (the folder for the database) is made by Docker too where it is missing: empty and root's, it goes to the same user. One with
+# something in it is never given away; the server says that it cannot write there.
 set -eu
 real=/usr/local/lib/keptbox/kept
 if [ "$(id -u)" != 0 ]; then
@@ -38,4 +41,11 @@ if [ "$uid" = 0 ]; then
 	gid=$(person "${KEPT_GID:-1000}" KEPT_GID)
 	chown "$uid:$gid" "$data"
 fi
+case ${KEPT_FAST_DIR:-} in
+/*)
+	if [ -d "$KEPT_FAST_DIR" ] && [ "$(stat -c %u "$KEPT_FAST_DIR")" = 0 ] && [ -z "$(ls -A "$KEPT_FAST_DIR")" ]; then
+		chown "$uid:$gid" "$KEPT_FAST_DIR" || :
+	fi
+	;;
+esac
 exec su-exec "$uid:$gid" "$real" "$@"

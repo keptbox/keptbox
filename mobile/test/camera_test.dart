@@ -18,6 +18,7 @@ import 'package:keptbox/phone.dart';
 import 'package:keptbox/phone_copies.dart';
 import 'package:keptbox/pool.dart';
 import 'package:keptbox/transfers.dart';
+import 'package:keptbox/session.dart' show forgetMe, rememberMe;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_phone.dart';
@@ -644,8 +645,22 @@ void main() {
       expect(prefs.getString('account'), 'https://k|bob');
     });
 
+    // The server moved, or is reached another way: the files kept here were thrown away with all the rest.
+    test('the same account at another address of its server is the same one', () async {
+      await useAccount('http://192.168.1.5:8080|alice', root: 'r1');
+      await rememberMe(Me('alice', 'r1'));
+      await forgetMe(); // the token ended
+      await useAccount('https://k|alice', root: 'r1');
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getStringList('camera-sent'), ['a', 'b']);
+      await useAccount('https://other|alice', root: 'r2');
+      expect(prefs.getStringList('camera-sent'), isNull, reason: 'one of the same name on another server is another');
+    });
+
     test('signing out leaves nothing of the camera', () async {
       await useAccount('https://k|alice');
+      await rememberMe(Me('alice', 'r1'));
+      await forgetMe();
       await forgetPhone();
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getKeys(), {'other'});

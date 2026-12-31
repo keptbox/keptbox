@@ -8,6 +8,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -120,6 +121,19 @@ func serve(args []string, stderr io.Writer) error {
 	return err
 }
 
+// keepCrashes has a crash anywhere, a goroutine's included, leave what happened in a file the administrator sees
+// in the web app (K1102): a page that said only "500" while the server started again told nobody why.
+func keepCrashes(cfg config.Config, log *slog.Logger) {
+	f, err := os.OpenFile(api.CrashFile(cfg), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	if err := debug.SetCrashOutput(f, debug.CrashOptions{}); err != nil {
+		log.Warn("keeping crashes", "err", err)
+	}
+}
+
 // errRestart ends a server that should start again: the database and the lock are let go of first.
 var errRestart = errors.New("restart")
 
@@ -156,31 +170,39 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) (err error
 	if err := cfg.NoteData(); err != nil {
 		log.Warn("that the data is in this folder could not be noted (KEPT_DATA_SEEN); started with the data's disk away, KeptBox would begin a new server in the empty folder", "data_dir", cfg.DataDir, "err", err)
 	}
-	// A crash anywhere, a goroutine's included, leaves what happened in a file the administrator sees
-	// in the web app (K1102): a page that said only "500" while the server started again told nobody why.
-	if f, err := os.OpenFile(api.CrashFile(cfg), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
-		if err := debug.SetCrashOutput(f, debug.CrashOptions{}); err != nil {
-			log.Warn("keeping crashes", "err", err)
-		}
-		f.Close()
-	}
+	keepCrashes(cfg, log)
 
-	release, err := db.Lock(lockPath(cfg))
+	release, err := lockAll(cfg)
 	if err != nil {
 		return explainStart(cfg, err)
 	}
 	defer release()
+	// Where the settings want the database (KEPT_FAST_DIR), before anything opens it.
+	if was := cfg.FastDir; cfg.FastWanted != "" || was != "" {
+		if cfg, err = settleFast(ctx, cfg, log); err != nil {
+			return explainStart(cfg, err)
+		}
+		if cfg.FastDir != was {
+			also, err := lockFast(cfg)
+			if err != nil {
+				return explainStart(cfg, err)
+			}
+			defer also()
+			seen = cfg.See()
+			keepCrashes(cfg, log)
+		}
+	}
 	// After the lock: a second start that is refused must not touch the first one's mark.
 	stopMark := keepRunningMark(cfg, log, time.Minute)
 	defer stopMark()
 
-	if drive.RoomToStart(cfg.DataDir) {
+	if drive.RoomToStart(cfg.FastState()) {
 		log.Warn("the disk is full: gave up some of the room set aside, so that the server can start and people can make room")
 	}
 	// KeptBox's own PostgreSQL (ADR 0048), under the lock: no other server runs on this data folder.
 	var pg *pgrun.Server
 	if cfg.DatabaseManaged {
-		if pg, err = pgrun.Start(ctx, cfg.StateDir(), log); err != nil {
+		if pg, err = pgrun.Start(ctx, cfg.FastState(), log); err != nil {
 			return explainStart(cfg, err)
 		}
 	}
@@ -188,6 +210,9 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) (err error
 
 	// A move to the other database asked for on the admin page, before anything opens this one (K1730).
 	cfg, pg = movePending(ctx, cfg, pg, log)
+	if err := databaseThere(cfg); err != nil {
+		return err
+	}
 	open := openDatabase
 	if seen.SQLite && !db.IsPostgres(cfg.Database) { // it was there, so none is made
 		open = func(ctx context.Context, cfg config.Config) (*sql.DB, error) { return db.OpenThere(ctx, cfg.DBPath()) }
@@ -219,9 +244,17 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) (err error
 			log.Warn("this disk cannot do the database's fast mode, so a slower one is used; it is safe", "journal", mode)
 		}
 	}
-	report := disks.Check(cfg.DataDir)
-	for _, note := range append(report.Problems, report.Warnings...) {
-		log.Warn(note, "data_dir", cfg.DataDir, "file_system", report.Type)
+	for i, dir := range []string{cfg.DataDir, cfg.FastDir} {
+		if i == 1 && dir == "" {
+			break
+		}
+		report := disks.Check(dir)
+		if i == 0 && cfg.FastDir != "" {
+			report = report.OfFiles()
+		}
+		for _, note := range append(report.Problems, report.Warnings...) {
+			log.Warn(note, []string{"data_dir", "fast_dir"}[i], dir, "file_system", report.Type)
+		}
 	}
 
 	if _, _, err := belongTogether(ctx, cfg, database); errors.Is(err, ErrOtherDatabase) { // any other error is that of a database without tables yet
@@ -259,7 +292,8 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) (err error
 	if err != nil {
 		return err
 	}
-	prev := preview.New(filepath.Join(cfg.StateDir(), "thumbs"), cfg.PreviewWorkers, log)
+	prev := preview.New(cfg.ThumbsDir(), cfg.PreviewWorkers, log)
+	prev.From(cfg.PicturesFrom())
 	// Everything in the background ends before the database closes and the folder's lock goes: a server
 	// started right after this one, as in a restart, must not find this one still writing there.
 	var background sync.WaitGroup
@@ -285,6 +319,7 @@ func serveUntil(ctx context.Context, args []string, stderr io.Writer) (err error
 	})
 	drv.OnDeleted = func(ids []string) { prev.Forget(ids...) }
 	inBackground(func() { drv.DeleteLoop(ctx) })
+	inBackground(func() { bringPictures(ctx, cfg, prev, log) })
 	inBackground(func() { drv.NewScanner(cfg.ScanInterval, cfg.Watch).Run(ctx) })
 	inBackground(func() { prepareLoop(ctx, log, drv, prev) })
 	inBackground(func() { looksLoop(ctx, log, drv, prev) })
@@ -439,11 +474,17 @@ const dailyCopies = 7
 
 // explainStart says what a failed start means for someone looking at a terminal.
 func explainStart(cfg config.Config, err error) error {
+	full := "" // the folder whose disk takes nothing: that with the database, or the data folder
+	if drive.TakesNothing(cfg.FastState()) {
+		full = cmp.Or(cfg.FastDir, cfg.DataDir)
+	} else if cfg.FastDir != "" && drive.TakesNothing(cfg.StateDir()) {
+		full = cfg.DataDir
+	}
 	switch {
 	case errors.Is(err, syscall.EROFS):
 		return fmt.Errorf("the disk with the data (%s) is read-only. On NTFS, Windows may have left it marked as in use: turn off Fast Startup and shut Windows down fully, or run chkdsk. On Linux file systems, the system does this after disk errors: check the disk with fsck. Nothing was changed: %w", cfg.DataDir, err)
 	case errors.Is(err, db.ErrReadOnly):
-		return fmt.Errorf("the server may not write its database: give %s and what is in it to the user KeptBox runs as. Nothing was changed: %w", cfg.StateDir(), err)
+		return fmt.Errorf("the server may not write its database: give %s and what is in it to the user KeptBox runs as. Nothing was changed: %w", cfg.FastState(), err)
 	case errors.Is(err, db.ErrDamaged), db.IsDamage(err):
 		copies, _ := filepath.Glob(filepath.Join(cfg.BackupDir(), "*.sqlite"))
 		sort.Slice(copies, func(i, j int) bool { return newer(copies[i], copies[j]) })
@@ -452,10 +493,10 @@ func explainStart(cfg config.Config, err error) error {
 			how = fmt.Sprintf("The newest copy is %s: copy it over %s and remove the -wal and -shm files beside it.", copies[0], cfg.DBPath())
 		}
 		return fmt.Errorf("the database is damaged, often after a power cut, so the server did not start. Your files are plain files and are not affected. %s (%w)", how, err)
-	case drive.TakesNothing(cfg.DataDir):
-		return fmt.Errorf("there is no room left where the data is (%s): the disk is full, or the folder holds all it may (a quota). Make room on the disk, or raise the quota, and start again. Nothing was changed: %w", cfg.DataDir, err)
+	case full != "":
+		return fmt.Errorf("there is no room left where the data is (%s): the disk is full, or the folder holds all it may (a quota). Make room on the disk, or raise the quota, and start again. Nothing was changed: %w", full, err)
 	case cfg.DatabaseManaged:
-		return fmt.Errorf("%w. KeptBox's own PostgreSQL is in %s and writes what went wrong to %s", err, pgrun.Cluster(cfg.StateDir()), filepath.Join(cfg.StateDir(), "postgres.log"))
+		return fmt.Errorf("%w. KeptBox's own PostgreSQL is in %s and writes what went wrong to %s", err, pgrun.Cluster(cfg.FastState()), filepath.Join(cfg.FastState(), "postgres.log"))
 	case db.IsPostgres(cfg.Database) && !cfg.DatabaseGiven:
 		// Chosen in the web app (K1730): where that is kept, and how to name another.
 		return fmt.Errorf("%w. This PostgreSQL database was chosen in the web app and is kept in %s: start PostgreSQL, or start the server with KEPT_DATABASE set to where it is now", err, cfg.DatabaseFile())
@@ -584,7 +625,10 @@ func restore(args []string, stdout, stderr io.Writer) error {
 func maintenance(ctx context.Context, log *slog.Logger, cfg config.Config, database *sql.DB, a *auth.Service, d *drive.Drive, p *preview.Service,
 	ages *clock, began time.Duration, due *rounds, look time.Duration) {
 	var forgot time.Time
-	run := func() {
+	// With the database on a disk of its own (ADR 0139) what is saved there says nothing of the disk with the files, which may sleep. What looks at that one
+	// comes after it was used, while it is still awake, and once a day.
+	apart, ofFiles := cfg.FastState() != cfg.StateDir(), *due
+	run := func(files bool) {
 		// With the disk gone, cleaning up would only record a world without files.
 		if err := d.StorageProblem(); err != nil {
 			log.Warn("maintenance: waiting for the disk", "err", err)
@@ -592,7 +636,9 @@ func maintenance(ctx context.Context, log *slog.Logger, cfg config.Config, datab
 		}
 		// Not before the setup: put back, a copy without accounts would offer the setup, with everybody's files, to whoever comes first,
 		// and it would be the only one of that day.
-		if !hasAccounts(ctx, database) {
+		if !files {
+			// with the next that looks at the disk
+		} else if !hasAccounts(ctx, database) {
 			log.Debug("maintenance: no copy of the database yet, nobody has an account")
 		} else if err := dbcopy.DailyCopy(ctx, database, cfg.BackupDir(), time.Now(), dailyCopies); err != nil && ctx.Err() == nil {
 			log.Warn("maintenance: daily copy of the database", "err", err)
@@ -607,12 +653,14 @@ func maintenance(ctx context.Context, log *slog.Logger, cfg config.Config, datab
 		if err := a.PurgeExpired(ctx); err != nil && ctx.Err() == nil {
 			log.Warn("maintenance: purge sessions", "err", err)
 		}
-		if err := d.CleanupUploads(ctx); err != nil && ctx.Err() == nil {
-			log.Warn("maintenance: clean up uploads", "err", err)
+		if files {
+			if err := d.CleanupUploads(ctx); err != nil && ctx.Err() == nil {
+				log.Warn("maintenance: clean up uploads", "err", err)
+			}
 		}
 		p.Cleanup(func(id string) (int64, bool) { return d.NodeRev(ctx, id) })
 		day := 24 * time.Hour
-		if ages.settled(ctx, time.Now(), sinceBoot()-began) {
+		if ages.settled(ctx, time.Now(), sinceBoot()-began) && files {
 			if n, err := d.PurgeOldTrash(ctx, time.Duration(cfg.TrashDays)*day); err != nil && ctx.Err() == nil {
 				log.Warn("maintenance: empty old trash", "err", err)
 			} else if n > 0 {
@@ -633,6 +681,9 @@ func maintenance(ctx context.Context, log *slog.Logger, cfg config.Config, datab
 			forgot = time.Now()
 		}
 		d.Scrub(ctx)
+		if !files {
+			return
+		}
 		if freed, err := d.CollectVersionBlobs(ctx); err != nil && ctx.Err() == nil {
 			log.Warn("maintenance: collect version contents", "err", err)
 		} else if freed > 0 {
@@ -645,8 +696,14 @@ func maintenance(ctx context.Context, log *slog.Logger, cfg config.Config, datab
 		}
 		return lastSaved(cfg)
 	}
-	run()
-	due.done(sinceBoot(), saved())
+	round := func(files bool) {
+		run(files)
+		due.done(sinceBoot(), saved())
+		if files {
+			ofFiles.done(sinceBoot(), d.DisksUsed())
+		}
+	}
+	round(true)
 	t := time.NewTicker(look)
 	defer t.Stop()
 	for {
@@ -654,10 +711,15 @@ func maintenance(ctx context.Context, log *slog.Logger, cfg config.Config, datab
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if due.due(sinceBoot(), saved()) {
-				run()
-				due.done(sinceBoot(), saved())
-			} else if time.Since(d.LastUse()) < 2*look && d.StorageProblem() == nil {
+			now := due.due(sinceBoot(), saved())
+			if !apart {
+				if now {
+					round(true)
+				}
+			} else if files := ofFiles.due(sinceBoot(), d.DisksUsed()); files || now {
+				round(files)
+			}
+			if !now && time.Since(d.LastUse()) < 2*look && d.StorageProblem() == nil {
 				// Somebody is here, and may have made room on a full disk: what was given up for that is set aside before it is full again.
 				if err := d.EnsureBallast(); err != nil {
 					log.Warn("maintenance: room for signing in on a full disk", "err", err)
@@ -732,7 +794,7 @@ func newLogger(cfg config.Config, w io.Writer) *slog.Logger {
 // lastSaved is when the database on this machine was last written: SQLite's log and file, or that of KeptBox's own
 // PostgreSQL. With a PostgreSQL elsewhere there is nothing here to look at.
 func lastSaved(cfg config.Config) (last time.Time) {
-	files, _ := filepath.Glob(filepath.Join(pgrun.Cluster(cfg.StateDir()), "pg_wal", "0*"))
+	files, _ := filepath.Glob(filepath.Join(pgrun.Cluster(cfg.FastState()), "pg_wal", "0*"))
 	for _, p := range append(files, cfg.DBPath(), cfg.DBPath()+"-wal") {
 		if fi, err := os.Stat(p); err == nil && fi.ModTime().After(last) {
 			last = fi.ModTime()
@@ -746,7 +808,7 @@ func lastSaved(cfg config.Config) (last time.Time) {
 // to do writes nothing, so that its disk can spin down. A note found at start means the server went without stopping: killed, out of memory, or the
 // machine went off. That goes into the crash file, with about when, for the administrator (K1102).
 func keepRunningMark(cfg config.Config, log *slog.Logger, every time.Duration) func() {
-	mark := filepath.Join(cfg.StateDir(), "running")
+	mark := filepath.Join(cfg.FastState(), "running") // beside the database: it is written on whenever that is
 	if fi, err := os.Stat(mark); err == nil {
 		note := fmt.Sprintf("%s: the server stopped without closing, some time after %s, when it last saved something (killed, out of memory, or the machine went off)\n",
 			time.Now().Format(time.RFC3339), fi.ModTime().Format(time.RFC3339))

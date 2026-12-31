@@ -91,6 +91,7 @@ type Report struct {
 const (
 	noOwners  = "this file system has no owners or permissions: anyone who can sign in to this machine can read the files"
 	noJournal = "exFAT keeps no journal, so a power cut or pulling the disk out can damage it; NTFS or ext4 is safer"
+	netNote   = "this is a network or shared folder, and the database cannot rely on its locks there, so it could be damaged; use a disk on this machine"
 	fuseNote  = "this file system runs through FUSE, which is slower, and the database needs a disk it can trust; ext4 is safer"
 )
 
@@ -106,7 +107,7 @@ func Check(dir string) Report {
 	case t == "vfat" || t == "msdos" || t == "fuse.fusefat":
 		r.Problems = append(r.Problems, "FAT32 cannot hold a file over 4 GB, so videos and backups would fail; format the disk as ext4, NTFS or exFAT")
 	case slices.Contains(network, t):
-		r.Problems = append(r.Problems, "this is a network or shared folder, and the database cannot rely on its locks there, so it could be damaged; use a disk on this machine")
+		r.Problems = append(r.Problems, netNote)
 	case t == "exfat" || t == "fuse.exfat":
 		r.Warnings = append(r.Warnings, noOwners, noJournal)
 	case t == "ntfs" || t == "ntfs3" || t == "fuseblk":
@@ -117,6 +118,12 @@ func Check(dir string) Report {
 	return r
 }
 
+// OfFiles is what it means for the files alone, with the database on another disk (ADR 0139).
+func (r Report) OfFiles() Report {
+	aboutDatabase := func(note string) bool { return note == netNote || note == fuseNote }
+	return Report{Type: r.Type, Problems: slices.DeleteFunc(slices.Clone(r.Problems), aboutDatabase), Warnings: slices.DeleteFunc(slices.Clone(r.Warnings), aboutDatabase)}
+}
+
 var network = []string{"nfs", "nfs4", "cifs", "smb3", "smbfs", "9p", "drvfs", "ceph", "glusterfs", "afs", "lustre", "fuse.sshfs", "fuse.rclone", "fuse.s3fs", "fuse.gcsfuse"}
 
 // reports are the file systems of this machine's own disks: whoever changes something on them does it through
@@ -125,11 +132,18 @@ var network = []string{"nfs", "nfs4", "cifs", "smb3", "smbfs", "9p", "drvfs", "c
 var reports = []string{"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "bcachefs", "jfs", "reiserfs", "tmpfs",
 	"ntfs", "ntfs3", "fuseblk", "vfat", "msdos", "exfat", "hfs", "hfsplus"}
 
+// pools show the folders of several disks of this machine as one (Unraid's /mnt/user, mergerfs). What is changed through the pool this kernel
+// tells; what a program changes on one of its disks, past the pool, nobody does.
+var pools = []string{"fuse.shfs", "shfs", "fuse.mergerfs", "mergerfs", "fuse.unionfs", "fuse.unionfs-fuse", "fuse.mhddfs", "aufs"}
+
 // Mounts is what is mounted at one moment.
 type Mounts []Mount
 
 // Now reads it, without touching any disk. Off Linux it is empty.
 func Now() Mounts { return mounted() }
+
+// At is what holds dir.
+func (all Mounts) At(dir string) (Mount, bool) { return mountOf(all, dir) }
 
 // Under says what holds dir and what is mounted below it, as a text that changes when that does, and whether all
 // of it tells of its changes. It is "" when nothing is known, and waits is true for a place that is mounted only when
@@ -148,6 +162,32 @@ func (all Mounts) Under(dir string) (key string, tells, waits bool) {
 		}
 	}
 	return key, tells, here.Type == "autofs"
+}
+
+// Pool says whether dir itself is on a pool of this machine's disks.
+func (all Mounts) Pool(dir string) bool {
+	here, ok := mountOf(all, dir)
+	return ok && slices.Contains(pools, here.Type)
+}
+
+// Pooled says whether dir is on a pool of this machine's disks, or has one below it, and on nothing else that does not tell of its changes.
+func (all Mounts) Pooled(dir string) bool {
+	here, ok := mountOf(all, dir)
+	if !ok {
+		return false
+	}
+	pooled := false
+	for _, m := range append(Mounts{here}, all...) {
+		if m != here && dir != "/" && !strings.HasPrefix(m.Point, dir+"/") {
+			continue
+		}
+		if slices.Contains(pools, m.Type) {
+			pooled = true
+		} else if !slices.Contains(reports, m.Type) {
+			return false
+		}
+	}
+	return pooled
 }
 
 // Place is a disk that can hold the data.

@@ -449,6 +449,9 @@ func (d *Drive) showDisk(ctx context.Context, userID, name string) error {
 	}
 	// One of the person's folders, moved out to become this disk, is the same folder still. Only the whole scan can tell.
 	was, err := d.lostFolder(ctx, root, e.ino)
+	if err == nil && !was {
+		was, err = d.lostOnPool(ctx, root, filepath.Join(rootPath, name))
+	}
 	if err != nil || was {
 		return err
 	}

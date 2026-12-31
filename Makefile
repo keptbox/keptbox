@@ -47,5 +47,8 @@ audit:
 	cd server && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 	cd web && pnpm audit --prod
 	cd site && pnpm audit
+	# The app's packages too, which the others do not know. The list is fetched, and nothing of ours is sent.
+	cd server && go run github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.8.1 scan source --offline-vulnerabilities --download-offline-databases \
+		--config ../osv-scanner.toml -L go.mod -L ../web/pnpm-lock.yaml -L ../site/pnpm-lock.yaml -L ../mobile/pubspec.lock
 	tools/rclone-version.sh
 

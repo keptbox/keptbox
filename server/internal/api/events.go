@@ -1,12 +1,15 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
 )
 
 var keepaliveEvery = 25 * time.Second // below common proxy idle timeouts; tests do not wait that long
+
+const quietAtMost = 5 * time.Minute
 
 // events streams Server-Sent Events: "change" whenever the user's files
 // change (from any client, or on disk). It carries no data; clients re-read
@@ -31,7 +34,9 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 		return err == nil && slices.Contains(owners, owner)
 	}
 	merged := make(chan struct{}, 1)
+	everybody := []string{me}
 	if owners, err := s.Drive.SharedOwners(r.Context(), me); err == nil {
+		everybody = append(everybody, owners...)
 		for _, owner := range owners {
 			other, stopOther := s.Drive.Events().Subscribe(owner)
 			defer stopOther()
@@ -59,7 +64,10 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Accel-Buffering", "no") // nginx: do not buffer the stream
 	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write([]byte("retry: 3000\n\n")); err != nil || rc.Flush() != nil {
+	// What changed while the page loaded, and before it listened, nobody told it (asked after listening began, so that nothing is between the two).
+	// Longer than a page takes is not needed, and not said.
+	quiet := min(s.Drive.Events().Quiet(everybody...), quietAtMost)
+	if _, err := fmt.Fprintf(w, "retry: 3000\n\nevent: hello\ndata: {\"quiet\":%d}\n\n", quiet.Milliseconds()); err != nil || rc.Flush() != nil {
 		return
 	}
 

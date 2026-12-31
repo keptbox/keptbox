@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	stdlog "log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -48,6 +49,18 @@ func newServerDeps(t *testing.T, change func(*config.Config), deps func(*api.Dep
 	if err := cfg.EnsureDirs(); err != nil {
 		t.Fatal(err)
 	}
+	if dir := t.TempDir(); os.Getenv("KEPT_TEST_FAST") != "" && cfg.FastDir == "" { // the database in a fast folder (KEPT_FAST_DIR, ADR 0139)
+		err := cfg.BeginFast(dir)
+		if err == nil {
+			err = cfg.SwitchFast(dir)
+		}
+		if err == nil {
+			cfg, err = cfg.WithFast(dir)
+		}
+		if err != nil || cfg.EnsureDirs() != nil {
+			t.Fatalf("a fast folder: %v", err)
+		}
+	}
 	d := dbtest.Open(t, cfg.DBPath())
 	if _, err := migrate.Run(context.Background(), d, migrate.Embedded(), cfg.BackupDir()); err != nil {
 		t.Fatal(err)
@@ -64,9 +77,21 @@ func newServerDeps(t *testing.T, change func(*config.Config), deps func(*api.Dep
 	if deps != nil {
 		deps(&all)
 	}
-	srv := httptest.NewServer(api.New(all))
+	srv := httptest.NewUnstartedServer(api.New(all))
+	srv.Config.ErrorLog = stdlog.New(oneAnswer{t}, "", 0)
+	srv.Start()
 	t.Cleanup(srv.Close)
 	return srv, drv
+}
+
+// oneAnswer reads what the web server complains of, so that every test is a test of this as well: each request has one answer.
+type oneAnswer struct{ t *testing.T }
+
+func (o oneAnswer) Write(said []byte) (int, error) {
+	if bytes.Contains(said, []byte("superfluous response.WriteHeader")) {
+		o.t.Errorf("a request was answered twice: %s", said)
+	}
+	return len(said), nil
 }
 
 func get(t *testing.T, url string) (*http.Response, []byte) {

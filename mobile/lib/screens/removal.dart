@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../i18n.dart';
 import '../locked.dart' show LockedKeys;
 import '../locked_phone.dart';
+import '../offline.dart';
 import '../phone.dart' show onIOS;
 import '../phone_words.dart';
 import '../share_in.dart' show platform;
@@ -15,6 +16,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'locked.dart' show backUpLocked, takeOut;
 import 'new_text.dart';
+import 'phone_files.dart' show SavedScreen;
 import 'shell.dart';
 import 'transfers_screen.dart';
 
@@ -94,7 +96,7 @@ class _RemovalScreenState extends State<RemovalScreen> {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(leading: IconButton(tooltip: t('Back'), icon: const Icon(LucideIcons.chevronLeft), onPressed: () => Navigator.pop(context)), titleSpacing: 0, title: Text(t('Before you remove the app'))),
         body: ListenableBuilder(
-          listenable: Transfers.instance,
+          listenable: Listenable.merge([Transfers.instance, Offline.instance]),
           builder: (context, _) => ListView(padding: EdgeInsets.fromLTRB(Gap.screen, 8, Gap.screen, navRoom(context) + 24), children: _body(context)),
         ),
       );
@@ -114,8 +116,8 @@ class _RemovalScreenState extends State<RemovalScreen> {
     }
     if (here == null) return const [Padding(padding: EdgeInsets.all(40), child: Center(child: SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 2))))];
     final size = here.fold(0, (sum, c) => sum + c.size), going = here.where((c) => c.wanted).length;
-    final sending = Transfers.instance.active.where((x) => x.up).length + Transfers.instance.queued, broken = Transfers.instance.items.where((x) => x.failed && x.up).length;
-    final clear = here.isEmpty && others == 0 && draft == null && sending + broken == 0;
+    final sending = Transfers.instance.active.where((x) => x.up).length + Transfers.instance.queued, broken = Transfers.instance.items.where((x) => x.failed && x.up).length, last = Offline.instance.aloneCount;
+    final clear = here.isEmpty && others == 0 && draft == null && sending + broken + last == 0;
     return [
       if (clear)
         Panel(
@@ -156,8 +158,10 @@ class _RemovalScreenState extends State<RemovalScreen> {
         ),
         const SizedBox(height: 14),
       ],
-      if (draft != null || sending + broken > 0 || others > 0) ...[
+      if (draft != null || sending + broken + last > 0 || others > 0) ...[
         RowGroup([
+          if (last > 0)
+            Row2(key: const ValueKey('removal-kept'), icon: LucideIcons.smartphone, title: last == 1 ? t('One file kept on this phone may be the last copy') : t('{n} files kept on this phone may be the last copies', {'n': last}), subtitle: t('No longer found on your server.'), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SavedScreen(api: widget.app.api, app: widget.app)))),
           if (sending + broken > 0)
             Row2(key: const ValueKey('removal-sending'), icon: LucideIcons.arrowUpDown, title: t('Uploads that have not finished'), subtitle: '${sending + broken}', onTap: () => TransfersScreen.open(Navigator.of(context, rootNavigator: true))),
           if (draft != null) Row2(key: const ValueKey('removal-text'), icon: LucideIcons.fileText, title: t('A text that is not saved'), subtitle: draft!.name.isEmpty ? null : draft!.name, onTap: _text),

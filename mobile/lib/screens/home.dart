@@ -269,7 +269,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final kb = context.kb, trash = (report?['trash_bytes'] as int?) ?? 0;
     _Half tile(String id) => switch (id) {
           'favorites' => _Half(icon: LucideIcons.heart, color: const Color(0xFFE5484D), label: t('Favorites'), detail: favorites == null ? '' : (favorites == 1 ? t('1 file') : t('{n} files', {'n': favorites!})), onTap: () => _open(FavoritesScreen(app: widget.app))),
-          'phone' => _Half(icon: LucideIcons.smartphone, color: kb.accent, label: t('On this phone'), detail: (onPhone ?? 0) == 0 ? '' : formatSize(onPhone!), onTap: () => _open(SavedScreen(api: away ? null : api))),
+          'phone' => _Half(icon: LucideIcons.smartphone, color: kb.accent, label: t('On this phone'), detail: (onPhone ?? 0) == 0 ? '' : formatSize(onPhone!), onTap: () => _open(SavedScreen(api: away ? null : api, app: away ? null : widget.app))),
           'music' => _Half(icon: LucideIcons.music, color: kindColor(Kind.audio), label: t('Music'), detail: '', onTap: () => _open(MusicScreen(app: widget.app))),
           'vault' => _Half(icon: LucideIcons.lock, color: kb.accent, label: t('Vault'), detail: away ? t('Needs a connection') : t('Encrypted'), dim: away, onTap: () => openVault(context, widget.app)),
           'locked' => _Half(icon: LucideIcons.folderLock, color: kb.accent, label: t('Locked folder'), detail: away ? t('Needs a connection') : '', dim: away, onTap: () => openLocked(context, widget.app)),

@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/keptbox/keptbox/server/internal/config"
 	"github.com/keptbox/keptbox/server/internal/disks"
 	"github.com/keptbox/keptbox/server/internal/watch"
 )
@@ -31,12 +33,33 @@ func (d *Drive) listed(ctx context.Context, userID, disk string) bool {
 // Used is told when somebody uses KeptBox. What came to a disk while nobody did is scanned now.
 func (d *Drive) Used() {
 	d.lastUse.Store(time.Now().UnixNano())
-	if d.waits.CompareAndSwap(true, false) {
-		select {
-		case d.used <- struct{}{}:
-		default:
-		}
+	if d.waits.CompareAndSwap(true, false) || d.quickDir == d.stateDir && d.pools.CompareAndSwap(true, false) {
+		d.tellUsed()
 	}
+}
+
+func (d *Drive) tellUsed() {
+	select {
+	case d.used <- struct{}{}:
+	default:
+	}
+}
+
+// reachesDisks is told when a file is opened or written for somebody: the disks with the files are awake then. With the database on a disk of its
+// own (ADR 0139), using KeptBox does not say that: lists and small pictures come from there.
+func (d *Drive) reachesDisks() {
+	d.reached.Store(time.Now().UnixNano())
+	if d.quickDir != d.stateDir && d.pools.CompareAndSwap(true, false) {
+		d.tellUsed()
+	}
+}
+
+// DisksUsed is when the disks with the files were last used, as far as KeptBox knows.
+func (d *Drive) DisksUsed() time.Time {
+	if d.quickDir == d.stateDir {
+		return d.LastUse()
+	}
+	return time.Unix(0, d.reached.Load())
 }
 
 // LastUse is when somebody last used KeptBox.
@@ -131,14 +154,18 @@ func (s *Scanner) open(ctx context.Context, path string, parts []part, mounts di
 		r.real = real
 	}
 	r.key, r.tells, _ = mounts.Under(r.real)
+	r.pool = mounts.Pooled(r.real)
 	s.roots[path] = r
-	own := "" // on a disk that holds the data folder: the folder on the way to it, passed over (listDisk)
+	var own []string // on a disk that holds the data folder, or that of the database: the folders on the way to them, passed over (listDisk)
 	if !r.files {
-		if n := s.d.dataChild(r.real); n != "" {
-			own = filepath.Join(r.real, n)
+		for _, name := range s.d.ownIn(r.real) {
+			own = append(own, filepath.Join(r.real, name))
 		}
 	}
-	tree, err := watch.Watch(r.real, func(p string) bool { return p == own || ignored(filepath.Base(p)) })
+	tree, err := watch.Watch(r.real, func(p string) bool {
+		// A database is written to all the time, another server's as well: its disk would be scanned again and again.
+		return slices.Contains(own, p) || ignored(filepath.Base(p)) || !r.files && filepath.Base(p) == stateFolder && config.HasData(filepath.Dir(p))
+	})
 	if err != nil {
 		if !errors.Is(err, watch.ErrUnsupported) {
 			s.once(path, "scan: cannot watch for changes; relying on periodic scans", "folder", path, "err", err)
@@ -242,14 +269,41 @@ func (s *Scanner) surely(path string) bool {
 // markUnsure has what may have changed without a word scanned, and reports whether there is any.
 func (s *Scanner) markUnsure(ctx context.Context) bool {
 	s.sayHow()
-	any := false
+	any, waits := false, false
+	awake := s.d.DisksUsed().After(s.pooled)
 	for _, r := range s.roots {
-		if !s.whole(r) {
+		switch {
+		case s.whole(r):
+		case r.pool && !awake:
+			waits = true
+		default:
 			s.mark(ctx, r)
 			any = true
+			if r.pool {
+				s.pooled = time.Now()
+			}
+		}
+	}
+	if waits {
+		s.d.pools.Store(true)
+		if s.d.DisksUsed().After(s.pooled) && s.d.pools.CompareAndSwap(true, false) { // somebody came just now
+			s.d.tellUsed()
 		}
 	}
 	return any
+}
+
+// markPools has the pools looked at that waited for somebody to use their disks.
+func (s *Scanner) markPools(ctx context.Context) {
+	if s.Interval >= 0 || !s.d.DisksUsed().After(s.pooled) {
+		return
+	}
+	for _, r := range s.roots {
+		if r.pool && !s.whole(r) {
+			s.mark(ctx, r)
+			s.pooled = time.Now()
+		}
+	}
 }
 
 func (s *Scanner) once(about, msg string, args ...any) {
