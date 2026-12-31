@@ -35,10 +35,10 @@ type shareWorld struct {
 func newShareWorld(t *testing.T, more string) *shareWorld {
 	t.Helper()
 	a := test.NewApp()
-	was := inWindow
+	was := taking.Load()
 	w := &shareWorld{got: map[string]string{}, fail: map[string]bool{}}
-	inWindow = func(f func()) { w.mu.Lock(); defer w.mu.Unlock(); w.turn = append(w.turn, f) }
-	t.Cleanup(func() { inWindow = was; test.NewApp() })
+	take(func(f func()) { w.mu.Lock(); defer w.mu.Unlock(); w.turn = append(w.turn, f) })
+	t.Cleanup(func() { taking.Store(was); test.NewApp() })
 	t.Setenv("HOME", t.TempDir())
 	type up struct{ to, name string }
 	ups := map[string]up{}

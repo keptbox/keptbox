@@ -28,7 +28,7 @@ func ownWorld(t *testing.T, disks ...desktop.Disk) (*ui, func() []string, []desk
 }
 
 func kept(u *ui, n int) []desktop.Pair {
-	for range 200 {
+	for range 1000 {
 		if len(u.c.Settings().Folders) >= n {
 			break
 		}

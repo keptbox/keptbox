@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -116,6 +117,7 @@ func chooseWorld(t *testing.T, another bool, places func(got func([]place, error
 	}
 	u := newUI(a, c)
 	u.w.Resize(fyne.NewSize(940, 1400))
+	u.over.Store(true) // the client's states are not drawn: the test's window has no thread of its own, and they would be drawn beside the test, or the next
 	u.places = places
 	u.w.SetContent(u.choosePage(another))
 	return u, func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(made) }
@@ -153,13 +155,7 @@ func TestAComputersFolderIsMadeOnTheDiskChosen(t *testing.T) {
 		t.Fatal(linesIn(page))
 	}
 	buttonIn(t, page, T("Start syncing"), 0).Tapped(nil)
-	for range 200 {
-		if len(u.c.Settings().Folders) > 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	got := u.c.Settings().Folders
+	got := kept(u, 1)
 	if len(got) != 1 || got[0].RemotePath != "Films / "+device || !slices.Equal(made(), []string{"big/" + device}) {
 		t.Fatalf("%+v, made %v", got, made())
 	}
@@ -177,7 +173,12 @@ func TestOneDiskIsNotAsked(t *testing.T) {
 
 // Until the server said which disks there are, nothing starts: the folder would go to a place nobody chose.
 func TestNothingStartsBeforeTheDisksAreKnown(t *testing.T) {
-	u, _ := chooseWorld(t, false, func(got func([]place, error)) { got(nil, errors.New("cut")) })
+	var asked atomic.Bool
+	u, _ := chooseWorld(t, false, func(got func([]place, error)) {
+		if !asked.Swap(true) { // it asks again in three seconds, when this test is long over: no answer then
+			got(nil, errors.New("cut"))
+		}
+	})
 	if !buttonIn(t, u.w.Content(), T("Start syncing"), 0).Disabled() {
 		t.Fatal("starts without knowing the disks")
 	}
@@ -205,7 +206,15 @@ func TestWalkingMyFilesBesideADisk(t *testing.T) {
 // window is the work waiting for the window's turn, which here is the test's: until does it.
 var window = make(chan func(), 1000)
 
-func init() { inWindow = func(work func()) { window <- work } }
+// taking gets that work. inWindow has one value for all the tests, as work of one is read beside the next.
+var taking atomic.Pointer[func(work func())]
+
+func take(it func(work func())) { taking.Store(&it) }
+
+func init() {
+	take(func(work func()) { window <- work })
+	inWindow = func(work func()) { (*taking.Load())(work) }
+}
 
 func until(t *testing.T, what string, yes func() bool) {
 	t.Helper()
@@ -283,26 +292,13 @@ func TestPickingAFolderInThePlaceChosen(t *testing.T) {
 // chosen has a folder of the server chosen in the window's own dialog, as a person does: into it by its row, then the button.
 func chosen(t *testing.T, u *ui, i int) {
 	t.Helper()
-	in := inWindow
-	turn := make(chan func(), 20)
-	inWindow = func(f func()) { turn <- f }
-	defer func() { inWindow = in }()
-	next := func() {
-		t.Helper()
-		select {
-		case f := <-turn:
-			f()
-		case <-time.After(5 * time.Second):
-			t.Fatal("the folder's list did not come")
-		}
-	}
 	buttonIn(t, u.w.Content(), T("Choose…"), 1).Tapped(nil)
-	next()
 	top := u.w.Canvas().Overlays().Top()
-	shownIn[*widget.List](top)[0].OnSelected(i)
-	next()
 	for _, b := range shownIn[*widget.Button](top) {
-		if b.Text == T("Choose this folder") {
+		if b.Text == T("Choose this folder") { // it can be pressed once the folder's list has come
+			until(t, "the folder's list", func() bool { return !b.Disabled() })
+			shownIn[*widget.List](top)[0].OnSelected(i)
+			until(t, "the list of the one in it", func() bool { return !b.Disabled() })
 			b.OnTapped()
 			return
 		}
