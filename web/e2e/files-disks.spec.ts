@@ -20,6 +20,7 @@ test('disks show in My files once chosen there, and are never chosen, renamed or
 	mkdirSync('../.e2e-roots/shares', { recursive: true });
 	writeFileSync('../.e2e-roots/shares/series.txt', 'one');
 	mkdirSync('../.e2e-roots/old', { recursive: true });
+	writeFileSync('../.e2e-roots/old/letter.txt', 'dear'); // an empty folder on the system's own disk is taken for one that is not mounted
 	const made = await page.request.post('/api/v1/admin/users', { data: dana });
 	const danaId = (await made.json()).id as string;
 	const roots = (await (await page.request.get('/api/v1/admin/folders?path=&for=disk')).json()).items as { path: string }[];
